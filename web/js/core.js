@@ -1,0 +1,195 @@
+// 公共部分：元素、请求、自动保存、对话框、语音输入
+export const G = { me: null, cat: null, p: null, d: null, ui: {} }
+export const $ = (s, e = document) => e.querySelector(s)
+export function h(tag, props, ...kids) {
+  const e = document.createElement(tag)
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v)
+    else if (k === 'class') e.className = v
+    else if (k === 'style') e.style.cssText = v
+    else if (k === 'value') queueMicrotask(() => (e.value = v))
+    else if (['checked', 'disabled', 'selected', 'hidden', 'muted', 'controls', 'autofocus'].includes(k)) e[k] = !!v
+    else e.setAttribute(k, v === true ? '' : v)
+  }
+  if ('value' in (props || {}) && tag !== 'select') e.value = props.value ?? ''
+  for (const c of kids.flat(9)) if (c != null && c !== false) e.append(c.nodeType ? c : String(c))
+  return e
+}
+export const src = (id, dl) => !id ? '' : id.startsWith('lib:') ? `/img/hd/${id.slice(4)}.jpg` : `/api/assets/${id}${dl ? '?download' : ''}`
+export const img = (id, alt = '', cls = '') => id ? h('img', { src: src(id), alt, class: cls, loading: 'lazy' }) : h('div', { class: 'ph ' + cls })
+export const tc = (ms) => `${String(Math.floor(ms / 60000)).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
+export const sec = (ms) => String(Math.round(ms / 100) / 10)
+export const when = (t) => { const m = (Date.now() - t) / 60000; return m < 1 ? '刚刚' : m < 60 ? `${Math.floor(m)} 分钟前` : m < 1440 ? `${Math.floor(m / 60)} 小时前` : new Date(t).toLocaleDateString('zh-CN') }
+export const nid = (list, p) => p + String(Math.max(0, ...list.map((x) => +(x.id?.startsWith(p) && x.id.slice(p.length)) || 0)) + 1).padStart(2, '0')
+export const clone = (x) => JSON.parse(JSON.stringify(x))
+export const find = (l, id) => (l || []).find((x) => x.id === id)
+export const catName = (list, id) => find(G.cat.catalog[list], id)?.name || ''
+
+export function toast(m, bad) { const e = h('div', { class: bad ? 'bad' : '' }, m); $('#toast').append(e); setTimeout(() => e.remove(), bad ? 6000 : 3200) }
+export async function api(method, path, body, raw) {
+  let r
+  try { r = await fetch('/api' + path, { method, headers: { 'x-yy': '1', ...(raw || body === undefined ? {} : { 'content-type': 'application/json' }) }, body: raw || (body === undefined ? undefined : JSON.stringify(body)) }) } catch { throw Object.assign(new Error('网络断开了，稍后会自动重试。'), { net: true }) }
+  const v = await r.json().catch(() => ({}))
+  if (!r.ok) { if (r.status === 401 && !/^\/(login|setup)/.test(path)) { G.me = null; location.hash = '#/login' } throw Object.assign(new Error(v.error || '请求没有成功。'), { status: r.status }, v) }
+  return v
+}
+export const get = (p) => api('GET', p)
+export const post = (p, b = {}) => api('POST', p, b)
+// 点按钮时跑的异步动作：防连点、统一报错
+export const act = (f) => async (ev) => { const b = ev?.currentTarget; if (b?.dataset?.busy) return; if (b?.dataset) { b.dataset.busy = 1; b.disabled = true } try { return await f(ev) } catch (e) { if (e.issues?.length) missing(e.issues); else toast(e.message, true) } finally { if (b?.dataset) { delete b.dataset.busy; b.disabled = false } } }
+
+/** 缺设定时说清楚缺什么，点一下就到那一步 */
+function missing(l) { modal(`还差 ${l.length} 项`, (close) => h('div', {}, l.map((x) => h('button', { type: 'button', class: 'row', onclick: () => { close(); if (x.step) location.hash = `#/p/${G.p.id}/${x.step}` } }, h('span', {}, h('b', {}, x.title), x.detail && h('span', { class: 'dim small', style: 'display:block' }, x.detail)), x.step && h('span', { class: 'hint' }, '去填')))), [['关闭', null]]) }
+
+// ---------- 自动保存 ----------
+let pending = {}, timer = 0, flying = null, status = 'ok', listeners = new Set()
+export const onStatus = (f) => { listeners = new Set([f]); f(status) }
+const mark = (s) => { status = s; listeners.forEach((f) => f(s)) }
+export let render = () => {}
+export const setRender = (f) => (render = f)
+/** 改文档：先改本地，再合并成一次保存 */
+export function save(patch, delay = 500) { Object.assign(G.p.doc, patch); Object.assign(pending, clone(patch)); G.d = null; mark('saving'); clearTimeout(timer); timer = setTimeout(() => flush().catch(() => {}), delay) }
+export async function flush() {
+  clearTimeout(timer)
+  if (flying) { await flying; }
+  if (!Object.keys(pending).length || !G.p) return
+  const sent = pending, id = G.p.id; pending = {}
+  flying = (async () => {
+    try {
+      let v
+      const base = G.p.seq, choices = { '/last_step': 'mine', '/last_device': 'mine' }
+      for (;;) {
+        try { v = await api('PATCH', `/projects/${id}`, { base, patch: sent, choices }); break } catch (e) {
+          if (e.code === 'conflict') { Object.assign(choices, await askConflict(e.conflicts)); continue }
+          if (e.code === 'too_old') { toast('这份草稿离开太久，已载入最新内容。刚才的改动请再做一次。', true); v = { ...e.project, merged: true }; break }
+          throw e
+        }
+      }
+      if (G.p?.id === id) { G.p.seq = v.seq; G.p.version = v.version; if (v.merged) { const nav = Object.keys(sent).every((k) => k.startsWith('last_')); G.p.doc = Object.assign(v.doc, clone(pending)); if (!nav) toast('已合并另一台设备上的修改。'); if (!$('dialog[open]')) render() } }
+      mark(Object.keys(pending).length ? 'saving' : 'ok')
+    } catch (e) {
+      if (G.p?.id === id) pending = { ...sent, ...pending }
+      mark('bad')
+      if (e.net || e.status >= 500) timer = setTimeout(() => flush().catch(() => {}), 4000); else if (e.status === 401) mark('bad') /* 重新登录后再存 */; else { toast(e.message, true); pending = {}; G.p = await get(`/projects/${id}`); mark('ok'); render() }
+      throw e
+    } finally { flying = null }
+  })()
+  await flying
+  if (Object.keys(pending).length) await flush()
+}
+/** 离开影片前必须存好；存不上就留在原处，免得改动写进别的影片 */
+export async function leave() { if (!G.p) return; try { await flush() } catch { /* 下面统一判断 */ } if (Object.keys(pending).length) throw new Error('刚才的改动还没有保存成功，请等网络恢复后再离开这部影片。'); clearTimeout(timer) }
+export function forget() { clearTimeout(timer); pending = {}; G.p = null; G.d = null; mark('ok') }
+export const dirty = () => !!flying || Object.keys(pending).length > 0
+/** 服务端返回整份项目时换上 */
+export function take(v) { if (v?.doc) { G.p = { id: v.id, seq: v.seq, version: v.version, updated: v.updated, doc: v.doc }; G.d = null } return v }
+export async function derive() { await flush(); if (!G.d || G.d.seq !== G.p.seq) G.d = await get(`/projects/${G.p.id}/derived`); return G.d }
+addEventListener('beforeunload', (e) => { if (dirty()) e.preventDefault() })
+addEventListener('visibilitychange', () => { if (document.hidden) flush().catch(() => {}); else pull() })
+export async function pull() { if (!G.p || dirty() || document.hidden || $('dialog[open]')) return; const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT/.test(a.tagName)) return; const id = G.p.id; try { const v = await get(`/projects/${id}`); if (G.p?.id === id && v.seq > G.p.seq && !dirty()) { take(v); render() } } catch { /* 下次再看 */ } }
+setInterval(pull, 12000)
+
+// ---------- 对话框 ----------
+export function modal(title, body, acts, wide) {
+  return new Promise((ok) => {
+    const d = h('dialog', { class: wide ? 'wide' : '', 'aria-label': title })
+    const close = (v) => { d.close(); d.remove(); ok(v) }
+    d.append(h('h2', {}, title), h('div', {}, typeof body === 'function' ? body(close) : body), h('div', { class: 'acts' }, (acts || [['关闭', null]]).map(([t, v, c]) => h('button', { class: 'btn ' + (c || ''), type: 'button', onclick: async (e) => { if (typeof v !== 'function') return close(v); const b = e.currentTarget; b.disabled = true; try { const r = await v(); if (r !== false) close(r ?? true) } catch (x) { toast(x.message, true) } finally { b.disabled = false } } }, t))))
+    d.addEventListener('cancel', (e) => { e.preventDefault(); close(null) })
+    document.body.append(d); d.showModal()
+  })
+}
+export const confirm = (t, m, yes = '确认', no = '取消') => modal(t, typeof m === 'string' ? h('p', {}, m) : m, [[no, false], [yes, true, 'p']])
+const words = (v) => v == null ? '（已删除）' : typeof v === 'string' ? v || '（空）' : JSON.stringify(v, null, 1).slice(0, 300)
+const FIELD = { title: '片名', actors: '角色', scenes: '场次', shots: '镜头', lines: '台词', duration_ms: '片长', aspect: '画幅', medium: '呈现方式', style_id: '画风', video_type: '影片类型', text: '台词文字', action: '动作', goal: '目标', name: '名称', timeline: '时间轴', audio: '声音', language: '语言' }
+const where = (p) => p.split('/').filter(Boolean).map((k) => FIELD[k] || k).join(' › ')
+async function askConflict(list) {
+  const pick = {}; list.forEach((c) => (pick[c.path] = 'mine'))
+  await modal('另一台设备也改了这里', () => h('div', {}, h('p', { class: 'dim' }, '其他不冲突的改动已经合并。下面几处请选择保留哪一份。'), list.map((c) => { const box = h('div', { class: 'card' }); const draw = () => box.replaceChildren(h('h3', {}, where(c.path)), ...[['mine', '这台设备', c.mine], ['server', '另一台设备', c.server]].map(([k, t, v]) => h('button', { type: 'button', class: 'row ' + (pick[c.path] === k ? 'on' : ''), onclick: () => { pick[c.path] = k; draw() } }, h('i', { class: 'dot', 'aria-hidden': 'true' }), h('div', {}, h('b', {}, t), h('div', { class: 'small pre' }, words(v)))))); draw(); return box })), [['按选择保存', true, 'p']])
+  return pick
+}
+
+// ---------- 图标 ----------
+// 一套线性图标：16 格、1.5 线宽、圆头，跟着文字颜色走
+const ICON = { plus: '<path d="M8 3.2v9.6M3.2 8h9.6"/>', play: '<path d="M5.2 3.4v9.2L12.6 8z" fill="currentColor"/>', more: '<g fill="currentColor" stroke="none"><circle cx="3.2" cy="8" r="1.35"/><circle cx="8" cy="8" r="1.35"/><circle cx="12.8" cy="8" r="1.35"/></g>', check: '<path d="M3.4 8.5l3 3 6.2-7"/>', left: '<path d="M9.8 3.6 5.4 8l4.4 4.4"/>', right: '<path d="M6.2 3.6 10.6 8l-4.4 4.4"/>', trash: '<path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4.3 4.4l.6 8.7h6.2l.6-8.7M6.8 7v3.6M9.2 7v3.6"/>', edit: '<path d="M3 13l.6-2.8 7-7a1.4 1.4 0 0 1 2.1 2.1l-7 7z"/>', mic: '<rect x="6" y="2.2" width="4" height="7" rx="2"/><path d="M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v1.9"/>', upload: '<path d="M8 10.4V3M5 5.8 8 2.9l3 2.9M2.9 10.6v2.5h10.2v-2.5"/>', copy: '<rect x="5.6" y="5.6" width="7.6" height="7.6" rx="1.6"/><path d="M10.4 5.6V4.2a1.4 1.4 0 0 0-1.4-1.4H4.2a1.4 1.4 0 0 0-1.4 1.4V9a1.4 1.4 0 0 0 1.4 1.4h1.4"/>', lock: '<rect x="3.4" y="7" width="9.2" height="6.4" rx="1.5"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7"/>', alert: '<path d="M8 4.6v4M8 11.2v.1"/><circle cx="8" cy="8" r="5.8"/>', wave: '<path d="M2.6 6.8v2.4M5.3 4.6v6.8M8 2.8v10.4M10.7 4.6v6.8M13.4 6.8v2.4"/>' }
+export const icon = (n, s = 16) => { const e = document.createElement('span'); e.className = 'ic'; e.setAttribute('aria-hidden', 'true'); e.innerHTML = `<svg viewBox="0 0 16 16" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${ICON[n]}</svg>`; return e }
+const LEAD = [[/^＋\s*/, 'plus', 1], [/^▶\s*/, 'play', 1], [/^上传(?!或)/, 'upload'], [/^上传或/, 'upload'], [/^复制/, 'copy'], [/^录原声/, 'mic'], [/^配音$/, 'wave'], [/^编辑全文/, 'edit']]
+/** 按钮文字：开头的符号换成图标，常见动作带上对应图标 */
+const face = (t) => { if (typeof t !== 'string') return t; const m = LEAD.find(([r]) => r.test(t)); return m ? [icon(m[1]), m[2] ? t.replace(m[0], '') : t] : t }
+/** 只有图标的按钮：鼠标停留和读屏都有名字 */
+export const ib = (n, label, f) => h('button', { class: 'link ib', type: 'button', 'aria-label': label, title: label, onclick: act(f) }, icon(n))
+// 单选组用方向键切换
+addEventListener('keydown', (e) => {
+  const g = e.target.closest?.('[role=radiogroup]'), k = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!g || !k || e.target.getAttribute('role') !== 'radio') return
+  const l = [...g.querySelectorAll('[role=radio]:not(:disabled)')], n = l[(l.indexOf(e.target) + k + l.length) % l.length]; if (n) { e.preventDefault(); n.focus(); n.click() }
+})
+/** 重画页面后把焦点放回原来的控件，键盘和读屏用户不会每点一下就跳回开头 */
+const tagOf = (e) => `${e.tagName}|${e.getAttribute('role') || ''}|${e.getAttribute('aria-label') || e.textContent.slice(0, 40)}`
+export function holdFocus() { const a = document.activeElement; if (!a || a === document.body || !a.closest('#app')) return () => {}; const k = tagOf(a), same = () => [...document.querySelectorAll('#app :is(button,a,input,select,textarea)')].filter((e) => tagOf(e) === k), i = same().indexOf(a), s = /INPUT|TEXTAREA/.test(a.tagName) && /text|search|textarea/.test(a.type) ? [a.selectionStart, a.selectionEnd] : null; return () => { if (document.activeElement && document.activeElement !== document.body) return; const e = same()[i]; if (!e) return; e.focus({ preventScroll: true }); if (s) try { e.setSelectionRange(...s) } catch { /* 不支持就算了 */ } } }
+
+// ---------- 组件 ----------
+export const btn = (t, f, c = '') => h('button', { class: 'btn ' + c, type: 'button', onclick: act(f) }, face(t))
+export const link = (t, f) => h('button', { class: 'link', type: 'button', onclick: act(f) }, face(t))
+export const badge = (t) => h('span', { class: 'badge' }, t)
+export const banner = (t, w, ...x) => h('div', { class: 'banner' + (w ? ' w' : '') }, t, ...x)
+export const kv = (k, v, c = '') => h('div', { class: 'kv' }, h('span', {}, k), h('span', { class: c }, v))
+export const chip = (t, on, f, multi, dis) => h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', role: multi ? 'checkbox' : 'radio', 'aria-checked': String(!!on), disabled: dis, onclick: act(f) }, t)
+export const chips = (list, val, f, multi) => h('div', { class: 'chips' + (multi ? '' : ' seg'), role: multi ? 'group' : 'radiogroup' }, list.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; const on = multi ? (val || []).includes(v) : val === v; return chip(t, on, () => f(multi ? (on ? val.filter((x) => x !== v) : [...(val || []), v]) : v), multi) }))
+export const card = (o, on, f, extra) => h('button', { class: 'pick' + (o.img !== undefined ? ' poster' : '') + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(!!on), onclick: act(f) }, o.img !== undefined && img(o.img && !/^(lib:|ast_)/.test(o.img) ? 'lib:' + o.img : o.img, ''), o.tag && h('span', { class: 'tag' }, o.tag), h('div', { class: 'cap' }, h('i', { class: 'dot', 'aria-hidden': 'true' }), o.name), o.sub && h('p', { class: 'sub' }, o.sub), extra)
+export const opt = (t, hint, on, f) => h('button', { class: 'row' + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(!!on), onclick: act(f) }, h('i', { class: 'dot', 'aria-hidden': 'true' }), h('span', {}, t), hint && h('span', { class: 'hint' }, hint))
+export const select = (list, val, f, cls = '', label = '') => h('select', { class: cls, 'aria-label': label, onchange: (e) => f(e.target.value) }, list.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v, selected: v === val }, t) }))
+export const check = (t, on, f) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: on, onchange: (e) => f(e.target.checked) }), h('span', {}, t))
+export const field = (label, val, f, o = {}) => { const id = 'f' + Math.random().toString(36).slice(2, 9); const e = h(o.area ? 'textarea' : 'input', { id, ...(o.area ? { rows: o.rows || 3 } : { type: o.type || 'text' }), value: val ?? '', placeholder: o.ph || '', maxlength: o.max, oninput: (x) => f(x.target.value) }); return h('div', { class: 'fld' }, label && h('label', { class: 'f', for: id }, label, o.mic && h('span', { class: 'right', style: 'float:right' }, mic(e))), e) }
+/** 空页面：把片子里现成的画面叠成一小摞，再说一句话 */
+export const hollow = (t) => { const d = G.p?.doc, own = [...new Set([...(d?.shots || []).map((s) => s.still), ...(d?.scenes || []).map((s) => s.place?.asset)].filter(Boolean))]; return h('div', { class: 'hollow' }, h('div', { class: 'fan', 'aria-hidden': 'true' }, [...own, 'lib:scene-station', 'lib:still-1', 'lib:scene-dock'].slice(0, 3).map((x) => img(x))), h('p', {}, t)) }
+/** 胶片条里的一格：宽度按时长 */
+export const frame1 = (s, i, on, f) => h('button', { type: 'button', class: 'fr' + (on ? ' on' : ''), style: `flex-grow:${Math.max(1, (s.end_ms - s.start_ms) / 1000)}`, title: s.title, 'aria-label': `镜头 ${i + 1} ${s.title}`, 'aria-pressed': String(!!on), onclick: act(f) }, ((p) => p && img(p, ''))(s.still || find(G.p.doc.scenes, s.scene_id)?.place.asset), h('span', {}, String(i + 1).padStart(2, '0'), h('i', {}, `${sec(s.end_ms - s.start_ms)}″`)))
+export const loading = (t = '正在载入…') => h('div', { class: 'loading' }, t)
+
+// ---------- 语音输入 ----------
+/** 只转文字。没有权限或浏览器不支持时照常打字，内容不受影响 */
+export function mic(target, label = '说话输入') {
+  let rec = null
+  const b = h('button', { class: 'link', type: 'button', onclick: async () => {
+    if (rec) return rec.stop()
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!R) return toast('这个浏览器不支持语音转文字，可以直接打字，内容都在。')
+    if (!localStorage.yy_mic) { if (!(await confirm('用麦克风转成文字', h('div', {}, h('p', {}, '这里只把声音转成文字，不保存录音，也不会用作配音。'), h('p', { class: 'dim' }, '转写由你的浏览器完成，部分浏览器会把声音发给它的厂商处理。想用自己的原声，请到“台词”里录音。')), '开始转写'))) return; localStorage.yy_mic = 1 }
+    rec = new R(); rec.lang = 'zh-CN'; rec.continuous = true; rec.interimResults = false; b.replaceChildren(h('i', { class: 'pulse' }), '停止')
+    rec.onresult = (e) => { let t = ''; for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) t += e.results[i][0].transcript; if (t) { target.value += t; target.dispatchEvent(new Event('input', { bubbles: true })) } }
+    rec.onerror = (e) => toast(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? '没有麦克风权限。可以继续打字，已填的内容都在。' : '没有听清，请再试一次或直接打字。')
+    rec.onend = () => { rec = null; b.replaceChildren(icon('mic'), label) }
+    try { rec.start() } catch { rec = null; b.replaceChildren(icon('mic'), label) }
+  } }, icon('mic'), label)
+  return b
+}
+
+// ---------- 上传 ----------
+export function pickFile(accept) { return new Promise((ok) => { const i = h('input', { type: 'file', accept }); i.onchange = () => ok(i.files[0] || null); i.oncancel = () => ok(null); i.click() }) }
+export async function upload(kind, file, name = file?.name) { if (!file) return null; toast('正在上传…'); const v = await api('POST', `/projects/${G.p.id}/assets?kind=${kind}&name=${encodeURIComponent(name)}`, undefined, file); if (v.meta.warn) toast(v.meta.warn, true); return v }
+export const ACCEPT = { image: 'image/jpeg,image/png,image/webp', audio: 'audio/*', clip: 'video/mp4,video/quicktime,video/webm' }
+/** 换图：图库、上传或用模型画。返回素材编号 */
+export async function pickImage(title, { lib = [], target, note = '' } = {}) {
+  await flush()
+  const mine = (await get(`/projects/${G.p.id}/assets`)).filter((a) => a.kind === 'image')
+  return modal(title, (close) => h('div', {},
+    h('div', { class: 'flex' }, btn('上传图片', async () => { const v = await upload('image', await pickFile(ACCEPT.image)); if (v) close(v.id) }), target && btn('用模型画一张', async () => { const a = await drawImage(target, note); if (a) close(a) })),
+    mine.length > 0 && [h('h3', {}, '本片素材'), h('div', { class: 'g4' }, mine.map((a) => card({ img: a.id, name: a.name.slice(0, 12) }, false, () => close(a.id))))],
+    lib.length > 0 && [h('h3', {}, '图库'), h('div', { class: 'g4' }, lib.map((o) => card(o, false, () => close('lib:' + o.img))))]), [['取消', null]], true)
+}
+export const uuid = () => crypto.randomUUID ? crypto.randomUUID() : [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')
+/** 画图：选模型 → 报价 → 确认 → 等结果 */
+export async function drawImage(target, note = '', keep = false) {
+  await flush(); let models = []
+  try { models = await get('/image-models') } catch (e) { toast(e.message, true) }
+  const s = { model: models[0]?.id, note, no_refs: false }
+  if (!models.length) { await modal('还没有可用的生图模型', h('div', {}, h('p', {}, '可以先上传图片，或只用文字分镜。'), G.me.admin ? h('p', { class: 'dim' }, '在 ', h('a', { href: '#/settings' }, '设置'), ' 里接入中转站并选用生图模型。') : h('p', { class: 'dim' }, '请联系管理员接入。'))); return null }
+  const q = await modal('画一张图', h('div', {}, field('想要的画面或修改要求', s.note, (v) => (s.note = v), { area: 1, ph: '例如：先愣住，再笑' }), h('label', { class: 'f' }, '生图模型'), select(models.map((m) => [m.id, m.name]), s.model, (v) => (s.model = v)), check('只用文字生成（不发送参考图）', false, (v) => (s.no_refs = v))), [['取消', null], ['查看费用', () => post('/quotes', { kind: 'image', project_id: G.p.id, target, model: s.model, prompt: s.note, keep_layout: keep, no_refs: s.no_refs }), 'p']])
+  if (!q) return null
+  const rid = uuid()
+  const j = await modal('确认画这一张', h('div', {}, kv('模型', q.model), kv('费用', q.provider), kv('消耗点数', `${q.points} 点（余 ${q.balance} 点）`, 'gold'), h('p', { class: 'dim small pre' }, q.prompt), q.refs.length > 0 && h('p', { class: 'small' }, `会把 ${q.refs.length} 张参考图发给这个模型。`)), [['取消', null], ['确认生成', () => post('/jobs', { quote_id: q.id, request_id: rid, confirmed: true }), 'p']])
+  if (!j) return null
+  toast('已提交，画好后会显示在这里。')
+  for (;;) { await new Promise((r) => setTimeout(r, 2500)); const v = await get('/jobs/' + j.id); const g = v.segments[0]; if (g.status === 'done') { return (await modal('画好了', h('div', { class: 'media' }, img(g.asset)), [['先不用', null], ['采用这一张', g.asset, 'p']])) } if (['failed', 'cancelled'].includes(g.status)) { toast(g.error || '没有画成，点数已退回。', true); return null } }
+}

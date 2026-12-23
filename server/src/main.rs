@@ -1,0 +1,53 @@
+//! 一语成影：AI 影片创作网页版。Rust 服务端，内嵌前端，看护 IV Studio 引擎。
+mod api; mod app; mod bridge; mod brief; mod doc; mod engine; mod jobs; mod lexicon; mod media; mod plan; mod relay; mod samples; mod speech;
+use anyhow::{Context, Result};
+use axum::extract::{DefaultBodyLimit, Request};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::Router;
+use std::path::PathBuf;
+
+#[derive(rust_embed::RustEmbed)] #[folder = "../web"] struct Web;
+async fn page(r: Request) -> Response {
+    let p = r.uri().path().trim_start_matches('/'); let (p, f) = match Web::get(p) { Some(f) if !p.is_empty() => (p, f), _ if p.starts_with("api/") => return app::gone().into_response(), _ if p.contains('.') => return StatusCode::NOT_FOUND.into_response(), _ => match Web::get("index.html") { Some(f) => ("index.html", f), None => return StatusCode::NOT_FOUND.into_response() } };
+    let tag = format!("\"{}\"", f.metadata.sha256_hash()[..12].iter().map(|b| format!("{b:02x}")).collect::<String>());
+    if r.headers().get(header::IF_NONE_MATCH).is_some_and(|v| v == tag.as_str()) { return StatusCode::NOT_MODIFIED.into_response() }
+    ([(header::CONTENT_TYPE, mime_guess::from_path(p).first_or_octet_stream().to_string()), (header::ETAG, tag), (header::CACHE_CONTROL, "no-cache".into())], f.data).into_response()
+}
+async fn guard(r: Request, next: Next) -> Response {
+    let studio = r.uri().path().starts_with("/studio"); let mut o = next.run(r).await; let h = o.headers_mut();
+    h.insert("x-content-type-options", HeaderValue::from_static("nosniff")); h.insert("referrer-policy", HeaderValue::from_static("same-origin")); h.insert("x-frame-options", HeaderValue::from_static("SAMEORIGIN"));
+    if !studio { h.insert("content-security-policy", HeaderValue::from_static("default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'; form-action 'self'")); } o
+}
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())).init();
+    let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.into()); let root = std::path::absolute(env("YIYU_ENGINE", "engine"))?; let dir: PathBuf = std::path::absolute(env("YIYU_DATA", "data"))?; let addr = env("YIYU_ADDR", "127.0.0.1:8090");
+    std::fs::create_dir_all(&dir)?; let e = engine::Engine::new(root, dir.join("engine"), env("YIYU_ENGINE_OFF", "") == "1")?; let a = app::App::open(dir, e)?;
+    // 忘了管理员密码：在服务器上重设
+    if let [_, cmd, name] = &std::env::args().collect::<Vec<_>>()[..] { if cmd != "reset-password" { anyhow::bail!("用法：yiyuchengying reset-password 用户名") }
+        let p = app::token(6); if let Err(e) = app::set_password(&a, name, &p) { anyhow::bail!("{}", e.1["error"].as_str().unwrap_or("没有成功")) } println!("{name} 的新密码：{p}\n登录后请在“设置”里改掉。"); return Ok(()) }
+    // 随附图优先用高清版，发给模型当参考也更清楚
+    for f in Web::iter().filter(|f| f.starts_with("img/") && !f.starts_with("img/hd/")) { let n = &f[4..]; std::fs::write(a.dir.join("lib").join(n), Web::get(&format!("img/hd/{n}")).or(Web::get(&f)).unwrap().data)?; }
+    { let a = a.clone(); let s = a.secret.iter().map(|b| format!("{b:02x}")).collect::<String>(); tokio::spawn(async move { a.engine.supervise(app::hash(&format!("engine-{s}"))).await }); } tokio::spawn(jobs::worker(a.clone()));
+    // 工作室的云端生成经这个只听本机的入口转到中转站；工作室每次重启后重新写一遍设置
+    if !a.engine.off { let l = tokio::net::TcpListener::bind(("127.0.0.1", a.engine.bridge)).await?; tokio::spawn(axum::serve(l, bridge::router(a.clone())).into_future()); let a = a.clone(); tokio::spawn(async move { let mut was = false; loop { let up = a.engine.up.load(std::sync::atomic::Ordering::Relaxed); if up && !was { relay::sync(&a).await } was = up; tokio::time::sleep(std::time::Duration::from_secs(2)).await } }); }
+    if a.db().query_row("SELECT count(*) FROM users", [], |r| r.get::<_, i64>(0))? == 0 { tracing::info!("首次使用：打开网页，用初始化码 {} 建管理员", a.setup_code) }
+    let api = Router::new()
+        .route("/me", get(app::me)).route("/setup", post(app::setup)).route("/login", post(app::login)).route("/logout", post(app::logout)).route("/ledger", get(app::ledger)).route("/users", get(app::users).post(app::add_user)).route("/users/{id}/points", post(app::grant)).route("/users/{id}/password", post(app::password))
+        .route("/catalog", get(api::catalog)).route("/engine", get(engine::status)).route("/llm", get(api::llm_get)).route("/relay", get(relay::get).put(relay::set)).route("/terms", get(api::terms).put(api::draft)).route("/terms/{id}/publish", post(api::publish))
+        .route("/projects", get(api::projects).post(api::create)).route("/projects/{id}", get(api::get).patch(api::patch).delete(api::remove)).route("/projects/{id}/fork", post(api::fork)).route("/projects/{id}/versions", get(api::versions).post(api::save_version)).route("/projects/{id}/versions/{v}/restore", post(api::restore)).route("/projects/{id}/derived", get(api::derived)).route("/projects/{id}/endings", get(api::endings)).route("/projects/{id}/assets", get(api::assets).post(api::upload)).route("/projects/{id}/models", get(jobs::models)).route("/projects/{id}/jobs", get(jobs::list)).route("/projects/{id}/cut", post(jobs::rough_cut)).route("/projects/{id}/exports", get(api::exports))
+        .route("/plans", post(api::plans)).route("/plans/check", post(api::check)).route("/impact", post(api::impact)).route("/prompts", post(api::prompts)).route("/prompts/{id}", get(api::get_prompts)).route("/briefs/parse", post(api::parse)).route("/briefs/{id}", axum::routing::patch(api::decide)).route("/chat", post(api::chat)).route("/actors/{id}", put(api::actor)).route("/lines/estimate", post(api::estimate)).route("/lines/{id}/speak", post(api::speak)).route("/voices", get(api::voices))
+        .route("/assets/{id}", get(api::asset).delete(api::del_asset)).route("/image-models", get(jobs::image_models)).route("/quotes", post(jobs::quote)).route("/jobs", get(api::jobs_view).post(jobs::create)).route("/jobs/{id}", get(jobs::get)).route("/jobs/{id}/cancel", post(jobs::cancel)).route("/jobs/{id}/segments/{idx}/adopt", post(jobs::adopt)).route("/exports", post(api::export)).route("/exports/{id}/retry", post(api::retry_export)).route("/exports/{id}/files/{n}", get(api::export_file));
+    let big = DefaultBodyLimit::disable();
+    let r = Router::new().nest("/api", api.layer(DefaultBodyLimit::max(8 << 20)).route_layer(middleware::from_fn(|r: Request, n: Next| async move { let c = r.uri().path().ends_with("/assets") || r.method().is_safe(); let mut o = n.run(r).await; if !c && !o.headers().contains_key(header::CACHE_CONTROL) { o.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store")); } o })))
+        .route("/studio/ipc", post(engine::call)).route("/studio/reply", post(engine::call)).route("/studio/events", get(engine::stream)).route("/studio/proto/{*p}", get(engine::stream)).route("/studio/upload/{id}/{name}", put(engine::upload)).route("/studio/download", get(engine::download)).route("/studio/", get(engine::page)).route("/studio", get(|| async { axum::response::Redirect::to("/studio/") })).route("/studio/{*p}", get(engine::page))
+        .route("/ref/{n}", get(relay::serve_ref)).fallback(page).layer(big).layer(middleware::from_fn(guard)).with_state(a);
+    let l = tokio::net::TcpListener::bind(&addr).await.with_context(|| format!("端口 {addr} 打不开，可能已被占用"))?; tracing::info!("一语成影已启动：http://{addr}");
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let serve = axum::serve(l, r).with_graceful_shutdown(async move { let mut t = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap(); tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = t.recv() => {} } let _ = tx.send(()); });
+    // 工作室页面会一直保持一条事件连接：最多再等几秒，不然永远停不下来
+    tokio::select! { r = serve.into_future() => r?, _ = async { if rx.await.is_err() { std::future::pending::<()>().await } tokio::time::sleep(std::time::Duration::from_secs(4)).await } => {} } Ok(())
+}

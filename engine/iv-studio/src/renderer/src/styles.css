@@ -1,0 +1,694 @@
+/* Infinite Variance palette + type, from infinitevariance.ai */
+:root {
+  --ink: #100c0e;
+  --ink-2: #19131a;
+  --ink-3: #241b22;
+  --line: rgba(241, 237, 229, 0.12);
+  --line-strong: rgba(241, 237, 229, 0.28);
+  --paper: #f1ede5;
+  --paper-dim: rgba(241, 237, 229, 0.7);
+  --red: #f44859;
+  --accent-rgb: 244, 72, 89;
+  --pink: #f19dac;
+  --pink-rgb: 241, 157, 172;
+  --accent-pale: #ffd6dc;
+  --accent-pale-rgb: 255, 214, 220;
+  --red-hi: #f47b8a;
+  --red-lo: #7a1c2a;
+  --accent-ink-rgb: 36, 18, 22;
+  --accent-deep-rgb: 60, 18, 24;
+  --display: 'Barlow Condensed', 'Barlow', Impact, sans-serif;
+  --cream: #f4ecdc; /* the "What If?" lettering */
+  --body: 'DM Sans', Arial, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, monospace;
+  color-scheme: dark;
+}
+
+/* Settings → Words → Higher contrast text: secondary text close to white, and stronger lines */
+:root.hc {
+  --paper-dim: rgba(241, 237, 229, 0.92);
+  --line: rgba(241, 237, 229, 0.22);
+  --line-strong: rgba(241, 237, 229, 0.5);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--ink);
+  color: var(--paper);
+  font: 400 15px/1.5 var(--body);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+:focus-visible {
+  outline: 1.5px solid var(--pink);
+  outline-offset: 3px;
+}
+
+::selection {
+  background: var(--red);
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.dim {
+  color: var(--paper-dim);
+}
+
+.small {
+  font-size: 13px;
+}
+
+.pink {
+  color: var(--pink);
+}
+
+.label {
+  margin: 0 0 12px;
+  color: var(--pink);
+}
+
+kbd {
+  font: 500 13px/1 var(--mono);
+  padding: 3px 7px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  color: var(--paper);
+  white-space: nowrap;
+}
+
+/* ---------- shell ---------- */
+
+/* position + clip: nothing inside can make the window itself scroll (a hidden switch input that got
+   focus once scrolled the title bar and sidebar off screen, GitHub #13) */
+.app {
+  position: relative;
+  overflow: clip;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 210px 1fr;
+  grid-template-rows: 40px 1fr;
+}
+
+.titlebar {
+  grid-column: 1 / -1;
+  -webkit-app-region: drag;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand-mark {
+  font: 600 13px/1 var(--display);
+  border: 1px solid var(--paper);
+  padding: 4px 5px 3px;
+}
+
+.nav {
+  display: flex;
+  flex-direction: column;
+  padding: 22px 12px;
+  gap: 2px;
+  border-right: 1px solid var(--line);
+  background: var(--ink-2);
+}
+
+.nav-item {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 10px 12px;
+  background: none;
+  border: 0;
+  text-align: left;
+  font: 600 20px/1 var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  color: var(--paper-dim);
+  border-left: 2px solid transparent;
+}
+
+.nav-item:hover {
+  color: var(--paper);
+}
+
+.nav-item.on {
+  color: var(--paper);
+  border-left-color: var(--red);
+}
+
+.nav-foot {
+  margin-top: auto;
+  padding: 0 12px;
+}
+
+.page {
+  overflow-y: auto;
+  padding: clamp(28px, 4vw, 52px);
+}
+
+.page > div {
+  max-width: 860px;
+}
+
+.headline {
+  font: 600 clamp(80px, 10vw, 150px) / 0.84 var(--display);
+  letter-spacing: -0.04em;
+  text-transform: uppercase;
+  margin: 0;
+}
+
+.page-title {
+  font: 600 clamp(48px, 6vw, 76px) / 0.9 var(--display);
+  letter-spacing: -0.03em;
+  text-transform: uppercase;
+  margin: 0 0 28px;
+}
+
+.accent {
+  color: var(--pink);
+}
+
+.lede {
+  margin: 20px 0 34px;
+  font-size: 18px;
+  color: var(--paper-dim);
+  max-width: 44ch;
+}
+
+.lede-small {
+  display: block;
+  margin-top: 10px;
+  font-size: 14.5px;
+}
+
+.notice {
+  border-left: 2px solid var(--red);
+  background: rgba(var(--accent-rgb), 0.08);
+  padding: 10px 14px;
+  margin: 14px 0 0;
+}
+
+/* ---------- buttons ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  padding: 14px 22px;
+  font: 500 12px/1 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  background: var(--ink-3);
+  color: var(--paper);
+  transition: background 0.15s, color 0.15s;
+}
+
+.btn-primary {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.btn-primary:not(:disabled):hover {
+  background: var(--pink);
+}
+
+.btn-small {
+  padding: 9px 14px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+}
+
+.btn-small:not(:disabled):hover {
+  border-color: var(--pink);
+}
+
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  color: var(--paper);
+  border-bottom: 1px solid transparent;
+}
+
+.link-btn:not(:disabled):hover {
+  color: var(--pink);
+  border-bottom-color: var(--pink);
+}
+
+.update-ready {
+  background: var(--pink);
+  color: var(--ink);
+  padding: 6px 8px;
+}
+
+/* ---------- inputs ---------- */
+
+input,
+select,
+textarea {
+  background: var(--ink);
+  border: 1px solid var(--line-strong);
+  padding: 10px 12px;
+  outline: 0;
+  border-radius: 0;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--pink);
+}
+
+select {
+  padding-right: 8px;
+}
+
+.panel {
+  border-top: 1px solid var(--line);
+  padding: 22px 0 30px;
+}
+
+.panel-head h2,
+.group-head h2 {
+  font: 600 26px/1 var(--display);
+  text-transform: uppercase;
+  margin: 0 0 6px;
+}
+
+.panel-head p {
+  margin: 0 0 16px;
+}
+
+.inline-form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.inline-form.two {
+  grid-template-columns: 1fr 1fr auto;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px 7px 12px;
+  border: 1px solid var(--line-strong);
+}
+
+.chip button {
+  background: none;
+  border: 0;
+  color: var(--paper-dim);
+  font-size: 16px;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.chip button:hover {
+  color: var(--red);
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rows li {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr auto;
+  gap: 14px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+/* ---------- settings ---------- */
+
+.group {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  gap: 30px;
+  border-top: 1px solid var(--line);
+  padding: 26px 0;
+}
+
+.group-head p {
+  margin: 0;
+}
+
+.group-body {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  align-items: center;
+  gap: 12px;
+}
+
+.row-label {
+  color: var(--paper-dim);
+  font-size: 14px;
+}
+
+.row-control select,
+.row-control input {
+  width: 100%;
+}
+
+.key-form {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.key-form input {
+  flex: 1;
+}
+
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  width: max-content;
+}
+
+.segmented button {
+  background: none;
+  border: 0;
+  padding: 10px 18px;
+  font: 600 16px/1 var(--display);
+  text-transform: uppercase;
+  color: var(--paper-dim);
+}
+
+.segmented button.on {
+  background: var(--red);
+  color: var(--paper);
+}
+
+.models {
+  display: grid;
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+}
+
+.model {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  background: var(--ink);
+}
+
+.model > div:first-child {
+  display: grid;
+  gap: 2px;
+}
+
+.model strong {
+  font: 600 20px/1 var(--display);
+  text-transform: uppercase;
+}
+
+.model.on {
+  box-shadow: inset 2px 0 0 var(--red);
+}
+
+.model-actions {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+
+.toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+}
+
+.toggle input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.toggle-track {
+  flex: none;
+  width: 34px;
+  height: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  position: relative;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.toggle-track::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--paper-dim);
+  transition: transform 0.18s, background 0.18s;
+}
+
+.toggle input:checked + .toggle-track {
+  background: var(--red);
+  border-color: var(--red);
+}
+
+.toggle input:checked + .toggle-track::after {
+  transform: translateX(14px);
+  background: var(--paper);
+}
+
+.toggle input:focus-visible + .toggle-track {
+  outline: 1.5px solid var(--pink);
+  outline-offset: 3px;
+}
+
+@media (max-width: 980px) {
+  .group {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .status-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Settings → Accessibility → Reduce motion: no animations or transitions (the canvas stages stand still too) */
+:root.rm *,
+:root.rm *::before,
+:root.rm *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Settings → Accessibility → Clear focus outlines: a thick ring on whatever the keyboard is on */
+:root.fr :focus-visible {
+  outline: 3px solid #ffd166 !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 6px rgba(16, 12, 14, 0.85) !important;
+}
+
+/* Settings → Accessibility → Underline links */
+:root.ul a,
+:root.ul .link-btn {
+  text-decoration: underline !important;
+  text-underline-offset: 3px;
+}
+
+/* Scroll bars in the app's colours: a slim cream thumb on a clear track that turns IV red while held. Chromium's own
+   ::-webkit-scrollbar parts, because the standard scrollbar-color can't round the thumb or inset it. */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(241, 237, 229, 0.16);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  min-height: 40px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(241, 237, 229, 0.34);
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: var(--red);
+}
+::-webkit-scrollbar-button {
+  display: none;
+}
+:root.hc ::-webkit-scrollbar-thumb {
+  background-color: rgba(241, 237, 229, 0.4);
+}
+
+/* The accent colour (accent.js). Red is the default; the others swap the accent variables, and turn the artwork's
+   reds to the chosen colour with a hue shift, so the same pictures serve every colour. */
+:root[data-accent='blue'] {
+  --red: #3d8bff;
+  --accent-rgb: 61, 139, 255;
+  --pink: #9cc4ff;
+  --pink-rgb: 156, 196, 255;
+  --accent-pale: #d6e6ff;
+  --accent-pale-rgb: 214, 230, 255;
+  --red-hi: #6fa8ff;
+  --red-lo: #173a75;
+  --accent-ink-rgb: 16, 24, 40;
+  --accent-deep-rgb: 18, 34, 62;
+}
+:root[data-accent='blue'] .hero-eye,
+:root[data-accent='blue'] .nav::before,
+:root[data-accent='blue'] .quick-art,
+:root[data-accent='blue'] .workflow-art,
+:root[data-accent='blue'] .set-pc-art,
+:root[data-accent='blue'] .stage-art,
+:root[data-accent='blue'] .brand-logo,
+:root[data-accent='blue'] .wel-art,
+:root[data-accent='blue'] .app-art {
+  filter: hue-rotate(-140deg) saturate(1.05);
+}
+:root[data-accent='purple'] {
+  --red: #a06bff;
+  --accent-rgb: 160, 107, 255;
+  --pink: #cdb6ff;
+  --pink-rgb: 205, 182, 255;
+  --accent-pale: #e6dcff;
+  --accent-pale-rgb: 230, 220, 255;
+  --red-hi: #b88cff;
+  --red-lo: #3d2378;
+  --accent-ink-rgb: 26, 18, 40;
+  --accent-deep-rgb: 40, 24, 66;
+}
+:root[data-accent='purple'] .hero-eye,
+:root[data-accent='purple'] .nav::before,
+:root[data-accent='purple'] .quick-art,
+:root[data-accent='purple'] .workflow-art,
+:root[data-accent='purple'] .set-pc-art,
+:root[data-accent='purple'] .stage-art,
+:root[data-accent='purple'] .brand-logo,
+:root[data-accent='purple'] .wel-art,
+:root[data-accent='purple'] .app-art {
+  filter: hue-rotate(-95deg) saturate(1.05);
+}
+:root[data-accent='orange'] {
+  --red: #ff7a2f;
+  --accent-rgb: 255, 122, 47;
+  --pink: #ffbd8f;
+  --pink-rgb: 255, 189, 143;
+  --accent-pale: #ffe2cc;
+  --accent-pale-rgb: 255, 226, 204;
+  --red-hi: #ff9a5c;
+  --red-lo: #7a3210;
+  --accent-ink-rgb: 38, 22, 14;
+  --accent-deep-rgb: 64, 32, 14;
+}
+:root[data-accent='orange'] .hero-eye,
+:root[data-accent='orange'] .nav::before,
+:root[data-accent='orange'] .quick-art,
+:root[data-accent='orange'] .workflow-art,
+:root[data-accent='orange'] .set-pc-art,
+:root[data-accent='orange'] .stage-art,
+:root[data-accent='orange'] .brand-logo,
+:root[data-accent='orange'] .wel-art,
+:root[data-accent='orange'] .app-art {
+  filter: hue-rotate(28deg) saturate(1.05);
+}
+/* Dark: no colour at all, greys and white, with the artwork in black and white */
+:root[data-accent='mono'] {
+  --red: #77747e;
+  --accent-rgb: 119, 116, 126;
+  --pink: #cfccd6;
+  --pink-rgb: 207, 204, 214;
+  --accent-pale: #f1f0f4;
+  --accent-pale-rgb: 241, 240, 244;
+  --red-hi: #9a97a1;
+  --red-lo: #3a3840;
+  --accent-ink-rgb: 24, 24, 28;
+  --accent-deep-rgb: 38, 38, 44;
+  --ink: #101012;
+  --ink-2: #18181b;
+  --ink-3: #222226;
+}
+:root[data-accent='mono'] .hero-eye,
+:root[data-accent='mono'] .nav::before,
+:root[data-accent='mono'] .quick-art,
+:root[data-accent='mono'] .workflow-art,
+:root[data-accent='mono'] .set-pc-art,
+:root[data-accent='mono'] .stage-art,
+:root[data-accent='mono'] .brand-logo,
+:root[data-accent='mono'] .wel-art,
+:root[data-accent='mono'] .app-art {
+  filter: grayscale(1) contrast(1.05) brightness(0.9);
+}

@@ -1,0 +1,501 @@
+{
+ "Magi2TextToVideoApi": {
+  "input": {
+   "required": {
+    "prompt": [
+     "STRING",
+     {
+      "default": "",
+      "multiline": true
+     }
+    ],
+    "duration": [
+     "INT",
+     {
+      "default": 5,
+      "min": 4,
+      "max": 30,
+      "step": 1,
+      "display": "number"
+     }
+    ],
+    "aspect_ratio": [
+     "COMBO",
+     {
+      "default": "16:9",
+      "multiselect": false,
+      "options": [
+       "16:9",
+       "9:16",
+       "1:1",
+       "4:3",
+       "3:4",
+       "21:9"
+      ]
+     }
+    ],
+    "resolution": [
+     "COMBO",
+     {
+      "multiselect": false,
+      "options": [
+       "1080p"
+      ]
+     }
+    ],
+    "generate_audio": [
+     "BOOLEAN",
+     {
+      "default": true
+     }
+    ],
+    "seed": [
+     "INT",
+     {
+      "tooltip": "Changing the seed re-runs the node; MAGI-2 results vary even with the same seed.",
+      "default": 42,
+      "min": 0,
+      "max": 4294967295,
+      "control_after_generate": true
+     }
+    ]
+   },
+   "hidden": {
+    "auth_token_comfy_org": [
+     "AUTH_TOKEN_COMFY_ORG"
+    ],
+    "api_key_comfy_org": [
+     "API_KEY_COMFY_ORG"
+    ],
+    "unique_id": [
+     "UNIQUE_ID"
+    ],
+    "comfy_usage_source": [
+     "COMFY_USAGE_SOURCE"
+    ]
+   }
+  },
+  "input_order": {
+   "required": [
+    "prompt",
+    "duration",
+    "aspect_ratio",
+    "resolution",
+    "generate_audio",
+    "seed"
+   ],
+   "hidden": [
+    "auth_token_comfy_org",
+    "api_key_comfy_org",
+    "unique_id",
+    "comfy_usage_source"
+   ]
+  },
+  "is_input_list": false,
+  "output": [
+   "VIDEO"
+  ],
+  "output_is_list": [
+   false
+  ],
+  "output_name": [
+   "VIDEO"
+  ],
+  "output_tooltips": [
+   null
+  ],
+  "output_matchtypes": null,
+  "name": "Magi2TextToVideoApi",
+  "display_name": "MAGI-2 Text to Video",
+  "description": "Generate a 1080p video of 4 to 30 seconds with native audio from a text prompt.",
+  "python_module": null,
+  "category": "partner/video/MAGI",
+  "output_node": false,
+  "deprecated": false,
+  "experimental": false,
+  "dev_only": false,
+  "api_node": true,
+  "price_badge": {
+   "engine": "jsonata",
+   "depends_on": {
+    "widgets": [
+     {
+      "name": "duration",
+      "type": "INT"
+     }
+    ],
+    "inputs": [],
+    "input_groups": []
+   },
+   "expr": "{\"type\":\"usd\",\"usd\": 0.1144 * widgets.duration}"
+  },
+  "search_aliases": null,
+  "essentials_category": null,
+  "has_intermediate_output": false
+ },
+ "Magi2ImageToVideoApi": {
+  "input": {
+   "required": {
+    "first_frame": [
+     "IMAGE",
+     {}
+    ],
+    "prompt": [
+     "STRING",
+     {
+      "default": "",
+      "multiline": true
+     }
+    ],
+    "duration": [
+     "INT",
+     {
+      "default": 5,
+      "min": 4,
+      "max": 30,
+      "step": 1,
+      "display": "number"
+     }
+    ],
+    "aspect_ratio": [
+     "COMBO",
+     {
+      "tooltip": "auto picks the ratio closest to the first frame. MAGI-2 stretches the frames to the chosen ratio.",
+      "default": "auto",
+      "multiselect": false,
+      "options": [
+       "auto",
+       "16:9",
+       "9:16",
+       "1:1",
+       "4:3",
+       "3:4",
+       "21:9"
+      ]
+     }
+    ],
+    "resolution": [
+     "COMBO",
+     {
+      "multiselect": false,
+      "options": [
+       "1080p"
+      ]
+     }
+    ],
+    "generate_audio": [
+     "BOOLEAN",
+     {
+      "default": true
+     }
+    ],
+    "seed": [
+     "INT",
+     {
+      "tooltip": "Changing the seed re-runs the node; MAGI-2 results vary even with the same seed.",
+      "default": 42,
+      "min": 0,
+      "max": 4294967295,
+      "control_after_generate": true
+     }
+    ]
+   },
+   "optional": {
+    "last_frame": [
+     "IMAGE",
+     {}
+    ]
+   },
+   "hidden": {
+    "auth_token_comfy_org": [
+     "AUTH_TOKEN_COMFY_ORG"
+    ],
+    "api_key_comfy_org": [
+     "API_KEY_COMFY_ORG"
+    ],
+    "unique_id": [
+     "UNIQUE_ID"
+    ],
+    "comfy_usage_source": [
+     "COMFY_USAGE_SOURCE"
+    ]
+   }
+  },
+  "input_order": {
+   "required": [
+    "first_frame",
+    "prompt",
+    "duration",
+    "aspect_ratio",
+    "resolution",
+    "generate_audio",
+    "seed"
+   ],
+   "optional": [
+    "last_frame"
+   ],
+   "hidden": [
+    "auth_token_comfy_org",
+    "api_key_comfy_org",
+    "unique_id",
+    "comfy_usage_source"
+   ]
+  },
+  "is_input_list": false,
+  "output": [
+   "VIDEO"
+  ],
+  "output_is_list": [
+   false
+  ],
+  "output_name": [
+   "VIDEO"
+  ],
+  "output_tooltips": [
+   null
+  ],
+  "output_matchtypes": null,
+  "name": "Magi2ImageToVideoApi",
+  "display_name": "MAGI-2 Image to Video",
+  "description": "Animate a first frame, or move from a first frame to a last frame, into a 1080p video of 4 to 30 seconds with native audio.",
+  "python_module": null,
+  "category": "partner/video/MAGI",
+  "output_node": false,
+  "deprecated": false,
+  "experimental": false,
+  "dev_only": false,
+  "api_node": true,
+  "price_badge": {
+   "engine": "jsonata",
+   "depends_on": {
+    "widgets": [
+     {
+      "name": "duration",
+      "type": "INT"
+     }
+    ],
+    "inputs": [],
+    "input_groups": []
+   },
+   "expr": "{\"type\":\"usd\",\"usd\": 0.1144 * widgets.duration}"
+  },
+  "search_aliases": null,
+  "essentials_category": null,
+  "has_intermediate_output": false
+ },
+ "Magi2ReferenceToVideoApi": {
+  "input": {
+   "required": {
+    "prompt": [
+     "STRING",
+     {
+      "tooltip": "Refer to references as @Image1, @Video1, @Audio1 (numbered per type, in input order; every image of a batch counts).",
+      "default": "",
+      "multiline": true
+     }
+    ],
+    "reference_images": [
+     "COMFY_AUTOGROW_V3",
+     {
+      "tooltip": "Up to 10 images in total.",
+      "template": {
+       "input": {
+        "required": {
+         "reference_image": [
+          "IMAGE",
+          {}
+         ]
+        }
+       },
+       "names": [
+        "image_1",
+        "image_2",
+        "image_3",
+        "image_4",
+        "image_5",
+        "image_6",
+        "image_7",
+        "image_8",
+        "image_9",
+        "image_10"
+       ],
+       "min": 0
+      }
+     }
+    ],
+    "reference_videos": [
+     "COMFY_AUTOGROW_V3",
+     {
+      "tooltip": "Clips longer than 30 s are trimmed to their first 30 s, and each type is trimmed to 30 s in total. Audio shorter than 2 s is padded with silence; video must be at least 2 s.",
+      "template": {
+       "input": {
+        "required": {
+         "reference_video": [
+          "VIDEO",
+          {}
+         ]
+        }
+       },
+       "names": [
+        "video_1",
+        "video_2",
+        "video_3",
+        "video_4",
+        "video_5"
+       ],
+       "min": 0
+      }
+     }
+    ],
+    "reference_audios": [
+     "COMFY_AUTOGROW_V3",
+     {
+      "tooltip": "Clips longer than 30 s are trimmed to their first 30 s, and each type is trimmed to 30 s in total. Audio shorter than 2 s is padded with silence; video must be at least 2 s.",
+      "template": {
+       "input": {
+        "required": {
+         "reference_audio": [
+          "AUDIO",
+          {}
+         ]
+        }
+       },
+       "names": [
+        "audio_1",
+        "audio_2",
+        "audio_3",
+        "audio_4",
+        "audio_5"
+       ],
+       "min": 0
+      }
+     }
+    ],
+    "duration": [
+     "INT",
+     {
+      "default": 5,
+      "min": 4,
+      "max": 30,
+      "step": 1,
+      "display": "number"
+     }
+    ],
+    "aspect_ratio": [
+     "COMBO",
+     {
+      "default": "16:9",
+      "multiselect": false,
+      "options": [
+       "16:9",
+       "9:16",
+       "1:1",
+       "4:3",
+       "3:4",
+       "21:9"
+      ]
+     }
+    ],
+    "resolution": [
+     "COMBO",
+     {
+      "multiselect": false,
+      "options": [
+       "1080p"
+      ]
+     }
+    ],
+    "generate_audio": [
+     "BOOLEAN",
+     {
+      "default": true
+     }
+    ],
+    "seed": [
+     "INT",
+     {
+      "tooltip": "Changing the seed re-runs the node; MAGI-2 results vary even with the same seed.",
+      "default": 42,
+      "min": 0,
+      "max": 4294967295,
+      "control_after_generate": true
+     }
+    ]
+   },
+   "hidden": {
+    "auth_token_comfy_org": [
+     "AUTH_TOKEN_COMFY_ORG"
+    ],
+    "api_key_comfy_org": [
+     "API_KEY_COMFY_ORG"
+    ],
+    "unique_id": [
+     "UNIQUE_ID"
+    ],
+    "comfy_usage_source": [
+     "COMFY_USAGE_SOURCE"
+    ]
+   }
+  },
+  "input_order": {
+   "required": [
+    "prompt",
+    "reference_images",
+    "reference_videos",
+    "reference_audios",
+    "duration",
+    "aspect_ratio",
+    "resolution",
+    "generate_audio",
+    "seed"
+   ],
+   "hidden": [
+    "auth_token_comfy_org",
+    "api_key_comfy_org",
+    "unique_id",
+    "comfy_usage_source"
+   ]
+  },
+  "is_input_list": false,
+  "output": [
+   "VIDEO"
+  ],
+  "output_is_list": [
+   false
+  ],
+  "output_name": [
+   "VIDEO"
+  ],
+  "output_tooltips": [
+   null
+  ],
+  "output_matchtypes": null,
+  "name": "Magi2ReferenceToVideoApi",
+  "display_name": "MAGI-2 Reference to Video",
+  "description": "Generate a 1080p video of 4 to 30 seconds with native audio, guided by reference images, videos and audio to keep characters, locations, camera moves or voices consistent.",
+  "python_module": null,
+  "category": "partner/video/MAGI",
+  "output_node": false,
+  "deprecated": false,
+  "experimental": false,
+  "dev_only": false,
+  "api_node": true,
+  "price_badge": {
+   "engine": "jsonata",
+   "depends_on": {
+    "widgets": [
+     {
+      "name": "duration",
+      "type": "INT"
+     }
+    ],
+    "inputs": [],
+    "input_groups": []
+   },
+   "expr": "{\"type\":\"usd\",\"usd\": 0.1144 * widgets.duration}"
+  },
+  "search_aliases": null,
+  "essentials_category": null,
+  "has_intermediate_output": false
+ }
+}

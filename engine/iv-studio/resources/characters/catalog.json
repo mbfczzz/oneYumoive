@@ -1,0 +1,51 @@
+{
+  "_note": "Ready-made characters on the Characters page: one face picture and a short voice reference each (bundled), and a LoRA downloaded on request from the characters release of hollisorg/iv-studio, checked against sha256. lora null = not published yet. The voice joins the Voices page when the character is a preset.",
+  "characters": [
+    {
+      "id": "tess",
+      "name": "Tess Marlow",
+      "who": "a woman in her thirties",
+      "about": "Warm, wry and a little tired; good in kitchens, cars and close-ups. IV Studio's first character, trained 2026-10-25.",
+      "trigger": "t3ss4",
+      "strength": 0.8,
+      "picture": "tess.jpg",
+      "lora": {
+        "file": "tess_mmh3-000040.safetensors",
+        "folder": "MiniMax H3/tess",
+        "url": "https://github.com/hollisorg/iv-studio/releases/download/characters-v1/tess_mmh3-000040.safetensors",
+        "sha256": "76b7ed8c75d82fb66c5601ffb29f7feebd637f9310a3e92d110d2442488d9d68",
+        "size": 149162056
+      },
+      "voice": {
+        "file": "tess-voice.wav",
+        "engine": "voxcpm2",
+        "seed": 41,
+        "text": "Hiya, so quick one. I'm Tess, I make slightly wonky pots and very good coffee and I live in a flat that is about 40% plants and 60% chaos. This week I finally finished the big bowl I've been moaning about and it survived the kiln which honestly nobody expected, least of all me.",
+        "description": "Bristol, soft West Country lilt; warm, low-to-mid, slightly husky, relaxed and dry."
+      }
+    },
+    {
+      "id": "theo",
+      "name": "Theo Lindqvist",
+      "who": "a man in his early thirties",
+      "about": "Calm, dry humour, a light Scandinavian accent; the scar through his left eyebrow is his own. Designed and trained in IV Studio, 2026-10-28 (epoch 60 of 120, H200).",
+      "trigger": "th30l16",
+      "strength": 0.8,
+      "picture": "theo.jpg",
+      "lora": {
+        "file": "theo_lindqvist_f2a08cc3_2_mmh3-000060.safetensors",
+        "folder": "MiniMax H3/theo_lindqvist",
+        "url": "https://github.com/hollisorg/iv-studio/releases/download/characters-v1/theo_lindqvist_f2a08cc3_2_mmh3-000060.safetensors",
+        "sha256": "6518e36825417fc573df030efd551c0f40c7e69970b061abd7e2a138691b46a0",
+        "size": 149162080
+      },
+      "voice": {
+        "file": "theo-voice.wav",
+        "engine": "voxcpm2",
+        "seed": 41,
+        "text": "Honestly, I did not plan any of this. I was just gonna grab a coffee and head home, but then the rain started and, well, here we are. Anyway, I have a theory about Sundays and you are not going to like it. Give me two minutes and I will explain everything. No, really, two minutes.",
+        "description": "Early thirties, calm and dry, a light Scandinavian accent. Designed with VoxCPM2, seed 41."
+      }
+    }
+  ]
+}

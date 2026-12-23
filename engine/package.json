@@ -1,0 +1,25 @@
+{
+  "name": "yyccy-engine",
+  "private": true,
+  "type": "module",
+  "description": "Runs the vendored IV Studio (MIT, ./iv-studio) headless for the web, behind the Rust server",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "electron-updater": "6.8.9",
+    "ffmpeg-ffprobe-static": "6.1.2-rc.1",
+    "jsonata": "^2.2.2",
+    "node": "22.x",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@fontsource/barlow": "5.3.0",
+    "@fontsource/barlow-condensed": "5.3.0",
+    "@fontsource/dm-sans": "5.3.0",
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.3.4"
+  }
+}

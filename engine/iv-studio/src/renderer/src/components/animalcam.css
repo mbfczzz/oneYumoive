@@ -1,0 +1,338 @@
+/* Animal Cam (AnimalCam.jsx): three steps beside a Your clip card, the other four parts under More. Built on the
+   Music video and Keyframes editors' classes in studio.css (.mv-*, .kf-*) and the tool-page template (.flow-page). */
+/* the list: Your animal cams, then New animal cam (the genre chips only pick; Start makes it) */
+.animalcam .ac-new {
+  margin-top: 28px;
+}
+.ac-new-go {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-top: 12px;
+}
+.ac-new-go p {
+  flex: 1 1 420px;
+  margin: 0;
+}
+.ac-new-genre {
+  color: var(--cream);
+}
+/* one animal cam: its name and the checklist meter under the banner, then three steps and More */
+.ac-top {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin-bottom: 18px;
+}
+.ac-top-name {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.ac-top-facts {
+  flex: 1 1 260px;
+  align-self: center;
+}
+.ac-top .mv-progress {
+  margin-left: auto;
+}
+.ac-name {
+  width: 100%;
+  max-width: 520px;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  background: none;
+  color: var(--cream);
+  font: 800 26px/1.05 var(--display);
+  text-transform: uppercase;
+}
+.ac-name:hover,
+.ac-name:focus {
+  border-color: var(--line);
+  outline: none;
+}
+/* how many checklist misses a part controls: a red count beside its heading */
+.ac-step-miss {
+  display: inline-block;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--red);
+  color: #0b0b0b;
+  font: 700 11px/18px var(--mono);
+  text-align: center;
+}
+.ac-more > summary .ac-step-miss {
+  margin-left: auto;
+}
+/* the four parts under More, each a row that opens */
+.ac-part {
+  border: 1px solid var(--line);
+}
+.ac-part.on {
+  border-color: rgba(var(--accent-rgb), 0.5);
+}
+.ac-part-head {
+  display: grid;
+  grid-template-columns: minmax(130px, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 14px;
+  border: 0;
+  background: none;
+  color: var(--cream);
+  text-align: left;
+  cursor: pointer;
+}
+.ac-part-head:hover {
+  background: rgba(var(--accent-rgb), 0.06);
+}
+.ac-part-head b {
+  font: 700 15px/1.15 var(--display);
+  text-transform: uppercase;
+}
+.ac-part-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ac-part-body {
+  display: grid;
+  gap: 12px;
+  padding: 4px 14px 16px;
+}
+.ac-part-body > p {
+  margin: 0;
+}
+.ac-step-body {
+  display: grid;
+  gap: 14px;
+}
+.ac-grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+}
+.ac-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.ac-field input,
+.ac-field textarea,
+.ac-field select {
+  width: 100%;
+  min-width: 0;
+}
+.ac-field textarea {
+  resize: vertical;
+}
+.ac-pills {
+  flex-wrap: wrap;
+}
+.ac-pills .mv-shape-btn {
+  flex: 0 1 auto;
+  justify-content: center;
+  min-width: 84px;
+}
+.ac-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.ac-sheet {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 16px;
+  padding: 14px;
+  border: 1px solid var(--line);
+}
+.ac-sheet-now,
+.ac-sheet-make {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+.ac-sheet-now img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #000;
+  border: 1px solid var(--line);
+}
+.ac-empty {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  text-align: center;
+}
+.ac-photo {
+  width: 64px;
+  height: 64px;
+  object-fit: cover;
+  border: 1px solid var(--line);
+}
+.ac-sheets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+.ac-sheet-pick {
+  display: grid;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--cream);
+  cursor: pointer;
+}
+.ac-sheet-pick:hover {
+  border-color: var(--red);
+}
+.ac-sheet-pick img {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #000;
+}
+.ac-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ac-idea {
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--cream);
+  text-align: left;
+  cursor: pointer;
+}
+.ac-idea:hover,
+.ac-idea.on {
+  border-color: var(--red);
+  background: rgba(var(--accent-rgb), 0.08);
+}
+.ac-extra {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) 44px;
+  align-items: end;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+}
+.ac-extra-x {
+  position: static;
+  width: 44px;
+  height: 44px;
+}
+.ac-beats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.ac-beat {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+}
+.ac-beat-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ac-beat-head strong {
+  font: 700 15px/1.2 var(--display);
+  text-transform: uppercase;
+  color: var(--cream);
+}
+.ac-beat textarea {
+  width: 100%;
+  resize: vertical;
+}
+.ac-checklist {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ac-checklist li {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  gap: 8px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--line);
+}
+.ac-checklist li.miss {
+  border-left-color: var(--red);
+  background: rgba(var(--accent-rgb), 0.06);
+}
+.ac-tick {
+  font: 700 14px/1.4 var(--mono);
+  color: var(--paper-dim);
+}
+.ac-checklist li.miss .ac-tick {
+  color: var(--red);
+}
+.ac-prompt {
+  max-height: 280px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  font: 12px/1.5 var(--mono);
+  color: var(--paper-dim);
+}
+.ac-takes video,
+.ac-final video {
+  max-height: 520px;
+  aspect-ratio: 9 / 16;
+  background: #000;
+}
+.ac-broke {
+  display: grid;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+@media (max-width: 1100px) {
+  .ac-grid2,
+  .ac-sheet,
+  .ac-beats {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ac-extra {
+    grid-template-columns: minmax(0, 1fr) 44px;
+  }
+}
+/* the Music video editor's colours, for the checklist meter and takes (.mv-*) */
+.animalcam {
+  --mv-done: #6ee7a8;
+  --mv-busy: #f2c46d;
+}
+/* 44 px to click, everywhere on the page */
+.animalcam .create-steps .link-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.animalcam .ac-field input,
+.animalcam .ac-field select,
+.animalcam .ac-pills .mv-shape-btn {
+  min-height: 44px;
+}
