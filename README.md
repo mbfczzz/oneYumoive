@@ -23,6 +23,22 @@
 target/release/yiyuchengying reset-password 用户名
 ```
 
+## 用 Docker 部署
+
+每次推到 `main`，GitHub Actions 会先跑测试，再构建镜像、把容器真的跑一遍，都通过后发布到 `ghcr.io/mbfczzz/oneyumoive`（标签 `latest` 和提交号，amd64）。服务器上只需要 `docker-compose.yml` 这一个文件：
+
+```bash
+docker compose up -d                                  # 打开 http://127.0.0.1:8095
+docker compose exec yiyu cat /data/setup-code.txt     # 初始化码
+docker compose pull && docker compose up -d           # 升级，数据保留
+```
+
+- 端口用 `YIYU_PORT` 改，只听本机，外网访问照下文交给 Nginx
+- 回到某个旧版本：`YIYU_IMAGE=ghcr.io/mbfczzz/oneyumoive:提交号 docker compose up -d`
+- 作品、账号和密钥都在 `yiyu-data` 卷里。改成挂载宿主机目录时，要先 `chown 10001:10001` 那个目录
+- 重设密码：`docker compose stop`，再 `docker compose run --rm yiyu reset-password 用户名`
+- 自己构建：`docker build -t yiyu .`，然后 `YIYU_IMAGE=yiyu docker compose up -d`
+
 ## 接入中转站
 
 视频、生图、配音和文本都走你自己的中转站，服务器不需要显卡。管理员在「设置」里填三项：

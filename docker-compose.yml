@@ -1,0 +1,16 @@
+# 用法：docker compose up -d
+# 初始化码：docker compose exec yiyu cat /data/setup-code.txt
+services:
+  yiyu:
+    image: ${YIYU_IMAGE:-ghcr.io/mbfczzz/oneyumoive:latest}
+    container_name: yiyu
+    restart: unless-stopped
+    # 只听本机，HTTPS 和外网访问交给宿主机的 nginx。8090 常被中转站前端占用，所以默认用 8095
+    ports:
+      - "127.0.0.1:${YIYU_PORT:-8095}:8090"
+    # 作品、账号和中转站密钥都在这里，升级镜像不会丢；备份就备份它
+    volumes:
+      - yiyu-data:/data
+
+volumes:
+  yiyu-data:

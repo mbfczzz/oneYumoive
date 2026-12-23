@@ -1,0 +1,11 @@
+.git
+.github
+target
+data
+**/node_modules
+engine/.node
+engine/iv-studio/out
+engine/iv-studio/test
+engine/iv-studio/.github
+*.md
+!engine/iv-studio/**/*.md
