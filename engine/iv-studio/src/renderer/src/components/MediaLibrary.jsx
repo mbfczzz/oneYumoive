@@ -641,7 +641,7 @@ export default function MediaLibrary(ctx) {
               {allSets.some((x) => x.cover.mode) && <Chips label="Kind" value={mode} onChange={setMode} options={[['all', 'Any'], ...MODES.map(([id, label]) => [id, label, count('mode', (x) => x.cover.mode === id)])]} />}
               {people.length > 1 && <Chips label="Who" value={who} onChange={setWho} options={[['all', 'Anyone'], ...people.map((id) => [id, nameOf(id), count('who', (x) => whoOf(x) === id)])]} />}
               {shapes.length > 1 && <Chips label="Shape" value={shape} onChange={setShape} options={[['all', 'Any'], ...shapes.map((x) => [x, x, count('shape', (y) => y.cover.aspect === x)])]} />}
-              {models.length > 1 && <Chips label="Model" value={model} onChange={setModel} options={[['all', 'Any'], ...models.map((m) => [m, m === 'seedance' ? 'Seedance' : 'MiniMax H3', count('model', (y) => y.items.some((i) => i.model === m))])]} />}
+              {models.length > 1 && <Chips label="Model" value={model} onChange={setModel} options={[['all', 'Any'], ...models.map((m) => [m, { seedance: 'Seedance', happywan: 'HappyWan', kling45: 'Kling 4.5' }[m] || m, count('model', (y) => y.items.some((i) => i.model === m))])]} />}
             </FiltersButton>
           )}
           <label className="pk-sort">

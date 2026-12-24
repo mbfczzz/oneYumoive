@@ -22,7 +22,7 @@ const zh = (t) => window.yyZh?.(t) ?? t
 const IDEAS = ['Make a 5 second shot of a fox crossing a frozen lake at dawn', 'Which of my shots aren’t finished yet?', 'What can you do in IV Studio?']
 // what to suggest on a page that's about one thing
 const PAGE_IDEAS = {
-  edit: ['Tighten the middle', 'Add a calm song under it', 'Put captions on', 'Export it as an MP4'],
+  edit: ['Tighten the middle', 'Add a calm song under it', 'Export it as an MP4'],
   projects: ['Let’s make a short film together, one step at a time', 'Which of my films aren’t finished?', 'Start a music video from a song', 'What can you do in IV Studio?'],
   project: ['Take this film to a rough cut, one step at a time', 'Write the script for this film', 'Sketch the shots for this film', 'What’s left to do on this film?'],
   home: ['Make a 5 second shot of a fox crossing a frozen lake at dawn', 'Which of my shots aren’t finished yet?', 'What can you do in IV Studio?']

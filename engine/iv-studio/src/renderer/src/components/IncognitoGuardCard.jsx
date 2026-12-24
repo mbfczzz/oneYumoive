@@ -156,7 +156,7 @@ export default function IncognitoGuardCard({ n, notify, info }) {
 
 
 
-      <SetField label="Leave when idle" hint="Counts only time with no typing or mouse in IV Studio’s windows. Never while a render, training, export or download is running: it waits for that to finish, then counts again. A 30 second notice with Stay comes first.">
+      <SetField label="Leave when idle" hint="Counts only time with no typing or mouse in IV Studio’s windows. Never while a render, export or download is running: it waits for that to finish, then counts again. A 30 second notice with Stay comes first.">
         <Segmented label="Leave when idle" value={st.idle} choices={IDLE_MINUTES.map((m) => [m, IDLE_LABEL[m]])} onPick={(v) => save({ incognitoIdle: v })} />
       </SetField>
 

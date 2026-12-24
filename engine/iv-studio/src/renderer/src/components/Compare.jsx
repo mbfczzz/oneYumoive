@@ -309,7 +309,6 @@ export function runChanges(req, prev) {
   if (req.seconds !== prev.seconds) out.push(`${prev.seconds} s → ${req.seconds} s`)
   if (req.aspect !== prev.aspect) out.push(`${prev.aspect} → ${req.aspect}`)
   if (req.character !== prev.character) out.push('character')
-  if (JSON.stringify(req.extraLoras || []) !== JSON.stringify(prev.extraLoras || [])) out.push('LoRAs')
   if (JSON.stringify((req.media || []).map((m) => m.file)) !== JSON.stringify((prev.media || []).map((m) => m.file))) out.push('references')
   if (req.megapixels !== prev.megapixels) out.push(`${prev.megapixels} → ${req.megapixels} MP`)
   return out

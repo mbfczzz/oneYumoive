@@ -288,7 +288,8 @@ export class Images {
     const first = files[0] && (await probe(FFPROBE, files[0]).catch(() => null))
     const finish = { status: files.length ? 'success' : 'error', finishedAt: now(), width: first?.width || null, height: first?.height || null }
     if (!files.length) finish.error = errors[0] || '中转站没有返回图片。'
-    else if (errors.length) finish.note = `${errors.length} request${errors.length > 1 ? 's' : ''} didn’t come back: ${errors[0]}`
+    // a one-step tool keeps its one result, so what went wrong is said as it is; in a set it's how many are missing
+    else if (errors.length) finish.note = rec.mode === 'tool' ? errors[0] : `有 ${errors.length} 张没有做成：${errors[0]}`
     this.saveRec(rec.id, { ...finish, progress: undefined })
   }
   nextFile(rec, no = null) {
