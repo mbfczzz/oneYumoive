@@ -11,9 +11,9 @@ const DONE = ['success', 'error', 'cancelled']
 const LENGTHS = [30, 60, 120, 180]
 const STYLE_EXAMPLE = 'Warm neo-soul, slow and loose. Live drums behind the beat, Rhodes chords, round bass. A soft female lead vocal, close and breathy. Late night, intimate.'
 const LYRICS_EXAMPLE = '[Verse]\nLate night glow on the window pane\nCity hums and it calls my name\n\n[Chorus]\nStay right here, don\'t pull it straight\nI love the way we arrive late'
-const blank = { name: '', caption: '', lyrics: '', instrumental: false, seconds: 60, seed: '' }
+const blank = { name: '', caption: '', lyrics: '', instrumental: false, seconds: 60 }
 // Remix: source is a sound file; info is what analyse read from it (length, tempo, guessed key)
-const blankRemix = { source: null, info: null, caption: '', strength: 0.65, name: '', seed: '', bpm: '', key: '' }
+const blankRemix = { source: null, info: null, caption: '', strength: 0.65, name: '', bpm: '', key: '' }
 const REMIX_STYLE_EXAMPLE = 'Driving retro synthwave: analog synth bass, punchy electronic drums, bright arpeggios, 80s, energetic.'
 const secs = (n) => (n >= 60 ? `${Math.floor(n / 60)}:${String(Math.round(n % 60)).padStart(2, '0')}` : `${Math.round(n)} s`)
 
@@ -47,8 +47,7 @@ function RemixComposer({ meta, spec, songs, notify, reload, remix, setRemix }) {
   async function go() {
     setBusy(true)
     try {
-      await M().remix({ source: remix.source, caption: remix.caption, strength: Number(remix.strength), name: remix.name, seed: remix.seed === '' ? null : Number(remix.seed), bpm: remix.bpm === '' ? null : Number(remix.bpm), key: remix.key || null })
-      set({ seed: '' })
+      await M().remix({ source: remix.source, caption: remix.caption, strength: Number(remix.strength), name: remix.name, bpm: remix.bpm === '' ? null : Number(remix.bpm), key: remix.key || null })
       reload()
     } catch (err) {
       notify(err.message)
@@ -115,7 +114,7 @@ function RemixComposer({ meta, spec, songs, notify, reload, remix, setRemix }) {
       <div className={`more-settings ${more ? 'open' : ''}`}>
         <button type="button" className="more-settings-toggle mono" onClick={() => setMore((m) => !m)} aria-expanded={more}>
           {more ? '−' : '+'} More settings
-          <span className="dim">{[remix.name && `“${remix.name}”`, remix.bpm !== '' && `${remix.bpm} BPM`, remix.key, remix.seed !== '' && `seed ${remix.seed}`].filter(Boolean).join(' · ')}</span>
+          <span className="dim">{[remix.name && `“${remix.name}”`, remix.bpm !== '' && `${remix.bpm} BPM`, remix.key].filter(Boolean).join(' · ')}</span>
         </button>
         {more && (
           <div className="more-settings-body">
@@ -141,11 +140,6 @@ function RemixComposer({ meta, spec, songs, notify, reload, remix, setRemix }) {
               </label>
             </div>
             <span className="field-hint dim small">The tempo and key are read from the song; the key is a guess, so change it if you know it.</span>
-            <label className="field">
-              <span className="field-label mono">Seed</span>
-              <input className="mini seed-input" type="number" value={remix.seed} placeholder="Random" onChange={(e) => set({ seed: e.target.value })} />
-              <span className="field-hint dim small">The same song, settings and seed give the same remix; a new seed gives a new take.</span>
-            </label>
           </div>
         )}
       </div>
@@ -190,7 +184,7 @@ function SongRow({ song, edits, notify, sendToCreate, openEdit, reuse, remixThis
     await M().delete(song.id).catch((err) => notify(err.message))
     reload()
   }
-  const meta = [song.remix ? `Remix of ${song.remix.sourceName} · strength ${song.remix.strength}` : 'Seed Audio 1.5', song.duration ? `${Math.round(song.duration)} s` : `${song.seconds} s`, `seed ${song.seed}`, !song.remix && song.instrumental && 'instrumental', song.seconds_taken && `made in ${song.seconds_taken} s`].filter(Boolean).join(' · ')
+  const meta = [song.remix ? `Remix of ${song.remix.sourceName} · strength ${song.remix.strength}` : 'Seed Audio 1.5', song.duration ? `${Math.round(song.duration)} s` : `${song.seconds} s`, !song.remix && song.instrumental && 'instrumental', song.seconds_taken && `made in ${song.seconds_taken} s`].filter(Boolean).join(' · ')
   const menu = [
     done && { divider: true, label: 'Add to an edit' },
     done && { label: 'A new edit', onClick: () => toEdit(null) },
@@ -253,7 +247,6 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
   const [songs, setSongs] = useState([])
   const [edits, setEdits] = useState([])
   const [busy, setBusy] = useState(false)
-  const [more, setMore] = useState(false)
   const [q, setQ] = useState('')
   const top = useRef(null)
   const set = (patch) => setForm((f) => ({ ...f, ...patch }))
@@ -284,9 +277,8 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
   async function make() {
     setBusy(true)
     try {
-      const song = await M().create({ ...form, seconds: Number(form.seconds), seed: form.seed === '' ? null : Number(form.seed) })
+      const song = await M().create({ ...form, seconds: Number(form.seconds) })
       if (song?.jobId) startRender({ kind: 'jobs', jobs: [song.jobId], name: song.name, open: { page: 'music', id: song.id }, what: 'song' })
-      set({ seed: '' })
       reload()
     } catch (err) {
       notify(err.message)
@@ -296,7 +288,7 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
   }
   function reuse(s) {
     if (s.remix) {
-      // Remix again: the same song and settings; a new seed unless the person sets one
+      // Remix again: the same song and settings
       setMode('remix')
       setRemix({ ...blankRemix, source: s.remix.source, caption: s.caption, strength: s.remix.strength, bpm: s.bpm ?? '', key: s.key || '' })
     } else {
@@ -334,7 +326,6 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
               on={on}
               line={<InOut input={input} output={output} />}
               runs="paid"
-              runsLabel="走中转站，按量扣费"
               onClick={() => (id === 'remix' ? setMode('remix') : (setMode('new'), set({ instrumental: id === 'mood' })))}
             />
           )
@@ -389,27 +380,12 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
             </div>
           </div>
 
-          <div className={`more-settings ${more ? 'open' : ''}`}>
-            <button type="button" className="more-settings-toggle mono" onClick={() => setMore((m) => !m)} aria-expanded={more}>
-              {more ? '−' : '+'} More settings
-              <span className="dim">{[form.name && `“${form.name}”`, form.seed !== '' && `seed ${form.seed}`].filter(Boolean).join(' · ')}</span>
-            </button>
-            {more && (
-              <div className="more-settings-body">
-                <label className="field">
-                  <span className="field-label mono">
-                    Name <span className="dim">· optional</span>
-                  </span>
-                  <input value={form.name} placeholder="The style's first words otherwise" onChange={(e) => set({ name: e.target.value })} />
-                </label>
-                <label className="field">
-                  <span className="field-label mono">Seed</span>
-                  <input className="mini seed-input" type="number" value={form.seed} placeholder="Random" onChange={(e) => set({ seed: e.target.value })} />
-                  <span className="field-hint dim small">The same settings and seed give the same song; a new seed gives a new take.</span>
-                </label>
-              </div>
-            )}
-          </div>
+          <label className="field">
+            <span className="field-label mono">
+              Name <span className="dim">· optional</span>
+            </span>
+            <input value={form.name} placeholder="The style's first words otherwise" onChange={(e) => set({ name: e.target.value })} />
+          </label>
 
           <div className="composer-foot end">
             <button className="btn btn-primary" disabled={busy || !spec?.ready || !form.caption.trim()} onClick={make}>

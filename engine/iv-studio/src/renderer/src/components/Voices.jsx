@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { takeWords } from '../audio'
 import Stage from './Stage'
 import { showBelow } from './AudioQuick'
@@ -9,7 +9,6 @@ import { ListSearch, MoreMenu, Player, Track, VoiceAvatar } from './AudioKit'
 
 const V = () => window.ivstudio.voices
 const KIND = { designed: 'Designed', clone: 'From a recording', ready: 'Ready-made' }
-const ENGINE_LABEL = { voxcpm2: 'Seed Audio', cosyvoice: 'Seed Audio' }
 const DESIGN_EXAMPLE = 'A woman in her forties from Glasgow. Low, warm and a little gravelly; quick, dry and kind. Close, natural recording in a small room.'
 const LINE_EXAMPLE = 'Okay, so I found the café. And it’s closed. Of course it’s closed.'
 const secs = (d) => (d ? `${Math.round(d)} s` : null)
@@ -37,26 +36,13 @@ export function EngineStatus({ status }) {
   return status && !status.ready ? <p className="notice">{status.problem || '中转站里没有可用的配音模型。'}</p> : null
 }
 
-// Seed with a dice button: another number gives another read of the same words.
-function SeedField({ value, onChange, placeholder = 'Random' }) {
-  return (
-    <label className="seed-field mono" title="The same seed gives the same read; another seed, another read">
-      Seed
-      <input className="mini" type="number" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
-      <button type="button" className="seed-roll" onClick={() => onChange(String(Math.floor(Math.random() * 100000)))} aria-label="A new seed" title="A new seed">
-        ⟳
-      </button>
-    </label>
-  )
-}
-
 // How a line is said, in words.
 const TUNE_DEFAULT = { control: '' }
 const isDefaultTune = (t) => !t.control.trim()
 export function tuneLabel(l) {
   return l.control ? `“${l.control}”` : ''
 }
-function LineTuning({ value, onChange, seedField }) {
+function LineTuning({ value, onChange }) {
   const plain = isDefaultTune(value)
   const set = (patch) => onChange({ ...value, ...patch })
   return (
@@ -71,7 +57,6 @@ function LineTuning({ value, onChange, seedField }) {
             <input type="text" maxLength={200} value={value.control} placeholder="whispering, out of breath · slow and warm · shouting across a room" onChange={(e) => set({ control: e.target.value })} />
           </label>
           {value.control.trim() && <p className="small dim line-tune-note">With a style, the voice is copied from its recording alone, so the line follows your words rather than the recording’s own delivery.</p>}
-          {seedField}
           {!plain && (
             <button type="button" className="link-btn mono small" onClick={() => onChange(TUNE_DEFAULT)}>
               Back to as recorded
@@ -137,6 +122,7 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
           list.length > 0 || (key === 'cast' && voiceless.length > 0) ? (
             <div key={key} className={`pk-voice-group pk-voice-${key}`}>
               <h3 className="mono small dim pk-subhead">{head}</h3>
+              {key === 'cast' && voiceless.length > 0 && <p className="small dim pk-voiceless-hint">For anyone without a voice: make one below, or give them one from Others.</p>}
         <div className="voice-grid">
           {key === 'cast' &&
             voiceless.map((c) => (
@@ -148,8 +134,7 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
                     <span className="mono small pink">No voice yet</span>
                   </div>
                 </div>
-                <p className="voice-desc small dim">Make one below, or give them one from Others.</p>
-                <button className="btn btn-primary" onClick={() => (setGiveTo(c.id), showBelow('.pk-new-voice'))}>
+                <button className="btn" onClick={() => (setGiveTo(c.id), showBelow('.pk-new-voice'))}>
                   {'给' + c.name + '配音色'}
                 </button>
               </div>
@@ -164,7 +149,6 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
                     <input className="voice-name" value={v.name} onChange={(e) => rename(v.id, e.target.value)} aria-label="Voice name" title={`${v.name} (click to rename)`} />
                     <span className="mono small dim">
                       {KIND[v.kind] || v.kind}
-                      {v.seed != null && ` · seed ${v.seed}`}
                     </span>
                   </div>
                   <MoreMenu items={[{ label: 'Delete this voice', danger: true, onClick: () => remove(v) }]} label={`More for ${v.name}`} />
@@ -194,7 +178,7 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
 
       <Group id="voices-new" title="New voice" sub="Pick what you have." className="pk-new-voice">
         <div className="pk-choices pk-voice-starts" role="radiogroup" aria-label="New voice from">
-          <ChoiceCard name="From words" role="radio" aria-checked={tab === 'design'} on={tab === 'design'} line={<InOut input="What they sound like" output="3 takes, keep the one that fits" />} runs="paid" runsLabel="走中转站，按量扣费" onClick={() => setTab('design')} />
+          <ChoiceCard name="From words" role="radio" aria-checked={tab === 'design'} on={tab === 'design'} line={<InOut input="What they sound like" output="3 takes, keep the one that fits" />} runs="paid" onClick={() => setTab('design')} />
           <ChoiceCard name="From a recording" role="radio" aria-checked={tab === 'clone'} on={tab === 'clone'} line={<InOut input="Up to 20 s of someone talking" output="That voice, saying anything" />} runs="paid" runsLabel="只用自己的、虚构的，或本人同意的声音" onClick={() => setTab('clone')} />
         </div>
         <section className="audio-card">
@@ -205,31 +189,35 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
   )
 }
 
-// A voice designed from words: the description, the optional words it says, the seed, and the three takes made.
+// A voice designed from words: the description, the optional words it says, and the three takes made.
+// The same words give the same three back (nothing is asked for or paid twice); asking again while they are on
+// screen makes three new ones.
 function useDesignVoice(notify) {
   const [description, setDescription] = useState('')
   const [text, setText] = useState('')
-  const [seed, setSeed] = useState('1')
   const [busy, setBusy] = useState(false)
   const [takes, setTakes] = useState([])
+  const made = useRef('')
   async function design() {
+    const key = `${description.trim()}\n${text.trim()}`
+    const more = takes.length > 0 && made.current === key
     setBusy(true)
     setTakes([])
     try {
-      setTakes(await V().design({ description, text, seed: Number(seed) || 1, count: 3 }))
+      setTakes(await V().design({ description, text, seed: more ? 1 + Math.floor(Math.random() * 100000) : 1, count: 3 }))
+      made.current = key
     } catch (err) {
       notify(err.message)
     } finally {
       setBusy(false)
     }
   }
-  return { description, setDescription, text, setText, seed, setSeed, busy, takes, setTakes, design }
+  return { description, setDescription, text, setText, busy, takes, setTakes, design, more: takes.length > 0 && made.current === `${description.trim()}\n${text.trim()}` }
 }
 
 function DesignVoice({ notify, ready, onSaved, d, characters = [], giveTo = '', setGiveTo = () => {}, onGive }) {
-  const { description, setDescription, text, setText, seed, setSeed, busy, takes, setTakes, design } = d
+  const { description, setDescription, text, setText, busy, takes, setTakes, design, more } = d
   const [name, setName] = useState('')
-  const [more, setMore] = useState(false)
   const who = characters.find((c) => c.id === giveTo)
   async function keep(t) {
     try {
@@ -257,19 +245,9 @@ function DesignVoice({ notify, ready, onSaved, d, characters = [], giveTo = '', 
         </span>
         <input value={text} placeholder="Hi. So this is what I sound like when I'm just talking…" onChange={(e) => setText(e.target.value)} />
       </label>
-      <div className={`more-settings ${more ? 'open' : ''}`}>
-        <button type="button" className="more-settings-toggle mono" onClick={() => setMore((m) => !m)} aria-expanded={more}>
-          {more ? '−' : '+'} More <span className="dim">· seed (the same seed gives the same take again)</span>
-        </button>
-        {more && (
-          <div className="more-settings-body">
-            <SeedField value={seed} onChange={setSeed} />
-          </div>
-        )}
-      </div>
       <div className="composer-foot end">
         <button className="btn btn-primary" disabled={!ready || busy || !description.trim()} onClick={design}>
-          {busy ? 'Designing three takes…' : 'Make three takes'}
+          {busy ? 'Designing three takes…' : more ? 'Make three more' : 'Make three takes'}
         </button>
       </div>
       {takes.length > 0 && (
@@ -301,7 +279,6 @@ function DesignVoice({ notify, ready, onSaved, d, characters = [], giveTo = '', 
                 file={t.file}
                 title={`Take ${i + 1}`}
                 clamp={false}
-                meta={`seed ${t.seed}`}
                 actions={
                   <button className="btn btn-small btn-primary" onClick={() => keep(t)}>
                     Keep this one
@@ -393,7 +370,6 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
   const [lines, setLines] = useState([])
   const [voiceId, setVoiceId] = useState(null)
   const [text, setText] = useState('')
-  const [seed, setSeed] = useState('')
   const [tune, setTune] = useState(TUNE_DEFAULT)
   const [tuneKey, setTuneKey] = useState(0) // remounts the panel when "Say it again" brings a line's settings back
   const [busy, setBusy] = useState(false)
@@ -429,7 +405,12 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
   async function speak() {
     setBusy(true)
     try {
-      await V().speak({ voiceId, text, seed: seed === '' ? undefined : Number(seed), ...(isDefaultTune(tune) ? {} : { control: tune.control }) })
+      // the same line in the same voice, said the same way, is already in the list: asking again is asking for another read
+      const how = isDefaultTune(tune) ? '' : tune.control.replace(/[()\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
+      // asked of the list as it is now, not as this page last drew it (a second click can come before the redraw)
+      const now = await V().lines().catch(() => lines)
+      const said = now.some((l) => l.voiceId === voiceId && l.text === text.trim() && (l.control || '') === how)
+      await V().speak({ voiceId, text, ...(said ? { seed: 1 + Math.floor(Math.random() * 100000) } : {}), ...(how ? { control: tune.control } : {}) })
       loadLines()
     } catch (err) {
       notify(err.message)
@@ -482,7 +463,7 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
               )}
             </div>
             <textarea className="composer-text" rows={4} value={text} placeholder={LINE_EXAMPLE} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && text.trim() && status?.ready && !busy && speak()} />
-            <LineTuning key={tuneKey} value={tune} onChange={setTune} seedField={<SeedField value={seed} onChange={setSeed} placeholder={String(voice?.seed ?? 41)} />} />
+            <LineTuning key={tuneKey} value={tune} onChange={setTune} />
             <div className="composer-foot">
               <span className="mono small dim">{est.words ? `${est.words} words · about ${est.seconds} s` : 'Ctrl+Enter speaks'}</span>
               <button className="btn btn-primary" disabled={!status?.ready || busy || !text.trim()} onClick={speak}>
@@ -506,7 +487,7 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
                 meta={
                   <>
                     <VoiceAvatar name={l.voice} picture={picOf(l.voice)} size={18} />
-                    {[l.voice, ENGINE_LABEL[l.engine] || l.engine, `seed ${l.seed}`, tuneLabel(l), secs(l.duration)].filter(Boolean).join(' · ')}
+                    {[l.voice, tuneLabel(l), secs(l.duration)].filter(Boolean).join(' · ')}
                   </>
                 }
                 actions={

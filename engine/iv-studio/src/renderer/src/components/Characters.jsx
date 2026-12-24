@@ -398,7 +398,7 @@ function DescribeThem({ name, setName, onFace, notify, go }) {
           </div>
         </>
       )}
-      <RunsDot runs="paid" label="费用走中转站，开始前先确认" />
+      <RunsDot runs="paid" label="开始前先看价格" />
     </>
   )
 }

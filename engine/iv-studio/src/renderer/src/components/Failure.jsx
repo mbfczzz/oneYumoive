@@ -69,7 +69,7 @@ export default function Failure({ job, error, explain, go, notify, onRetry }) {
           ))}
           {agent && job?.id && (
             <button className={`btn btn-small failure-ask ${fixes.length ? '' : 'btn-primary'}`} onClick={askFix} title={`${agent} looks into it in the chat, and asks before it installs or changes anything`}>
-              Ask {agent} to fix it
+              {`Ask ${agent} to fix it`}
             </button>
           )}
         </div>

@@ -262,7 +262,7 @@ export default function SpacePage({ go, setup, notify }) {
                       </label>
                     )}
                     <button className="btn btn-small" disabled={measuring || clearing || !t.count} onClick={() => review(c.id)} aria-expanded={!!(open && open.list === c.id)}>
-                      {open && open.list === c.id ? 'Hide the list' : 'Review'}
+                      {open && open.list === c.id ? 'Hide the list' : 'See the list'}
                     </button>
                   </div>
                   {reviewFor(c.id)}
@@ -284,7 +284,7 @@ export default function SpacePage({ go, setup, notify }) {
         )}
 
         {r && shots.length > 0 && (
-          <SetCard id="space-shots" n={4} title="By shot" sub="The shots taking the most space. Review clears that shot’s old previews and takes you didn’t pick.">
+          <SetCard id="space-shots" n={4} title="By shot" sub="The shots taking the most space. See the list shows that shot’s old previews and the takes you didn’t pick, to clear.">
             <ul className="space-rows">
               {shots.map((s) => (
                 <li key={s.id || 'none'} className="space-shot">
@@ -292,7 +292,7 @@ export default function SpacePage({ go, setup, notify }) {
                     <SizeRow label={s.name} sub={s.kind === 'sequence' ? 'Sequence' : s.kind === 'workflow' ? 'Workflow' : s.kind === 'none' ? null : s.clearable.count ? `${size(s.clearable.bytes)} could go` : null} bytes={s.bytes} count={s.count} max={shotMax}>
                       {s.id && s.clearable.count > 0 && (
                         <button className="btn btn-small" disabled={measuring || clearing} onClick={() => review('project', s.id, s.name)} aria-expanded={!!(open && open.projectId === s.id)}>
-                          {open && open.projectId === s.id ? 'Hide' : 'Review'}
+                          {open && open.projectId === s.id ? 'Hide the list' : 'See the list'}
                         </button>
                       )}
                     </SizeRow>
@@ -312,7 +312,7 @@ export default function SpacePage({ go, setup, notify }) {
               </div>
             </SetField>
             <ul className="space-rows">
-              {r.data.parts.map((p) => (
+              {r.data.parts.filter((p) => p.files > 0 || p.bytes > 0).map((p) => (
                 <SizeRow key={p.id} label={p.label} sub={p.linked ? 'A link to the shared copy, not counted again' : null} bytes={p.bytes} count={p.files} max={partMax} />
               ))}
             </ul>

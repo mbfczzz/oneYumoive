@@ -90,7 +90,7 @@ export const TOURS = {
   ),
   sequences: tour('连续镜头',
     ['.create-layout, .stage-panel', '新建一场戏', '起个名字，下一步写每个镜头。'],
-    ['.tool-shelf', '你的连续镜头', '点开继续。']
+    ['.tool-shelf', '你的连续镜头', '点开其中一个，接着上次的地方做。']
   ),
   sequence: tour('一场戏',
     ['step:整场戏', '整场戏', '地点、人物和光线写在这里，每个镜头都会带上。'],
@@ -99,7 +99,7 @@ export const TOURS = {
   ),
   keyframes: tour('关键帧',
     ['.stage-panel', '放几张图片', '按顺序放进来，相邻两张之间会连成一段动作。'],
-    ['.tool-shelf', '你的关键帧视频', '点开继续。']
+    ['.tool-shelf', '你的关键帧视频', '点开其中一个，接着上次的地方做。']
   ),
   'keyframes-project': tour('一条关键帧视频',
     ['.kf-strip', '图片顺序', '拖动换位置，点中间的箭头设置那一段。'],
@@ -120,7 +120,7 @@ export const TOURS = {
   ),
   shinobi: tour('智能剪辑',
     [['.sh-setup', '.stage-panel'], '新建', '起个名字就能开始。第一次用要先安装，点一下即可。'],
-    ['.tool-shelf', '你的影片', '点开继续。']
+    ['.tool-shelf', '你的影片', '点开其中一个，接着上次的地方做。']
   ),
   'shinobi-film': tour('一部智能剪辑',
     ['step:What you bring', '说明和素材', '写清楚想要什么样的片子，再加图片、视频和音乐。'],
@@ -130,7 +130,7 @@ export const TOURS = {
   rebuild: tour('重制',
     ['step:原片', '放一段视频', '最长 2 分钟。拆成镜头这一步不扣积分。'],
     ['step:想改什么', '想改什么', '可以空着，只照原样重拍。'],
-    ['.tool-shelf', '你的重制', '点开继续。']
+    ['.tool-shelf', '你的重制', '点开其中一个，接着上次的地方做。']
   ),
   'rebuild-project': tour('一次重制',
     ['.flow-progress', '进度', '从拆镜头到剪回成片，做到哪一步一目了然。'],
@@ -140,7 +140,7 @@ export const TOURS = {
   ),
   sizzle: tour('网站宣传片',
     ['.sz-capture', '填网址', '打开网站，存下真实的画面、颜色和文案。这一步不花钱。'],
-    ['.tool-shelf', '你的宣传片', '点开继续。']
+    ['.tool-shelf', '你的宣传片', '点开其中一个，接着上次的地方做。']
   ),
   'sizzle-project': tour('一支宣传片',
     ['.flow-progress', '进度', '从网站到成片，做到哪一步一目了然。'],
@@ -149,7 +149,7 @@ export const TOURS = {
   ),
   musicvideo: tour('音乐视频',
     ['.mv-guide-start', '三个问题', '选歌、说想法、选谁出演，然后自动排好每一场。'],
-    ['.tool-shelf', '你的音乐视频', '点开继续。']
+    ['.tool-shelf', '你的音乐视频', '点开其中一个，接着上次的地方做。']
   ),
   'musicvideo-project': tour('一支音乐视频',
     ['.mv-tl-editor', '歌和场景', '播放歌曲，点一场打开它。拖动两场之间的线可以改切点，会对齐小节。'],
@@ -165,7 +165,7 @@ export const TOURS = {
   ),
   animalcam: tour('动物镜头',
     ['.ac-new', '选一种类型', '地点、声音和拍法会按类型填好，之后都能改。'],
-    ['.tool-shelf', '你的动物镜头', '点开继续。']
+    ['.tool-shelf', '你的动物镜头', '点开其中一个，接着上次的地方做。']
   ),
   'animalcam-project': tour('一条动物镜头',
     ['step:你的动物', '你的动物', '它是谁、多大、穿什么。做一张设定图，每次拍都是同一只。'],

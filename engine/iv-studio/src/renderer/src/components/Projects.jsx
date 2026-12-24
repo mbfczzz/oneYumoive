@@ -208,7 +208,7 @@ const KINDS = [
 ]
 // Every kind of project in one list (Projects redesign, 2026-12-20): what each is called on its card, its chip, and
 // how far along it is as a share of its steps (a bar on the card).
-const KIND_LABEL = { short: 'Short film', ad: 'Commercial', mv: 'Music video', open: 'Open project', guide: '引导影片' }
+const KIND_LABEL = { short: 'Short film', ad: 'Commercial', mv: 'Music video', open: 'Empty project', guide: '引导影片' }
 const KIND_CHIPS = [
   ['guide', '引导影片'],
   ['short', '短片'],
@@ -440,7 +440,7 @@ export function ProjectsList({ notify, openProject, go }) {
       <Group id="projects-start" title="Start something" className="proj-start" more={['Open a project file', openFile]}>
         <div className="wf-cards look-posters">
           {POSTERS.map((k) => (
-            <FlowCard key={k.id} id={`proj-${k.id}`} art={k.art} name={k.name} input={k.input} output={k.output} runs="paid" runsLabel="走中转站，按量扣费" onOpen={() => !busy && startNew(k.id)} />
+            <FlowCard key={k.id} id={`proj-${k.id}`} art={k.art} name={k.name} input={k.input} output={k.output} runs="paid" runsLabel="开始前先看价格" onOpen={() => !busy && startNew(k.id)} />
           ))}
         </div>
         {agent && (
@@ -674,7 +674,7 @@ function OpenProject({ v, setV, notify, go, load, saving, setSaving }) {
   }
   return (
     <div className="project">
-      <Hero art="projects" help="project" back={{ label: 'All projects', onClick: () => go('projects') }} kicker={`Open project · ${plural((v.files || []).length, 'file')}`}>
+      <Hero art="projects" help="project" back={{ label: 'All projects', onClick: () => go('projects') }} kicker={`Empty project · ${plural((v.files || []).length, 'file')}`}>
         <input className="shot-name hero-title-input" value={v.name} aria-label="Project name" onChange={(e) => setV({ ...v, name: e.target.value })} onBlur={(e) => P().update(v.id, { name: e.target.value.trim() || 'Untitled project' }).catch((err) => notify(err.message))} />
       </Hero>
       <div className="proj-open-kind">
@@ -2197,7 +2197,7 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
               <button
                 className={`btn ${paidLater.length ? '' : 'btn-primary'} wiz-retry-failed`}
                 disabled={!!v.filming || !!v.retrying}
-                title="Films each failed shot again exactly as it was sent: the same prompt, pictures, takes and seed. Shots with takes, shots being filmed and paid shots are left alone."
+                title="Films each failed shot again exactly as it was sent: the same prompt, pictures and takes. Shots with takes, shots being filmed and paid shots are left alone."
                 onClick={() => retryFailed(null)}
               >
                 {v.retrying ? 'Sending them again…' : `Retry the ${plural(failed.length, 'failed shot')}`}
@@ -2488,7 +2488,7 @@ function Panel({ v, sh, n, film, ch, face, onClick }) {
         )}
         <span className="wiz-panel-n">{n}</span>
         {sh.slot && <span className="wiz-panel-slot wiz-panel-cont">{sh.slot}</span>}
-        <span className="wiz-panel-secs mono">{sh.seconds}s</span>
+        <span className="wiz-panel-secs mono">{`${sh.seconds} s`}</span>
         <ModelBadge v={v} sh={sh} />
         {sh.continues && (
           <span className="wiz-panel-cont mono" title="Carries straight on from the shot before, as one unbroken take">
@@ -2776,10 +2776,6 @@ function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, 
           />
         </div>
         <div className="shot-fine-row">
-          <label className="wiz-field wiz-seed" title="The same seed films the same takes again. Empty: a new one each time.">
-            <span className="shot-hint small">Seed</span>
-            <input type="number" min={0} key={`seed${sh.seed ?? ''}`} defaultValue={sh.seed ?? ''} placeholder="New each time" onBlur={(e) => String(e.target.value) !== String(sh.seed ?? '') && edit({ seed: e.target.value === '' ? null : Number(e.target.value) }, false)} />
-          </label>
           {/* GitHub #35: every one of Create's controls for this shot; its takes come back here */}
           {sh.prompt && toCreate && !['rendering', 'finishing'].includes(st.status) && (
             <button

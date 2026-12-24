@@ -69,7 +69,7 @@ export function IncognitoCard({ n, settings, setSettings, notify, incognito }) {
         </SetField>
       )}
 
-      <SetField label="Clean exports" hint="Files you save, download or export carry no prompt, workflow, seed or settings: picture text and EXIF are stripped and videos are copied without their tags (not re-encoded).">
+      <SetField label="Clean exports" hint="Files you save, download or export carry no prompt or settings: picture text and EXIF are stripped and videos are copied without their tags (not re-encoded).">
         <SetSwitch checked={clean} onChange={(v) => save({ incognitoCleanExports: v })}>
           In Incognito
         </SetSwitch>

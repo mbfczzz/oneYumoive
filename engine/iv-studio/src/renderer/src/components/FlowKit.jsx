@@ -21,8 +21,8 @@ export function WorkflowNeeds({ page }) {
 
 // The tool-page template (all-pages redesign, step 8): the banner says what goes in, what comes out and what it runs
 // on, above the tool's one bar. Put it first inside the tool's Stage.
-export function ToolFlow({ input, output, runs, runsLabel }) {
-  return runs === 'free' || runs === 'agent' ? null : <p className="small dim stage-needs">走中转站，花钱之前先显示价格。</p>
+export function ToolFlow({ runs }) {
+  return runs === 'free' || runs === 'agent' ? null : <p className="small dim stage-needs">开始前会先显示价格，确认后才扣费。</p>
 }
 
 // The banner, with the way back to Workflows (or to the tool's own list).
@@ -60,7 +60,7 @@ export function Choices({ options, value, onChange, className = '', label }) {
           {about && <span className="dim small">{about}</span>}
           {(input || output) && <InOut input={input} output={output} />}
           {extra && <span className="mono small flow-choice-extra">{extra}</span>}
-          {why ? <span className="small dim">{why}</span> : runs && <RunsDot runs={runs} label={runsLabel} className="wf-runs small" />}
+          {why ? <span className="small dim">{why}</span> : (runsLabel || (runs && runs !== 'paid')) && <RunsDot runs={runs} label={runsLabel} className="wf-runs small" />}
         </button>
       ))}
     </div>

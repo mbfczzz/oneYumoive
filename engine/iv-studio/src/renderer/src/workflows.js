@@ -5,7 +5,7 @@
 // after with a wipe line; steps: the pictures that went in, then the video; video: one video, strip its labelled parts.
 // made: the line that says where the example came from.
 const MADE = '原项目自带的示例，用的是另一个视频模型；你的画面由中转站里的模型决定。'
-const PAID = { runs: 'paid', runsLabel: '先显示价格' }
+const PAID = { runs: 'paid' }
 export const WORKFLOWS = [
   {
     page: 'videofix',
@@ -63,7 +63,7 @@ export const WORKFLOWS = [
     input: 'Your footage',
     output: 'A finished edit on the beat',
     runs: 'free',
-    runsLabel: '一键风格不花钱',
+    runsLabel: '一键风格免费',
     name: 'Shinobi',
     tag: 'Edits your agent cuts',
     about: 'Hand footage to an agent (or a one-click style) and get a finished edit: cuts on the beat, speed ramps, typography, effects and sound.',
@@ -129,7 +129,6 @@ export const WORKFLOWS = [
     input: 'Pictures and a song',
     output: 'An edit cut on the bars',
     runs: 'free',
-    runsLabel: '不花钱',
     name: 'Reel',
     tag: 'Pictures and a song, cut to the beat',
     about: 'Add pictures in order and pick a song. IV Studio finds its beat and cuts them on its bars, with a slow move on each picture, as an edit you can finish in Edit.',
@@ -233,6 +232,6 @@ export const WORKFLOW_GROUPS = [
   ['new', 'Make something new']
 ]
 // what each tool runs on, as one coloured dot on its card
-export const WORKFLOW_RUNS = { paid: '走中转站，按量扣费', free: '不花钱' }
+export const WORKFLOW_RUNS = { paid: '开始前先看价格', free: '免费' }
 
 export const NEEDS = Object.fromEntries(WORKFLOWS.map((w) => [w.page, w.needs]))

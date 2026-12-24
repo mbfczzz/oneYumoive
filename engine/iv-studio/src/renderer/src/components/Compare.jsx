@@ -305,7 +305,6 @@ export function runChanges(req, prev) {
   const out = []
   if ((req.prompt || '') !== (prev.prompt || '')) out.push('prompt')
   if (req.mode !== prev.mode) out.push(`${prev.mode} → ${req.mode}`)
-  if (req.seed !== prev.seed) out.push(`seed ${prev.seed} → ${req.seed}`)
   if (req.seconds !== prev.seconds) out.push(`${prev.seconds} s → ${req.seconds} s`)
   if (req.aspect !== prev.aspect) out.push(`${prev.aspect} → ${req.aspect}`)
   if (req.character !== prev.character) out.push('character')

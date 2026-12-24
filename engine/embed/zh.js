@@ -20,7 +20,9 @@ const lookup = (k, deep = 0) => {
   // "5 s"：只有一个字母的单位
   const sec = /^(\d+(?:\.\d+)?) ?s$/.exec(k)
   if (sec) return `${sec[1]} 秒`
-  if (!/[A-Za-z]{2}/.test(k)) return null
+  // 没有英文单词的一行里也可能夹着 "20 s"（"测试音色 · 20 s"），所以先按分隔符拆开看
+  const wordy = /[A-Za-z]{2}/.test(k)
+  if (!wordy && !/\d ?s\b/.test(k)) return null
   if (deep < 3)
     for (const sep of [' · ', ' → ', '\n']) {
       if (!k.includes(sep)) continue
@@ -28,6 +30,7 @@ const lookup = (k, deep = 0) => {
       const out = bits.map((b) => lookup(flat(b), deep + 1))
       if (out.some((x) => x != null)) return out.map((x, i) => x ?? bits[i]).join(sep)
     }
+  if (!wordy) return null
   for (const p of patterns) {
     if (!k.includes(p.longest)) continue
     const m = p.re.exec(k)

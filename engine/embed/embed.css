@@ -578,7 +578,7 @@ select:hover{box-shadow:inset 0 0 0 1px #ffffff29!important}
 .lora-fav.on{color:#fff!important}
 
 /* —— 工具页：展开一张卡的说明时，同排的卡不跟着被拉高 —— */
-.wf-cards{align-items:start!important}.wf-cards .wf-io{min-height:40px}
+.wf-cards:not(.look-posters){align-items:start!important}.wf-cards:not(.look-posters) .wf-flow{min-height:44px}
 /* 步骤卡、设置卡里单独一行的按钮按内容宽度，不拉成通栏的一长条 */
 .create-step>.btn,.create-step>button.btn,.set-card>.btn,.flow-step>.btn,.mv-cut>.btn{justify-self:start!important;align-self:flex-start!important;width:auto!important;min-width:0}
 
@@ -643,7 +643,90 @@ input.shot-name:hover{background:#ffffff0a!important}input.shot-name:focus-visib
 /* 列表里“今天 / 昨天”的分组标题不再吸顶：吸住以后是透明的，会和滚上来的卡片标题叠在一起 */
 .shelf-group-head{position:static!important}
 
-/* 剪辑台素材格：名字垫一条深色底，不直接压在波形上；声音素材的占位是同一个音符图标 */
-.bin-thumb .bin-name{left:0!important;right:0!important;bottom:0!important;padding:14px 8px 5px!important;background:linear-gradient(#0000,#000000d9 55%)!important;text-shadow:none}
+/* 剪辑台素材格：缩略图在上、名字在下一行，不再把两行名字压在波形上；声音素材的占位是同一个音符图标 */
+.bin-tile{height:auto!important;overflow:visible!important;border:0!important;background:none!important;box-shadow:none!important;text-align:left}
+.bin-thumb{display:grid!important;aspect-ratio:auto!important;height:auto!important;overflow:visible!important;background:none!important}
+.bin-thumb>:first-child{width:100%;aspect-ratio:16/10;border-radius:8px;overflow:hidden;background:#161616;box-shadow:inset 0 0 0 1px #ffffff0f}
+.bin-tile.on .bin-thumb>:first-child,.bin-tile:focus-visible .bin-thumb>:first-child{box-shadow:inset 0 0 0 1.5px #fff}
+.bin-tile:hover .bin-thumb>:first-child{box-shadow:inset 0 0 0 1px #ffffff40}
+.bin-thumb .bin-name{position:static!important;padding:5px 2px 0!important;background:none!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px!important;line-height:1.5!important;color:#ccc!important}
+.bin-thumb .bin-dur{top:5px!important;right:5px!important;left:auto!important;bottom:auto!important;border-radius:6px!important;background:#000000b3!important}
 .bin-wave{font-size:20px!important;color:#666!important}
+/* 时间线上的标记不用黄色 */
+.tl-marker{background:#fff!important}
+/* 右栏的快捷键表平时收着 */
+.ed-keys-fold{margin-top:14px}
+.ed-keys-fold>summary{cursor:pointer;color:#999;list-style:none;display:flex;align-items:center;gap:6px;min-height:32px}
+.ed-keys-fold>summary::-webkit-details-marker{display:none}
+.ed-keys-fold>summary::before{content:"\25B8";transition:rotate .15s}
+.ed-keys-fold[open]>summary::before{rotate:90deg}
+.ed-keys-fold[open]>summary{color:#fff}
 
+/* 导览的亮框跟着目标走得更紧：换步骤、页面滚动的那半秒里不会拖在后面切过别的内容 */
+.tour-spot{transition-duration:.16s!important}
+
+/* —— 上次没看到的几页：剪辑列表、角色、音色 —— */
+/* 剪辑列表：每行下面那条“小时间线”细一点、淡一点，不像一根粗进度条；空剪辑的缩略图是平的深灰 */
+.pk-edit-strip{gap:3px!important;margin-top:8px!important;opacity:.7}
+.pk-edit-strip-v,.pk-edit-strip-a{height:3px!important;min-height:0!important;border-radius:2px!important}
+.pk-edit-strip-a>i{height:3px!important;border-radius:2px!important}
+.pk-edit-media{background:#141414!important}
+.pk-edit-media .shelf-empty{color:#8f8f8f!important;font-size:13px!important}
+/* 音色卡上的名字平时就是一行字，点上去才露出输入框 */
+.voice-name,.song-name{background:none!important;box-shadow:none!important;padding-left:0!important}
+.voice-name:hover,.song-name:hover{box-shadow:inset 0 0 0 1px #ffffff1f!important;padding-left:8px!important}
+.voice-name:focus-visible,.song-name:focus-visible{background:#0d0d0d!important;box-shadow:inset 0 0 0 1px #fff!important;padding-left:8px!important}
+/* 没有照片的角色：首字小一号、淡一点，底是平的 */
+.pk-castcard-face{background-image:none!important}
+.pk-castcard-face .portrait-initial{font-size:38px!important;color:#757575!important}
+
+
+/* 分镜微调那一行里没东西时不占地方 */
+.shot-fine-row:empty{display:none}
+
+/* —— 声音几页 —— */
+/* 总览：四个工具铺满一行，不在右边留一截空 */
+.pk-audio-tiles{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))!important}
+/* 并排的两栏，标题在同一条线上（矮的那栏不再被拉开） */
+.field-grid>.field{align-content:start}
+/* 音效的时长：滑杆、数字和单位在同一行 */
+.music-length input[type=range]{flex:1 1 160px;min-width:0;width:auto!important}
+/* 四种声音的名字和正文一个字号，不抢标题 */
+.sound-kinds .engine-card-name{font-size:15px!important;font-weight:500!important;line-height:1.3!important}
+/* “怎么说”里面不再套一层框 */
+.line-tune-body{padding:0!important;border:0!important;background:none!important;box-shadow:none!important}
+/* 选项卡只有两行字时不再垫高；没音色的角色卡用实线 */
+.pk-choice{min-height:0!important;padding:14px 16px!important}
+.pk-audio-castcard.none{border-style:solid!important}
+/* 总览“最近”：每行的按钮占同样宽，波形右端对齐 */
+@media(min-width:701px){.pk-audio-recent .track{grid-template-columns:minmax(0,1fr) 150px!important}.pk-audio-recent .track-actions{justify-self:end}}
+
+/* —— 动物镜头详情 —— */
+/* 还差几项：一块小灰牌，写明是什么，不再是一个白圆点数字 */
+.ac-step-miss{min-width:0!important;height:auto!important;padding:3px 9px!important;border-radius:6px!important;background:#ffffff14!important;color:#d6d6d6!important;font-family:inherit!important;font-size:12px!important;font-weight:500!important;line-height:1.4!important;white-space:nowrap}
+/* 没补齐的几处合成一张清单：每行一件事，右边一个“去改” */
+.animalcam .ac-checklist:has(>.miss){gap:0!important;border-radius:12px;background:#0d0d0d;overflow:hidden}
+.animalcam .ac-checklist>.miss{display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;align-items:center;gap:16px!important;padding:14px 16px!important;border-radius:0!important;background:none!important}
+.animalcam .ac-checklist>.miss+.miss{box-shadow:inset 0 1px 0 #ffffff0f}
+.ac-check-words{display:grid;gap:3px;min-width:0}
+.ac-check-words>b{font-weight:500;font-size:14px;color:#f2f2f2}
+
+/* —— 虚线框一律改实线：“添加”格子、空状态、还没设置的选项都不再用虚线勾边（剪辑时间线上表示切点、安全区、参演关系的虚线有含义，保留） —— */
+.char-pending,.pf-drop,.portrait-add,.image-ref.add,.pk-choice.unset,.pk-cast-voice.none,.pk-voiceless,.effects-page .effects-more-btn,.sequence .seq-shot-more,.musicvideo .mv-new-tile,.rebuild .rb-bring-empty,.shinobi .sh-agent,.wiz-place-pic,.wiz-place-add,.wiz-ghosts span,.wiz-panel-add .wiz-panel-frame,.wiz-panel-ghost,.reel-add,.remake-wait,.iv-loading-strip,.field-off,.drop-pick,.create-v2 .create-drop,.shelf-blank,.set-path,.rb-tile.route-replace,.rb-wait,.prov-add,.sound-set>.track+.track,.family-card.unset,.mv-member.empty,.mv-ref-add,.kf-pic-ghost,.kf-add,.bible-pic-add,.ad-picture-add,.ad-brand-logo,.mv-guide-song.add,.ad-lane-add,.ad-endcard,.incog-writer-pick.away,.incog-shred-list li.refused,.pk-castcard-add,.ac-empty,.ac-sheet-now{border-style:solid!important}
+/* 折叠栏是一块平的深色，不勾虚线 */
+.pk-fold{border:0!important;border-radius:12px!important;background:#0f0f0f!important}
+.pk-fold>summary::before{color:#8f8f8f!important}
+/* 重制、网站宣传片详情：上面已经有一条带编号的进度，下面每张卡不再另编一套号（最新的一步在最上面） */
+.flow-page:has(>.flow-progress) .create-step .step-n{display:none!important}
+
+/* —— “示例”弹窗 —— */
+/* 画面按视频自己的比例来：横的铺满弹窗宽度，竖的站在中间，四周不再垫黑边；和下面那排分段对齐 */
+.wfx-single,.wfx-compare{background:none!important;border-radius:12px}
+.wfx-single video,.wfx-compare video{background:none!important}
+.wfx-single.wide{width:100%!important;height:auto!important;max-height:none!important}
+.wfx-single.tall{width:auto!important}
+.wfx-controls .wfx-sound{border-color:transparent!important;color:#fff!important}
+.wfx-single:has(+.wfx-strip){border-radius:12px 12px 0 0!important}
+
+/* 素材库那句提示里的“开启/关闭”：手机上也点得中 */
+.media-library>p.small.dim>.link-btn{display:inline-block;min-width:36px;padding:8px 4px;margin:-8px 0;text-align:center}

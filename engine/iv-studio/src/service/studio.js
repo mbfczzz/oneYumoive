@@ -124,7 +124,6 @@ export function renderFacts({ job, jobs = [], output = {}, request = {}, charact
   add('Length', seconds ? `${Math.round(seconds * 10) / 10} s${fps ? ` at ${fps} fps` : ''}` : null)
   const ch = request.character && request.character !== 'none' ? characters.find((c) => c.id === request.character) : null
   add('Character', ch?.name || null)
-  if (engine === SEEDANCE) add('Seed', rr.seeds && candidate ? rr.seeds[candidate - 1] : null)
   add('Prompt by', request.writtenBy ? WRITER_WORDS[request.writtenBy] || request.writtenBy : null)
   if (job.kind === 'previews') add('Take', candidate ? `Preview ${candidate} of ${rr.previews || '?'}` : null)
   if (fin?.plan?.finish) add('Finish', fin.plan.finish.way === 'take' ? 'The take, as it is' : `${label} 1080p`)

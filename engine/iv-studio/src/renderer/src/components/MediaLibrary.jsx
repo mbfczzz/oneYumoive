@@ -204,11 +204,8 @@ export function Viewer({ sets, at, setAt, onClose, onDeleted, edits, notify, sen
             )}
             {reuse && (
               <div className="viewer-reuse">
-                <button className="btn" onClick={() => again(false)} title="Open Create with everything this was made with, the same seed too">
+                <button className="btn" onClick={() => again(false)} title="Open Create with everything this was made with">
                   Use these settings
-                </button>
-                <button className="btn" onClick={() => again(true)} title="Open Create with everything this was made with and a new seed">
-                  Re-roll
                 </button>
               </div>
             )}
@@ -254,7 +251,7 @@ export function Viewer({ sets, at, setAt, onClose, onDeleted, edits, notify, sen
             )}
             {agent && (
               <button className="btn viewer-ask" onClick={askAbout} title={`Ask ${agent} about this in the chat`}>
-                Ask {agent} about this
+                {`Ask ${agent} about this`}
               </button>
             )}
             {(

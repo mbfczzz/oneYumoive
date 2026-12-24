@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { estimateKey } from './musickey.js'
 import { findBeats } from './reel.js'
-import { AUDIO_MODEL, audioProblem, begin, cancelled, now, refreshed, seedOf, upload } from './relayaudio.js'
+import { AUDIO_MODEL, audioProblem, begin, cancelled, now, refreshed, upload } from './relayaudio.js'
 
 export const MUSIC_ENGINES = [{ id: 'seed', label: AUDIO_MODEL, short: '中转站', maxSeconds: 300, note: '按描述生成配乐或歌曲，最长 5 分钟。', licence: '以中转站的条款为准。' }]
 export const MUSIC_KEYS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'].flatMap((k) => [`${k} major`, `${k} minor`])
@@ -70,14 +70,14 @@ export class Music {
     const error = await audioProblem()
     return { ready: !error, ...(error && { error }), engines: MUSIC_ENGINES.map((e) => ({ ...e, ready: !error })) }
   }
-  async create({ name, caption = '', lyrics = '', instrumental = false, seconds = MUSIC_DEFAULTS.seconds, seed = null } = {}) {
+  async create({ name, caption = '', lyrics = '', instrumental = false, seconds = MUSIC_DEFAULTS.seconds } = {}) {
     const style = String(caption || '').trim()
     if (!style) throw new Error('先描述想要的音乐：类型、情绪、乐器、人声、快慢。')
     const secs = Math.round(Number(seconds) || 60)
     if (secs < 5 || secs > MUSIC_ENGINES[0].maxSeconds) throw new Error(`长度是 5 到 ${MUSIC_ENGINES[0].maxSeconds} 秒。`)
     const words = instrumental ? '' : String(lyrics || '').trim()
     const requests = await begin(words ? `一首约 ${secs} 秒的歌，由人声演唱。风格：${style}。歌词：\n${words}` : `一段约 ${secs} 秒的纯音乐，没有人声。风格：${style}。`, secs, 1)
-    return this.add({ name: String(name || '').trim() || style.split(/[.,，。、\n]/)[0].slice(0, 48), caption: style, lyrics: words, instrumental: !words, seconds: secs, seed: seedOf(seed), requests })
+    return this.add({ name: String(name || '').trim() || style.split(/[.,，。、\n]/)[0].slice(0, 48), caption: style, lyrics: words, instrumental: !words, seconds: secs, requests })
   }
   add(song) {
     const s = { id: randomUUID().slice(0, 8), engine: 'seed', ...song, status: 'running', file: null, createdAt: now() }
@@ -139,7 +139,7 @@ export class Music {
   }
 
   // A song in a new style. strength 0.4..0.9 (REMIX.presets); the tempo and key are read from the song unless given.
-  async remix({ source, songId, name, caption = '', strength = REMIX.default, seed = null, bpm = null, key = null } = {}) {
+  async remix({ source, songId, name, caption = '', strength = REMIX.default, bpm = null, key = null } = {}) {
     const style = String(caption || '').trim()
     if (!style) throw new Error('先描述新的风格：类型、情绪、乐器、快慢。')
     const amount = Number(strength)
@@ -156,7 +156,7 @@ export class Music {
     const names = refs.map((_, i) => `@audio_file_${i + 1}`).join('、')
     const prompt = `把参考音频里的这首曲子改编成新的风格。参考音频：${names}${refs.length > 1 ? '，按顺序接起来是一整首' : ''}。${keepWords(amount)}。新风格：${style}。${tempo ? `速度约 ${tempo} BPM。` : ''}${tone ? `调性 ${tone}。` : ''}成品约 ${Math.round(secs)} 秒，是完整的一段音乐，不要说话。`
     const requests = await begin(prompt, secs, 1, refs)
-    return this.add({ name: String(name || '').trim() || `${from.name} (remix)`.slice(0, 60), caption: style, lyrics: '', instrumental: true, seconds: Math.round(secs), seed: seedOf(seed), bpm: tempo, key: tone, remix: { source: from.file, sourceName: from.name, strength: amount }, requests })
+    return this.add({ name: String(name || '').trim() || `${from.name} (remix)`.slice(0, 60), caption: style, lyrics: '', instrumental: true, seconds: Math.round(secs), bpm: tempo, key: tone, remix: { source: from.file, sourceName: from.name, strength: amount }, requests })
   }
 
   refresh = async (song) => refreshed(this, song)

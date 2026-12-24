@@ -2,6 +2,9 @@ import { useMemo, useState } from 'react'
 import { media as comfyMedia } from '../../media'
 import { fileUrl, timecode } from './model'
 import { Wave, usePeaks } from './thumbs'
+
+// how long a thing runs, as people say it: 0:20 (the timeline's own clock counts frames too)
+const clock = (t) => `${Math.floor(Math.max(0, t) / 60)}:${String(Math.floor(Math.max(0, t) % 60)).padStart(2, '0')}`
 import Loading from '../Loading'
 
 const BINS = [
@@ -108,7 +111,7 @@ export default function ProjectBin({ media, sourceId, onSource, onAdd, onTitle, 
               >
                 <span className="bin-thumb">
                   <Thumb m={m} />
-                  <span className="bin-dur mono">{m.kind === 'image' ? 'still' : timecode(m.duration || 0)}</span>
+                  <span className="bin-dur mono">{m.kind === 'image' ? 'still' : clock(m.duration || 0)}</span>
                   <span className="bin-name small">{nameOf(m)}</span>
                 </span>
               </button>
@@ -124,7 +127,7 @@ export default function ProjectBin({ media, sourceId, onSource, onAdd, onTitle, 
             <button key={item.key} className={`bin-tile ${item.type === 'video' ? 'video' : 'audio'}`} disabled={!!busy} onClick={() => addOutput(item)} title={`${item.group} · ${item.label}\nClick to add it to this edit`}>
               <span className="bin-thumb">
                 {item.type === 'video' ? <video src={`${libSrc(item.file)}#t=0.4`} muted preload="metadata" /> : <div className="bin-wave mono">♪</div>}
-                <span className="bin-dur mono">{busy === item.key ? 'Adding…' : item.duration ? timecode(item.duration) : item.group}</span>
+                <span className="bin-dur mono">{busy === item.key ? 'Adding…' : item.duration ? clock(item.duration) : item.group}</span>
                 <span className="bin-name small">{item.setName || item.label}</span>
               </span>
               {item.variant && <span className="bin-sub mono dim">{item.variant}</span>}

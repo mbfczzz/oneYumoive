@@ -97,7 +97,7 @@ function List({ openOne, notify, go, characters = [] }) {
     <div className={`musicvideo flow-page ${guide ? 'guide-open' : ''}`}>
       {guide && <MvGuide songs={songs} characters={characters} onMade={(id) => (setGuide(false), openOne(id))} onClose={() => setGuide(false)} />}
       <Stage compact effect="beat" art="music" help="musicvideo" title="Music video" kicker="A song, cut into scenes that sing along" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
-        <ToolFlow input="A song and an idea" output="Scenes on the song’s bars, then an edit" runs="paid" runsLabel="走中转站，按量扣费" />
+        <ToolFlow input="A song and an idea" output="Scenes on the song’s bars, then an edit" runs="paid" />
         <div className="stage-panel mv-start">
           <button className="btn btn-primary mv-guide-start" onClick={() => setGuide(true)}>
             <WizIcon name="music" size={18} /> New music video
@@ -536,7 +536,7 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
     <div className="musicvideo mv-editor create-v2 flow-page">
       <audio ref={audio} src={fileUrl(v.song.file)} preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
       <Stage compact effect="beat" art="music" help="musicvideo-project" title={v.name} kicker={`Music video · ♪ ${songTitle(v.song.name)} · ${clock(v.song.duration)}${v.song.clearBeat ? ` · ${Math.round(v.song.bpm)} BPM` : ''}${singerName ? ` · ${singerName} sings` : ''}`} back={{ label: 'All music videos', onClick: back }}>
-        <ToolFlow input={`♪ ${songTitle(v.song.name)}${v.idea?.trim() ? ' and your idea' : ''}`} output={`${n} scene${n === 1 ? '' : 's'} on the song’s bars, then an edit`} runs="paid" runsLabel="走中转站，按量扣费" />
+        <ToolFlow input={`♪ ${songTitle(v.song.name)}${v.idea?.trim() ? ' and your idea' : ''}`} output={`${n} scene${n === 1 ? '' : 's'} on the song’s bars, then an edit`} runs="paid" />
       </Stage>
 
       <div className="proj-tabs mv-tabs" role="tablist" aria-label="Music video" onKeyDown={tabKey}>

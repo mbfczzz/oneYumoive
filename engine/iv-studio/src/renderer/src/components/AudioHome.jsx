@@ -5,6 +5,8 @@ import { AUDIO_TOOLS, giveWords } from '../audio'
 import { Group, StatusPill, WaitingCard } from './PageKit'
 import { Track, VoiceAvatar } from './AudioKit'
 
+const CAST_SHOWN = 6
+
 // The audio side's front page (all-pages redesign, Audio home direction A, Matthew's "Build A"): like the visual
 // Dashboard. One bar asks what it should sound like and opens that tool with the words in it (audio.js giveWords);
 // Waiting for you shows only what needs the person (something being made, something that failed today, someone in
@@ -103,6 +105,8 @@ export default function AudioHome({ go, characters = [], sendToCreate }) {
       }),
     [characters, voices, lines]
   )
+  // the overview shows a few (the ones still without a voice first); the rest are on Voices
+  const castShown = useMemo(() => [...cast.filter((x) => x.none), ...cast.filter((x) => !x.none)].slice(0, CAST_SHOWN), [cast])
 
   // Waiting for you: what's being made, what failed today, and who in the cast still has no voice
   const waiting = [
@@ -187,9 +191,9 @@ export default function AudioHome({ go, characters = [], sendToCreate }) {
         </Group>
 
         {cast.length > 0 && (
-          <Group id="audio-cast" title="Your cast" sub="Who has a voice." className="pk-audio-cast">
+          <Group id="audio-cast" title="Your cast" sub="Who has a voice." className="pk-audio-cast" more={cast.length > CAST_SHOWN ? [`See all ${cast.length} people`, () => go('voices')] : undefined}>
             <div className="pk-audio-cast-cards">
-              {cast.map(({ c, words: w, none, said }) => (
+              {castShown.map(({ c, words: w, none, said }) => (
                 <div key={c.id} className={`pk-audio-castcard ${none ? 'none' : ''}`}>
                   <div className="pk-audio-castpic">
                     {face(c) ? <img src={face(c)} alt="" /> : <VoiceAvatar name={c.name} size={56} />}
@@ -197,7 +201,7 @@ export default function AudioHome({ go, characters = [], sendToCreate }) {
                   </div>
                   <b>{c.name}</b>
                   <small className="dim">{none ? w : `${w}${said ? ` · ${said} line${said === 1 ? '' : 's'}` : ''}`}</small>
-                  <button className={`btn btn-small ${none ? 'btn-primary' : ''}`} onClick={() => go(none ? 'voices' : 'lines')}>
+                  <button className="btn btn-small" onClick={() => go(none ? 'voices' : 'lines')}>
                     {none ? 'Give a voice' : 'New line'}
                   </button>
                 </div>

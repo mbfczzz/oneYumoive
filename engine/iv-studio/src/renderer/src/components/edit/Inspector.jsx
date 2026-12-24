@@ -95,15 +95,17 @@ export default function Inspector({ clip, media, meta, settings, markers, selMar
             </button>
           </div>
         ))}
-        <p className="mono label ed-insp-gap">Keys</p>
-        <dl className="ed-keys small">
-          {SHORTCUTS.map(([k, v]) => (
-            <div key={k}>
-              <dt className="mono">{k}</dt>
-              <dd className="dim">{v}</dd>
-            </div>
-          ))}
-        </dl>
+        <details className="ed-keys-fold">
+          <summary className="small">Keys</summary>
+          <dl className="ed-keys small">
+            {SHORTCUTS.map(([k, v]) => (
+              <div key={k}>
+                <dt className="mono">{k}</dt>
+                <dd className="dim">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
       </div>
     )
   const m = media[clip.media]

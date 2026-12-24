@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { AUDIO_MODEL, audioProblem, begin, cancelled, now, refreshed, seedOf } from './relayaudio.js'
+import { AUDIO_MODEL, audioProblem, begin, cancelled, now, refreshed } from './relayaudio.js'
 import { askWriter } from './writer.js'
 
 export const SOUND_KINDS = [
@@ -66,14 +66,14 @@ export class Sounds {
 
   // place: where in an edit it lands when it's done (Edit's "Sound for this stretch", soundhere.js), kept on the record so
   // it lands after a restart.
-  async create({ description, kind = 'sfx', seconds = 5, takes = 1, seed = null, name, place = null } = {}) {
+  async create({ description, kind = 'sfx', seconds = 5, takes = 1, name, place = null } = {}) {
     const text = String(description || '').trim()
     if (!text) throw new Error('先描述这个声音：什么发出的、什么材质、在哪里。')
     const secs = Math.round(Number(seconds) * 10) / 10
     if (!(secs >= SOUND_LIMITS.min && secs <= SOUND_LIMITS.max)) throw new Error(`长度是 ${SOUND_LIMITS.min} 到 ${SOUND_LIMITS.max} 秒。`)
     const n = Math.min(SOUND_LIMITS.takes, Math.max(1, Math.round(Number(takes) || 1)))
     const requests = await begin(`${KIND[kind] || KIND.sfx}，约 ${secs} 秒，没有人说话。${text}`, secs, n)
-    const sound = { id: randomUUID().slice(0, 8), name: String(name || '').trim() || text.split(/[.,;，。；\n]/)[0].slice(0, 48), kind, description: text, seconds: secs, takes: requests.length, seed: seedOf(seed), status: 'running', requests, files: [], createdAt: now(), ...(place && { place }) }
+    const sound = { id: randomUUID().slice(0, 8), name: String(name || '').trim() || text.split(/[.,;，。；\n]/)[0].slice(0, 48), kind, description: text, seconds: secs, takes: requests.length, status: 'running', requests, files: [], createdAt: now(), ...(place && { place }) }
     this.saveAll([sound, ...this.all()])
     return sound
   }

@@ -33,7 +33,6 @@ export function pictureFacts(r, n = 0) {
   add('Kind', PICTURE_MODES[r.mode] || null)
   add('Shape', r.mode === 'reference' && r.aspect ? r.aspect : null)
   add('Size', r.width && r.height ? `${r.width} × ${r.height}` : null)
-  add('Seed', r.seed != null ? r.seed : null)
   if ((r.count || 1) > 1) add('Picture', `${n + 1} of ${r.count}`)
   add('Pictures used', r.mode === 'edit' && r.refs?.length ? refWords(r) : null)
   add('References', r.mode === 'reference' && r.refs?.length ? refWords(r) : null)
@@ -45,12 +44,11 @@ export function songFacts(s) {
   const [rows, add] = facts()
   add('Model', 'Seed Audio 1.5')
   add('Length', s.seconds ? `${s.seconds} s asked` : null)
-  add('Seed', s.seed ?? null)
   add('Tempo', s.bpm ? `${s.bpm} BPM` : null)
   add('Key', s.key || null)
   add('Time signature', s.timesignature ? `${s.timesignature}/4` : null)
   add('Language', s.language || null)
-  add('Instrumental', s.instrumental ? 'Yes' : null)
+  add('Instrumental', s.instrumental ? 'Yes, no singing' : null)
   add('Remix of', s.remix ? `${s.remix.sourceName || fileOnly(s.remix.source || '')}${s.remix.strength != null ? `, strength ${s.remix.strength}` : ''}` : null)
   return { facts: rows, prompt: s.caption || null, lyrics: s.lyrics || null }
 }
@@ -61,7 +59,6 @@ export function soundFacts(s, kind) {
   add('Kind', kind || null)
   add('Length', s.seconds ? `${s.seconds} s asked` : null)
   add('Takes', s.takes || null)
-  add('Seed', s.seed ?? null)
   return { facts: rows, prompt: s.description || null }
 }
 
@@ -72,6 +69,5 @@ export function lineFacts(l) {
   const [rows, add] = facts()
   add('Voice', l.voice || null)
   add('Engine', VOICE_ENGINES[l.engine] || l.engine || null)
-  add('Seed', l.seed ?? null)
   return { facts: rows, prompt: l.text || null }
 }

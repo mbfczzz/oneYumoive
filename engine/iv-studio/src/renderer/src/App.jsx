@@ -450,7 +450,8 @@ export default function App() {
   const [gone, setGone] = useState(null)
   const named = useCallback((page, id, name) => {
     // no return value: pages call this straight from an effect, which would take it for a clean-up
-    if (name) window.dispatchEvent(new CustomEvent('yy:name', { detail: { page, id, name } }))
+    // kept as well as announced: the site around this window may start listening only after the name was said
+    if (name) window.dispatchEvent(new CustomEvent('yy:name', { detail: (window.__yyName = { page, id, name }) }))
   }, [])
   const missing = useCallback((id) => setGone(id), [])
   const ctx = { named, missing, characters, setCharacters, notify, openShot, openSequence, editRun, reuseInCreate, filmShotToCreate, openProject, openEdit, openCharacter, openShinobi, jobs, setJobs, info, go: setPage, sendToCreate, pictureToShot, shotFromVersion, pictureToEdit, focus, setFocus }

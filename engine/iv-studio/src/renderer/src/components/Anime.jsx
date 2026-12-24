@@ -170,7 +170,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
   return (
     <div className="anime-page create-v2 flow-page">
       <Stage compact effect="petals" art="anime" help="anime" title="Anime" kicker="Hand-drawn scenes, one look for the whole story" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
-        <ToolFlow input="A look and a scene in words" output="Drawn scenes that all match" runs="paid" runsLabel="走中转站，花积分前先确认" />
+        <ToolFlow input="A look and a scene in words" output="Drawn scenes that all match" runs="paid" />
       </Stage>
 
       <div className="create-layout">

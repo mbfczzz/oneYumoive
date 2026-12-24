@@ -172,7 +172,7 @@ export default function VideoFix({ notify, go, openEdit, openShot, characters = 
   return (
     <div className="videofix create-v2 flow-page">
       <Stage compact effect="film" art="replace" title="改视频" kicker="换人、换场景、放大、换声音，照片也能动起来" back={{ label: '工具', onClick: () => go('workflows') }}>
-        <ToolFlow input="一段视频或一张照片" output="改好的新视频，原片不动" runs="paid" runsLabel="走中转站，按量扣费" />
+        <ToolFlow input="一段视频或一张照片" output="改好的新视频，原片不动" runs="paid" />
       </Stage>
       <div className="create-layout">
         <div className="create-steps">

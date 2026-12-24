@@ -78,7 +78,6 @@ export async function splitVoice({ ffmpeg, file, vocals, background }) {
 export const now = () => new Date().toISOString()
 const DONE = ['success', 'error', 'cancelled']
 export const slug = (s) => String(s || '').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_|_$/g, '').slice(0, 40) || 'audio'
-export const seedOf = (seed) => (seed == null || seed === '' ? Math.floor(Math.random() * 2 ** 31) : Math.floor(Number(seed)))
 const busy = new Map()
 // one refresh of a record at a time, so a finished file isn't fetched twice
 const once = (id, f) => {

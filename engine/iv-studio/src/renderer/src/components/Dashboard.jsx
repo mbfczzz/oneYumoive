@@ -18,7 +18,7 @@ import { suggestions } from '../suggest'
 // all when nothing waits), then Start something as cards filtered by "I'm starting with", each saying what goes in,
 // what comes out and what it runs on, then Recent and Your cast side by side as rows of posters (PosterRails.jsx).
 // Start something: id (start(id)), name, page art, what it takes, in, out, runs (PageKit RUNS), its own runs words
-const PAID = { runs: 'paid', runsLabel: '走中转站，先显示价格' }
+const PAID = { runs: 'paid' }
 const QUICK = [
   { id: 'shot', name: 'Shot', art: 'shots', starts: ['idea', 'picture', 'video', 'character'], input: 'An idea in words', output: '一段有画面、有声音的镜头', ...PAID, about: '用自己的话写一个想法，补成镜头提示词，再由视频模型拍出来。也可以从照片或视频开始。' },
   { id: 'picture', name: 'Picture', art: 'library', starts: ['idea', 'picture', 'character'], input: 'Words, or a picture to edit', output: 'New pictures', ...PAID, about: '用文字生成图片，或者放进一张图片修改。' },
@@ -35,7 +35,7 @@ const STARTS = [
   ['video', 'A video'],
   ['character', 'A character']
 ]
-const DASH_RUNS = { paid: '走中转站，按量扣费', free: '不花钱' }
+const DASH_RUNS = { paid: '开始前先看价格', free: '免费' }
 
 
 const RECENT = 12

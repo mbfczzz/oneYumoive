@@ -215,7 +215,7 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
 
   return (
     <div className="animalcam create-v2 flow-page">
-      <Stage compact effect="film" art="animalcam" help="animalcam-project" title={v.name} kicker={`Animal Cam · ${genre} · ${v.seconds} 秒`} back={{ label: 'Animal Cam', onClick: back }}>
+      <Stage compact effect="film" art="animalcam" help="animalcam-project" title={v.name} kicker={`${genre} · ${v.seconds} 秒 · 9:16`} back={{ label: 'Animal Cam', onClick: back }}>
       </Stage>
 
       <div className="ac-top">
@@ -223,9 +223,6 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
           <span className="mono small dim">Name</span>
           <input className="ac-name" key={`name:${v.name}`} defaultValue={v.name} aria-label="Name" onBlur={(e) => e.target.value !== v.name && save({ name: e.target.value })} />
         </label>
-        <span className="mono small dim ac-top-facts">
-          {v.animal.name || 'Your animal'} · {genre} · {v.seconds} 秒 · 9:16
-        </span>
         <div className="mv-progress">
           <span className="mv-progress-n">
             {v.check.items.length - v.check.misses}
@@ -240,10 +237,10 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
 
       <div className="create-layout">
         <div className="create-steps">
-          <Step n={1} title="你的动物" sub="它是谁，多大，穿什么。" className="ac-s0" done={v.animal.sheet ? 'Sheet ready' : v.animal.characterId ? 'Character picked' : false} right={missesAt(0) > 0 && <span className="ac-step-miss">{missesAt(0)}</span>}>
+          <Step n={1} title="你的动物" sub="它是谁，多大，穿什么。" className="ac-s0" done={v.animal.sheet ? 'Sheet ready' : v.animal.characterId ? 'Character picked' : false} right={missesAt(0) > 0 && <span className="ac-step-miss">{`还差 ${missesAt(0)} 项`}</span>}>
             <Animal {...props} />
           </Step>
-          <Step n={2} title="想法" sub="The idea in one line, the genre and how long." className="ac-s1" right={missesAt(1) > 0 && <span className="ac-step-miss">{missesAt(1)}</span>}>
+          <Step n={2} title="想法" sub="The idea in one line, the genre and how long." className="ac-s1" right={missesAt(1) > 0 && <span className="ac-step-miss">{`还差 ${missesAt(1)} 项`}</span>}>
             <Idea {...props} />
           </Step>
           <Step n={3} title="检查和拍摄" sub="补齐下面几处，拍出来才像真的。" className="ac-s6">
@@ -253,7 +250,7 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
           <details className="pk-fold ac-more" open={moreOpen} onToggle={(e) => setMoreOpen(e.target.open)}>
             <summary>
               <b>More</b> <span className="dim">· filled in from the genre. Open any to change it.</span>
-              {MORE.reduce((n, [k]) => n + missesAt(k), 0) > 0 && <span className="ac-step-miss">{MORE.reduce((n, [k]) => n + missesAt(k), 0)}</span>}
+              {MORE.reduce((n, [k]) => n + missesAt(k), 0) > 0 && <span className="ac-step-miss">{`还差 ${MORE.reduce((n, [k]) => n + missesAt(k), 0)} 项`}</span>}
             </summary>
             <div className="pk-fold-body">
               {MORE.map(([k, name, line]) => {
@@ -264,7 +261,7 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
                     <button className="ac-part-head" aria-expanded={isOpen} onClick={() => setPart(isOpen ? null : k)}>
                       <b>{STEPS[k][0]}</b>
                       <span className="small dim ac-part-line">{line(v) || STEPS[k][1]}</span>
-                      {missesAt(k) > 0 && <span className="ac-step-miss" title={`还差 ${missesAt(k)} 项`}>{missesAt(k)}</span>}
+                      {missesAt(k) > 0 && <span className="ac-step-miss">{`还差 ${missesAt(k)} 项`}</span>}
                     </button>
                     {isOpen && (
                       <div className="ac-part-body">
@@ -594,15 +591,13 @@ function Film({ v, id, save, run, busy, notify, live, go, openEdit, takes: count
       <ul className="ac-checklist">
         {misses.map((x) => (
           <li key={x.key} className="miss">
-            <span className="ac-tick" aria-hidden="true">!</span>
-            <span>
-              {x.label}
-              <br />
-                  <span className="small dim">{x.why} </span>
-                  <button className="link-btn mono small" onClick={() => go(x.step)}>
-                    去改
-                  </button>
+            <span className="ac-check-words">
+              <b>{x.label}</b>
+              <span className="small dim">{x.why}</span>
             </span>
+            <button className="btn btn-small" onClick={() => go(x.step)}>
+              去改
+            </button>
           </li>
         ))}
       </ul>

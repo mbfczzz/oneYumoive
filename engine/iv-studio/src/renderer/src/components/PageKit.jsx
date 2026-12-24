@@ -191,7 +191,8 @@ export function ChoiceCard({ name, tag, line, need, runs, runsLabel, on = false,
         {tag && <span className="pk-choice-tag mono">{tag}</span>}
       </span>
       <span className="pk-choice-line small">{line}</span>
-      <span className="pk-choice-runs small">{why ? <span className="dim">{why}</span> : <RunsDot runs={runs} label={runsLabel} className="wf-runs" />}</span>
+      {/* every choice on a page is paid the same way, so only a reason, a note of its own or "free" is worth a line */}
+      {(why || runsLabel || (runs && runs !== 'paid')) && <span className="pk-choice-runs small">{why ? <span className="dim">{why}</span> : <RunsDot runs={runs} label={runsLabel} className="wf-runs" />}</span>}
       {need && <span className="pk-choice-need small dim">{need}</span>}
     </button>
   )
@@ -305,7 +306,7 @@ export function usePages(list, step = 20, key = '', noun = '') {
     left > 0 ? (
       <div className="pk-more">
         <button className="btn" onClick={() => setN(n + step)}>
-          Show {Math.min(step, left)} more{noun ? ` ${noun}` : ''}
+          {`Show ${Math.min(step, left)} more${noun ? ` ${noun}` : ''}`}
         </button>
         <span className="small dim">
           {n} of {list.length}

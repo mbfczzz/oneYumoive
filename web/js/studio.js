@@ -48,7 +48,7 @@ function named(e) { label = { ...e.detail, id: e.detail.id || null }; if (locati
 const put = (to) => { asked = Date.now(); frame.contentWindow.__yyOpen(to) }
 function build() {
   frame = h('iframe', { title: '工作室', src: '/studio/?in=1', allow: 'fullscreen; microphone; clipboard-write; autoplay' }); box = h('div', { class: 'studio', hidden: true }, h('div', { class: 'loading' }, '正在打开…'), frame); document.body.append(box)
-  frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); w.addEventListener('keydown', () => {}, { passive: true }) }
+  frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); if (w.__yyName) named({ detail: w.__yyName }); w.addEventListener('keydown', () => {}, { passive: true }) }
 }
 export function hide() { if (box) box.hidden = true; clearTimeout(off) }
 export function drop() { box?.remove(); box = frame = now = null }

@@ -10,7 +10,7 @@ import { SoundDialog } from './edit/SoundHere'
 // Audio -> Sounds: sound effects, ambiences, one-shots and loops from a description (Stable Audio 3, sounds.js).
 const S = () => window.ivstudio.sounds
 const DONE = ['success', 'error', 'cancelled']
-const blank = { kind: 'sfx', idea: '', description: '', seconds: 4, takes: 2, name: '', seed: '' }
+const blank = { kind: 'sfx', idea: '', description: '', seconds: 4, takes: 2, name: '' }
 const KIND_ICON = {
   sfx: 'M4 12h3l3-7 4 14 3-7h3',
   ambience: 'M3 15c2-3 4-3 6 0s4 3 6 0 4-3 6 0M3 9c2-3 4-3 6 0s4 3 6 0 4-3 6 0',
@@ -45,12 +45,12 @@ function SoundRow({ sound, kinds, edits, notify, reuse, reload, openEdit }) {
     }
   }
   async function remove() {
-    if (!(await ask({ title: `Delete “${sound.name}”?`, message: making ? 'It is still being made: this stops it.' : 'Its files in the sounds folder go too. The copy in ComfyUI\'s output folder stays.', confirm: 'Delete', danger: true }))) return
+    if (!(await ask({ title: `Delete “${sound.name}”?`, message: making ? 'It is still being made: this stops it.' : 'Its files in the sounds folder go too.', confirm: 'Delete', danger: true }))) return
     await S().delete(sound.id).catch((err) => notify(err.message))
     reload()
   }
   const kind = kinds.find((k) => k.id === sound.kind)?.label || 'Sound'
-  const meta = [kind, `${sound.seconds} s`, sound.takes > 1 && `${sound.takes} takes`, `seed ${sound.seed}`, sound.seconds_taken && `made in ${sound.seconds_taken} s`].filter(Boolean).join(' · ')
+  const meta = [kind, `${sound.seconds} s`, sound.takes > 1 && `${sound.takes} takes`, sound.seconds_taken && `made in ${sound.seconds_taken} s`].filter(Boolean).join(' · ')
   const menu = (take) => [
     { divider: true, label: 'Add to an edit' },
     { label: 'A new edit', onClick: () => toEdit(take, null) },
@@ -124,7 +124,6 @@ export function SoundsPage({ notify, openEdit, go }) {
   const [edits, setEdits] = useState([])
   const [busy, setBusy] = useState(false)
   const [writing, setWriting] = useState(false)
-  const [more, setMore] = useState(false)
   const [q, setQ] = useState('')
   const [videoSpec, setVideoSpec] = useState(null) // For part of a video: { file, from, to }
   const top = useRef(null)
@@ -165,9 +164,8 @@ export function SoundsPage({ notify, openEdit, go }) {
   async function make() {
     setBusy(true)
     try {
-      const sound = await S().create({ kind: form.kind, description: form.description, seconds: Number(form.seconds), takes: Number(form.takes), name: form.name, seed: form.seed === '' ? null : Number(form.seed) })
+      const sound = await S().create({ kind: form.kind, description: form.description, seconds: Number(form.seconds), takes: Number(form.takes), name: form.name })
       if (sound?.jobId) startRender({ kind: 'jobs', jobs: [sound.jobId], name: sound.name, open: { page: 'sounds', id: sound.id }, what: 'sound' })
-      set({ seed: '' })
       reload()
     } catch (err) {
       notify(err.message)
@@ -199,7 +197,7 @@ export function SoundsPage({ notify, openEdit, go }) {
 
       <Group id="sounds-new" title="New sound" sub="Pick what you have.">
       <div className="pk-choices pk-sound-starts" role="radiogroup" aria-label="New sound from">
-        <ChoiceCard name="Words" role="radio" aria-checked={!videoSpec} on={!videoSpec} line={<InOut input="What makes it, and where" output="Up to 4 takes to pick from" />} runs="paid" runsLabel="走中转站，按量扣费" onClick={() => setVideoSpec(null)} />
+        <ChoiceCard name="Words" role="radio" aria-checked={!videoSpec} on={!videoSpec} line={<InOut input="What makes it, and where" output="Up to 4 takes to pick from" />} runs="paid" onClick={() => setVideoSpec(null)} />
         <ChoiceCard
           name="Part of a video"
           role="radio"
@@ -207,7 +205,6 @@ export function SoundsPage({ notify, openEdit, go }) {
           on={!!videoSpec}
           line={<InOut input="A video and the stretch that needs sound" output="A sound fitted to it, in a new edit" />}
           runs="paid"
-          runsLabel="走中转站，按量扣费"
           onClick={pickVideo}
         />
       </div>
@@ -241,7 +238,7 @@ export function SoundsPage({ notify, openEdit, go }) {
               <div className="music-length">
                 <input type="range" min={1} max={Math.min(60, max)} step={1} value={Math.min(form.seconds, 60)} onChange={(e) => set({ seconds: Number(e.target.value) })} aria-label="Seconds" />
                 <input className="mini" type="number" min={1} max={max} value={form.seconds} onChange={(e) => set({ seconds: e.target.value })} aria-label="Seconds" />
-                <span className="dim small">s</span>
+                <span className="dim small">seconds</span>
               </div>
             </div>
             <div className="field">
@@ -256,27 +253,12 @@ export function SoundsPage({ notify, openEdit, go }) {
             </div>
           </div>
 
-          <div className={`more-settings ${more ? 'open' : ''}`}>
-            <button type="button" className="more-settings-toggle mono" onClick={() => setMore((m) => !m)} aria-expanded={more}>
-              {more ? '−' : '+'} More settings
-              <span className="dim">{[form.name && `“${form.name}”`, form.seed !== '' && `seed ${form.seed}`].filter(Boolean).join(' · ')}</span>
-            </button>
-            {more && (
-              <div className="more-settings-body">
-                <label className="field">
-                  <span className="field-label mono">
-                    Name <span className="dim">· optional</span>
-                  </span>
-                  <input value={form.name} placeholder="The description's first words otherwise" onChange={(e) => set({ name: e.target.value })} />
-                </label>
-                <label className="field">
-                  <span className="field-label mono">Seed</span>
-                  <input className="mini seed-input" type="number" value={form.seed} placeholder="Random" onChange={(e) => set({ seed: e.target.value })} />
-                  <span className="field-hint dim small">The same description, length and seed give the same sound.</span>
-                </label>
-              </div>
-            )}
-          </div>
+          <label className="field">
+            <span className="field-label mono">
+              Name <span className="dim">· optional</span>
+            </span>
+            <input value={form.name} placeholder="The description's first words otherwise" onChange={(e) => set({ name: e.target.value })} />
+          </label>
 
           <div className="composer-foot end">
             <button className="btn btn-primary" disabled={busy || !status?.ready || !form.description.trim()} onClick={make}>

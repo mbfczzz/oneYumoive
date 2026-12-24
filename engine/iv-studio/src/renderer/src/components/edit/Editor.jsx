@@ -530,7 +530,7 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
         <span className="ed-chips">
           <span className="ed-chip mono">{format.label}</span>
           <span className="ed-chip mono">{edit.settings.fps} fps</span>
-          <span className="ed-chip mono">{timecode(length)}</span>
+          <span className="ed-chip mono" title={timecode(length)}>{`${Math.floor(length / 60)}:${String(Math.floor(length % 60)).padStart(2, '0')}`}</span>
         </span>
         <div className="ed-export">
           <span className="ed-help">

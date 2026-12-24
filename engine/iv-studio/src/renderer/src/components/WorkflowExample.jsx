@@ -196,10 +196,23 @@ function Single({ dir, ex, still }) {
   const main = useRef(null)
   const v = useVideos(main, [], { stillStart: still })
   const [t, setT] = useState(0)
+  // the frame takes the video's own shape, so nothing is boxed in black: a wide one fills the pop-up's width, an
+  // upright one stands in the middle
+  const [shape, setShape] = useState(null)
   return (
     <>
-      <div className="wfx-single">
-        <video ref={main} src={fileUrl(dir, ex.video)} poster={fileUrl(dir, posterOf(ex.video))} muted loop playsInline preload="auto" onTimeUpdate={(e) => setT(e.currentTarget.currentTime)} />
+      <div className={`wfx-single ${shape ? (shape >= 1.3 ? 'wide' : 'tall') : ''}`} style={shape ? { aspectRatio: String(shape) } : undefined}>
+        <video
+          ref={main}
+          src={fileUrl(dir, ex.video)}
+          poster={fileUrl(dir, posterOf(ex.video))}
+          muted
+          loop
+          playsInline
+          preload="auto"
+          onLoadedMetadata={(e) => e.currentTarget.videoWidth && setShape(+(e.currentTarget.videoWidth / e.currentTarget.videoHeight).toFixed(4))}
+          onTimeUpdate={(e) => setT(e.currentTarget.currentTime)}
+        />
       </div>
       {ex.strip && <Strip parts={ex.strip} t={t} />}
       <Controls {...v} sound={ex.sound} />

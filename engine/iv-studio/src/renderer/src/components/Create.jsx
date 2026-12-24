@@ -883,7 +883,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 <input type="range" min={lenMin} max={lenMax} step={1} value={form.seconds} onChange={(e) => set({ seconds: Number(e.target.value) })} aria-label="Length in seconds" />
                 <div className="length-marks mono" aria-hidden="true">
                   {(hw ? [2, 10, 20, 30, 45] : kl ? [3, 10, 20, 30, 45] : [4, 10, 20, 30]).map((s) => (<span key={s} style={{ left: `${((s - lenMin) / (lenMax - lenMin)) * 100}%` }}>
-                      {s}s
+                      {`${s} s`}
                     </span>))}
                 </div>
               </div>

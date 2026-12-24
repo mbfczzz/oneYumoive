@@ -27,6 +27,25 @@ function targetOf(step) {
 
 const usable = (step) => !step.at || !!targetOf(step)
 
+// Only what shows of a part: inside a box that scrolls or clips (the render tray's list), the light stops at that
+// box's edges instead of running on past it
+const shownOf = (el, r) => {
+  let top = r.top
+  let left = r.left
+  let bottom = r.bottom
+  let right = r.right
+  for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+    const s = getComputedStyle(a)
+    if (!/(auto|scroll|hidden|clip)/.test(`${s.overflowX} ${s.overflowY}`)) continue
+    const b = a.getBoundingClientRect()
+    top = Math.max(top, b.top)
+    left = Math.max(left, b.left)
+    bottom = Math.min(bottom, b.bottom)
+    right = Math.min(right, b.right)
+  }
+  return { top, left, bottom, right, width: Math.max(0, right - left), height: Math.max(0, bottom - top) }
+}
+
 // a part taller than the window less room for the card is shown from its top
 const tallOf = (r) => r.height > window.innerHeight - 260
 
@@ -146,8 +165,9 @@ export default function TourHost() {
       if (!el) return setRect(null)
       const r = el.getBoundingClientRect()
       const floor = floorOf(el, r)
-      const top = Math.max(r.top, floor)
-      setRect({ top, left: r.left, width: r.width, height: Math.max(0, Math.min(r.bottom, window.innerHeight - 12) - top) })
+      const seen = shownOf(el, r)
+      const top = Math.max(seen.top, floor)
+      setRect({ top, left: seen.left, width: seen.width, height: Math.max(0, Math.min(seen.bottom, window.innerHeight - 12) - top) })
       // a title-bar part never scrolls: scrolling the page under it moves nothing but the page
       if (inBar(el)) return
       bring(el, r, floor, 'smooth')
@@ -197,9 +217,10 @@ export default function TourHost() {
     const tick = () => {
       const el = elRef.current
       if (el && el.isConnected) {
-        const b = el.getBoundingClientRect()
+        const b0 = el.getBoundingClientRect()
+        const b = shownOf(el, b0)
         // only the part on screen, so a part taller than the window still shows its whole frame
-        const top = Math.max(b.top, floorOf(el, b))
+        const top = Math.max(b.top, floorOf(el, b0))
         const bottom = Math.min(b.bottom, window.innerHeight - 12)
         const r = { top, left: b.left, width: b.width, height: Math.max(0, bottom - top) }
         setRect((o) => (o && Math.abs(o.top - r.top) < 0.5 && Math.abs(o.left - r.left) < 0.5 && Math.abs(o.width - r.width) < 0.5 && Math.abs(o.height - r.height) < 0.5 ? o : { top: r.top, left: r.left, width: r.width, height: r.height }))
@@ -298,9 +319,11 @@ export default function TourHost() {
           <span className="tour-kicker mono" title={tour.title}>
             {tour.title}
           </span>
-          <span className="tour-count mono">
-            {i + 1} of {tour.steps.length}
-          </span>
+          {tour.steps.length > 1 && (
+            <span className="tour-count mono">
+              {i + 1} of {tour.steps.length}
+            </span>
+          )}
           <button className="tour-x" aria-label="Close the tour" onClick={close}>
             ×
           </button>
