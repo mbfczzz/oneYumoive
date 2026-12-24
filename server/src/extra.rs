@@ -55,10 +55,12 @@ async fn gray(f: &Path, at: Option<f64>, w: i64, h: i64, frames: i64, fps: i64) 
 pub async fn faces(f: &Path, at: Option<f64>) -> Result<Vec<[f64; 4]>> {
     let m = media::probe(f).await?; let (w, h) = (m["w"].as_i64().unwrap_or(0), m["h"].as_i64().unwrap_or(0)); if w < 40 || h < 40 { return Ok(vec![]) }
     let k = (720.0 / w.max(h) as f64).min(1.0); let (sw, sh) = ((w as f64 * k) as i64, (h as f64 * k) as i64); let px = gray(f, at, sw, sh, 1, 1).await?; if px.len() < (sw * sh) as usize { return Ok(vec![]) }
-    tokio::task::spawn_blocking(move || {
-        let model = rustface::read_model(std::io::Cursor::new(&include_bytes!("../data/face.bin")[..]))?; let mut d = rustface::create_detector_with_model(model); d.set_min_face_size(24); d.set_score_thresh(3.0); d.set_pyramid_scale_factor(0.8); d.set_slide_window_step(4, 4);
-        Ok(d.detect(&rustface::ImageData::new(&px, sw as u32, sh as u32)).iter().map(|x| { let b = x.bbox(); [b.x() as f64 / sw as f64, b.y() as f64 / sh as f64, b.width() as f64 / sw as f64, b.height() as f64 / sh as f64] }).collect())
-    }).await?
+    tokio::task::spawn_blocking(move || detect(&px, sw as u32, sh as u32)).await?
+}
+/// 在灰度像素里找人脸
+fn detect(px: &[u8], w: u32, h: u32) -> Result<Vec<[f64; 4]>> {
+    let model = rustface::read_model(std::io::Cursor::new(&include_bytes!("../data/face.bin")[..]))?; let mut d = rustface::create_detector_with_model(model); d.set_min_face_size(24); d.set_score_thresh(3.0); d.set_pyramid_scale_factor(0.8); d.set_slide_window_step(4, 4);
+    let (fw, fh) = (w as f64, h as f64); Ok(d.detect(&rustface::ImageData::new(px, w, h)).iter().map(|x| { let b = x.bbox(); [b.x() as f64 / fw, b.y() as f64 / fh, b.width() as f64 / fw, b.height() as f64 / fh] }).collect())
 }
 /// 当长相参考的照片：有没有脸、脸够不够大
 pub async fn face_note(f: &Path, m: &Value) -> Option<String> {
@@ -130,9 +132,11 @@ pub fn acting(d: &Doc, l: &Line) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[tokio::test]
-    async fn finds_faces_in_portraits_only() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/img"); assert!(!faces(&dir.join("actor-linchuan.jpg"), None).await.unwrap().is_empty()); assert!(faces(&dir.join("scene-station.jpg"), None).await.unwrap().is_empty());
+    /// 用解好码的灰度图测，构建机上没有 ffmpeg 也能跑。图来自 web/img 的 actor-linchuan 和 scene-station，宽 360
+    #[test]
+    fn finds_faces_in_portraits_only() {
+        let n = |px: &[u8]| detect(px, 360, (px.len() / 360) as u32).unwrap().len();
+        assert_eq!(n(include_bytes!("../testdata/portrait-360.gray")), 1); assert_eq!(n(include_bytes!("../testdata/station-360.gray")), 0);
     }
     #[test]
     fn voice_directions_reach_the_dubbing() {
