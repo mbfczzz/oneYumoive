@@ -92,7 +92,7 @@ void main(){
 }`
 
 /** el：画布；at()：返回当前在第几幕（可带小数）；covers：用户自己的封面，混进画面里 */
-export function stage(el, { at, covers = [], intro = true, dim = 1, need3d = false, lost: gone }) {
+export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, need3d = false, lost: gone }) {
   // 先问有没有硬件加速；没有的话，首页用最低画质的静止画面，登录页直接放剧照
   const o = { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' }; let gl = el.getContext('webgl2', { ...o, failIfMajorPerformanceCaveat: true }); let soft = !gl; if (soft && need3d) return null; gl ||= el.getContext('webgl2', o); if (!gl) return null
   // 有的浏览器用处理器硬算也不说，看名字认出来
@@ -113,8 +113,35 @@ export function stage(el, { at, covers = [], intro = true, dim = 1, need3d = fal
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, pics); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 8, gl.SRGB8_ALPHA8, W, H, list.length); tune(gl.TEXTURE_2D_ARRAY)
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, cover); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])); tune(gl.TEXTURE_2D)
   let dead = false, fresh = [], mips = 0
+  // 活的画面：有短片的那几张轮流在墙上放（同时最多两段，小屏和吃力的机器一段；要求减少动态或没有硬件加速时不放）。
+  // 每帧把短片的画面画进它那一层，连同下两级缩略层（稍虚的也跟着动）；开头结尾各有不到半秒和原图叠化，放完一遍换回原图，轮到别的。
+  // clips：贴图地址 → 短片地址
+  const clipAt = list.map((s) => clips[s] || ''), ims = [], shows = [], played = new Map(), h1 = document.createElement('canvas'), h2 = document.createElement('canvas'), x1 = h1.getContext('2d'), x2 = h2.getContext('2d'); h1.width = W >> 1; h1.height = H >> 1; h2.width = W >> 2; h2.height = H >> 2
+  let rest = clipAt.some(Boolean) ? 0 : Infinity // 一段短片都没有就不用找
+  const lay = (src, w, h) => { const k = Math.max(W / w, H / h); cx.drawImage(src, (W - w * k) / 2, (H - h * k) / 2, w * k, h * k) }
+  const send = (l) => { x1.drawImage(cv, 0, 0, h1.width, h1.height); x2.drawImage(h1, 0, 0, h2.width, h2.height); gl.activeTexture(gl.TEXTURE0); [cv, h1, h2].forEach((c, i) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, l, c.width, c.height, 1, gl.RGBA, gl.UNSIGNED_BYTE, c)) }
+  const quit = (sh) => { const i = shows.indexOf(sh); if (i >= 0) shows.splice(i, 1); const v = sh.v, im = ims[sh.l]; v.pause(); v.removeAttribute('src'); try { v.load() } catch {} if (!dead && im) { lay(im, im.width, im.height); send(sh.l) } }
+  function live(now, yaw, pitch, L) {
+    for (const sh of [...shows]) {
+      const v = sh.v; if (sh.bad || v.ended) { played.set(sh.l, now); if (sh.bad) clipAt[sh.l] = ''; quit(sh); rest = now + 900; continue }
+      if (v.readyState < 2 || v.currentTime === sh.t) continue
+      sh.t = v.currentTime; lay(v, v.videoWidth, v.videoHeight); const d = v.duration || 0, a = Math.max(1 - sh.t / 0.45, d ? 1 - (d - sh.t) / 0.45 : 0), im = ims[sh.l]
+      if (a > 0 && im) { cx.globalAlpha = Math.min(1, a); lay(im, im.width, im.height); cx.globalAlpha = 1 } send(sh.l)
+    }
+    if (now < rest || shows.length >= (small || low > 1 ? 1 : 2) || queue.length || fresh.length) return
+    // 挑一张：在画面里、对着镜头、清楚、够大的；刚放过的先歇着
+    const cy = Math.cos(yaw), sy2 = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), focus = dist + L[0]; let best = -1, top = 0.02
+    for (let i = 1; i < N; i++) {
+      const o = pos[i], l = o.l; if (l < 0 || !clipAt[l] || !ims[l] || o.al < 0.7 || shows.some((x) => x.l === l) || now - (played.get(l) ?? -1e9) < 14000 || turn(o.q, [0, 0, 1])[2] < 0.5) continue
+      const x = cy * o.x + sy2 * o.z, z0 = -sy2 * o.x + cy * o.z, y = cp * o.y - sp * z0, far = dist - (sp * o.y + cp * z0); if (far < 1) continue
+      const nx = x * fx / far, ny = y * fy / far; if (Math.abs(nx) > 0.86 || Math.abs(ny) > 0.82) continue
+      const sc = o.s / far / (1 + 14 * Math.max(0, Math.abs(far - focus) / focus - L[2])) * (1 - 0.35 * Math.hypot(nx, ny)); if (sc > top) { top = sc; best = l }
+    }
+    if (best < 0) { rest = now + 600; return }
+    const v = document.createElement('video'), sh = { l: best, v, t: -1, bad: false }; v.muted = true; v.playsInline = true; v.preload = 'auto'; v.addEventListener('error', () => { sh.bad = true }); v.src = clipAt[best]; shows.push(sh); rest = now + 1600; v.play().catch(() => { sh.bad = true })
+  }
   const put = ([im, l]) => { const s = Math.max(W / im.width, H / im.height), w = im.width * s, h = im.height * s; cx.drawImage(im, (W - w) / 2, (H - h) / 2, w, h); gl.activeTexture(gl.TEXTURE0); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, W, H, 1, gl.RGBA, gl.UNSIGNED_BYTE, cv); fresh.push(l) }
-  list.forEach((s, l) => { const im = new Image(); im.onload = () => { if (!dead) { queue.push([im, l]); wake() } }; im.src = s })
+  list.forEach((s, l) => { const im = new Image(); im.onload = () => { if (!dead) { ims[l] = im; queue.push([im, l]); wake() } }; im.src = s })
   { const im = new Image(); im.onload = () => { if (dead) return; const c2 = document.createElement('canvas'); c2.width = 1505; c2.height = 941; c2.getContext('2d').drawImage(im, (1505 - im.width) / 2, 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, cover); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, c2); gl.generateMipmap(gl.TEXTURE_2D); born.set(-1, -9); wake() }; im.src = '/img/hd/cover.jpg' }
 
   // 一张卡片：横向分 24 格，好弯成弧面
@@ -175,6 +202,7 @@ export function stage(el, { at, covers = [], intro = true, dim = 1, need3d = fal
     const cy = Math.cos(yaw), si = Math.sin(yaw); order.sort((i, j) => (-si * pos[i].x + cy * pos[i].z) - (-si * pos[j].x + cy * pos[j].z))
     let n = 0; for (const i of order) { const o = pos[i]; if (o.al < 0.004 || o.z > dist - 0.5) continue; data.set([o.x, o.y, o.z, o.s, ...o.q, o.b, o.l, o.al, o.r], n++ * 12) }
     const film = on2(FILM), mir = wide ? on2(MIRROR) : 0, L = LENS[a].map((v, i) => mix(v, LENS[b][i], ease(f))), taps = [22, 14, 9, 0][low]
+    if (calm) { if (shows.length) [...shows].forEach(quit) } else live(now, yaw, pitch, L)
 
     into(main); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindVertexArray(none); gl.useProgram(B[0]); gl.uniform1f(B[1].t, T); gl.uniform1f(B[1].beam, dim); gl.uniform1f(B[1].asp, el.width / el.height); gl.uniform1f(B[1].floorOn, mir); gl.uniform2f(B[1].mo, sx, sy); gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); if (on2(FILM) > 0.02) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL) } gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data)
@@ -190,9 +218,9 @@ export function stage(el, { at, covers = [], intro = true, dim = 1, need3d = fal
   }
   function wake() { if (!raf && !dead) raf = requestAnimationFrame(draw) }
   const move = (e) => { if (calm || e.pointerType === 'touch') return; mx = e.clientX / innerWidth * 2 - 1; my = e.clientY / innerHeight * 2 - 1 }
-  const ro = new ResizeObserver(size), io = new IntersectionObserver(([e]) => { shown = e.isIntersecting; if (shown) wake() }); ro.observe(el); io.observe(el)
+  const ro = new ResizeObserver(size), idle = () => shows.forEach((sh) => (shown && !document.hidden ? sh.v.play().catch(() => {}) : sh.v.pause())), io = new IntersectionObserver(([e]) => { shown = e.isIntersecting; idle(); if (shown) wake() }); ro.observe(el); io.observe(el)
   const lost = (e) => { e.preventDefault(); if (dead) return; stop(); gone?.() }
-  addEventListener('pointermove', move, { passive: true }); addEventListener('scroll', wake, { passive: true }); document.addEventListener('visibilitychange', wake); el.addEventListener('webglcontextlost', lost)
-  function stop() { if (dead) return; dead = true; cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); removeEventListener('pointermove', move); removeEventListener('scroll', wake); document.removeEventListener('visibilitychange', wake); el.removeEventListener('webglcontextlost', lost); gl.getExtension('WEBGL_lose_context')?.loseContext() }
+  addEventListener('pointermove', move, { passive: true }); addEventListener('scroll', wake, { passive: true }); document.addEventListener('visibilitychange', wake); document.addEventListener('visibilitychange', idle); el.addEventListener('webglcontextlost', lost)
+  function stop() { if (dead) return; dead = true; [...shows].forEach(quit); document.removeEventListener('visibilitychange', idle); cancelAnimationFrame(raf); ro.disconnect(); io.disconnect(); removeEventListener('pointermove', move); removeEventListener('scroll', wake); document.removeEventListener('visibilitychange', wake); el.removeEventListener('webglcontextlost', lost); gl.getExtension('WEBGL_lose_context')?.loseContext() }
   size(); return { stop, wake }
 }

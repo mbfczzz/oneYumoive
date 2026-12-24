@@ -19,11 +19,12 @@ pub async fn catalog(_: User) -> R { let mut cat = lexicon::CATALOG.clone(); cat
 
 // ---------------------------------------------------------------- 项目
 pub async fn projects(u: User, State(a): State<S>, Query(q): Q) -> R {
-    let db = a.db(); let mut s = db.prepare("SELECT p.id,p.title,p.version,p.updated,p.doc,(SELECT count(*) FROM segments g JOIN jobs j ON j.id=g.job WHERE j.project=p.id AND g.status IN ('queued','submitting','running','unknown')) FROM projects p WHERE p.owner=? AND p.deleted=? ORDER BY p.updated DESC")?;
+    // clip：这部片子最近做好的一段视频，首页卡片拿它当“活的封面”
+    let db = a.db(); let mut s = db.prepare("SELECT p.id,p.title,p.version,p.updated,p.doc,(SELECT count(*) FROM segments g JOIN jobs j ON j.id=g.job WHERE j.project=p.id AND g.status IN ('queued','submitting','running','unknown')),(SELECT g.asset FROM segments g JOIN jobs j ON j.id=g.job JOIN assets x ON x.id=g.asset AND x.kind='clip' WHERE j.project=p.id AND g.status='done' ORDER BY j.created DESC, g.idx LIMIT 1) FROM projects p WHERE p.owner=? AND p.deleted=? ORDER BY p.updated DESC")?;
     let v: Vec<Value> = s.query_map(params![u.id, q.contains_key("deleted")], |r| {
         let d: Doc = serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default();
         let cover = d.shots.iter().map(|s| s.still.clone()).chain(d.scenes.iter().map(|s| s.place.asset.clone())).find(|x| !x.is_empty()).unwrap_or_else(|| lexicon::item("types", &d.video_type)["img"].as_str().map(|i| format!("lib:{i}")).unwrap_or_default());
-        Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "version": r.get::<_, i64>(2)?, "updated": r.get::<_, i64>(3)?, "active": r.get::<_, i64>(5)?, "cover": cover, "type": lexicon::name_of("types", &d.video_type), "medium": lexicon::name_of("mediums", &d.medium), "duration_ms": d.duration_ms, "aspect": d.aspect, "last_step": d.last_step, "last_device": d.last_device, "shots": d.shots.len(), "stills": d.shots.iter().filter(|s| !s.still.is_empty()).count(), "cut": d.timeline.len(), "parent": d.parent}))
+        Ok(json!({"id": r.get::<_, String>(0)?, "title": r.get::<_, String>(1)?, "version": r.get::<_, i64>(2)?, "updated": r.get::<_, i64>(3)?, "active": r.get::<_, i64>(5)?, "cover": cover, "type": lexicon::name_of("types", &d.video_type), "medium": lexicon::name_of("mediums", &d.medium), "duration_ms": d.duration_ms, "aspect": d.aspect, "last_step": d.last_step, "last_device": d.last_device, "shots": d.shots.len(), "stills": d.shots.iter().filter(|s| !s.still.is_empty()).count(), "cut": d.timeline.len(), "parent": d.parent, "clip": r.get::<_, Option<String>>(6)?}))
     })?.collect::<Result<_, _>>()?; Ok(Json(json!(v)))
 }
 pub async fn create(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
@@ -226,7 +227,7 @@ fn mine(a: &App, u: &User, id: &str) -> R<(String, String)> { a.db().query_row("
 async fn send(f: std::path::PathBuf, r: Request) -> Response { let mut o = tower_http::services::ServeFile::new(f).oneshot(r).await.into_response(); o.headers_mut().insert("cache-control", "private, max-age=86400".parse().unwrap()); o }
 pub async fn asset(u: User, State(a): State<S>, P(id): P<String>, Query(q): Q, r: Request) -> R<Response> { let (n, e) = mine(&a, &u, &id)?; let f = media::file_of(&a, &id).ok_or_else(gone)?;
     // ?w=640 这样的地址要缩略图：列表、卡片和胶片条用它，不用把原图整张拉下来
-    let f = match q.get("w").and_then(|w| w.parse::<u32>().ok()).filter(|w| media::THUMBS.contains(w)) { Some(w) => media::thumb(&a, &id, &f, w).await.unwrap_or(f), None => f };
+    let f = match q.get("w").and_then(|w| w.parse::<u32>().ok()).filter(|w| media::THUMBS.contains(w)) { Some(w) => media::thumb(&a, &id, &f, w).await.unwrap_or(f), None if q.contains_key("peek") => media::peek(&a, &id, &f).await.unwrap_or(f), None => f };
     let o = send(f, r).await; Ok(if q.contains_key("download") { engine::attach(o, &if n.ends_with(&format!(".{e}")) { n } else { format!("{n}.{e}") }) } else { o }) }
 /// 删除前先列出用到它的项目和镜头；确认后才清掉引用和文件
 pub async fn del_asset(u: User, State(a): State<S>, P(id): P<String>, Query(q): Q) -> R {

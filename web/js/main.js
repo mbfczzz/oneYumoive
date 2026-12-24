@@ -2,7 +2,7 @@
 import { G, $, h, api, get, post, save, flush, leave, forget, take, derive, setRender, onStatus, toast, modal, confirm, btn, link, badge, banner, kv, chip, chips, card, select, check, field, img, src, sec, when, find, act, loading, clone, HOTKEY } from './core.js'
 import Create, { isAction } from './create.js'
 import Make from './make.js'
-import { icon, ib, holdFocus, dirty, out, waiting, pickFile, ACCEPT, LINES } from './core.js'
+import { icon, ib, holdFocus, dirty, out, waiting, pickFile, ACCEPT, LINES, syncLive, LIVE, liveUrl } from './core.js'
 import { stage } from './scene.js'
 import * as studio from './studio.js'
 import { noteBusy, resume } from './kit.js'
@@ -31,6 +31,8 @@ const frame = (at, subs) => { app.className = 'instudio'; app.replaceChildren(h(
 let show = null
 const curtain = () => { show?.stop(); show = null }
 /** 放一块画布并开演；显卡或浏览器不支持时留一张剧照 */
+/** 画面墙上哪些贴图有短片：随附图用管理员做好的，自己的片子用最近做好的那一段 */
+const wallClips = (list = []) => { const m = {}; for (const k in LIVE) m[`/img/wall/${k}.webp`] = liveUrl(k, true); for (const p of list) if (p.cover && p.clip) m[src(p.cover)] ||= `/api/assets/${p.clip}?peek`; return m }
 function open3d(el, o, tries = 0) {
   curtain()
   // 画布一旦试过三维就再也透不出底图，所以换成一块真的剧照；显卡中途重置（手机切后台常见）时先放剧照，再重开一次
@@ -61,7 +63,7 @@ function landing() {
   const acts = [h('section', { class: 'act first' }, h('h1', { class: 'title rise risen', 'aria-label': '一句话，拍成一部电影。' }, rise('一句话，', '拍成一部电影。')), h('p', { class: 'lead' }, '写下一个念头。分镜、画面、配音和剪辑，一路做到成片。'), say(go)), ...LINK.map(([a, b], i) => h('section', { class: `act side s${i}` }, h('div', {}, h('h2', { class: 'title rise', 'aria-label': [a].flat().join('') }, rise(...[a].flat())), h('p', { class: 'lead' }, b)))), h('section', { class: 'act last' }, h('div', {}, h('h2', { class: 'title rise', 'aria-label': '下一部，是你的。' }, rise('下一部，', '是你的。')), btn('开始拍', () => go(''), 'p')))]
   app.className = 'show lp'; app.replaceChildren(cv, h('header', { class: 'top' }, logo(), h('span', { class: 'right' }), h('a', { class: 'btn s p', href: '#/login' }, '登录')), h('main', { class: 'reel' }, acts)); cue(app.querySelectorAll('.act .rise:not(.risen)'))
   // 滚动位置 → 第几幕
-  open3d(cv, { at: () => { const y = scrollY; for (let i = acts.length - 1; i >= 0; i--) { const a = acts[i].offsetTop - 1; if (y >= a) { const z = i + 1 < acts.length ? acts[i + 1].offsetTop - 1 : 0; return i + (z ? Math.min(1, (y - a) / (z - a)) : 0) } } return 0 } })
+  open3d(cv, { at: () => { const y = scrollY; for (let i = acts.length - 1; i >= 0; i--) { const a = acts[i].offsetTop - 1; if (y >= a) { const z = i + 1 < acts.length ? acts[i + 1].offsetTop - 1 : 0; return i + (z ? Math.min(1, (y - a) / (z - a)) : 0) } } return 0 }, clips: wallClips() })
   document.title = '一语成影 · 一句话，拍成一部电影'
 }
 
@@ -96,16 +98,18 @@ async function fromStudio(list, row, films, wait) {
   const other = [...made.map((p) => ({ ...p, page: 'project' })), ...mvs.map((p) => ({ ...p, kind: 'mv', page: 'musicvideo' }))].map((p) => ({ at: +new Date(p.updatedAt), el: () => tile(`#/studio/${p.page}/${p.id}`, p.cover ? h('img', { src: studio.file(p.cover), alt: '', loading: 'lazy' }) : img('lib:' + ({ ad: 'type-product', mv: 'style-hkneon', open: 'still-3' }[p.kind] || 'type-film')), p.name, KIND[p.kind] || '剧本短片', h('br'), when(+new Date(p.updatedAt))) }))
   if (other.length) films.parentElement.querySelector('.blank')?.remove(), films.replaceChildren(...[...list.map((p) => ({ at: p.updated, el: () => row(p) })), ...other].sort((a, b) => b.at - a.at).slice(0, 6).map((x) => x.el()))
 }
+/** 自己的片子：最近做好的一段当“活的封面”。放的是服务端压好的小样，只在有指针的设备上放（手机上不替人花流量） */
+const alive = (pic, clip) => { if (clip && !pic.dataset.live) { pic.dataset.live = `/api/assets/${clip}?peek`; pic.dataset.liveFine = '' } return pic }
 async function home() {
   G.p = null; const at = token, [list, bin] = await Promise.all([get('/projects'), get('/projects?deleted')]); if (at !== token) return; const last = list[0]; noteBusy(list)
   const open = (p) => { location.hash = `#/p/${p.id}/${p.last_step || 'type'}` }, make = async (b) => { const v = await post('/projects', b); take(v); G.ui = {}; location.hash = `#/p/${v.id}/${b.sample ? 'brief' : 'type'}` }
-  const row = (p) => h('div', { class: 'pick mine' }, h('a', { class: 'go', href: `#/p/${p.id}/${p.last_step || 'type'}` }, p.cover ? img(p.cover, '', '', 640) : h('div', { class: 'ph initial', 'aria-hidden': 'true' }, [...p.title][0]), h('div', { class: 'cap' }, p.title), h('p', { class: 'sub' }, [p.type, p.medium, `${sec(p.duration_ms)} 秒`].filter(Boolean).join('　'), h('br'), p.active ? h('span', { class: 'mint' }, `${p.active} 段正在生成`) : `${when(p.updated)}${p.last_device ? `在${p.last_device}上编辑` : ''}`)), ib('trash', '移到回收站', async () => { await api('DELETE', `/projects/${p.id}`); home(); toast(`《${p.title}》已移到回收站。`, false, ['撤销', async () => { await api('DELETE', `/projects/${p.id}?restore`); if (location.hash.length < 3) home() }]) }))
+  const row = (p) => h('div', { class: 'pick mine' }, h('a', { class: 'go', href: `#/p/${p.id}/${p.last_step || 'type'}` }, p.cover ? alive(img(p.cover, '', '', 640), p.clip) : h('div', { class: 'ph initial', 'aria-hidden': 'true' }, [...p.title][0]), h('div', { class: 'cap' }, p.title), h('p', { class: 'sub' }, [p.type, p.medium, `${sec(p.duration_ms)} 秒`].filter(Boolean).join('　'), h('br'), p.active ? h('span', { class: 'mint' }, `${p.active} 段正在生成`) : `${when(p.updated)}${p.last_device ? `在${p.last_device}上编辑` : ''}`)), ib('trash', '移到回收站', async () => { await api('DELETE', `/projects/${p.id}`); home(); toast(`《${p.title}》已移到回收站。`, false, ['撤销', async () => { await api('DELETE', `/projects/${p.id}?restore`); if (location.hash.length < 3) home() }]) }))
   const cv = h('canvas', { class: 'sky', 'aria-hidden': 'true' }), hero = h('section', { class: 'hero' }, cv, h('div', { class: 'in' }, h('h1', { class: 'title rise risen', 'aria-label': '今天拍什么？' }, rise('今天拍什么？')), G.me.admin ? ways() : say(shoot), last && h('div', { class: 'resume' }, h('span', { class: 'dim' }, `上次做到《${last.title}》`), btn('接着做', () => open(last), 's'))))
   const admin = G.me.admin, films = h('div', { class: 'grid' }, list.slice(0, admin ? 6 : undefined).map(row)), wait = h('div', { hidden: true })
   const none = h('p', { class: 'dim', hidden: true }, '没有找到这个名字的影片。'), seek = !admin && list.length > 6 && h('input', { type: 'search', class: 'seek', placeholder: '搜索片名或类型', 'aria-label': '搜索影片', oninput: (e) => { const q = e.target.value.trim().toLowerCase(), l = list.filter((p) => !q || `${p.title} ${p.type} ${p.medium}`.toLowerCase().includes(q)); films.replaceChildren(...l.map(row)); none.hidden = l.length > 0 } })
   shell('', [hero, h('div', { class: 'below' }, wait, h('div', { class: 'head' }, h('h2', { class: 'title' }, admin ? '最近的项目' : '我的影片'), seek, admin && h('a', { class: 'btn', href: '#/studio/projects' }, '全部项目'), last && btn('空白开始', () => make({}))), last ? [films, none] : [films, h('div', { class: 'blank' }, h('p', {}, '还没有影片'), h('span', {}, '在上面写一句话就能开拍，也可以从下面挑一个示例改。'), btn('空白开始', () => make({})))], h('h2', { class: 'title', style: 'margin-top:64px' }, '从示例开始'), h('div', { class: 'g4' }, G.cat.samples.map(([id, name, sub, i]) => card({ img: i, name, sub }, false, () => make({ sample: id })))), bin.length > 0 && h('p', { style: 'margin-top:34px' }, h('a', { class: 'btn s', href: '#/bin' }, `回收站（${bin.length}）`)))])
   if (admin) fromStudio(list, row, films, wait).catch((e) => console.warn(e))
-  app.className = 'home'; open3d(cv, { at: () => 5, covers: [...new Set(list.map((p) => p.cover).filter(Boolean))].map((c) => src(c)), intro: !G.seen }); G.seen = true
+  app.className = 'home'; open3d(cv, { at: () => 5, covers: [...new Set(list.map((p) => p.cover).filter(Boolean))].map((c) => src(c)), clips: wallClips(list), intro: !G.seen }); G.seen = true
 }
 
 /** 回收站：放进来的影片一直留着，直到本人恢复或彻底删除 */
@@ -206,7 +210,9 @@ const LAY = { type: 'scene', medium: 'scene', style: 'scene', length: 'split', s
 let lastPic = ''
 function backdrop(step, d) {
   const c = G.cat.catalog, [l, id] = { type: [c.types, d.video_type], medium: [c.mediums, d.medium], style: [c.styles, d.style_id] }[step], o = find(l, id), pic = (step === 'style' && G.ui.tried?.[id]) || o?.img || { type: 'cover', medium: 'still-1', style: 'still-6' }[step], was = lastPic; lastPic = pic
-  return [h('div', { class: 'show-pic' }, was && was !== pic && img(big(was)), h('img', { class: was !== pic ? 'in' : '', src: src(big(pic)), alt: '' })), o && h('div', { class: 'show-name' }, h('b', {}, o.name), o.words && o.words !== o.name && h('p', {}, o.words))]
+  // 这张图配了短片的话，铺满的背景就是活的：看得见就放
+  const clip = big(pic).startsWith('lib:') ? liveUrl(big(pic).slice(4)) : ''
+  return [h('div', { class: 'show-pic' }, was && was !== pic && img(big(was)), h('img', { class: was !== pic ? 'in' : '', src: src(big(pic)), alt: '', 'data-live': clip || null, 'data-live-on': clip ? 'view' : null, 'data-live-loop': clip ? '' : null })), o && h('div', { class: 'show-name' }, h('b', {}, o.name), o.words && o.words !== o.name && h('p', {}, o.words))]
 }
 // 每一步要先取的数据
 const P = (x) => () => get(`/projects/${G.p.id}/${x}`)
@@ -227,13 +233,33 @@ async function pickModels(title, list, val) {
 }
 // 工作室那几项里，按用途列的（其余是按模型名列的）
 const USE = /^(配音|改视频|放大)/
+/** 设置页里“活的画面”那张卡：随附图各配一段短片，做不做、做多少由管理员定，先看价格。
+ *  它自己取状态、自己刷新，制作过程中不会把页面上别处正在填的东西冲掉 */
+function liveBox() {
+  const box = h('div', { class: 'card' }, h('h2', {}, '活的画面'), h('p', { class: 'dim' }, '正在读取…')); let lv = null, tier = '', timer = 0, was = false
+  const load = async () => { try { lv = await get('/live') } catch { return } if (was && !box.isConnected) return; was = true; tier ||= lv.tier || ''; draw(); clearTimeout(timer); const busy = lv.queued + lv.running > 0; if (busy) timer = setTimeout(load, 4000); if (busy || box.dataset.busy) get('/me').then((m) => syncLive(m.live), () => {}); box.dataset.busy = busy ? '1' : '' }
+  const send = async (m, path, body) => { lv = await api(m, path, body); load() }
+  const draw = () => {
+    const busy = lv.queued + lv.running > 0, each = () => (lv.tiers.find((t) => t.id === tier) || { each: lv.each }).each, price = h('span', {}), cost = () => price.replaceChildren(each() != null ? `每段约 ${each()} 积分` : '以中转站结算为准')
+    const make = (which, n) => async () => { const e = each(); if (await confirm(`做 ${n} 段短片？`, `用 ${lv.model}${tier ? `（${tier}）` : ''}，照着每张图生成一段。${e != null ? `每段约 ${e} 积分，共约 ${Math.round(e * n * 100) / 100} 积分` : '价格以中转站结算为准'}，由中转站扣除。做的时候可以离开这个页面。`, '开始做')) await send('POST', '/live', { which, tier }) }
+    box.replaceChildren(h('h2', {}, '活的画面'), h('p', { class: 'dim' }, '首页的画面墙、挑类型和画风的卡片和它们铺满整屏的背景，可以各配一段几秒的短片：由中转站里的视频模型照着原图生成，做好以后这些地方就是会动的画面，所有访客都看得到。'),
+      kv('已经做好', `${lv.ready} / ${lv.total} 张`), busy && kv('正在做', [lv.running && `${lv.running} 段在中转站`, lv.queued && `${lv.queued} 段排队`].filter(Boolean).join('，')), lv.model && kv('用的模型', lv.model),
+      lv.model && lv.tiers.length > 1 && h('div', { class: 'kv' }, h('span', {}, '清晰度'), select(lv.tiers.map((t) => [t.id, t.id === '720p' ? '720p（铺满整屏也清楚）' : t.id]), tier, (x) => { tier = x; cost() }, '', '短片清晰度')), lv.model && (cost(), kv('价格', price)),
+      lv.why && h('p', { class: 'dim small', style: 'margin-top:12px' }, lv.why), lv.failed.length > 0 && h('p', { class: 'oops' }, `${lv.failed.length} 张没做成：${lv.failed[0].error}`),
+      h('div', { class: 'flex', style: 'margin-top:14px' }, !lv.why && lv.todo.wall > 0 && btn(`做首页的 ${lv.todo.wall} 张`, make('wall', lv.todo.wall), 'p'), !lv.why && lv.todo.all > lv.todo.wall && btn(lv.todo.wall ? `全部 ${lv.todo.all} 张` : `做剩下的 ${lv.todo.all} 张`, make('all', lv.todo.all), lv.todo.wall ? '' : 'p'),
+        !lv.why && lv.failed.length > 0 && btn('重做没成的', () => send('POST', '/live', { which: 'failed', tier })), lv.queued > 0 && btn('排队的不做了', () => send('DELETE', '/live')),
+        lv.ready > 0 && !busy && btn('全部撤掉', async () => { if (await confirm('撤掉所有短片？', '画面会变回静态图。已经花掉的积分不会退回，以后想要得重新做。', '撤掉')) await send('DELETE', '/live?clips') })))
+  }
+  load(); return box
+}
 async function settings() {
-  const at = token, [r, me] = await Promise.all([get('/relay'), get('/me')]); if (at !== token || !me.user) return; G.me = me.user
+  const at = token, [r, me] = await Promise.all([get('/relay'), get('/me')]); if (at !== token || !me.user) return; G.me = me.user; syncLive(me.live)
   const v = { url: r.url || r.home || '', key: '', public: r.public || '', text: r.text || '', tts: r.tts || '', voices: r.voices || [], videos: r.videos || [], images: r.images || [] }, of = (k) => (r.models || []).filter((m) => m.kind === k), name = (id) => find(r.models, id)?.name || `${id}（中转站已下架）`
   const put = async (x, m) => { const o = await api('PUT', '/relay', x); toast(m || (o.on ? `已保存，中转站里有 ${o.models.length} 个模型可用。` : '已断开中转站。')); G.voices = null; settings() }
   const group = (t, k, kind) => h('div', { class: 'pickrow' }, h('h3', {}, t), h('span', { class: v[k].length ? '' : 'dim' }, v[k].map(name).join('、') || '还没有选'), h('button', { class: 'btn s', onclick: async () => { if (await pickModels(t, of(kind), v[k])) await put(v) } }, '更换'))
   const lack = (r.studio || []).filter((x) => !x[1]).map((x) => x[0])
   const account = h('div', { class: 'card' }, h('h2', {}, '账号'), kv('用户名', G.me.name), kv('身份', G.me.admin ? '管理员' : '成员'), kv('可用点数', h('a', { href: '#/points' }, `${G.me.points.toLocaleString()} 点`)), h('div', { class: 'flex', style: 'margin-top:16px' }, btn('修改密码', () => password(G.me), 's')))
+  const liveCard = G.me.admin && liveBox()
   if (!G.me.admin) return shell('设置', [h('div', { class: 'head' }, h('h1', {}, '设置')), h('div', { class: 'g2' }, account, h('div', { class: 'card' }, h('h2', {}, '模型服务'), h('p', { class: 'dim' }, r.on ? '视频、生图和配音已经接通，由管理员维护。' : '还没有接通。剧本、分镜、分镜预演、剪辑和导出可以照常使用；想生成视频请联系管理员。')))])
   shell('设置', [h('div', { class: 'head' }, h('h1', {}, '设置')), h('div', { class: 'g2' },
     h('div', { class: 'card' }, h('h2', {}, '中转站'), h('p', { class: 'dim' }, '视频、生图、配音和文本都走这里，服务器不需要显卡。'), field('中转站地址', v.url, (x) => (v.url = x.trim())), r.balance != null && kv('中转站余额', `${r.balance} 积分`, 'gold'), field(r.has_key ? '密钥（已保存，不改就留空）' : '密钥', '', (x) => (v.key = x.trim()), { type: 'password' }), field('本站公网地址', v.public, (x) => (v.public = x.trim()), { ph: 'https://film.example.com' }), h('p', { class: 'dim small' }, '中转站要从这个地址下载参考图。不填也能用，但只能靠文字生成，不能参考定妆图和分镜图。链接随机生成，三天后删除。'),
@@ -241,7 +267,7 @@ async function settings() {
     r.on ? h('div', { class: 'card' }, h('h2', {}, '选用的模型'), group('视频', 'videos', 'video'), group('生图', 'images', 'image'),
       h('h3', {}, '文本'), select([['', '不用，按内置规则理解'], ...of('text').map((m) => [m.id, m.name])], v.text, (x) => { v.text = x; act(() => put(v))() }, '', '文本模型'), h('p', { class: 'dim small' }, '用于对话追问、结局和分镜描述。'),
       h('h3', {}, '配音'), select([['', '不用'], ...of('audio').map((m) => [m.id, m.name])], v.tts, (x) => { v.tts = x; act(() => put(v))() }, '', '配音模型'), v.tts && [field('另外可用的音色名（用顿号分开）', v.voices.join('、'), (x) => (v.voices = x.split(/[、,，]/).map((y) => y.trim()).filter(Boolean))), h('p', { class: 'dim small' }, find(r.models, v.tts)?.voice?.length ? `模型自带：${find(r.models, v.tts).voice.join('、')}` : '中转站没有列出这个模型的音色，可以把知道的音色名填在上面。'), btn('保存音色', () => put(v), 's')]) : h('div', { class: 'card' }, h('h2', {}, '没有接入时'), h('p', { class: 'dim' }, '剧本、分镜、提示词、分镜预演、剪辑和导出都能照常使用。')),
-    account,
+    account, liveCard,
     h('div', { class: 'card' }, h('h2', {}, '工作室用的模型'), r.on && [h('p', { class: 'dim small' }, '镜头、剪辑、声音、工具和助手都走中转站，用下面这些模型。扣费以中转站为准。'), kv('镜头和图片', (r.studio || []).filter((x) => x[1] && !USE.test(x[0])).map(([a, b]) => (a === b ? a : `${a}（用 ${b}）`).replace(/ /g, '\u00a0')).join('、') || '还没有'), (r.studio || []).filter((x) => x[1] && USE.test(x[0])).map(([a, b]) => kv(a, String(b).replace(/ /g, '\u00a0'))), lack.length > 0 && h('p', { class: 'dim small', style: 'margin-top:16px' }, `中转站里还没有：${lack.join('、')}。在中转站开通后，回来点“保存并刷新模型”。`)]))])
 }
 async function points() {
@@ -299,7 +325,7 @@ async function route() {
     if (!['/', '/index.html'].includes(location.pathname)) return nowhere('没有这个页面', '地址可能写错了，或者内容已经移走。')
     if (p[0] === 'login') { if (G.me) return void location.replace('#/'); return await login() }
     if (!G.me) {
-      const m = await get('/me'); if (my !== token) return
+      const m = await get('/me'); if (my !== token) return; syncLive(m.live)
       if (!m.user) { if (!p.length) { landing(); return void scrollTo(0, 0) } return out() }
       if (G.uid && G.uid !== m.user.id) { forget(); studio.drop() } G.cat ||= await get('/catalog'); G.uid = sessionStorage.yy_who = m.user.id; G.me = m.user; if (my !== token) return
       if (dirty()) flush().catch(() => {}) // 登录过期时没存上的改动，回来接着存

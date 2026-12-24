@@ -23,6 +23,13 @@ export const thumb = (id, w = 640) => !id ? '' : id[0] === '/' ? id : id.startsW
  *  640 这一档同时给出 1280 的大一号，高分屏和超宽屏上浏览器会自己挑清楚的那张。
  *  第一次见到的图先不显示，载好了淡入；这次打开网站以来载入过的直接出现，页面重画时不会闪 */
 const SEEN = new Set()
+/** 随附图里哪些已经配了短片（管理员在“设置 → 活的画面”里做的）：名字 → 版本号。当装饰用的图（选项卡片、满屏背景、首页画面墙）标上以后，
+ *  live.js 让它动起来；分镜图、封面这些“用户自己的内容”不标，免得让人以为那个镜头已经拍出来了 */
+export const LIVE = {}
+export const syncLive = (m) => { for (const k in LIVE) delete LIVE[k]; Object.assign(LIVE, m || {}) }
+/** 短片地址。small：640 宽的小样（卡片、画面墙）；不带就是大的（铺满整屏的背景） */
+export const liveUrl = (name, small) => (LIVE[name] ? `/live/${name}${small ? '.s' : ''}.mp4?v=${LIVE[name]}` : '')
+export const living = (e, name, small) => { if (name && LIVE[name]) { e.dataset.live = liveUrl(name, small); e.dataset.liveLoop = '' } return e }
 export const img = (id, alt = '', cls = '', w = 0) => {
   if (!id) return h('div', { class: 'ph ' + cls })
   const t = w || /\bthumb\b/.test(cls) ? w || 320 : 0, url = t ? thumb(id, t) : src(id), big = t === 640 && id[0] !== '/' ? (id.startsWith('lib:') ? `${src(id)} 1600w` : `${thumb(id, 1280)} 1280w`) : ''
@@ -168,7 +175,7 @@ export const banner = (t, w, ...x) => h('div', { class: 'banner' + (w ? ' w' : '
 export const kv = (k, v, c = '') => h('div', { class: 'kv' }, h('span', {}, k), h('span', { class: c }, v))
 export const chip = (t, on, f, multi, dis) => h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', role: multi ? 'checkbox' : 'radio', 'aria-checked': String(!!on), disabled: dis, onclick: act(f) }, t)
 export const chips = (list, val, f, multi) => h('div', { class: 'chips' + (multi ? '' : ' seg'), role: multi ? 'group' : 'radiogroup' }, list.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; const on = multi ? (val || []).includes(v) : val === v; return chip(t, on, () => f(multi ? (on ? val.filter((x) => x !== v) : [...(val || []), v]) : v), multi) }))
-export const card = (o, on, f, extra) => h('button', { class: 'pick' + (o.img !== undefined ? ' poster' : '') + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(!!on), onclick: act(f) }, o.img !== undefined && img(o.img && !/^(lib:|ast_|\/)/.test(o.img) ? 'lib:' + o.img : o.img, '', '', 640), o.tag && h('span', { class: 'tag' }, o.tag), h('div', { class: 'cap' }, h('i', { class: 'dot', 'aria-hidden': 'true' }), o.name), o.sub && h('p', { class: 'sub' }, o.sub), extra)
+export const card = (o, on, f, extra) => h('button', { class: 'pick' + (o.img !== undefined ? ' poster' : '') + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(!!on), onclick: act(f) }, o.img !== undefined && (o.img && !/^(lib:|ast_|\/)/.test(o.img) ? living(img('lib:' + o.img, '', '', 640), o.img, true) : img(o.img, '', '', 640)), o.tag && h('span', { class: 'tag' }, o.tag), h('div', { class: 'cap' }, h('i', { class: 'dot', 'aria-hidden': 'true' }), o.name), o.sub && h('p', { class: 'sub' }, o.sub), extra)
 export const opt = (t, hint, on, f) => h('button', { class: 'row' + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(!!on), onclick: act(f) }, h('i', { class: 'dot', 'aria-hidden': 'true' }), h('span', {}, t), hint && h('span', { class: 'hint' }, hint))
 export const select = (list, val, f, cls = '', label = '') => h('select', { class: cls, 'aria-label': label, onchange: (e) => f(e.target.value) }, list.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v, selected: v === val }, t) }))
 export const check = (t, on, f) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: on, onchange: (e) => f(e.target.checked) }), h('span', {}, t))

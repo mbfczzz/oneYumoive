@@ -506,7 +506,8 @@ export default function App() {
   }
   useEffect(() => {
     const id = Object.entries(chatContext).find(([k, v]) => k.endsWith('Id') && v)?.[1] || itemId
-    window.dispatchEvent(new CustomEvent('yy:page', { detail: { page: page === 'characters' && id ? 'character' : page, id, create: createKind, first: firstPage.current, swap: swapNext.current } }))
+    // kept as well as announced, like the name: the site may start listening after the first page was reported
+    window.dispatchEvent(new CustomEvent('yy:page', { detail: (window.__yyPage = { page: page === 'characters' && id ? 'character' : page, id, create: createKind, first: firstPage.current, swap: swapNext.current }) }))
     firstPage.current = swapNext.current = false
   }, [ctxKey, createKind, itemId])
   useEffect(() => {

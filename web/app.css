@@ -457,3 +457,8 @@ textarea[rows="4"]{min-height:118px}textarea[rows="5"]{min-height:142px}textarea
 /* 窄屏：示例只放两句，给输入框留地方 */
 @media(max-width:760px){.ideas{gap:8px;padding:4px 0 14px}.ideas>.idea:nth-of-type(n+3){display:none}.idea{padding:11px 14px}}
 
+/* —— 活的画面（web/js/live.js）：盖在图上的短片要和图一样跟着指针动，不然两层会错开 —— */
+.pick.poster>video.yy-live,.pick.film>button:first-child>video.yy-live{transition:opacity .7s cubic-bezier(.2,.7,.2,1),scale .8s cubic-bezier(.2,.8,.2,1)}
+.pick.poster.lit>video.yy-live,.pick.film>button.lit>video.yy-live{scale:1.07;translate:calc((.5 - var(--px,.5))*16px) calc((.5 - var(--py,.5))*11px)}
+.show-pic video.yy-live{scale:1.045;translate:calc(var(--vx,0)*-14px) calc(var(--vy,0)*-9px)}
+.kv>select{width:auto;min-width:0;max-width:62%}

@@ -3,6 +3,7 @@
 // 手机和平板保留系统自带的选择器，手指操作更顺手。
 import './depth.js' // 卡片的纵深和光也跟着这一份走，主站和工作台都有
 import './play.js' // 视频、音频的播放条也是
+import './live.js' // 图背后有短片时让它活起来，也是
 if (!window.__yyPop) {
   window.__yyPop = true
   const CSS = `

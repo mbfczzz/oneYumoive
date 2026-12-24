@@ -286,8 +286,7 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border:0;border-radiu
 .app>.page .stage-body,.app>.page .hero-text{animation:none!important}
 @media(max-width:1359px){.go-dock.create-dock{bottom:0!important;margin:0 -16px!important;padding:14px 16px 16px!important;background:#111!important;border-radius:16px 16px 0 0!important;box-shadow:0 -1px 0 #ffffff14,0 -18px 40px #000000a6!important}.app>.page:has(.create-dock){padding-bottom:0!important}}
 
-/* tool cards: the example plays in the picture on hover; every card in a row the same height */
-  .wf-clip{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .35s}.wf-clip.on{opacity:1}
+/* tool cards: the example plays in the picture (web/js/live.js, data-live); every card in a row the same height */
 .wf-group .wf-card:not(.look-posters *){display:flex!important;flex-direction:column}.wf-group .wf-card:not(.look-posters *)>.wf-body{flex:1}.wf-group .wf-card:not(.look-posters *)>.wf-art{flex:none;height:auto!important;min-height:0!important;aspect-ratio:16/9;background-size:cover!important;background-position:center!important}.wf-cards:not(.look-posters)>.wf-card .wf-body{padding-top:16px!important}
 .wf-group .wf-card:not(.look-posters *)>.wf-foot{flex-wrap:nowrap}.wf-foot .wf-runs{flex:1 1 0;min-width:0}
 .wf-card .wf-actions>.workflow-example{background:#ffffff14!important;color:#fff}.wf-card .wf-actions>.workflow-example:hover{background:#ffffff26!important}

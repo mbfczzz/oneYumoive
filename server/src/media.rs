@@ -61,8 +61,20 @@ pub async fn thumb(a: &App, id: &str, src: &Path, w: u32) -> Option<PathBuf> {
     if ffmpeg(args, 20).await.is_err() || std::fs::rename(&tmp, &out).is_err() { let _ = std::fs::remove_file(&tmp); return None }
     Some(out)
 }
-/// 素材删掉时，它的缩略图一起清掉
-pub fn drop_thumbs(a: &App, id: &str) { for w in THUMBS { let _ = std::fs::remove_file(a.dir.join("thumbs").join(format!("{id}_{w}.jpg"))); } }
+/// 一段视频的小样：开头 6 秒、640 宽、不带声音。卡片上“活的封面”放的是它，不用把整段原片拉下来。做过的留在 thumbs/ 里；
+/// 做不出来返回 None，调用方照旧发原件。同时只做一段
+pub async fn peek(a: &App, id: &str, src: &Path) -> Option<PathBuf> {
+    static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let dir = a.dir.join("thumbs"); let out = dir.join(format!("{id}_peek.mp4")); if out.is_file() { return Some(out) }
+    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase(); if !["mp4", "mov", "webm", "m4v"].contains(&ext.as_str()) { return None }
+    let _turn = GATE.acquire().await.ok()?; if out.is_file() { return Some(out) }
+    std::fs::create_dir_all(&dir).ok()?; let tmp = dir.join(format!(".{id}_peek_{}.mp4", crate::app::token(4)));
+    let args: Vec<String> = ["-t", "6", "-i", &src.to_string_lossy(), "-an", "-vf", "scale='min(640,iw)':-2:flags=bicubic", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p", "-movflags", "+faststart", &tmp.to_string_lossy()].map(String::from).into();
+    if ffmpeg(args, 60).await.is_err() || std::fs::rename(&tmp, &out).is_err() { let _ = std::fs::remove_file(&tmp); return None }
+    Some(out)
+}
+/// 素材删掉时，它的缩略图和小样一起清掉
+pub fn drop_thumbs(a: &App, id: &str) { for w in THUMBS { let _ = std::fs::remove_file(a.dir.join("thumbs").join(format!("{id}_{w}.jpg"))); } let _ = std::fs::remove_file(a.dir.join("thumbs").join(format!("{id}_peek.mp4"))); }
 pub const THUMBS: [u32; 3] = [320, 640, 1280];
 pub fn add_asset(a: &App, owner: &str, project: &str, kind: &str, name: &str, ext: &str, size: u64, meta: &Value, id: &str) -> Result<()> { a.db().execute("INSERT INTO assets VALUES(?,?,?,?,?,?,?,?,?)", rusqlite::params![id, owner, project, kind, name, ext, size as i64, meta.to_string(), crate::app::now()])?; Ok(()) }
 struct Tmp(PathBuf);

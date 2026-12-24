@@ -44,11 +44,15 @@ function moved(e) {
 }
 const title = (page, id) => { document.title = `${label && label.page === page && label.id === (id || null) ? label.name : name(page)} · 一语成影` }
 /** 打开的那部片子、那个镜头叫什么：写进标签页标题 */
-function named(e) { label = { ...e.detail, id: e.detail.id || null }; if (location.hash.startsWith('#/studio') && now?.page === label.page) title(label.page, label.id) }
+/** 认的是地址栏里那一页，不靠“框里现在在哪页”的记录：框里的页面可能先报了名字，主站后来才开始听 */
+function named(e) {
+  label = { ...e.detail, id: e.detail.id || null }; const at = /^#\/studio\/([^/?]+)(?:\/([^?]+))?/.exec(location.hash); if (!at) return
+  const id = at[2] ? decodeURIComponent(at[2]) : null; if (label.id ? label.id === id : label.page === at[1]) { label.page = at[1]; title(at[1], id) }
+}
 const put = (to) => { asked = Date.now(); frame.contentWindow.__yyOpen(to) }
 function build() {
   frame = h('iframe', { title: '工作室', src: '/studio/?in=1', allow: 'fullscreen; microphone; clipboard-write; autoplay' }); box = h('div', { class: 'studio', hidden: true }, h('div', { class: 'loading' }, '正在打开…'), frame); document.body.append(box)
-  frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); if (w.__yyName) named({ detail: w.__yyName }); w.addEventListener('keydown', () => {}, { passive: true }) }
+  frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); if (w.__yyPage) moved({ detail: { ...w.__yyPage, first: true } }); if (w.__yyName) named({ detail: w.__yyName }); w.addEventListener('keydown', () => {}, { passive: true }) }
 }
 export function hide() { if (box) box.hidden = true; clearTimeout(off) }
 export function drop() { box?.remove(); box = frame = now = null }

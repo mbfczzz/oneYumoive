@@ -52,6 +52,7 @@ export default function Workflows({ go }) {
                     id={t.page}
                     art={dir && t.example ? fileUrl(dir, t.example.poster || posterOf(clipOf(t.example))) : CARD_ART[t.page]}
                     clip={dir && t.example ? fileUrl(dir, clipOf(t.example)) : null}
+                    clipOn={id === 'new' ? 'view' : undefined}
                     fresh={t.fresh}
                     name={t.name}
                     tag={t.tag}

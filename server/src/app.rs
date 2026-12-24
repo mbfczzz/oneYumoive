@@ -171,7 +171,7 @@ fn session(a: &App, h: &HeaderMap, user: &str) -> R<Response> {
 }
 fn text<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("").trim() }
 fn need_header(h: &HeaderMap) -> R<()> { if h.contains_key("x-yy") { Ok(()) } else { Err(err(403, "csrf", "请求来源不正确。", json!({}))) } }
-pub async fn me(State(a): State<S>, h: HeaderMap) -> R { let n: i64 = a.db().query_row("SELECT count(*) FROM users", [], |r| r.get(0))?; let u = who(&a, &h); Ok(Json(json!({"setup": n == 0, "user": u.map(|u| json!({"id": u.id, "name": u.name, "admin": u.admin, "points": u.points}))}))) }
+pub async fn me(State(a): State<S>, h: HeaderMap) -> R { let n: i64 = a.db().query_row("SELECT count(*) FROM users", [], |r| r.get(0))?; let u = who(&a, &h); Ok(Json(json!({"setup": n == 0, "user": u.map(|u| json!({"id": u.id, "name": u.name, "admin": u.admin, "points": u.points})), "live": crate::live::clips(&a)}))) }
 /// 首次使用：凭服务器上生成的初始化码建管理员，避免公网上被人抢先注册
 pub async fn setup(State(a): State<S>, h: HeaderMap, Json(b): Json<Value>) -> R<Response> {
     need_header(&h)?;
@@ -259,9 +259,9 @@ pub async fn ledger(u: User, State(a): State<S>, axum::extract::Query(q): axum::
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
-    fn app() -> (S, PathBuf) { let d = std::env::temp_dir().join(format!("yy-{}", token(6))); std::fs::create_dir_all(&d).unwrap(); let e = Engine::new(d.clone(), d.join("engine"), true).unwrap(); (App::open(d.clone(), e).unwrap(), d) }
+    pub(crate) fn app() -> (S, PathBuf) { let d = std::env::temp_dir().join(format!("yy-{}", token(6))); std::fs::create_dir_all(&d).unwrap(); let e = Engine::new(d.clone(), d.join("engine"), true).unwrap(); (App::open(d.clone(), e).unwrap(), d) }
     #[tokio::test] async fn members_come_and_go() {
         let (a, d) = app(); let me = create_user(&a, "a", "12345678", true, true).unwrap(); let id = create_user(&a, "b", "12345678", false, false).unwrap(); let boss = || Admin(User { id: me.clone(), name: "a".into(), admin: true, points: 0 });
         let p = |x: &str| axum::extract::Path(x.to_string());

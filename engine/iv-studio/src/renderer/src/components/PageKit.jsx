@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react'
-import { reducedMotion } from '../a11y'
 
 // The page kit (all-pages redesign, docs/iv-studio-all-pages-redesign in the IVAI workspace): the pieces every page is
 // built from, lifted from the Workflows redesign so each page reads the same way: "I'm starting with" chips, the
@@ -202,15 +201,13 @@ export function ChoiceCard({ name, tag, line, need, runs, runsLabel, on = false,
 // stretched over the card), and More (its long words and Needs) and an extra button (extra: [label, onClick, aria])
 // sit on top of that. art: a picture URL. fresh: a NEW tag. status: [STATUS id, words] in the picture's corner (Audio's
 // Ready / To set up).
-export function FlowCard({ id, art, fresh, status, name, tag, input, output, runs, runsLabel, about, needs, onOpen, extra, clip }) {
+export function FlowCard({ id, art, fresh, status, name, tag, input, output, runs, runsLabel, about, needs, onOpen, extra, clip, clipOn }) {
   const [open, setOpen] = useState(false)
-  // clip: the tool's example video, played in the card's picture while the pointer is on it
-  const [live, setLive] = useState(false)
-  const play = clip && !reducedMotion()
+  // clip: the tool's example video. The site's live.js plays it in the card's picture (data-live): while the pointer
+  // is on the card, or with clipOn="view" for as long as the card is on screen. The picture is its first frame.
   return (
-    <div className="workflow-card wf-card" onPointerEnter={(e) => play && e.pointerType === 'mouse' && setLive(true)} onPointerLeave={() => setLive(false)}>
-      <span className="wf-art" aria-hidden="true" style={art ? { backgroundImage: `url("${art}")` } : undefined}>
-        {live && <video className="wf-clip" src={clip} muted loop playsInline autoPlay onPlaying={(e) => e.currentTarget.classList.add('on')} />}
+    <div className="workflow-card wf-card">
+      <span className="wf-art" aria-hidden="true" data-live={clip || undefined} data-live-on={clip && clipOn ? clipOn : undefined} style={art ? { backgroundImage: `url("${art}")` } : undefined}>
         {fresh && <span className="wf-new mono">NEW</span>}
         {status && <StatusPill status={status[0]}>{status[1]}</StatusPill>}
       </span>
