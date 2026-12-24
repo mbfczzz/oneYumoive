@@ -15,31 +15,20 @@ const on = (channel) => (cb) => {
 }
 
 contextBridge.exposeInMainWorld('ivstudio', {
-  workspace: { call: call('workspace:call') },
   app: { info: call('app:info') },
-  // opt-in usage counting and the cloud beta signup (src/service/usage.js); time estimates (src/service/timing.js)
-  usage: { status: call('usage:status'), set: call('usage:set'), preview: call('usage:preview'), joinBeta: call('usage:joinBeta') },
-  timing: { estimate: call('timing:estimate') },
-  // The IV Newsletter signup (src/service/newsletter.js)
-  newsletter: { status: call('newsletter:status'), join: call('newsletter:join'), closeCard: call('newsletter:closeCard'), openPage: call('newsletter:openPage') },
   // Settings → Space (src/service/space.js): where the disk went and the clean-ups
   space: { measure: call('space:measure'), stop: call('space:stop'), plan: call('space:plan'), clear: call('space:clear'), onProgress: on('space:progress') },
-  data: { info: call('data:info'), size: call('data:size'), choose: call('data:choose'), move: call('data:move'), restart: call('data:restart'), removeOld: call('data:removeOld'), open: call('data:open'), onProgress: on('data:progress') },
-  learn: { openGuide: call('learn:openGuide') },
   // Report a problem (src/service/report.js): make shows the text; save and copy use that same text
-  feedback: { send: call('feedback:send') },
-  report: { make: call('report:make'), save: call('report:save'), copy: call('report:copy'), openIssues: call('report:openIssues') },
-  update: { state: call('update:state'), check: call('update:check'), install: call('update:install'), onChange: on('update:changed'), comfyState: call('update:comfyState'), comfyCheck: call('update:comfyCheck'), run: call('update:run'), notice: call('update:notice'), onComfy: on('update:comfy'), onProgress: on('update:progress') },
+  report: { make: call('report:make'), save: call('report:save'), copy: call('report:copy') },
   incognito: { set: call('incognito:set') },
   // the Incognito guard (src/main/incognitoguard.js): the lock, hiding from capture, the panic key, leaving when idle
   guard: { status: call('guard:status'), unlock: call('guard:unlock'), hello: call('guard:hello'), resetPin: call('guard:resetPin'), setPin: call('guard:setPin'), removePin: call('guard:removePin'), leave: call('guard:leave'), stay: call('guard:stay'), setOptions: call('guard:setOptions'), test: call('guard:test'), onNotice: on('guard:notice'), onChange: on('guard:changed') },
   // Settings → Incognito (incognitodata.js): status, Shred's preview and the shred itself, notices and blocked messages
-  incogData: { status: call('incogdata:status'), notice: call('incogdata:notice'), shredPlan: call('incogdata:shredPlan'), shred: call('incogdata:shred'), onNotice: on('incogdata:notice'), onBlocked: on('incogdata:blocked') },
-  queue: { list: call('queue:list'), cancel: call('queue:cancel') },
+  incogData: { status: call('incogdata:status'), notice: call('incogdata:notice'), shredPlan: call('incogdata:shredPlan'), shred: call('incogdata:shred'), onNotice: on('incogdata:notice') },
   // Projects: a short film from script to rough cut (src/service/productions.js)
   // Take a project with you: a film as one .ivproject file (src/service/projectfile.js)
   projectFile: { estimate: call('projectfile:estimate'), save: call('projectfile:save'), open: call('projectfile:open') },
-  craft: { slate: call('craft:slate'), rewrite: call('craft:rewrite'), variants: call('craft:variants'), lookbook: call('craft:lookbook') },
+  craft: { slate: call('craft:slate'), variants: call('craft:variants'), lookbook: call('craft:lookbook') },
   productions: {
     coverage: call('productions:coverage'),
     rework: call('productions:rework'),
@@ -77,71 +66,21 @@ contextBridge.exposeInMainWorld('ivstudio', {
     setVideos: call('productions:setVideos'),
     fromWebsite: call('productions:fromWebsite'),
     speak: call('productions:speak'),
-    render: call('productions:render'),
-    renderScene: call('productions:renderScene'),
     retryFailed: call('productions:retryFailed'),
     queuePaid: call('productions:queuePaid'),
     finish: call('productions:finish'),
-    finishTonight: call('productions:finishTonight'),
     roughCut: call('productions:roughCut'),
     animatic: call('productions:animatic'),
     useRecording: call('productions:useRecording'),
     useVoiceSample: call('productions:useVoiceSample'),
     pickVoice: call('productions:pickVoice'),
-    cutAfterLine: call('productions:cutAfterLine'),
     drawFace: call('productions:drawFace'),
     useFace: call('productions:useFace'),
     leaveOut: call('productions:leaveOut'),
     drawAngles: call('productions:drawAngles'),
     onChanged: on('productions:changed')
   },
-  settings: { get: call('settings:get'), set: call('settings:set'), setComfyKey: call('settings:setComfyKey'), setCivitaiKey: call('settings:setCivitaiKey'), setHiggsfieldKey: call('settings:setHiggsfieldKey'), openHiggsfieldKeys: call('higgsfield:openKeys'), higgsfieldPlan: call('higgsfield:plan'), higgsfieldPlanLogin: call('higgsfield:planLogin'), openHiggsfieldCli: call('higgsfield:openCli'), setOpenaiSecrets: call('settings:setOpenaiSecrets'), setOpenrouterKey: call('settings:setOpenrouterKey'), openrouterAccount: call('openrouter:account'), openOpenrouterKeys: call('openrouter:openKeys'), setFalKey: call('settings:setFalKey'), openFalKeys: call('fal:openKeys') },
-  // where finished videos go: { path, custom, incognito, free }
-  folders: { videos: call('folders:videos'), chooseVideos: call('folders:chooseVideos'), resetVideos: call('folders:resetVideos') },
-  // The Comfy.org account: credits for paid partner nodes, the key, and what a graph would cost.
-  account: { state: call('account:state'), refresh: call('account:refresh'), setKey: call('account:setKey'), clearKey: call('account:clearKey'), price: call('account:price'), onState: on('account:state') },
-  // pathFor: the path of a file dropped on the window.
-  replace: {
-    meta: call('replace:meta'),
-    check: call('replace:check'),
-    run: call('replace:run'),
-    history: call('replace:history'),
-    characterFaces: call('replace:characterFaces'),
-    toEdit: call('replace:toEdit'),
-    readSwap: call('replace:readSwap')
-  },
-  remake: {
-    meta: call('remake:meta'),
-    check: call('remake:check'),
-    prepare: call('remake:prepare'),
-    get: call('remake:get'),
-    paint: call('remake:paint'),
-    usePicture: call('remake:usePicture'),
-    setKeyframe: call('remake:setKeyframe'),
-    write: call('remake:write'),
-    setPrompt: call('remake:setPrompt'),
-    render: call('remake:render'),
-    faces: call('remake:faces'),
-    onProgress: on('remake:progress'),
-    voice: call('remake:voice'),
-    setPhrase: call('remake:setPhrase'),
-    voiceStatus: call('remake:voiceStatus'),
-    setupSplitter: call('remake:setupSplitter'),
-    onVoiceProgress: on('remake:voiceProgress')
-  },
-  sizzle: {
-    meta: call('sizzle:meta'),
-    list: call('sizzle:list'),
-    create: call('sizzle:create'),
-    get: call('sizzle:get'),
-    savePlan: call('sizzle:savePlan'),
-    approve: call('sizzle:approve'),
-    makeAssets: call('sizzle:makeAssets'),
-    toShinobi: call('sizzle:toShinobi'),
-    firstCut: call('sizzle:firstCut'),
-    delete: call('sizzle:delete'),
-    onLog: on('sizzle:log')
-  },
+  settings: { get: call('settings:get'), set: call('settings:set'), setFalKey: call('settings:setFalKey') },
   rebuild: {
     list: call('rebuild:list'),
     get: call('rebuild:get'),
@@ -152,19 +91,30 @@ contextBridge.exposeInMainWorld('ivstudio', {
     makeFrames: call('rebuild:makeFrames'),
     approveFrames: call('rebuild:approveFrames'),
     makeShots: call('rebuild:makeShots'),
-    pick: call('rebuild:pick'),
+    setShot: call('rebuild:setShot'),
+    redoShot: call('rebuild:redoShot'),
     firstCut: call('rebuild:firstCut'),
     delete: call('rebuild:delete'),
-    setVoice: call('rebuild:setVoice'),
-    voice: call('rebuild:voice'),
-    setPhrase: call('rebuild:setPhrase'),
-    onVoiceProgress: on('rebuild:voiceProgress'),
     onLog: on('rebuild:log')
+  },
+  batches: { list: call('batches:list'), dailies: call('batches:dailies'), onDone: on('batches:done') },
+  sizzle: {
+    list: call('sizzle:list'),
+    create: call('sizzle:create'),
+    get: call('sizzle:get'),
+    write: call('sizzle:write'),
+    savePlan: call('sizzle:savePlan'),
+    approve: call('sizzle:approve'),
+    make: call('sizzle:make'),
+    redo: call('sizzle:redo'),
+    cut: call('sizzle:cut'),
+    toShinobi: call('sizzle:toShinobi'),
+    delete: call('sizzle:delete'),
+    onLog: on('sizzle:log')
   },
   shinobi: {
     status: call('shinobi:status'),
     install: call('shinobi:install'),
-    faceModels: call('shinobi:faceModels'),
     projects: call('shinobi:projects'),
     delete: call('shinobi:delete'),
     project: call('shinobi:project'),
@@ -177,70 +127,15 @@ contextBridge.exposeInMainWorld('ivstudio', {
     call: call('shinobi:call'),
     tools: call('shinobi:tools'),
     addToEdit: call('shinobi:addToEdit'),
-    onLog: on('shinobi:log'),
-    onFaceProgress: on('shinobi:faceProgress')
-  },
-  training: {
-    meta: call('training:meta'),
-    list: call('training:list'),
-    create: call('training:create'),
-    get: call('training:get'),
-    save: call('training:save'),
-    delete: call('training:delete'),
-    designFaces: call('training:designFaces'),
-    pickFace: call('training:pickFace'),
-    designScenes: call('training:designScenes'),
-    rerollStill: call('training:rerollStill'),
-    pickStill: call('training:pickStill'),
-    addStills: call('training:addStills'),
-    addClips: call('training:addClips'),
-    setCaption: call('training:setCaption'),
-    writeCaptions: call('training:writeCaptions'),
-    captionWriter: call('training:captionWriter'),
-    removeItem: call('training:removeItem'),
-    makeClips: call('training:makeClips'),
-    keepClip: call('training:keepClip'),
-    remakeClips: call('training:remakeClips'),
-    rank: call('training:rank'),
-    estimate: call('training:estimate'),
-    openDataset: call('training:openDataset'),
-    start: call('training:start'),
-    check: call('training:check'),
-    stop: call('training:stop'),
-    checkpoints: call('training:checkpoints'),
-    fetch: call('training:fetch'),
-    test: call('training:test'),
-    adopt: call('training:adopt'),
-    score: call('training:score'),
-    localCheck: call('training:localCheck'),
-    chooseFizgig: call('training:chooseFizgig'),
-    onLog: on('training:log'),
-    onChanged: on('training:changed'),
-    // the training queue
-    queue: call('trainqueue:list'),
-    queueAdd: call('trainqueue:add'),
-    queueApprove: call('trainqueue:approve'),
-    queueMove: call('trainqueue:move'),
-    queueRemove: call('trainqueue:remove'),
-    queueClearDone: call('trainqueue:clearDone'),
-    queuePause: call('trainqueue:pause'),
-    onQueue: on('trainqueue:changed')
+    onLog: on('shinobi:log')
   },
   media: { probe: call('media:probe'), prepare: call('media:prepare'), localCopy: call('media:localCopy'), pathFor: (file) => webUtils.getPathForFile(file) },
   agents: {
-    info: call('agents:info'),
-    installSkill: call('agents:installSkill'),
     // installing Claude Code or Codex and signing in (src/service/agentinstall.js)
-    setup: call('agents:setup'),
-    install: call('agents:install'),
-    stopInstall: call('agents:stopInstall'),
-    signIn: call('agents:signIn'),
-    onSetup: on('agents:setupChanged')
   },
   // the Dashboard's "Let Claude Code make it" (src/service/agentrun.js)
-  agentRun: { status: call('agentRun:status'), start: call('agentRun:start'), stop: call('agentRun:stop'), dismiss: call('agentRun:dismiss'), onChange: on('agentRun:changed') },
   // the chat panel with the person's own agent (src/service/agentchat.js)
-  chat: { status: call('chat:status'), models: call('chat:models'), onModels: on('chat:modelsChanged'), setModel: call('chat:setModel'), new: call('chat:new'), open: call('chat:open'), send: call('chat:send'), answer: call('chat:answer'), stop: call('chat:stop'), spending: call('chat:spending'), undo: call('chat:undo'), onChange: on('chat:changed'), onShow: on('chat:show'), hear: call('chat:hear'), say: call('chat:say'), popout: call('chat:popout'), dock: call('chat:dock'), popped: call('chat:popped'), pin: call('chat:pin'), setContext: call('chat:setContext'), openInApp: call('chat:openInApp'), onPopped: on('chat:popped'), onDocked: on('chat:docked'), onOpenInApp: on('app:open'), forwardAsk: call('chat:forwardAsk'), onAsk: on('chat:ask') },
+  chat: { status: call('chat:status'), models: call('chat:models'), setModel: call('chat:setModel'), new: call('chat:new'), open: call('chat:open'), send: call('chat:send'), answer: call('chat:answer'), stop: call('chat:stop'), undo: call('chat:undo'), say: call('chat:say'), onChange: on('chat:changed'), onShow: on('chat:show'), popout: call('chat:popout'), dock: call('chat:dock'), popped: call('chat:popped'), pin: call('chat:pin'), setContext: call('chat:setContext'), openInApp: call('chat:openInApp'), onPopped: on('chat:popped'), onDocked: on('chat:docked'), onOpenInApp: on('app:open'), forwardAsk: call('chat:forwardAsk'), onAsk: on('chat:ask') },
   activity: { list: call('activity:list'), undo: call('activity:undo'), onChange: on('activity:changed') },
   // recipes: the chat's saved requests, as Dashboard buttons (src/service/recipes.js)
   recipes: { list: call('recipes:list'), remove: call('recipes:remove'), onChange: on('recipes:changed') },
@@ -248,28 +143,20 @@ contextBridge.exposeInMainWorld('ivstudio', {
     make: call('reels:make')
   },
   // Music video (src/service/musicvideo.js)
-  musicVideos: { list: call('mv:list'), get: call('mv:get'), create: call('mv:create'), save: call('mv:save'), edit: call('mv:edit'), map: call('mv:map'), remove: call('mv:delete'), hunt: call('mv:hunt'), huntAll: call('mv:huntAll'), queuePaid: call('mv:queuePaid'), finish: call('mv:finish'), write: call('mv:write'), assemble: call('mv:assemble'), addRef: call('mv:addRef'), updateRef: call('mv:updateRef'), removeRef: call('mv:removeRef') },
+  musicVideos: { list: call('mv:list'), get: call('mv:get'), create: call('mv:create'), save: call('mv:save'), edit: call('mv:edit'), map: call('mv:map'), remove: call('mv:delete'), queuePaid: call('mv:queuePaid'), write: call('mv:write'), assemble: call('mv:assemble'), addRef: call('mv:addRef'), updateRef: call('mv:updateRef'), removeRef: call('mv:removeRef') },
   // Keyframes (src/service/keyframes.js)
   // Animal Cam (src/service/animalcam.js)
   animalcam: { list: call('ac:list'), get: call('ac:get'), create: call('ac:create'), save: call('ac:save'), setPhoto: call('ac:setPhoto'), setSheet: call('ac:setSheet'), makeSheet: call('ac:makeSheet'), draftBeats: call('ac:draftBeats'), ideas: call('ac:ideas'), check: call('ac:check'), hunt: call('ac:hunt'), finish: call('ac:finish'), phone: call('ac:phone'), assemble: call('ac:assemble'), saveCharacter: call('ac:saveCharacter'), remove: call('ac:delete') },
-  keyframes: { list: call('kf:list'), get: call('kf:get'), create: call('kf:create'), save: call('kf:save'), addPictures: call('kf:addPictures'), removePicture: call('kf:removePicture'), reorder: call('kf:reorder'), setSong: call('kf:setSong'), remove: call('kf:delete'), hunt: call('kf:hunt'), huntAll: call('kf:huntAll'), finish: call('kf:finish'), assemble: call('kf:assemble') },
-  cutouts: {
-    make: call('cutouts:make')
-  },
+  keyframes: { list: call('kf:list'), get: call('kf:get'), create: call('kf:create'), save: call('kf:save'), addPictures: call('kf:addPictures'), removePicture: call('kf:removePicture'), reorder: call('kf:reorder'), setSong: call('kf:setSong'), remove: call('kf:delete'), assemble: call('kf:assemble'), film: call('kf:film') },
   frameRepair: {
     open: call('frameRepair:open'),
     scan: call('frameRepair:scan'),
     progress: call('frameRepair:progress'),
     stop: call('frameRepair:stop'),
-    quote: call('frameRepair:quote'),
-    engines: call('frameRepair:engines'),
     prepare: call('frameRepair:prepare'),
     redraw: call('frameRepair:redraw'),
     apply: call('frameRepair:apply'),
     close: call('frameRepair:close')
-  },
-  reframes: {
-    make: call('reframes:make')
   },
   edits: {
     meta: call('edits:meta'),
@@ -296,71 +183,12 @@ contextBridge.exposeInMainWorld('ivstudio', {
     gens: call('editgen:list'),
     prepareGen: call('editgen:prepare'),
     generate: call('editgen:start'),
-    pickGen: call('editgen:pick'),
     cancelGen: call('editgen:cancel'),
     onGens: on('editgen:changed')
   },
-  cloud: {
-    status: call('cloud:status'),
-    install: call('cloud:install'),
-    signIn: call('cloud:signIn'),
-    setUp: call('cloud:setUp'),
-    onProgress: on('cloud:progress'),
-    onSetupDone: on('cloud:setupDone'),
-    onOpen: on('cloud:open'),
-    cancelSignIn: call('cloud:cancelSignIn'),
-    signOut: call('cloud:signOut'),
-    deploy: call('cloud:deploy'),
-    fetchModels: call('cloud:fetchModels'),
-    uploadCharacters: call('cloud:uploadCharacters'),
-    provider: call('cloud:provider'),
-    runpodKey: call('cloud:runpodKey'),
-    runpodCatalog: call('cloud:runpodCatalog'),
-    runpodSetUp: call('cloud:runpodSetUp'),
-    runpodPause: call('cloud:runpodPause'),
-    comfyCloudKey: call('cloud:comfyCloudKey'),
-    comfyCloudCheck: call('cloud:comfyCloudCheck'),
-    // IV Cloud: device sign-in (the code arrives on onIvcloudCode), sign-out, account and the Stripe pages
-    ivcloudSignIn: call('cloud:ivcloudSignIn'),
-    ivcloudCancelSignIn: call('cloud:ivcloudCancelSignIn'),
-    ivcloudSignOut: call('cloud:ivcloudSignOut'),
-    ivcloudAccount: call('cloud:ivcloudAccount'),
-    ivcloudPlans: call('cloud:ivcloudPlans'),
-    ivcloudCheckout: call('cloud:ivcloudCheckout'),
-    ivcloudPortal: call('cloud:ivcloudPortal'),
-    onIvcloudCode: on('cloud:ivcloudCode'),
-    use: call('cloud:use'),
-    wake: call('cloud:wake'),
-    stop: call('cloud:stop'),
-    usage: call('cloud:usage'),
-    onLog: on('cloud:log'),
-    // models a cloud render needs: the question (onAsk, then answer) and how the download goes (onPrep)
-    onAsk: on('cloud:ask'),
-    answer: call('cloud:answer'),
-    onPrep: on('cloud:prep'),
-    hfToken: call('cloud:hfToken')
-  },
-  prompts: { status: call('prompts:status'), write: call('prompts:write'), image: call('prompts:image'), refcard: call('prompts:refcard'), story: call('prompts:story'), pull: call('prompts:pull'), boot: call('prompts:boot'), loaded: call('prompts:loaded'), openai: call('prompts:openai'), openaiUnload: call('prompts:openaiUnload'), openrouterModels: call('openrouter:models'), onPull: on('prompts:pull') },
-  setup: {
-    check: call('setup:check'),
-    installNodes: call('setup:installNodes'),
-    // Not used (GitHub #53): notUsed({ ids, on }) marks or unmarks setup items, returns the marked ids
-    notUsed: call('setup:notUsed'),
-    onNodes: on('setup:nodes'),
-    updates: { state: call('setup:updates:state'), check: call('setup:updates:check'), auto: call('setup:updates:auto'), run: call('setup:updates:run'), undo: call('setup:updates:undo'), installManager: call('setup:updates:installManager'), onProgress: on('setup:updates'), onChange: on('comfy:updates') }
-  },
-  comfy: { launcher: call('comfy:launcher'), chooseLauncher: call('comfy:chooseLauncher'), chooseFolder: call('comfy:chooseFolder'), start: call('comfy:start'), hung: call('comfy:hung'), stopWaiting: call('comfy:stopWaiting'), restart: call('comfy:restart'), onState: on('comfy:state'), installPlan: call('comfy:installPlan'), chooseInstallFolder: call('comfy:chooseInstallFolder'), installCheck: call('comfy:installCheck'), install: call('comfy:install'), installCancel: call('comfy:installCancel'), onInstall: on('comfy:install') },
-  hardware: { scan: call('hardware:scan'), apply: call('hardware:apply') },
-  samplers: call('h3:samplers'),
-  loaders: call('h3:loaders'),
-  h3Models: call('models:h3'),
-  models: { status: call('models:status'), download: call('models:download'), cancel: call('models:cancel'), onUpdate: on('models:update'), hfLogin: call('models:hfLogin') },
-  derope: { status: call('derope:status'), enable: call('derope:enable'), disable: call('derope:disable'), download: call('derope:download') },
-  upscaler: { status: call('upscaler:status'), download: call('upscaler:download') },
+  prompts: { status: call('prompts:status'), write: call('prompts:write'), image: call('prompts:image'), refcard: call('prompts:refcard'), story: call('prompts:story') },
   voices: {
     status: call('voices:status'),
-    setup: call('voices:setup'),
-    onLog: on('voices:log'),
     list: call('voices:list'),
     design: call('voices:design'),
     create: call('voices:create'),
@@ -368,10 +196,8 @@ contextBridge.exposeInMainWorld('ivstudio', {
     delete: call('voices:delete'),
     speak: call('voices:speak'),
     lines: call('voices:lines'),
-    deleteLine: call('voices:deleteLine'),
-    transcribe: call('voices:transcribe')
+    deleteLine: call('voices:deleteLine')
   },
-  voicetype: { status: call('voicetype:status'), warm: call('voicetype:warm'), hear: call('voicetype:hear') },
   music: {
     meta: call('music:meta'),
     status: call('music:status'),
@@ -414,33 +240,11 @@ contextBridge.exposeInMainWorld('ivstudio', {
     saveMask: call('images:saveMask'),
     lastFrame: call('images:lastFrame')
   },
-  clipfx: { meta: call('clipfx:meta'), status: call('clipfx:status'), run: call('clipfx:run'),
-    preview: call('clipfx:preview'), live: call('clipfx:live'), runs: call('clipfx:runs'), deleteRun: call('clipfx:deleteRun'), onProgress: on('clipfx:progress') },
   // Select, then Delete: what would go (plan) and the batch itself (bulkdelete.js)
   bulk: { plan: call('bulk:plan'), delete: call('bulk:delete') },
-  library: { all: call('library:all'), toEdit: call('library:toEdit'), delete: call('library:delete'), describeStatus: call('library:describeStatus'), onDescribe: on('library:describe'), providers: call('providers:status'), syncProviders: call('providers:sync'), download: call('providers:download'), hide: call('providers:hide'), setProvider: call('providers:setPrefs'), onProviders: on('library:providers') },
-  // Find LoRAs with AI (src/main/lorafind.js, src/service/lorafinder.js)
-  lorafind: { status: call('lorafind:status'), find: call('lorafind:find'), onProgress: on('lorafind:progress') },
-  loras: {
-    meta: call('loras:meta'),
-    search: call('loras:search'),
-    model: call('loras:model'),
-    download: call('loras:download'),
-    downloads: call('loras:downloads'),
-    yours: call('loras:yours'),
-    identify: call('loras:identify'),
-    prefs: call('loras:prefs'),
-    onProgress: on('loras:progress'),
-    recommended: call('loras:recommended'),
-    recommendedDownload: call('loras:recommendedDownload'),
-    recommendedCancel: call('loras:recommendedCancel'),
-    onRecommended: on('recommended:update')
-  },
-  softMouth: { ready: call('softmouth:ready'), make: call('softmouth:make') },
-  batches: { list: call('batches:list'), dailies: call('batches:dailies') },
-  turnaround: { status: call('turnaround:status'), list: call('turnaround:list'), make: call('turnaround:make'), delete: call('turnaround:delete') },
-  refmods: { list: call('refmods:list'), ready: call('refmods:ready'), make: call('refmods:make'), onStatus: on('refmods:status') },
-  characters: { list: call('characters:list'), save: call('characters:save'), catalog: call('characters:catalog'), install: call('characters:install'), loras: call('characters:loras'), recheck: call('characters:recheck'), onProgress: on('characters:progress'), saveOne: call('characters:saveOne'), addPictures: call('characters:addPictures'), removePicture: call('characters:removePicture') },
+  library: { all: call('library:all'), toEdit: call('library:toEdit'), delete: call('library:delete'), describeStatus: call('library:describeStatus'), onDescribe: on('library:describe') },
+  turnaround: { list: call('turnaround:list'), make: call('turnaround:make'), delete: call('turnaround:delete') },
+  characters: { list: call('characters:list'), save: call('characters:save'), catalog: call('characters:catalog'), install: call('characters:install'), onProgress: on('characters:progress'), saveOne: call('characters:saveOne'), addPictures: call('characters:addPictures'), removePicture: call('characters:removePicture') },
   projects: { list: call('projects:list'), get: call('projects:get'), rename: call('projects:rename'), delete: call('projects:delete'), setCover: call('projects:setCover'), coverChoices: call('projects:coverChoices') },
   sequences: {
     list: call('sequences:list'),
@@ -448,26 +252,20 @@ contextBridge.exposeInMainWorld('ivstudio', {
     create: call('sequences:create'),
     save: call('sequences:save'),
     delete: call('sequences:delete'),
-    take: call('sequences:take'),
-    retake: call('sequences:retake'),
-    renderOut: call('sequences:renderOut'),
-    huntShot: call('sequences:huntShot'),
-    finishShot: call('sequences:finishShot'),
-    runsOf: call('sequences:runsOf'),
-    linkRun: call('sequences:linkRun')
+    assemble: call('sequences:assemble'),
+    film: call('sequences:film')
   },
-  system: { stats: call('system:stats'), free: call('system:free') },
   rank: { job: call('rank:job'), learn: call('rank:learn'), clean: call('rank:clean') },
   review: { take: call('review:take') },
   previs: { make: call('previs:make') },
   // Create's last setup and saved templates (src/service/createmem.js)
-  createMemory: { get: call('createmem:get'), saveLast: call('createmem:saveLast'), clearLast: call('createmem:clearLast'), saveTemplate: call('createmem:saveTemplate'), deleteTemplate: call('createmem:deleteTemplate') },
+  createMemory: { get: call('createmem:get'), saveLast: call('createmem:saveLast'), saveTemplate: call('createmem:saveTemplate'), deleteTemplate: call('createmem:deleteTemplate') },
   cast: { list: call('cast:list'), places: call('cast:places'), savePlace: call('cast:savePlace'), deletePlace: call('cast:deletePlace') },
-  render: { plan: call('render:plan'), planFinish: call('render:planFinish'), price: call('render:price'), priceFinish: call('render:priceFinish'), previews: call('render:previews'), finish: call('render:finish'), enhance: call('render:enhance'), continuationOnly: call('render:continuationOnly'), seedanceTiers: call('render:seedanceTiers') },
+  relay: { tools: call('relay:tools'), video: call('relay:video'), photo: call('relay:photo'), runs: call('relay:runs'), remove: call('relay:remove') },
+  render: { plan: call('render:plan'), planFinish: call('render:planFinish'), price: call('render:price'), priceFinish: call('render:priceFinish'), previews: call('render:previews'), finish: call('render:finish'), enhance: call('render:enhance'), continuationOnly: call('render:continuationOnly') },
   // the queue (queue.js): runs lined up across providers; approve takes each run's own OK from the window's confirm
-  runQueue: { list: call('runqueue:list'), add: call('runqueue:add'), approve: call('runqueue:approve'), remove: call('runqueue:remove'), move: call('runqueue:move'), resume: call('runqueue:resume'), clear: call('runqueue:clear'), addFinal: call('runqueue:addFinal'), finalsSet: call('runqueue:finalsSet'), finalsStart: call('runqueue:finalsStart'), finalsPause: call('runqueue:finalsPause'), finalAgain: call('runqueue:finalAgain'), onFinalsDone: on('runqueue:finalsDone'), onUpdate: on('runqueue:update'), onStarted: on('runqueue:started') },
-  jobs: { watch: call('jobs:watch'), cancel: call('jobs:cancel'), gone: call('jobs:gone'), onUpdate: on('jobs:update'), onLive: on('jobs:live') },
+  runQueue: { list: call('runqueue:list'), add: call('runqueue:add'), approve: call('runqueue:approve'), remove: call('runqueue:remove'), move: call('runqueue:move'), resume: call('runqueue:resume'), clear: call('runqueue:clear'), onUpdate: on('runqueue:update'), onStarted: on('runqueue:started') },
+  jobs: { watch: call('jobs:watch'), cancel: call('jobs:cancel'), gone: call('jobs:gone'), onUpdate: on('jobs:update') },
   files: { pick: call('files:pick'), reveal: call('files:reveal'), open: call('files:open') },
-  links: { open: call('links:open') },
-  terms: { state: call('terms:state'), accept: call('terms:accept'), answer: call('terms:answer'), report: call('terms:report'), openLicense: call('terms:openLicense'), onAsk: on('terms:ask'), onChanged: on('terms:changed') }
+  links: { open: call('links:open') }
 })

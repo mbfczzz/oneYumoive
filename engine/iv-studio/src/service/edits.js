@@ -295,7 +295,7 @@ export class Edits {
     const missing = Object.values(e.media).filter((m) => e.clips.some((c) => c.media === m.id) && !fs.existsSync(m.path))
     if (missing.length) throw new Error(`Missing files: ${missing.map((m) => m.name).join(', ')}`)
     fs.mkdirSync(outDir, { recursive: true })
-    const base = `${e.name.replace(/\s*·\s*/g, ' - ').replace(/[^\w -]+/g, '').replace(/\s+/g, ' ').trim() || 'edit'}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`
+    const base = `${e.name.replace(/\s*·\s*/g, ' - ').replace(/[^\p{L}\p{N}_ -]+/gu, '').replace(/\s+/g, ' ').trim() || 'edit'}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`
     const outFile = path.join(outDir, `${base}.mp4`)
     const work = path.join(this.dir, 'work', id)
     fs.rmSync(work, { recursive: true, force: true })

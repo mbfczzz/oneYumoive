@@ -42,7 +42,7 @@ export function Filmstrip({ m, strip, from, to, width, height }) {
 }
 
 // A waveform of media[from..to], drawn at most 4096 pixels wide and stretched to `width`.
-export function Wave({ wave, from, to, width, height, color = 'rgba(178, 236, 205, 0.85)' }) {
+export function Wave({ wave, from, to, width, height, color = 'rgba(255, 255, 255, 0.6)' }) {
   const ref = useRef(null)
   const W = Math.max(1, Math.min(4096, Math.round(width)))
   useEffect(() => {

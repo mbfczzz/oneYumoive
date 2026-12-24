@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, project TEXT NOT NULL, user
 CREATE TABLE IF NOT EXISTS segments(id TEXT PRIMARY KEY, job TEXT NOT NULL, idx INT NOT NULL, title TEXT NOT NULL, start_ms INT NOT NULL, end_ms INT NOT NULL, payload TEXT NOT NULL, points INT NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', external TEXT NOT NULL DEFAULT '', asset TEXT NOT NULL DEFAULT '', candidate TEXT NOT NULL DEFAULT '', takes TEXT NOT NULL DEFAULT '[]', note TEXT NOT NULL DEFAULT '', updated INT NOT NULL, UNIQUE(job, idx));
 CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY, user TEXT NOT NULL, delta INT NOT NULL, reason TEXT NOT NULL, ref TEXT NOT NULL UNIQUE, at INT NOT NULL);
 CREATE TABLE IF NOT EXISTS exports(id TEXT PRIMARY KEY, project TEXT NOT NULL, user TEXT NOT NULL, seq INT NOT NULL, spec TEXT NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', files TEXT NOT NULL DEFAULT '[]', created INT NOT NULL);
+CREATE TABLE IF NOT EXISTS shares(token TEXT PRIMARY KEY, export TEXT NOT NULL, user TEXT NOT NULL, created INT NOT NULL);
 CREATE TABLE IF NOT EXISTS terms(id TEXT PRIMARY KEY, draft TEXT, published TEXT);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS seg_status ON segments(status);
@@ -63,8 +64,11 @@ impl App {
         let db = Connection::open(dir.join("yiyu.db")).context("打开数据库")?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;")?;
         db.execute_batch(SCHEMA)?;
+        // 旧库没有这一列；停用的成员登不进来，作品都留着
+        if db.prepare("SELECT off FROM users").is_err() { db.execute_batch("ALTER TABLE users ADD COLUMN off INT NOT NULL DEFAULT 0")? }
         let secret = Sha256::digest(private(&dir.join("secret.key"), || token(32))?.as_bytes()).into();
         let setup_code = private(&dir.join("setup-code.txt"), || token(4))?;
+        if let Ok(t) = db.query_row("SELECT v FROM kv WHERE k='styles'", [], |r| r.get::<_, String>(0)) { for v in serde_json::from_str::<Vec<Value>>(&t).unwrap_or_default() { crate::lexicon::put_style(v) } }
         { let mut o = crate::lexicon::OVERRIDES.write().unwrap(); let mut q = db.prepare("SELECT published FROM terms WHERE published IS NOT NULL")?; for t in q.query_map([], |r| r.get::<_, String>(0))? { let t: crate::lexicon::Term = serde_json::from_str(&t?)?; o.insert(t.id.clone(), t); } }
         let http = reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(15)).build()?;
         Ok(Arc::new(App { db: Mutex::new(db), dir, engine, http, secret, wake: Default::default(), fails: Default::default(), setup_code }))
@@ -138,7 +142,7 @@ pub struct User { pub id: String, pub name: String, pub admin: bool, pub points:
 fn cookie(h: &HeaderMap) -> Option<String> { h.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()).flat_map(|s| s.split(';')).find_map(|c| c.trim().strip_prefix("yy_session=").map(String::from)) }
 pub fn who(a: &App, h: &HeaderMap) -> Option<User> {
     let t = cookie(h)?;
-    a.db().query_row("SELECT u.id,u.name,u.admin,u.points FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.expires>?", params![hash(&t), now()], |r| Ok(User { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)?, points: r.get(3)? })).optional().ok().flatten()
+    a.db().query_row("SELECT u.id,u.name,u.admin,u.points FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.expires>? AND u.off=0", params![hash(&t), now()], |r| Ok(User { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)?, points: r.get(3)? })).optional().ok().flatten()
 }
 impl<X: Send + Sync> FromRequestParts<X> for User where S: FromRef<X> {
     type Rejection = E;
@@ -179,7 +183,7 @@ pub fn create_user(a: &App, name: &str, pass: &str, admin: bool, first: bool) ->
     let (p, id) = (pass_hash(pass)?, format!("usr_{}", token(6))); let mut db = a.db(); let tx = db.transaction()?;
     if first && tx.query_row("SELECT count(*) FROM users", [], |r| r.get::<_, i64>(0))? > 0 { return Err(bad("管理员已经建好了，请直接登录。")) }
     if tx.query_row("SELECT 1 FROM users WHERE name=?", [name], |_| Ok(())).optional()?.is_some() { return Err(bad("这个用户名已经有人用了。")) }
-    tx.execute("INSERT INTO users VALUES(?,?,?,?,1000,?)", params![id, name, p, admin, now()])?;
+    tx.execute("INSERT INTO users(id,name,pass,admin,points,created) VALUES(?,?,?,?,1000,?)", params![id, name, p, admin, now()])?;
     tx.execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,1000,'开户赠送',?,?)", params![id, format!("open-{id}"), now()])?;
     tx.commit()?; Ok(id)
 }
@@ -187,16 +191,49 @@ pub async fn login(State(a): State<S>, h: HeaderMap, Json(b): Json<Value>) -> R<
     need_header(&h)?;
     let (name, pass) = (text(&b, "name").to_string(), text(&b, "password").to_string());
     { let f = a.fails.lock().unwrap(); if f.get(&name).is_some_and(|(n, t)| *n >= 8 && now() - t < 600_000) { return Err(err(429, "slow", "试错次数太多，请 10 分钟后再来。", json!({}))) } }
-    let row: Option<(String, String)> = a.db().query_row("SELECT id,pass FROM users WHERE name=?", [&name], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-    let ok = tokio::task::spawn_blocking(move || row.filter(|(_, p)| PasswordHash::new(p).is_ok_and(|p| argon2::Argon2::default().verify_password(pass.as_bytes(), &p).is_ok())).map(|r| r.0)).await?;
+    let row: Option<(String, String, bool)> = a.db().query_row("SELECT id,pass,off FROM users WHERE name=?", [&name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?; let off = row.as_ref().is_some_and(|r| r.2);
+    let ok = tokio::task::spawn_blocking(move || row.filter(|(_, p, _)| PasswordHash::new(p).is_ok_and(|p| argon2::Argon2::default().verify_password(pass.as_bytes(), &p).is_ok())).map(|r| r.0)).await?;
     match ok {
+        Some(_) if off => Err(err(403, "off", "这个账号已经停用，请联系管理员。", json!({}))),
         Some(id) => { a.fails.lock().unwrap().remove(&name); session(&a, &h, &id) }
         None => { let mut f = a.fails.lock().unwrap(); if f.len() > 10_000 { f.clear() } let e = f.entry(name).or_insert((0, 0)); if now() - e.1 > 600_000 { e.0 = 0 } *e = (e.0 + 1, now()); Err(err(401, "login", "用户名或密码不对。", json!({}))) }
     }
 }
 pub async fn logout(State(a): State<S>, h: HeaderMap) -> R<Response> { need_header(&h)?; if let Some(t) = cookie(&h) { a.db().execute("DELETE FROM sessions WHERE token=?", [hash(&t)])?; } Ok(([(header::SET_COOKIE, "yy_session=; Path=/; Max-Age=0")], Json(json!({"ok": true}))).into_response()) }
-pub async fn users(Admin(_): Admin, State(a): State<S>) -> R { let db = a.db(); let mut q = db.prepare("SELECT id,name,admin,points,created FROM users ORDER BY created")?; let v: Vec<Value> = q.query_map([], |r| Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "admin": r.get::<_, bool>(2)?, "points": r.get::<_, i64>(3)?, "created": r.get::<_, i64>(4)?})))?.collect::<std::result::Result<_, _>>()?; Ok(Json(json!(v))) }
+pub async fn users(Admin(_): Admin, State(a): State<S>) -> R { let db = a.db(); let mut q = db.prepare("SELECT u.id,u.name,u.admin,u.points,u.created,u.off,(SELECT count(*) FROM projects p WHERE p.owner=u.id AND p.deleted=0) FROM users u ORDER BY u.created")?; let v: Vec<Value> = q.query_map([], |r| Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "admin": r.get::<_, bool>(2)?, "points": r.get::<_, i64>(3)?, "created": r.get::<_, i64>(4)?, "off": r.get::<_, bool>(5)?, "films": r.get::<_, i64>(6)?})))?.collect::<std::result::Result<_, _>>()?; Ok(Json(json!(v))) }
 pub async fn add_user(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) -> R { Ok(Json(json!({"id": create_user(&a, text(&b, "name"), text(&b, "password"), b["admin"] == true, false)?}))) }
+/// 改角色、停用或恢复。不能动自己，所以任何时候都至少有一位能用的管理员
+pub async fn edit_user(Admin(me): Admin, State(a): State<S>, axum::extract::Path(id): axum::extract::Path<String>, Json(b): Json<Value>) -> R {
+    if id == me.id { return Err(bad("不能改自己的角色，也不能停用自己。请让另一位管理员来改。")) }
+    let mut db = a.db(); let tx = db.transaction()?; let mut n = 0;
+    if let Some(v) = b["admin"].as_bool() { n += tx.execute("UPDATE users SET admin=? WHERE id=?", params![v, id])? }
+    if let Some(v) = b["off"].as_bool() { n += tx.execute("UPDATE users SET off=? WHERE id=?", params![v, id])?; if v { tx.execute("DELETE FROM sessions WHERE user=?", [&id])?; } }
+    if n == 0 { return Err(gone()) } tx.commit()?; Ok(Json(json!({"ok": true})))
+}
+/// 删除成员：连同本人的影片和素材一起删掉，不能恢复
+pub async fn del_user(Admin(me): Admin, State(a): State<S>, axum::extract::Path(id): axum::extract::Path<String>) -> R {
+    if id == me.id { return Err(bad("不能删除自己。")) }
+    let list: Vec<String> = { let db = a.db(); if db.query_row("SELECT 1 FROM users WHERE id=?", [&id], |_| Ok(())).optional()?.is_none() { return Err(gone()) } let mut q = db.prepare("SELECT id FROM projects WHERE owner=?")?; q.query_map([&id], |r| r.get(0))?.collect::<std::result::Result<_, _>>()? };
+    busy(&a, "SELECT count(*) FROM segments s JOIN jobs j ON j.id=s.job WHERE j.user=? AND s.status IN ('queued','submitting','running','unknown')", &id)?; busy(&a, "SELECT count(*) FROM exports WHERE user=? AND status IN ('queued','running')", &id)?;
+    for p in &list { purge(&a, &id, p)? }
+    let mut db = a.db(); let tx = db.transaction()?; for q in ["DELETE FROM ledger WHERE user=?", "DELETE FROM quotes WHERE user=?", "DELETE FROM users WHERE id=?"] { tx.execute(q, [&id])?; } tx.commit()?; Ok(Json(json!({"ok": true})))
+}
+fn busy(a: &App, q: &str, id: &str) -> R<()> { if a.db().query_row(q, [id], |r| r.get::<_, i64>(0))? > 0 { Err(bad("还有镜头或成片正在生成，等它做完再删。")) } else { Ok(()) } }
+/// 把一部影片彻底删掉：记录、版本、素材和导出文件。别的影片还在用的素材留下
+pub fn purge(a: &App, owner: &str, id: &str) -> R<()> {
+    busy(a, "SELECT count(*) FROM segments s JOIN jobs j ON j.id=s.job WHERE j.project=? AND s.status IN ('queued','submitting','running','unknown')", id)?; busy(a, "SELECT count(*) FROM exports WHERE project=? AND status IN ('queued','running')", id)?;
+    let (files, dirs) = {
+        let mut db = a.db(); let tx = db.transaction()?;
+        if tx.query_row("SELECT 1 FROM projects WHERE id=? AND owner=?", [id, owner], |_| Ok(())).optional()?.is_none() { return Err(gone()) }
+        let others: Vec<String> = { let mut q = tx.prepare("SELECT doc FROM projects WHERE owner=? AND id<>? UNION ALL SELECT v.doc FROM versions v JOIN projects p ON p.id=v.project WHERE p.owner=?1 AND p.id<>?2")?; q.query_map([owner, id], |r| r.get(0))?.collect::<std::result::Result<_, _>>()? };
+        let all: Vec<(String, String)> = { let mut q = tx.prepare("SELECT id,ext FROM assets WHERE owner=? AND project=?")?; q.query_map([owner, id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()? };
+        let files: Vec<String> = all.into_iter().filter(|(x, _)| !others.iter().any(|d| d.contains(x))).map(|(x, e)| { tx.execute("DELETE FROM assets WHERE id=?", [&x])?; Ok(format!("{x}.{e}")) }).collect::<R<_>>()?;
+        let dirs: Vec<String> = { let mut q = tx.prepare("SELECT id FROM exports WHERE project=?")?; q.query_map([id], |r| r.get(0))?.collect::<std::result::Result<_, _>>()? };
+        for q in ["DELETE FROM segments WHERE job IN (SELECT id FROM jobs WHERE project=?)", "DELETE FROM jobs WHERE project=?", "DELETE FROM quotes WHERE project=?", "DELETE FROM shares WHERE export IN (SELECT id FROM exports WHERE project=?)", "DELETE FROM exports WHERE project=?", "DELETE FROM versions WHERE project=?", "DELETE FROM snapshots WHERE project=?", "DELETE FROM projects WHERE id=?"] { tx.execute(q, [id])?; }
+        tx.commit()?; (files, dirs)
+    };
+    for f in files { let _ = std::fs::remove_file(a.dir.join("assets").join(f)); } for d in dirs { let _ = std::fs::remove_dir_all(a.dir.join("exports").join(d)); } Ok(())
+}
 /// 自己改密码要先输旧的；管理员可以替别人重设。改完后其他设备都要重新登录
 pub async fn password(u: User, State(a): State<S>, h: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>, Json(b): Json<Value>) -> R<Response> {
     let own = id == u.id; if !own && !u.admin { return Err(err(403, "admin", "只有管理员可以重设别人的密码。", json!({}))) }
@@ -209,8 +246,35 @@ pub fn set_password(a: &App, name: &str, pass: &str) -> R<()> {
     tx.execute("DELETE FROM sessions WHERE user=(SELECT id FROM users WHERE name=?)", [name])?; tx.commit()?; a.fails.lock().unwrap().remove(name); Ok(())
 }
 pub async fn grant(Admin(me): Admin, State(a): State<S>, axum::extract::Path(id): axum::extract::Path<String>, Json(b): Json<Value>) -> R {
-    let n = b["points"].as_i64().filter(|n| n.abs() <= 1_000_000).ok_or_else(|| bad("点数不对。"))?; let mut db = a.db(); let tx = db.transaction()?;
+    let n = b["points"].as_i64().filter(|n| *n != 0 && n.abs() <= 1_000_000).ok_or_else(|| bad("请填一个整数，不能是 0，最多 100 万。"))?; let mut db = a.db(); let tx = db.transaction()?;
     if tx.execute("UPDATE users SET points=points+? WHERE id=? AND points+?>=0", params![n, id, n])? == 0 { return Err(bad("用户不存在，或扣减后点数会小于 0。")) }
     tx.execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,?,?,?,?)", params![id, n, format!("管理员 {} 调整", me.name), format!("grant-{}", token(8)), now()])?; tx.commit()?; Ok(Json(json!({"ok": true})))
 }
-pub async fn ledger(u: User, State(a): State<S>) -> R { let db = a.db(); let mut q = db.prepare("SELECT delta,reason,ref,at FROM ledger WHERE user=? ORDER BY id DESC LIMIT 200")?; let v: Vec<Value> = q.query_map([&u.id], |r| Ok(json!({"delta": r.get::<_, i64>(0)?, "reason": r.get::<_, String>(1)?, "ref": r.get::<_, String>(2)?, "at": r.get::<_, i64>(3)?})))?.collect::<std::result::Result<_, _>>()?; Ok(Json(json!({"points": u.points, "items": v}))) }
+/// 点数记录，一次 100 条；before 接着往前翻
+pub async fn ledger(u: User, State(a): State<S>, axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> R {
+    let before = q.get("before").and_then(|x| x.parse().ok()).unwrap_or(i64::MAX); let db = a.db(); let mut s = db.prepare("SELECT id,delta,reason,ref,at FROM ledger WHERE user=? AND id<? ORDER BY id DESC LIMIT 101")?;
+    let mut v: Vec<Value> = s.query_map(params![u.id, before], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "delta": r.get::<_, i64>(1)?, "reason": r.get::<_, String>(2)?, "ref": r.get::<_, String>(3)?, "at": r.get::<_, i64>(4)?})))?.collect::<std::result::Result<_, _>>()?;
+    let more = v.len() > 100; v.truncate(100); let (got, used): (i64, i64) = db.query_row("SELECT coalesce(sum(max(delta,0)),0),coalesce(sum(max(-delta,0)),0) FROM ledger WHERE user=?", [&u.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(Json(json!({"points": u.points, "items": v, "more": more, "got": got, "used": used})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn app() -> (S, PathBuf) { let d = std::env::temp_dir().join(format!("yy-{}", token(6))); std::fs::create_dir_all(&d).unwrap(); let e = Engine::new(d.clone(), d.join("engine"), true).unwrap(); (App::open(d.clone(), e).unwrap(), d) }
+    #[tokio::test] async fn members_come_and_go() {
+        let (a, d) = app(); let me = create_user(&a, "a", "12345678", true, true).unwrap(); let id = create_user(&a, "b", "12345678", false, false).unwrap(); let boss = || Admin(User { id: me.clone(), name: "a".into(), admin: true, points: 0 });
+        let p = |x: &str| axum::extract::Path(x.to_string());
+        assert!(edit_user(boss(), State(a.clone()), p(&me), Json(json!({"off": true}))).await.is_err()); assert!(del_user(boss(), State(a.clone()), p(&me)).await.is_err());
+        let mut h = HeaderMap::new(); h.insert("x-yy", "1".parse().unwrap()); let r = login(State(a.clone()), h.clone(), Json(json!({"name": "b", "password": "12345678"}))).await.unwrap();
+        let mut c = HeaderMap::new(); c.insert(header::COOKIE, r.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().parse().unwrap()); assert!(who(&a, &c).is_some());
+        edit_user(boss(), State(a.clone()), p(&id), Json(json!({"off": true}))).await.map(|_| ()).unwrap(); assert!(who(&a, &c).is_none()); assert_eq!(login(State(a.clone()), h, Json(json!({"name": "b", "password": "12345678"}))).await.unwrap_err().0, StatusCode::FORBIDDEN);
+        new_project(&a.db(), &id, &Doc::blank()).unwrap(); del_user(boss(), State(a.clone()), p(&id)).await.map(|_| ()).unwrap();
+        for t in ["projects", "snapshots"] { assert_eq!(a.db().query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).unwrap(), 0) } std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test] fn purge_keeps_shared_files() {
+        let (a, d) = app(); let id = create_user(&a, "a", "12345678", true, true).unwrap(); let p = new_project(&a.db(), &id, &Doc::blank()).unwrap(); let mut two = Doc::blank(); two.audio.music = "ast_keep".into(); new_project(&a.db(), &id, &two).unwrap();
+        for x in ["ast_keep", "ast_drop"] { std::fs::write(d.join("assets").join(format!("{x}.png")), "x").unwrap(); a.db().execute("INSERT INTO assets VALUES(?,?,?,'image','n','png',1,'{}',0)", [x, &id, &p.id]).unwrap(); }
+        assert!(purge(&a, "usr_other", &p.id).is_err()); purge(&a, &id, &p.id).unwrap(); assert!(d.join("assets/ast_keep.png").exists()); assert!(!d.join("assets/ast_drop.png").exists()); assert!(project_in(&a.db(), &id, &p.id).unwrap().is_none()); std::fs::remove_dir_all(d).unwrap();
+    }
+}

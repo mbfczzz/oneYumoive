@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { fileUrl } from './model'
 import { ask } from '../Confirm'
+import { askTool } from '../../relayRun'
+import { pointsWords } from '../../../../service/videoedits'
 import './FrameRepair.css'
 
 const api = () => window.ivstudio
@@ -22,12 +24,7 @@ function Sheet({ file, title, poses }) {
   </div>
 }
 
-// who redraws the grid (framerepair.js ENGINES): ChatGPT Images through Codex, or Nano Banana 3 on the person's own
-// Higgsfield plan, fal.ai key or Comfy credits, each listed only when set up
-const ENGINE_LABEL = { codex: 'ChatGPT Images · Codex', hf: 'Nano Banana 3 · Higgsfield plan', fal: 'Nano Banana 3 · fal.ai key', comfy: 'Nano Banana 3 · Comfy credits' }
-const ENGINE_HINT = { codex: 'One grid uses one image edit on your ChatGPT plan.', hf: 'Higgsfield quotes the price in plan credits before you confirm.', fal: 'Paid from your fal.ai key at fal’s price, shown before you confirm.', comfy: 'Paid from your Comfy credits at the node’s price, shown before you confirm.' }
-
-export default function FrameRepair({ clip, file, time, onClose, onApply, engine: startEngine = 'codex' }) {
+export default function FrameRepair({ clip, file, time, onClose, onApply, model: startModel = null }) {
   const [info, setInfo] = useState(null)
   const [start, setStart] = useState(0)
   const [count, setCount] = useState(9)
@@ -40,9 +37,8 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, engine
   const [match, setMatch] = useState(true) // send the clean frame next to the damage too
   const [use, setUse] = useState([])
   const [prompt, setPrompt] = useState('')
-  const [engine, setEngine] = useState(startEngine)
-  const [engines, setEngines] = useState({ codex: true })
-  const paid = engine !== 'codex'
+  const [model, setModel] = useState(startModel)
+  const [pics, setPics] = useState([]) // the relay's picture models that can edit
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [job, setJob] = useState(null)
@@ -57,15 +53,15 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, engine
   const [reviewType, setReviewType] = useState('all')
 
   useEffect(() => {
-    api().frameRepair.engines?.().then(e => e && setEngines(e)).catch(() => {})
+    api().images.status().then(s => setPics(s.families.filter(f => f.ready && f.edit))).catch(() => {})
   }, [])
   async function scanFrames(data, mode) {
     const deep = mode === 'vision'
     const range = deep && !whole ? { start, count } : {}
     if (deep && whole && data.last - data.first > 30) {
-      const ok = await ask({ title: 'Check faces and hands in the whole clip?',
-        message: `Ollama will inspect ${quick.poses} poses on this computer. This can take several seconds per pose and use your GPU. Stop any time and keep the suggestions so far.`,
-        confirm: 'Check whole clip' })
+      const ok = await ask({ title: '检查整段里的脸和手？',
+        message: `文本模型会逐个看 ${quick.poses} 个画面，按中转站计费。随时可以停下，已经找到的会留着。`,
+        confirm: '开始检查' })
       if (!ok || !active.current) return
     }
     setScanError('')
@@ -159,23 +155,14 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, engine
       setUse(Array(count).fill(true))
     })
   }
-  const provider = ENGINE_LABEL[engine]
+  const painter = pics.find(m => m.id === model) || pics[0]
   const beside = match ? mapping?.neighbour : null
   function redraw() {
-    task(paid ? 'Checking current price…' : 'Waiting for confirmation…', async () => {
-      const q = paid ? await api().frameRepair.quote(info.id, engine, 1 + (beside ? 1 : 0) + (reference ? 1 : 0)) : null
-      const credits = q?.credits ?? null
-      const usd = q?.usd ?? null
-      const cost = q ? (q.credits != null ? `${q.credits} Higgsfield credits` : `${q.about ? 'about ' : ''}$${q.usd.toFixed(2)} on your ${engine === 'fal' ? 'fal.ai key' : 'Comfy credits'}`) : ''
-      if (!active.current) return
-      const yes = await ask({
-        kicker: 'Frame repair', title: paid ? `Spend ${engine === 'hf' ? 'up to ' : ''}${cost}?` : 'Use one Codex image edit?',
-        message: `Send the crop grid${beside ? `, the same patch of frame ${beside.frame + 1}` : ''}${reference ? ', your reference picture' : ''} and your instructions to ${provider}. ${paid ? (engine === 'hf' ? 'A higher quote stops the request.' : 'A higher price stops the request.') : 'This counts toward your ChatGPT plan usage.'} The full video stays here. The resulting grid is saved in your image gallery.`,
-        confirm: paid ? `Redraw · ${credits != null ? `${credits} credits` : `$${usd.toFixed(2)}`}` : 'Send to Codex'
-      })
+    task('正在准备…', async () => {
+      const yes = await askTool({ title: '重画这组画面？', model: painter?.label, points: painter?.points, detail: ['只发送标出的那一小块', beside && `和第 ${beside.frame + 1} 帧的同一处`, reference && '参考图'].filter(Boolean).join('、') })
       if (!yes || !active.current) return
       setBusy('Redrawing the grid…')
-      let rec = await api().frameRepair.redraw(info.id, { grid, prompt, reference, neighbour: !!beside, engine, credits, usd })
+      let rec = await api().frameRepair.redraw(info.id, { grid, prompt, reference, neighbour: !!beside, model: painter?.id, spend: yes })
       setJob(rec.id)
       while (active.current && !['success', 'error', 'cancelled'].includes(rec.status)) {
         await new Promise(resolve => setTimeout(resolve, 1300))
@@ -222,10 +209,8 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, engine
           <span className="spacer" />
           {scan ? <button className="btn btn-small" onClick={() => api().frameRepair.stop(info.id).catch(e => setScanError(e.message))}>Stop scan</button> :
             quick ? <>
-              <select aria-label="Vision range" value={whole ? 'all' : 'here'} disabled={!!busy} onChange={e => setWhole(e.target.value === 'all')}>
-                <option value="here">Selected frames</option><option value="all">Whole clip</option>
-              </select>
-              <button className="btn btn-small" disabled={!!busy} onClick={() => scanFrames(info, 'vision')}>Check faces &amp; hands</button>
+              <label className="fr-toggle"><input type="checkbox" checked={whole} onChange={e => setWhole(e.target.checked)} />整段</label>
+              <button className="btn btn-small" onClick={() => scanFrames(info, 'vision')}>检查脸和手</button>
             </> : <button className="btn btn-small" onClick={() => scanFrames(info, 'quick')}>Scan again</button>}
         </div>
         {scan && <progress value={scan.done} max={scan.total || 1} />}
@@ -244,7 +229,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, engine
           </div>
           <div className="small dim">{hits.find(h => h.key === choice)?.reason ||
             (vision && reviewType === 'vision' ? `${vision.stopped ? 'Stopped after' : 'Checked'} ${vision.done} of ${vision.total} poses in ${vision.range.count ? 'frames ' + (vision.range.start + 1) + '–' + (vision.range.start + vision.range.count) : 'the clip'}. Check suggestions before applying.` :
-            'Quick scan flags sudden changes, including flashes. Use a local Ollama vision model to inspect faces and hands.')}</div>
+            '快速扫描会标出画面突变和闪烁。“检查脸和手”会让文本模型逐个画面看一遍。')}</div>
         </>}
         {scanError && <div role="alert">{scanError}</div>}
       </section>}
@@ -291,8 +276,8 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, engine
         <Sheet title="Original patches" file={grid} poses={poses} />
         {picture ? <Sheet title="Redraw · check alignment" file={picture} poses={poses} /> :
           <fieldset disabled={!!busy}>
-            <label>Image editor<select disabled={info.localOnly} value={engine} onChange={e => setEngine(e.target.value)}>
-              {Object.keys(ENGINE_LABEL).filter(k => engines[k] || k === engine).map(k => <option key={k} value={k}>{ENGINE_LABEL[k]}</option>)}
+            <label>重画用的模型<select value={painter?.id || ''} onChange={e => setModel(e.target.value)}>
+              {pics.map(m => <option key={m.id} value={m.id}>{m.label}{m.points != null ? ` · ${pointsWords(m.points)}` : ''}</option>)}
             </select></label>
             <label>What needs fixing?<textarea rows={3} value={prompt} placeholder="Restore the missing eyes. Keep the gaze and motion blur." onChange={e => setPrompt(e.target.value)} /></label>
             {mapping?.neighbour ? <label className="fr-beside">
@@ -301,7 +286,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, engine
               <input type="checkbox" checked={match} onChange={e => setMatch(e.target.checked)} />
             </label> : <span className="small dim">No clean frame of this shot next to these. A reference picture helps the redraw match.</span>}
             <button className="btn btn-small" onClick={() => reference ? setReference('') : pick(setReference)}>{reference ? 'Remove reference · ' + reference.split(/[\\/]/).pop() : 'Add a reference picture'}</button>
-            <span className="small dim">{info.localOnly ? 'Local only is on. Import a completed grid below.' : ENGINE_HINT[engine]} {poses < Math.ceil(Math.sqrt(poses)) ** 2 && 'Repeated cells at the end are ignored.'}</span>
+            <span className="small dim">{pics.length ? '先显示价格，确认以后才重画。' : '中转站里没有能改图的模型。'} {poses < Math.ceil(Math.sqrt(poses)) ** 2 && 'Repeated cells at the end are ignored.'}</span>
             <button className="link-btn small" onClick={() => pick(setPicture)}>Load a completed grid from disk</button>
           </fieldset>}
       </div>}
@@ -313,7 +298,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, engine
         <span className="spacer" />
         {busy ? <><span role="status">{busy}</span>{job && <button className="btn btn-small" onClick={() => api().images.cancel(job).catch(e => setError(e.message))}>Stop</button>}</> :
           !grid ? <button className="btn btn-small btn-primary" disabled={!info || !!scan || (!!error && !video.current?.readyState)} onClick={prepare}>Preview grid</button> :
-          !picture ? <button className="btn btn-small btn-primary" disabled={!prompt.trim() || info.localOnly} onClick={redraw}>{paid ? 'Check price & redraw' : 'Redraw grid'}</button> :
+          !picture ? <button className="btn btn-small btn-primary" disabled={!prompt.trim() || !painter} onClick={redraw}>重画</button> :
           <button className="btn btn-small btn-primary" disabled={!selected} onClick={() => task('Blending into a new copy…', async () => {
             const media = await api().frameRepair.apply(info.id, { picture, grid, use })
             if (active.current) onApply(media)

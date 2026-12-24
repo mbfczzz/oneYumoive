@@ -108,16 +108,20 @@ export function titleLines(content, size, W, H) {
   const out = []
   for (const raw of String(content || '').split('\n')) {
     let line = ''
-    for (const word of raw.split(/\s+/).filter(Boolean)) {
-      if (line && (line + ' ' + word).length > per) {
+    // a Chinese or Japanese character is a whole em wide and may end a line anywhere, except before closing punctuation
+    for (const [, gap, word] of raw.matchAll(/(\s*)([\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef][，。！？、；：”’）》」』…]*|[^\s\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]+)/g)) {
+      const next = line && gap ? `${line} ${word}` : line + word
+      if (line && widthOf(next) > per) {
         out.push(line)
         line = word
-      } else line = line ? `${line} ${word}` : word
+      } else line = next
     }
     out.push(line)
   }
   return out
 }
+// a line's length in half ems: 1 for a Latin letter, 2 for a Chinese one
+export const widthOf = (text) => [...String(text)].reduce((n, c) => n + (/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(c) ? 2 : 1), 0)
 
 export function titleClip(start, content = 'Title') {
   return { id: newId(), track: 'T1', media: null, start: Math.max(0, start), in: 0, out: 3, fadeIn: 0.3, fadeOut: 0.3, text: { content, size: 8, position: 'bottom', color: '#f4ecdc', box: false } }

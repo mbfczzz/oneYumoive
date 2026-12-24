@@ -94,12 +94,12 @@ export const AD_RULES = `You write short video commercials for an AI video model
 
 // Words a written ad may not use unless the person's own facts do. Each: [label, pattern].
 const CLAIMS = [
-  ['a number or price', /(?:[$£€]\s?\d|\b\d+(?:[.,]\d+)?\s?(?:%|percent|per cent|x\b|times\b|dollars?|pounds|euros|off\b|stars?\b))/gi],
+  ['a number or price', /(?:[$£€]\s?\d|\b\d+(?:[.,]\d+)?\s?(?:%|percent|per cent|x\b|times\b|dollars?|pounds|euros|off\b|stars?\b)|[¥￥]\s?\d+|\d+(?:\.\d+)?\s?(?:万|亿|元|折|倍|％))/gi],
   ['an offer', /\b(?:free trial|for free|free shipping|discount|sale\b|% off|half price|deal of)/gi],
-  ['a superlative', /\b(?:best|#\s?1|number one|no\.?\s?1|world'?s (?:first|best|leading)|leading|unbeatable|unmatched|revolutionary|perfect)\b/gi],
-  ['a guarantee', /\b(?:guarantee[ds]?|money[- ]back|risk[- ]free|proven|clinically|scientifically|doctor[- ]recommended|certified)\b/gi],
-  ['proof or praise', /\b(?:reviews?|rated|award[- ]winning|testimonials?|customers love|everyone loves|millions of|thousands of|trusted by)\b/gi],
-  ['urgency or scarcity', /\b(?:today only|limited (?:time|edition|stock|offer)|while (?:stocks|supplies) last|selling fast|last chance|hurry|don'?t miss|ends soon|only \d+ left)\b/gi],
+  ['a superlative', /\b(?:best|#\s?1|number one|no\.?\s?1|world'?s (?:first|best|leading)|leading|unbeatable|unmatched|revolutionary|perfect)\b|第一|最好|最佳|顶级|领先|唯一|首创|完美/gi],
+  ['a guarantee', /\b(?:guarantee[ds]?|money[- ]back|risk[- ]free|proven|clinically|scientifically|doctor[- ]recommended|certified)\b|保证|包退|无效退款|临床|权威认证|官方认证/gi],
+  ['proof or praise', /\b(?:reviews?|rated|award[- ]winning|testimonials?|customers love|everyone loves|millions of|thousands of|trusted by)\b|好评|口碑|百万用户|千万用户|人人都爱/gi],
+  ['urgency or scarcity', /\b(?:today only|limited (?:time|edition|stock|offer)|while (?:stocks|supplies) last|selling fast|last chance|hurry|don'?t miss|ends soon|only \d+ left)\b|限时|限量|最后一天|仅剩|错过不再/gi],
   ['a promise of results', /\b(?:cures?|heals?|lose \d+|get rich|results in|instantly|overnight|forever)\b/gi]
 ]
 
@@ -107,7 +107,10 @@ const CLAIMS = [
 // product's name and line and the call to action; anything that appears in them is allowed.
 export function inventedClaims(text, ad) {
   const a = adBrief(ad)
-  const facts = `${a.product.name} ${a.product.what} ${a.cta.words} ${a.cta.link}`.toLowerCase()
+  return claimsOutside(text, `${a.product.name} ${a.product.what} ${a.cta.words} ${a.cta.link}`)
+}
+export function claimsOutside(text, known) {
+  const facts = String(known || '').toLowerCase()
   const found = []
   for (const [what, re] of CLAIMS) {
     for (const m of String(text || '').matchAll(re)) {

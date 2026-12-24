@@ -1,18 +1,18 @@
+import { confirmSpend } from './Spend'
 import { useEffect, useMemo, useState } from 'react'
 import Stage from './Stage'
 import { Step, Summary, SummaryDock, SummaryFrame, ToolFlow } from './FlowKit'
-import { RunsDot } from './PageKit'
 import ModelPicker from './ModelPicker'
 import PromptWriter from './PromptWriter'
-import { confirmSpend, useAccount } from './ComfyAccount'
-import { openProviders, useHiggsfieldPlan } from './Providers'
+import { openProviders, useRelayKey } from './Providers'
 import { modelOf, PROVIDERS, pickRoute, readyRoutes, routeLine, stillChecking } from '../providers'
 import { renderPopupOn, startRender } from '../renders'
+import { useRelayTools } from '../relayRun'
+import { enginePoints, pointsWords } from '../../../service/videoedits'
 import { fileUrl } from './edit/model'
 import { ANIME_DEFAULT_LOOK, ANIME_DRAWINGS, ANIME_ENGINES, ANIME_LANGUAGES, ANIME_PALETTES, ANIME_STYLES, ANIME_TEMPOS, animeLookLines } from '../../../service/anime'
 
-// Anime (anime.js): one look for every scene, on the online models and whichever of their providers is set up.
-// Kling 4.5 is the default, the model Higgsfield's Anime Studio draws with. A scene runs like any other paid take:
+// Anime (anime.js): one look for every scene, on the relay's video models. A scene runs like any other paid take:
 // priced first, confirmed once, its takes on the shot page, each take re-timed on this PC to the look's drawings per
 // second.
 // On the tool-page template (all-pages redesign, step 8): The look (the 8 pictured styles, the finer controls under
@@ -24,14 +24,14 @@ const KEEP = 'iv-anime'
 // docs/iv-studio-anime/art)
 const STYLE_ART = Object.fromEntries(Object.entries(import.meta.glob('../assets/anime/*.webp', { eager: true, import: 'default' })).map(([f, url]) => [f.split('/').pop().replace('.webp', ''), url]))
 // each model's lengths and how many pictures it takes
-const LIMITS = { kling45: { min: 3, max: 45, pictures: 6 }, seedance: { min: 4, max: 30, pictures: 9 }, magi2: { min: 4, max: 30, pictures: 10 }, happywan: { min: 2, max: 45, pictures: 9 }, muse2: { min: 4, max: 30, pictures: 9 } }
+const LIMITS = { kling45: { min: 3, max: 45, pictures: 6 }, seedance: { min: 4, max: 30, pictures: 9 }, happywan: { min: 2, max: 45, pictures: 9 } }
 const SHAPES = ['16:9', '9:16', '1:1']
-const START = { look: ANIME_DEFAULT_LOOK, engine: 'kling45', payer: null, seconds: 8, aspect: '16:9', previews: 1, tier: 'draft', character: 'none', pictures: [], opening: false, prompt: '', projectName: '' }
+const START = { look: ANIME_DEFAULT_LOOK, engine: 'seedance', payer: null, seconds: 8, aspect: '16:9', previews: 1, tier: '720p', character: 'none', pictures: [], opening: false, prompt: '', projectName: '' }
 
 function load() {
   try {
     const kept = JSON.parse(localStorage.getItem(KEEP) || 'null')
-    return kept ? { ...START, ...kept, look: { ...ANIME_DEFAULT_LOOK, ...(kept.look || {}) } } : START
+    return kept ? { ...START, ...kept, ...(['seedance', 'happywan', 'kling45'].includes(kept.engine) ? {} : { engine: 'seedance' }), look: { ...ANIME_DEFAULT_LOOK, ...(kept.look || {}) } } : START
   } catch {
     return START
   }
@@ -47,21 +47,17 @@ export default function Anime({ characters = [], notify, openShot, go }) {
   }, [form])
 
   // the providers set up in Settings → Providers, as Create reads them
-  const account = useAccount()
-  const [hfKey, setHfKey] = useState(null)
-  const [falKey, setFalKey] = useState(null)
-  useEffect(() => {
-    let live = true
-    const read = () => window.ivstudio.settings.get().then((st) => live && (setHfKey(!!st?.hasHiggsfieldKey), setFalKey(!!st?.hasFalKey)), () => live && (setHfKey(false), setFalKey(false)))
-    read()
-    window.addEventListener('iv:providers', read)
-    return () => ((live = false), window.removeEventListener('iv:providers', read))
-  }, [])
-  const [hfPlan] = useHiggsfieldPlan(true)
-  const status = { account, hfPlan, hfKey, falKey }
-  const route = pickRoute(form.engine, status, form.payer)
+  const status = { falKey: useRelayKey() }
+  const route0 = pickRoute(form.engine, status)
   const routes = readyRoutes(form.engine, status)
   const checking = stillChecking(form.engine, status)
+  const tools = useRelayTools()
+  const missing = !!(tools && !tools.film?.[form.engine])
+  useEffect(() => {
+    const other = missing && ANIME_ENGINES.find((id) => tools.film?.[id])
+    if (other) set({ engine: other, payer: null })
+  }, [missing])
+  const route = missing ? null : route0
   const payer = route?.payer || null
   const lim = LIMITS[form.engine]
 
@@ -69,7 +65,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
   useEffect(() => {
     const seconds = Math.min(lim.max, Math.max(lim.min, Math.round(form.seconds)))
     const pictures = form.pictures.slice(0, lim.pictures)
-    const tier = form.engine === 'kling45' ? (['draft', '1080p'].includes(form.tier) ? form.tier : 'draft') : form.engine === 'seedance' ? (payer === 'plan' ? (['720p', '1080p'].includes(form.tier) ? form.tier : '720p') : ['draft', '720p', '1080p'].includes(form.tier) ? form.tier : 'draft') : form.tier
+    const tier = form.engine === 'kling45' ? '1080p' : form.engine === 'seedance' ? (['480p', '720p', '1080p'].includes(form.tier) ? form.tier : '720p') : form.tier
     if (seconds !== form.seconds || pictures.length !== form.pictures.length || tier !== form.tier) set({ seconds, pictures, tier })
   }, [form.engine, payer])
 
@@ -102,9 +98,9 @@ export default function Anime({ characters = [], notify, openShot, go }) {
     setBusy(true)
     try {
       const price = await window.ivstudio.render.price(request)
-      const spend = await confirmSpend(price, { what: `${form.previews} anime take${form.previews > 1 ? 's' : ''} on ${modelOf(form.engine).name}` })
+      const spend = await confirmSpend(price)
       if (!spend) return
-      const job = await window.ivstudio.render.previews({ ...request, projectName: form.projectName.trim() || undefined, spend })
+      const job = await window.ivstudio.render.previews({ ...request, projectName: form.projectName.trim() || form.prompt.trim().slice(0, 40), spend })
       openShot(job.projectId)
       startRender({ kind: 'video', job, projectId: job.projectId, name: form.projectName.trim() || null })
       if (!renderPopupOn()) notify('Anime takes started. They appear on the shot page as they finish.', 'info')
@@ -124,7 +120,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
   const engineModels = ANIME_ENGINES.map((id) => {
     const m = modelOf(id)
     const l = LIMITS[id]
-    const none = !readyRoutes(id, status).length && !stillChecking(id, status)
+    const none = (!readyRoutes(id, status).length && !stillChecking(id, status)) || !!(tools && !tools.film?.[id])
     return {
       id,
       name: m.name,
@@ -133,47 +129,48 @@ export default function Anime({ characters = [], notify, openShot, go }) {
       good: m.good,
       group: 'online',
       runs: 'paid',
-      cost: none ? 'Price first, needs a provider' : 'Price shown first',
-      sample: id === 'kling45' ? { file: 'anime.mp4', what: 'A real anime scene from this page, drawn on Kling 4.5.' } : m.sample,
+      cost: none ? '中转站里还没有这个模型' : pointsWords(enginePoints(tools, id, [5], id === 'kling45' ? '1080p' : '720p')) + ' / 5 秒',
+      sample: m.sample,
       facts: [
         ['Length', `${l.min} to ${l.max} s`],
         ['Pictures', `Up to ${l.pictures}`],
-        ['Quality', id === 'kling45' ? 'Cheap 480p drafts; finish the one you like at 1080p' : m.note],
+        ['Quality', id === 'kling45' ? '1080p' : m.note],
         ['Runs on', routeLine(id, status)]
       ],
       unset: none,
       setup: () => (
         <p className="small">
-          Add one in Settings, then come back.{' '}
+          先在中转站上架这个模型，再到设置里点“保存并刷新模型”。{' '}
           <button className="btn btn-small btn-primary" onClick={() => openProviders(go)}>
-            Add a provider
+            去设置
           </button>
         </p>
       )
     }
   })
   const takes = `${form.previews} take${form.previews > 1 ? 's' : ''}`
-  const quality = ['kling45', 'seedance'].includes(form.engine) ? (form.tier === 'draft' ? 'Draft · 480p' : form.tier) : null
+  const quality = ['kling45', 'seedance'].includes(form.engine) ? form.tier : null
+  const cost = pointsWords(enginePoints(tools, form.engine, Array(form.previews).fill(form.seconds), quality || undefined))
   const facts = [
     ['Look', style?.name || form.look.style],
     ['Drawn by', modelOf(form.engine).name],
-    ['On', route ? PROVIDERS[route.provider].short : checking ? 'Checking…' : 'Add a provider'],
-    ['Price', 'Shown before it runs'],
-    ['Then', form.engine === 'kling45' && form.tier === 'draft' ? 'Finish the one you like at 1080p' : 'Pick a take on the shot page']
+    ['通过', route ? PROVIDERS[route.provider].short : checking ? '正在检查…' : '未接入'],
+    ['费用', cost],
+    ['Then', 'Pick a take on the shot page']
   ]
   const inout = {
     input: [style?.name || 'A look', char ? char.name : null, form.pictures.length ? `${form.pictures.length} picture${form.pictures.length > 1 ? 's' : ''}` : null].filter(Boolean).join(', '),
-    output: `${takes}, ${form.seconds} s, ${form.aspect}${quality ? `, ${quality}` : ''}`
+    output: `${form.previews} 条备选，${form.seconds} 秒，${form.aspect}${quality ? `，${quality}` : ''}`
   }
   const action = {
-    label: busy ? 'Pricing…' : !route ? (checking ? 'Checking your providers…' : 'Add a provider first') : !form.prompt.trim() ? 'Write the scene first' : `Make ${takes}`,
+    label: busy ? 'Pricing…' : !route ? (checking ? '正在检查中转站…' : '中转站里没有这个模型') : !form.prompt.trim() ? 'Write the scene first' : `Make ${takes}`,
     disabled: busy || !route || !form.prompt.trim(),
     onClick: hunt
   }
   return (
     <div className="anime-page create-v2 flow-page">
       <Stage compact effect="petals" art="anime" help="anime" title="Anime" kicker="Hand-drawn scenes, one look for the whole story" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
-        <ToolFlow input="A look and a scene in words" output="Drawn scenes that all match" runs="paid" runsLabel="Online models on your own providers, price shown first" />
+        <ToolFlow input="A look and a scene in words" output="Drawn scenes that all match" runs="paid" runsLabel="走中转站，花积分前先确认" />
       </Stage>
 
       <div className="create-layout">
@@ -326,11 +323,11 @@ export default function Anime({ characters = [], notify, openShot, go }) {
             </div>
           </Step>
 
-          <Step n={3} title="Drawn by" sub="An online model. You see the price before it runs.">
+          <Step n={3} title="Drawn by" sub="由中转站里的模型生成。">
             <ModelPicker title="Who draws it" models={engineModels} value={form.engine} onPick={(id) => set({ engine: id, payer: null })} />
             {routes.length > 1 && (
               <div className="create-field">
-                <span className="create-label mono">On</span>
+                <span className="create-label mono">通过</span>
                 <div className="segmented">
                   {routes.map((r) => (
                     <button key={r.payer} className={payer === r.payer ? 'on' : ''} onClick={() => set({ payer: r.payer })}>
@@ -342,7 +339,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
             )}
             {!route && !checking ? (
               <p className="small">
-                {modelOf(form.engine).name} needs a provider. <button className="link-btn" onClick={() => openProviders(go)}>Add a provider</button>
+                中转站里还没有 {modelOf(form.engine).name}。<button className="link-btn" onClick={() => openProviders(go)}>去设置</button>
               </p>
             ) : (
               <p className="small dim">On your Higgsfield plan, a fal.ai key or Comfy credits, where each model is offered.</p>
@@ -367,27 +364,13 @@ export default function Anime({ characters = [], notify, openShot, go }) {
                   ))}
                 </div>
               </div>
-              {form.engine === 'kling45' && (
-                <div className="create-field">
-                  <span className="create-label mono">Quality</span>
-                  <div className="segmented">
-                    <button className={form.tier === 'draft' ? 'on' : ''} onClick={() => set({ tier: 'draft' })}>
-                      Draft · 480p
-                    </button>
-                    <button className={form.tier === '1080p' ? 'on' : ''} onClick={() => set({ tier: '1080p' })}>
-                      1080p
-                    </button>
-                  </div>
-                  <span className="dim small">{form.tier === 'draft' ? 'Cheap drafts to pick from; finish the one you like at 1080p on the shot page.' : 'A final straight away.'}</span>
-                </div>
-              )}
               {form.engine === 'seedance' && (
                 <div className="create-field">
                   <span className="create-label mono">Quality</span>
                   <div className="segmented">
-                    {(payer === 'plan' ? ['720p', '1080p'] : ['draft', '720p', '1080p']).map((t) => (
+                    {['480p', '720p', '1080p'].map((t) => (
                       <button key={t} className={form.tier === t ? 'on' : ''} onClick={() => set({ tier: t })}>
-                        {t === 'draft' ? 'Draft · 480p' : t}
+                        {t}
                       </button>
                     ))}
                   </div>
@@ -404,7 +387,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
                 </div>
               </div>
             </div>
-            <p className="anime-run dim small">The price shows before anything is spent. The takes land on the shot page, where you pick one and finish it.</p>
+            <p className="anime-run dim small">开始前会再确认一次费用。拍好的备选在镜头页里挑。</p>
           </Step>
         </div>
 

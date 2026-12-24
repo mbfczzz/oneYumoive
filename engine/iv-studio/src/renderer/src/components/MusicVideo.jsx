@@ -2,26 +2,26 @@ import { useEffect, useRef, useState } from 'react'
 import { media } from '../media'
 import { Progress } from './Shot'
 import Failure from './Failure'
-import { FirstRenders } from './Speed'
 import Stage from './Stage'
 import { ToolShelf, ShelfTile, WorkflowNeeds, ToolFlow, Step, Summary, SummaryDock } from './FlowKit'
 import { fileUrl } from './edit/model'
 import { Filmstrip, usePeaks, useStrip, Wave } from './edit/thumbs'
 import TileDelete from './TileDelete'
 import { track } from '../renders'
-import { ToolWriter } from './PromptWriter'
 import WizIcon from './WizIcons'
+import posterMv from '../assets/workflows/musicvideo.webp'
 import { confirmPaid } from '../paidConfirm'
-import { useRenderPlace } from '../useRenderPlace'
-import { useAccount } from './ComfyAccount'
-import { useHiggsfieldPlan } from './Providers'
-import { estimate as aboutPrice, NAMES, PAID, PAYERS, priceWords, ROUTES, SHORT, sceneCanUse, sceneVideo as modelOfScene, suggestScene } from '../../../service/filmmodels'
-import MicButton from './MicButton'
+import { useReady } from './Providers'
+import { FilmCost } from '../relayRun'
+import { itemGone, useItemName, useOpenItem } from './ToolItem'
+import { NAMES, PAYERS, ROUTES, SHORT, sceneCanUse, sceneVideo as modelOfScene, suggestScene } from '../../../service/filmmodels'
 
 // Music video (src/service/musicvideo.js): a song cut into scenes on its bars, each scene an H3 shot that sings or
 // plays along to its own stretch of the song, then the finished scenes laid over the song as an edit.
 const DONE = ['success', 'error', 'cancelled']
 const CAST = 4
+// a song made here is a file with an id in its name: 慢板钢琴_5522f83f.mp3 → 慢板钢琴
+const songTitle = (n) => String(n || '').replace(/\.(mp3|wav|flac|m4a|aac|ogg|opus)$/i, '').replace(/_[0-9a-f]{8}$/, '')
 const base = (p) => String(p || '').split(/[\\/]/).pop()
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 const api = () => window.ivstudio.musicVideos
@@ -33,13 +33,7 @@ function listStatus(x) {
 }
 
 export default function MusicVideo(props) {
-  const [open, setOpen] = useState(null)
-  // Open it from the render hub's reveal (App's openTarget): this page with that one open
-  useEffect(() => {
-    const pick = (e) => e.detail?.page === 'musicvideo' && e.detail.id && setOpen(e.detail.id)
-    window.addEventListener('iv:open-item', pick)
-    return () => window.removeEventListener('iv:open-item', pick)
-  }, [])
+  const [open, setOpen] = useOpenItem('musicvideo')
   return open ? <Editor key={open} id={open} back={() => setOpen(null)} {...props} /> : <List openOne={setOpen} {...props} />
 }
 
@@ -103,7 +97,7 @@ function List({ openOne, notify, go, characters = [] }) {
     <div className={`musicvideo flow-page ${guide ? 'guide-open' : ''}`}>
       {guide && <MvGuide songs={songs} characters={characters} onMade={(id) => (setGuide(false), openOne(id))} onClose={() => setGuide(false)} />}
       <Stage compact effect="beat" art="music" help="musicvideo" title="Music video" kicker="A song, cut into scenes that sing along" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
-        <ToolFlow input="A song and an idea" output="Scenes on the song’s bars, then an edit" runs="mixed" runsLabel="H3 free, or online models" />
+        <ToolFlow input="A song and an idea" output="Scenes on the song’s bars, then an edit" runs="paid" runsLabel="走中转站，按量扣费" />
         <div className="stage-panel mv-start">
           <button className="btn btn-primary mv-guide-start" onClick={() => setGuide(true)}>
             <WizIcon name="music" size={18} /> New music video
@@ -112,15 +106,15 @@ function List({ openOne, notify, go, characters = [] }) {
         </div>
         <WorkflowNeeds page="musicvideo" />
       </Stage>
-      <ToolShelf label="Your music videos" sub="IV Studio finds the song’s beat, bars and parts and cuts it into scenes of up to 15 s, each an H3 shot that sings or plays along. Each says how far it’s got." count={shown.length} q={q} setQ={setQ} empty={newTile}>
+      <ToolShelf label="Your music videos" sub="IV Studio finds the song’s beat, bars and parts and cuts it into scenes of up to 15 s, each a shot that sings or plays along. Each says how far it’s got." count={shown.length} q={q} setQ={setQ} empty={newTile}>
         {shown.map((x) => (
           <ShelfTile
             key={x.id}
             onOpen={() => openOne(x.id)}
-            media={<span className="shelf-empty-art">{x.scenes} scene{x.scenes === 1 ? '' : 's'}</span>}
+            media={<img src={x.cover ? fileUrl(x.cover) : posterMv} alt="" loading="lazy" />}
             status={listStatus(x)}
             name={x.name}
-            meta={[[clock(x.seconds), x.song ? `♪ ${x.song}` : ''].filter(Boolean).join(' · '), new Date(x.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })]}
+            meta={[[clock(x.seconds), x.song ? `♪ ${songTitle(x.song)}` : ''].filter(Boolean).join(' · '), new Date(x.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })]}
             del={<TileDelete name={x.name} notify={notify} onDelete={async () => (await api().remove(x.id), setList(await api().list()))} />}
           />
         ))}
@@ -138,7 +132,7 @@ function List({ openOne, notify, go, characters = [] }) {
                 {s.name} · {Math.round(s.duration || s.seconds || 0)} s
               </option>
             ))}
-            {song && !songs.some((s) => s.file === song.file) && <option value={song.file}>♪ {song.name}</option>}
+            {song && !songs.some((s) => s.file === song.file) && <option value={song.file}>♪ {songTitle(song.name)}</option>}
           </select>
           <button className="btn btn-small" onClick={pickFile}>
             + A sound file
@@ -239,7 +233,6 @@ function MvGuide({ songs, characters, onMade, onClose }) {
           {id === 'idea' && (
             <>
               <textarea className="wiz-big" rows={3} value={idea} autoFocus placeholder="For example: a night drive through a neon city, the singer in the back seat." onChange={(e) => setIdea(e.target.value)} />
-              <MicButton />
               <p className="wiz-help">A line or two. Every scene's prompt is written from it, the song and the cast.</p>
             </>
           )}
@@ -302,23 +295,6 @@ function MvGuide({ songs, characters, onMade, onClose }) {
   )
 }
 
-// Which paid providers are set up (Settings → Providers): ready(payer)
-function useReady() {
-  const account = useAccount()
-  const [hfPlan] = useHiggsfieldPlan(true)
-  const [hfKey, setHfKey] = useState(null)
-  const [falKey, setFalKey] = useState(null)
-  useEffect(() => {
-    let live = true
-    const read = () => window.ivstudio.settings.get().then((st) => live && (setHfKey(!!st?.hasHiggsfieldKey), setFalKey(!!st?.hasFalKey)), () => live && (setHfKey(false), setFalKey(false)))
-    read()
-    window.addEventListener('iv:providers', read)
-    return () => ((live = false), window.removeEventListener('iv:providers', read))
-  }, [])
-  const ok = { comfy: !!account?.hasKey, plan: !!hfPlan?.signedIn, key: !!hfKey, fal: !!falKey }
-  return (payer) => !!ok[payer]
-}
-
 // "Filmed with" for a scene: the same model cards as a film shot's, the suggestion (the singer lip-syncs on H3), and
 // the prompt written again for the model when they don't match. Picking films nothing and spends nothing.
 function SceneModel({ s, i, singer, edit, busy, run, id }) {
@@ -327,50 +303,38 @@ function SceneModel({ s, i, singer, edit, busy, run, id }) {
   const g = suggestScene(s, { ready, singer })
   const reason = g.why.includes(': ') ? g.why.slice(0, g.why.lastIndexOf(': ')) : g.why
   const payerFor = (engine) => (cur.engine === engine && cur.payer) || (g.engine === engine && g.payer) || ROUTES[engine].find((p) => ready(p)) || ROUTES[engine][0]
-  const stale = s.prompt.trim() && (s.promptFor || 'h3') !== cur.engine
-  // where a model with no per-take price runs: this PC (free) or the cloud GPU (billed by the second), #113
-  const place = useRenderPlace()
+  const stale = s.prompt.trim() && s.promptFor !== cur.engine
   return (
     <div className="mv-model shot-models-step">
       <span className="mono small dim mv-label">
         <WizIcon name="models" size={14} /> Filmed with
       </span>
       <div className="shot-models" role="radiogroup" aria-label={`Video model for scene ${i + 1}`}>
-        {['h3', 'ltx', 'magi2', 'seedance', 'happywan'].map((engine) => {
-          const paid = PAID.includes(engine)
-          const payer = paid ? payerFor(engine) : null
+        {['seedance', 'happywan'].map((engine) => {
+          const payer = payerFor(engine)
           const ok = sceneCanUse(s, engine, null, { ready })
           const on = cur.engine === engine
           return (
-            <button key={engine} type="button" role="radio" aria-checked={on} disabled={!ok.ok} title={ok.why || ok.warn || ''} className={`shot-model ${on ? 'on' : ''} ${paid ? 'paid' : ''} ${g.engine === engine ? 'suggested' : ''}`} onClick={() => !on && edit({ op: 'set', index: i, video: { engine, payer } })}>
-              {g.engine === engine && <span className="shot-model-tag mono">✦ Suggested</span>}
+            <button key={engine} type="button" role="radio" aria-checked={on} disabled={!ok.ok} title={ok.why || ok.warn || ''} className={`shot-model ${on ? 'on' : ''} paid ${g.engine === engine ? 'suggested' : ''}`} onClick={() => !on && edit({ op: 'set', index: i, video: { engine, payer } })}>
+              {g.engine === engine && <span className="shot-model-tag mono">Suggested</span>}
               <span className="shot-model-name">{NAMES[engine]}</span>
-              <span className="shot-model-sub small">{!ok.ok ? (/continue/i.test(ok.why) ? 'Can’t carry a take on' : /set up|provider/i.test(ok.why) ? 'Add a provider first' : /or longer/i.test(ok.why) ? 'Needs 4 s or more' : 'Not for this scene') : paid ? priceWords(aboutPrice(engine, payer, s.seconds)) : place.label}</span>
+              <span className="shot-model-sub small">{!ok.ok ? (/continue/i.test(ok.why) ? 'Can’t carry a take on' : /set up|provider/i.test(ok.why) ? '中转站里没有' : /or longer/i.test(ok.why) ? 'Needs 4 s or more' : 'Not for this scene') : <FilmCost shots={[{ engine, seconds: s.seconds }]} />}</span>
             </button>
           )
         })}
       </div>
-      {PAID.includes(cur.engine) && (
-        <div className="shot-model-payers" role="radiogroup" aria-label="Pays with">
-          {ROUTES[cur.engine].map((p) => (
-            <button key={p} type="button" role="radio" aria-checked={cur.payer === p} disabled={!ready(p)} className={`shot-payer small ${cur.payer === p ? 'on' : ''}`} onClick={() => cur.payer !== p && edit({ op: 'set', index: i, video: { engine: cur.engine, payer: p } })}>
-              {PAYERS[p]} · {priceWords(aboutPrice(cur.engine, p, s.seconds))}
-            </button>
-          ))}
-        </div>
-      )}
       <p className="small shot-model-why">
-        <span className="shot-model-spark">✦</span> {reason.charAt(0).toUpperCase() + reason.slice(1)}.{' '}
+        {reason.charAt(0).toUpperCase() + reason.slice(1)}.{' '}
         {(g.engine !== cur.engine || (g.payer && g.payer !== cur.payer)) && (
           <button className="link-btn mono small" onClick={() => edit({ op: 'set', index: i, video: { engine: g.engine, payer: g.payer, by: 'suggestion' } })}>
             Use {NAMES[g.engine]}
           </button>
         )}
       </p>
-      {PAID.includes(cur.engine) && <p className="small dim">One take, final as it is. Film it shows its price first, and it films through the queue once you OK it.</p>}
+      <p className="small dim">One take, final as it is. Film it shows its price first, and it films through the queue once you OK it.</p>
       {stale && (
         <p className="small">
-          Its prompt was written for {NAMES[s.promptFor || 'h3']}.{' '}
+          Its prompt was written for {NAMES[s.promptFor] || '别的模型'}.{' '}
           <button className="link-btn mono small" disabled={!!busy} onClick={() => run('write', () => api().write(id, { only: [i] }).then((r) => r.video))}>
             {busy === 'write' ? 'Writing…' : `Write it for ${NAMES[cur.engine]}`}
           </button>
@@ -432,6 +396,7 @@ function useWidth() {
 
 function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }) {
   const [v, setV] = useState(null)
+  const had = useRef(false)
   const [busy, setBusy] = useState('')
   const [sel, setSel] = useState(0)
   const [catalog, setCatalog] = useState([])
@@ -443,8 +408,9 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
   const load = () =>
     api()
       .get(id)
-      .then(setV)
-      .catch((err) => notify(err.message))
+      .then((x) => ((had.current = true), setV(x)))
+      .catch((err) => (had.current ? notify(err.message) : itemGone(id, err, notify)))
+  useItemName('musicvideo', id, v?.name)
   useEffect(() => {
     load()
     window.ivstudio.characters
@@ -527,17 +493,13 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
   const pause = () => audio.current?.pause()
   const noPrompt = v.scenes.filter((x) => !x.prompt.trim()).length
   const toHunt = v.scenes.filter((x) => x.prompt.trim() && !x.state.fresh && !x.state.busy).length
-  const paidToHunt = v.scenes.filter((x) => x.prompt.trim() && !x.state.fresh && !x.state.busy && PAID.includes(modelOfScene(x).engine)).length
-  // Hunt every scene (builders plan B3): the paid ones are priced and lined up first, with one confirm for them all;
-  // then the free ones hunt on this PC. Cancel hunts nothing.
+  // Film every scene: they are priced and lined up, with one confirm for them all. Cancel films nothing.
   const huntAll = () =>
     run('huntAll', async () => {
-      const paid = paidToHunt ? await api().queuePaid(id, {}) : { items: [], held: [] }
-      if (paid.items.length && !(await confirmPaid(paid.items, { free: toHunt - paidToHunt, held: paid.held, noun: 'scene' }))) return notify('Nothing was filmed.', 'info')
-      const r = toHunt > paidToHunt ? await track(api().huntAll(id, {}), { open: { page: 'musicvideo', id }, what: 'video' }) : null
+      const paid = await api().queuePaid(id, {})
+      if (paid.items.length && !(await confirmPaid(paid.items, { held: paid.held, noun: 'scene' }))) return notify('Nothing was filmed.', 'info')
       if (paid.items.length) notify(`${paid.items.length} paid scene${paid.items.length === 1 ? '' : 's'} lined up in the queue (the render tray).`, 'info')
       else if (paid.held.length) notify(`${paid.held[0].label}: ${paid.held[0].why}`)
-      return r
     })
   const edit = (change, label = 'scene') => run(label, () => api().edit(id, change))
 
@@ -573,8 +535,8 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
   return (
     <div className="musicvideo mv-editor create-v2 flow-page">
       <audio ref={audio} src={fileUrl(v.song.file)} preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
-      <Stage compact effect="beat" art="music" help="musicvideo-project" title={v.name} kicker={`Music video · ♪ ${v.song.name} · ${clock(v.song.duration)}${v.song.clearBeat ? ` · ${Math.round(v.song.bpm)} BPM` : ''}${singerName ? ` · ${singerName} sings` : ''}`} back={{ label: 'All music videos', onClick: back }}>
-        <ToolFlow input={`♪ ${v.song.name}${v.idea?.trim() ? ' and your idea' : ''}`} output={`${n} scene${n === 1 ? '' : 's'} on the song’s bars, then an edit`} runs="mixed" runsLabel="H3 free, or online models" />
+      <Stage compact effect="beat" art="music" help="musicvideo-project" title={v.name} kicker={`Music video · ♪ ${songTitle(v.song.name)} · ${clock(v.song.duration)}${v.song.clearBeat ? ` · ${Math.round(v.song.bpm)} BPM` : ''}${singerName ? ` · ${singerName} sings` : ''}`} back={{ label: 'All music videos', onClick: back }}>
+        <ToolFlow input={`♪ ${songTitle(v.song.name)}${v.idea?.trim() ? ' and your idea' : ''}`} output={`${n} scene${n === 1 ? '' : 's'} on the song’s bars, then an edit`} runs="paid" runsLabel="走中转站，按量扣费" />
       </Stage>
 
       <div className="proj-tabs mv-tabs" role="tablist" aria-label="Music video" onKeyDown={tabKey}>
@@ -595,7 +557,6 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
           <Step n={1} title="The idea" sub="A sentence or two about the whole video. The writer uses it for every scene.">
             <div className="mv-idea-box">
               <textarea className="mv-idea" rows={4} key={`idea:${v.idea}`} defaultValue={v.idea} placeholder="A sentence or two about the whole video: where it happens, the mood, the story. The writer uses it for every scene." onBlur={(e) => e.target.value !== v.idea && run('idea', () => api().save(id, { idea: e.target.value }))} />
-              <MicButton />
             </div>
           </Step>
           <Step n={2} title="Its shape" sub="Wide for a screen, tall for a phone.">
@@ -607,7 +568,6 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
                 </button>
               ))}
             </div>
-            <FirstRenders compact label="Takes" />
           </Step>
         </section>
       )}
@@ -617,7 +577,7 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
           <section className="mv-card mv-songfacts create-step">
             <h3 className="mv-h">The song</h3>
             <p className="mono small">
-              ♪ {v.song.name} · {clock(v.song.duration)}
+              ♪ {songTitle(v.song.name)} · {clock(v.song.duration)}
               {v.song.clearBeat ? ` · ${Math.round(v.song.bpm)} BPM` : ''}
             </p>
             <p className="small dim">{v.song.clearBeat ? `${Math.round(v.song.bpm)} BPM, ${v.song.bars.length} bars and ${v.song.sections.length} part${v.song.sections.length === 1 ? '' : 's'}, found from where the loudness changes. Cuts snap to the bars.` : 'No clear beat, so the cuts snap to an even 2 s grid.'}</p>
@@ -654,12 +614,11 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
               </span>
             </div>
             <div className="mv-top-actions">
-              <ToolWriter tool="musicvideo" notify={notify} />
               <button className="btn btn-small" disabled={!!busy || !noPrompt} onClick={() => run('write', () => api().write(id, {}).then((r) => r.video))} title="The writer chosen in Settings writes every scene that has no prompt yet">
-                {busy === 'write' ? 'Writing…' : noPrompt ? `✦ Write ${noPrompt} scene${noPrompt === 1 ? '' : 's'}` : '✦ All written'}
+                {busy === 'write' ? 'Writing…' : noPrompt ? `Write ${noPrompt} scene${noPrompt === 1 ? '' : 's'}` : 'All written'}
               </button>
-              <button className="btn btn-small" disabled={!!busy || !toHunt} onClick={huntAll} title={paidToHunt ? 'Hunt takes for every written scene that isn’t finished: the paid ones after one confirm of their prices, through the queue' : 'Hunt takes for every written scene that isn’t finished, one after another on this PC'}>
-                {busy === 'huntAll' ? 'Starting…' : `Hunt ${toHunt || ''} scene${toHunt === 1 ? '' : 's'}`.replace('  ', ' ')}
+              <button className="btn btn-small" disabled={!!busy || !toHunt} onClick={huntAll} title="把写好还没拍的场景一起报价，确认后排队拍摄">
+                {busy === 'huntAll' ? 'Starting…' : toHunt ? `拍 ${toHunt} 个场景` : '没有要拍的场景'}
               </button>
               <button className="btn btn-small btn-primary" disabled={!!busy || !v.finished} onClick={assemble} title="The finished scenes over the song, as an edit">
                 {busy === 'assemble' ? 'Making the edit…' : 'Make the edit →'}
@@ -802,8 +761,8 @@ function SongTimeline({ v, sel, setSel, time, seek, playing, play, pause, live, 
             {v.song.bars.map((b) => (
               <span key={b} className="mv-tl-bar" style={{ left: x(b) }} />
             ))}
-            {W > 0 && <Wave wave={wave} from={0} to={D} width={W} height={30} color="rgba(178, 236, 205, 0.7)" />}
-            <span className="mv-tl-wave-name mono">♪ {v.song.name || 'Song'}</span>
+            {W > 0 && <Wave wave={wave} from={0} to={D} width={W} height={30} color="rgba(255, 255, 255, 0.6)" />}
+            <span className="mv-tl-wave-name mono">♪ {songTitle(v.song.name) || 'Song'}</span>
           </div>
           <span className="mv-tl-head-line" style={{ left: x(time) }} />
         </div>
@@ -821,14 +780,14 @@ function TimelineClip({ s, k, live, on, left, width, part, onClick }) {
   const len = s.end - s.start
   const strip = useStrip(file ? { kind: 'video', path: file, duration: len } : null)
   const w = Math.max(4, width - 2)
-  const engine = s.video?.engine && s.video.engine !== 'h3' ? s.video.engine : null
+  const engine = modelOfScene(s).engine
   return (
     <button className={`mv-tl-scene t-${st.tone} ${on ? 'on' : ''} ${vid ? 'has-take' : 'empty'}`} style={{ left, width: w, '--part': part }} onClick={onClick} title={`Scene ${k + 1}: ${clock(s.start)}–${clock(s.end)} · ${st.word}`}>
       {strip ? <Filmstrip m={{ kind: 'video' }} strip={strip} from={0} to={len} width={w} height={SCENE_H} /> : vid && w > 40 ? <video src={`${media(vid)}#t=0.5`} muted preload="metadata" /> : null}
       {w > 56 && (
         <span className="mv-tl-scene-label">
           <b className="mono">{k + 1}</b>
-          {w > 120 && <span className="mono">{engine ? NAMES[engine] || engine : 'H3'}</span>}
+          {w > 120 && <span className="mono">{NAMES[engine]}</span>}
           {w > 170 && <span className="mono dim">{len.toFixed(1)} s</span>}
         </span>
       )}
@@ -904,7 +863,7 @@ function RefsCard({ v, run, id }) {
   return (
     <section className={`mv-card mv-refs ${over ? 'over' : ''}`} onDragOver={(e) => (e.preventDefault(), setOver(true))} onDragLeave={() => setOver(false)} onDrop={drop}>
       <h3 className="mv-h">References</h3>
-      <p className="small dim mv-sub">Pictures of people, products, places or things to show. Each scene picks the ones it has, and H3 keeps their look; a product keeps its label.</p>
+      <p className="small dim mv-sub">Pictures of people, products, places or things to show. Each scene picks the ones it has, and the video model keeps their look; a product keeps its label.</p>
       {refs.length > 0 && (
         <div className="mv-ref-list">
           {refs.map((r) => (
@@ -986,8 +945,6 @@ function ScenePanel({ v, s, i, n, setSel, live, busy, run, edit, id, notify, fac
   const atHead = time > s.start + 2 && time < s.end - 2
   const inScene = playing && time >= s.start && time < s.end
   const engine = modelOfScene(s).engine
-  const paid = PAID.includes(engine)
-  const place = useRenderPlace()
   const finishing = fj && !DONE.includes(fj.status)
   // the scene's actions, shared by the steps and the card beside them
   const write = () => run('write', () => api().write(id, { only: [i] }).then((r) => r.video))
@@ -997,29 +954,27 @@ function ScenePanel({ v, s, i, n, setSel, live, busy, run, edit, id, notify, fac
       if (!r.items.length) throw new Error(r.held[0]?.why || 'It couldn’t be lined up.')
       notify((await confirmPaid(r.items, { noun: 'scene' })) ? 'Lined up in the queue: it films when its turn comes (the render tray).' : 'Nothing was filmed.', 'info')
     })
-  const hunt = () => run('hunt', () => track(api().hunt(id, i, {}), { open: { page: 'musicvideo', id }, what: 'video' }))
   const finish = () => run('finish', () => track(api().finish(id, i, { candidate: picked }), { open: { page: 'musicvideo', id }, what: 'video' }))
-  const filmLabel = paid ? (s.state.queued ? s.state.queued.why : s.state.busy ? 'Rendering…' : pj ? 'Film it again · paid' : 'Film it · paid') : s.state.busy ? 'Rendering…' : pj ? 'Hunt new takes' : 'Hunt takes'
+  const filmLabel = s.state.queued ? s.state.queued.why : s.state.busy ? 'Rendering…' : pj ? 'Film it again · paid' : 'Film it · paid'
   const filmBlocked = !!busy || !s.prompt.trim() || s.state.busy
-  const film = paid ? filmPaid : hunt
   const inNames = named.filter(inIt).map((c) => nameOf(c.character).split(/\s+/)[0])
   const singerFirst = s.sings && singer ? nameOf(singer.character).split(/\s+/)[0] : null
   const payer = modelOfScene(s).payer
   // the one next thing for this scene
   const next = !s.prompt.trim()
-    ? { label: busy === 'write' ? 'Writing…' : '✦ Write it for me', disabled: !!busy, onClick: write }
+    ? { label: busy === 'write' ? 'Writing…' : 'Write it for me', disabled: !!busy, onClick: write }
     : takes.length && !s.state.fresh
       ? { label: finishing ? 'Finishing…' : `Finish take #${picked}`, disabled: !!busy || !!finishing, onClick: finish }
       : s.state.fresh
         ? last
           ? { label: inScene ? '❚❚ Pause' : '▶ Hear it', onClick: () => (inScene ? pause() : play(s.start, s.end)) }
           : { label: 'Next scene →', onClick: () => setSel(i + 1) }
-        : { label: filmLabel, disabled: filmBlocked, onClick: film }
+        : { label: filmLabel, disabled: filmBlocked, onClick: filmPaid }
   const card = {
-    inout: { input: `${inNames.length ? inNames.join(', ') : 'No cast'}, ${s.part ? `the ${s.part.toLowerCase()}` : 'this stretch'}, your words`, output: `${Math.round(s.seconds)} s ${singerFirst ? `of ${singerFirst} singing it` : 'on the song'}` },
+    inout: { input: `${inNames.length ? inNames.join('、') : '不出现人物'}，${s.part ? s.part.replace(/^Part (\d+)$/, '第 $1 段') : '这一段'}，你的描述`, output: `${Math.round(s.seconds)} 秒${singerFirst ? `，${singerFirst} 在唱` : '，配着歌'}` },
     facts: [
       ['Model', NAMES[engine]],
-      ['Runs on', paid ? (aboutPrice(engine, payer, s.seconds) ? `${PAYERS[payer]}, ${priceWords(aboutPrice(engine, payer, s.seconds))}` : 'Online, price shown first') : place.label],
+      ['Runs on', <>{PAYERS[payer]}，<FilmCost shots={[{ engine, seconds: s.seconds }]} /></>],
       ['Takes', s.state.fresh ? 'Finished' : takes.length ? `${takes.length} ready to pick` : s.state.busy ? 'Rendering' : 'None yet']
     ],
     action: next
@@ -1036,7 +991,7 @@ function ScenePanel({ v, s, i, n, setSel, live, busy, run, edit, id, notify, fac
           </h2>
           <span className="mono small">
             {clock(s.start)}–{clock(s.end)} · {s.seconds.toFixed(1)} s{s.part ? ` · ${s.part}` : ''}{' '}
-            <span className={`wiz-panel-model mono mv-model-badge ${paid ? 'paid' : ''}`} title={`Filmed with ${NAMES[engine]}`}>
+            <span className={`wiz-panel-model mono mv-model-badge paid`} title={`Filmed with ${NAMES[engine]}`}>
               {SHORT[engine]}
             </span>
           </span>
@@ -1081,29 +1036,23 @@ function ScenePanel({ v, s, i, n, setSel, live, busy, run, edit, id, notify, fac
                 rows={5}
                 key={`${s.id}:${s.prompt}`}
                 defaultValue={s.prompt}
-                placeholder="Describe the scene as an H3 prompt, with {char} for the lead (the singer when they sing). Or press Write and the writer chosen in Settings does it from the idea, the song and the cast."
+                placeholder="Describe the scene, with {char} for the lead (the singer when they sing). Or press Write and the writer chosen in Settings does it from the idea, the song and the cast."
                 onBlur={(e) => e.target.value !== s.prompt && edit({ op: 'set', index: i, prompt: e.target.value })}
               />
             </label>
             <div className="mv-scene2-actions">
               <button className="btn btn-small" disabled={!!busy} onClick={write}>
-                {busy === 'write' ? 'Writing…' : s.prompt.trim() ? '✦ Write it again' : '✦ Write it for me'}
+                {busy === 'write' ? 'Writing…' : s.prompt.trim() ? 'Write it again' : 'Write it for me'}
               </button>
             </div>
           </Step>
 
-          <Step n={3} title="What you get: filmed with" sub="H3 and LTX are free on this PC. Online models show their price first.">
+          <Step n={3} title="What you get: filmed with" sub="开拍前会先给你看价格。">
             <SceneModel s={s} i={i} singer={s.sings && singer ? nameOf(singer.character).split(/\s+/)[0] : null} edit={edit} busy={busy} run={run} id={id} />
             <div className="mv-scene2-actions">
-              {paid ? (
-                <button className="btn btn-primary" disabled={filmBlocked} title="One take on the paid model, final as it is: its price is shown first" onClick={filmPaid}>
-                  {filmLabel}
-                </button>
-              ) : (
-                <button className="btn btn-primary" disabled={filmBlocked} onClick={hunt}>
-                  {filmLabel}
-                </button>
-              )}
+              <button className="btn btn-primary" disabled={filmBlocked} title="One take on the paid model, final as it is: its price is shown first" onClick={filmPaid}>
+                {filmLabel}
+              </button>
             </div>
           </Step>
 
@@ -1124,13 +1073,13 @@ function ScenePanel({ v, s, i, n, setSel, live, busy, run, edit, id, notify, fac
             <p className="small dim">To move a cut to another bar, drag it on the song above.</p>
           </details>
 
-          <Step n={4} title="Takes and the finished scene" sub={paid ? 'One take on a paid model, final as it is.' : 'Pick the take that sings best, then finish it.'}>
+          <Step n={4} title="Takes and the finished scene" sub="One take on a paid model, final as it is.">
             <Progress job={pj} />
             <Progress job={fj} />
             {pj?.status === 'error' && <Failure job={pj} notify={notify} />}
             {s.state.queueError && <p className="small pink">From the queue: {s.state.queueError}</p>}
             {fj?.status === 'error' && <Failure job={fj} notify={notify} />}
-            {!takes.length && !s.state.clip && !pj && <p className="small dim">No takes yet. {s.prompt.trim() ? `${paid ? 'Film it' : 'Hunt takes'} in step 3.` : 'Write what happens first.'}</p>}
+            {!takes.length && !s.state.clip && !pj && <p className="small dim">No takes yet. {s.prompt.trim() ? 'Film it in step 3.' : 'Write what happens first.'}</p>}
 
             {takes.length > 0 && !s.state.fresh && (
               <div className="mv-takes">

@@ -145,7 +145,7 @@ pub fn points(m: &Value, mode: &str, tier: &str, secs: i64) -> Option<f64> {
     for r in p.get("rules").and_then(Value::as_array).into_iter().flatten() { let (a, b, d) = (s(r, "mode"), s(r, "resolution"), r["duration"].as_i64().unwrap_or(0)); if (!a.is_empty() && a != mode) || (!b.is_empty() && !b.eq_ignore_ascii_case(tier)) || (d != 0 && d != secs) { continue } let n = !a.is_empty() as i32 + !b.is_empty() as i32 + (d != 0) as i32; if n > best.0 { best = (n, amount(&r["points"])) } } Some(best.1)
 }
 fn mid(m: &Value) -> String { let i = s(m, "id"); if i.is_empty() { s(m, "key").into() } else { i.into() } }
-fn is_video(m: &Value) -> bool { let modes = list(&m["params_schema"]["modes"]); m["modality"] == "video" && (modes.is_empty() || modes.iter().any(|x| ["t2v", "i2v", "keyframe", "omni_ref"].contains(&x.as_str()))) }
+fn is_video(m: &Value) -> bool { let modes = list(&m["params_schema"]["modes"]); m["modality"] == "video" && !mid(m).to_lowercase().ends_with("-edit") && (modes.is_empty() || modes.iter().any(|x| ["t2v", "i2v", "keyframe", "omni_ref"].contains(&x.as_str()))) }
 async fn load(a: &App, c: &Value, secs: u64) -> Result<Vec<Value>, String> {
     let (code, v) = call(a, c, "/v1/models", None, "", secs).await.map_err(|f| f.msg)?; if code >= 300 { return Err(why(code, &v)) }
     let l = v.as_array().or(v["data"].as_array()).ok_or("中转站没有返回模型列表，请检查地址。")?; if !l.iter().any(|m| m["modality"].is_string()) { return Err("这个地址返回的模型没有写明用途（视频、图片、文本），和你的中转站接口对不上，请检查地址。".into()) }
@@ -179,7 +179,8 @@ fn local(u: &str) -> bool {
 async fn show(a: &App) -> Value {
     let c = conf(a); let l = catalog(a).await;
     let m: Vec<Value> = l.iter().filter(|m| m["modality"] != "video" || is_video(m)).map(|m| { let mut o = json!({"id": m["id"], "name": m["name"], "kind": m["modality"], "cost": m["credit_cost"], "voice": m["params_schema"]["voice"]}); if is_video(m) { let v = Model::new(m); o["note"] = json!(format!("{}–{} 秒　{}　{}", v.min_ms / 1000, v.max_ms / 1000, v.tiers.join(" / "), match v.mode { "multi" => format!("最多 {} 张参考图", v.refs), "frames" => "首尾帧".into(), _ => "只用文字".into() })) } o }).collect();
-    let studio: Vec<Value> = STUDIO.iter().map(|(_, n, w)| json!([n, pick(&l, &c, w).map(|m| m["name"].clone())])).collect();
+    let mut studio: Vec<Value> = STUDIO.iter().map(|(_, n, w)| json!([n, pick(&l, &c, w).map(|m| m["name"].clone())])).collect();
+    let sound = studio_audio(a).await.and_then(|id| l.iter().find(|m| mid(m) == id).map(|m| m["name"].clone())); studio.push(json!(["Seed Audio（配音、音乐、音效）", sound])); studio.push(json!(["改视频（换人、换背景、重拍一段）", editor(&l).map(|m| m["name"].clone())])); studio.push(json!(["放大视频", upscaler(&l).map(|m| m["name"].clone())]));
     // 封装层才有余额接口
     let bal = if on(a) { call(a, &c, "/v1/balance", None, "", 6).await.ok().filter(|r| r.0 == 200).map(|r| r.1["balance"].clone()) } else { None };
     json!({"on": on(a), "home": HOME, "balance": bal, "url": c["url"], "has_key": c["key"].is_string(), "public": c["public"], "text": c["text"], "tts": c["tts"], "voices": c["voices"], "videos": c["videos"], "images": c["images"], "models": m, "studio": studio})
@@ -208,6 +209,11 @@ pub async fn chat(a: &App, system: &str, user: &str) -> Result<Value, String> {
     let t = v["choices"][0]["message"]["content"].as_str().unwrap_or(""); let (b, e) = (t.find('{').ok_or("没有返回 JSON")?, t.rfind('}').ok_or("没有返回 JSON")?); if e < b { return Err("没有返回 JSON".into()) } serde_json::from_str(&t[b..=e]).map_err(|_| "返回的 JSON 不完整".into())
 }
 
+/// 工作室聊天助手的一轮对话，带工具调用，原样转给中转站。401/402 换成别的码：工作室会把它们说成 OpenRouter 的密钥或余额问题
+pub async fn complete(a: &App, body: &Value) -> Result<Value, (u16, String)> {
+    match call(a, &conf(a), "/v1/chat/completions", Some(body), "", 600).await { Ok((c, v)) if c < 300 => Ok(v), Ok((c, v)) => Err((if c >= 500 { c } else { 422 }, why(c, &v))), Err(f) => Err((502, f.msg)) }
+}
+
 // ---------------------------------------------------------------- IV Studio
 /// 工作室里的模型 → 中转站里同一型号的模型。没有同款就明说，不拿别的顶替
 pub const STUDIO: &[(&str, &str, &[&str])] = &[
@@ -219,14 +225,43 @@ fn pick(l: &[Value], c: &Value, want: &[&str]) -> Option<Value> {
     want.iter().find_map(|w| l.iter().find(|m| ok(m, w) && used.contains(&mid(m))).or_else(|| l.iter().find(|m| mid(m) == *w && ok(m, w))).or_else(|| l.iter().find(|m| ok(m, w)))).cloned()
 }
 pub async fn studio_model(a: &App, ep: &str) -> Option<Value> { let (_, _, w) = STUDIO.iter().find(|x| ep.starts_with(x.0))?; pick(&catalog(a).await, &conf(a), w) }
-/// 把中转站接到工作室：云端生成走本机转接口，写提示词用同一个文本模型
+/// 改视频：目录里标了 video_edit 的模型。原生编辑优先，其次看名字
+fn editor(l: &[Value]) -> Option<&Value> {
+    l.iter().filter(|m| m["modality"] == "video" && m["params_schema"]["video_edit"] == true).min_by_key(|m| { let n = norm(m); (m["params_schema"]["native_video_edit"] != true, !n.contains("happywan"), !n.contains("seedance"), n.contains("prime")) })
+}
+/// 放大和补帧：能改帧率的优先
+fn upscaler(l: &[Value]) -> Option<&Value> { l.iter().filter(|m| m["modality"] == "upscale").min_by_key(|m| (!fps_ok(m), norm(m).contains("pro"))) }
+fn norm(m: &Value) -> String { format!("{} {}", mid(m), s(m, "name")).to_lowercase().replace(|c: char| !c.is_alphanumeric(), "") }
+fn fps_ok(m: &Value) -> bool { norm(m).starts_with("rhupscale") }
+/// 编辑卡能收的原片时长（秒）
+fn edit_secs(m: &Value) -> (i64, i64) { let n = norm(m); if n.contains("happywan") { (4, 45) } else if (n.contains("seedance") && !n.contains("20")) || n.contains("sd25") { (4, 30) } else { (4, 15) } }
+pub async fn studio_edit(a: &App) -> Option<Value> { editor(&catalog(a).await).cloned() }
+pub async fn studio_upscale(a: &App) -> Option<Value> { upscaler(&catalog(a).await).cloned() }
+/// 工作室里改视频、放大、分轨各用哪个模型，没有就说缺什么
+pub fn tools(l: &[Value], c: &Value) -> Value {
+    let tiers = |m: &Value, d: &[&str]| { let mut t = list(&m["params_schema"]["resolution"]); if t.is_empty() { t = list(&m["resolution_options"]) } t = t.into_iter().map(|x| x.to_lowercase()).collect(); if t.is_empty() { t = d.iter().map(|x| x.to_string()).collect() } t };
+    let e = editor(l).map_or(json!({"ready": false, "detail": "中转站里没有能改视频的模型。请给 HappyWan 或 Seedance 2.5 开启“支持视频编辑”，再回设置里点“保存并刷新模型”。"}), |m| { let (a, b) = edit_secs(m); let t = tiers(m, &["720p"]);
+        let points: serde_json::Map<String, Value> = t.iter().map(|r| (r.clone(), json!((a..=b).map(|n| points(m, "video_edit", r, n)).collect::<Vec<_>>()))).collect(); json!({"ready": true, "model": m["name"], "min": a, "max": b, "tiers": t, "points": points, "about": m["credit_cost"]}) });
+    let u = upscaler(l).map_or(json!({"ready": false, "detail": "中转站里没有放大视频的模型。请先上架 rh-upscale 这类超分模型，再回设置里点“保存并刷新模型”。"}), |m| json!({"ready": true, "model": m["name"], "tiers": tiers(m, &["720p", "1080p", "2k", "4k"]), "fps": fps_ok(m), "about": points(m, "", "", 0).or(m["credit_cost"].as_f64())}));
+    // 出片用的两个模型：有没有、能做多长、每一档多少积分
+    let film: serde_json::Map<String, Value> = [("happywan", "happywan"), ("seedance", "seedance-2.5"), ("seedance", "seedance_v2.5")].iter().filter_map(|(k, w)| { let m = pick(l, c, &[w])?; let secs = Model::new(&m).secs; let t = tiers(&m, &["720p"]);
+        let points: serde_json::Map<String, Value> = t.iter().map(|r| (r.clone(), json!(secs.iter().map(|n| points(&m, "image_to_video", r, *n)).collect::<Vec<_>>()))).collect(); Some((k.to_string(), json!({"model": m["name"], "secs": secs, "tiers": t, "points": points}))) }).collect();
+    // 图片模型：工作室里的哪几款在中转站里有，每一档多少积分
+    let pictures: serde_json::Map<String, Value> = STUDIO.iter().filter_map(|(ep, _, w)| { let m = pick(l, c, w)?; if m["modality"] != "image" { return None } let t = tiers(&m, &[]); let all = if t.is_empty() { vec!["1k".to_string()] } else { t.clone() };
+        let price: serde_json::Map<String, Value> = all.iter().map(|r| (r.clone(), json!(points(&m, "t2i", r, 0)))).collect(); Some((ep.to_string(), json!({"model": m["name"], "tiers": t, "points": price}))) }).collect();
+    let has = |k: &str| l.iter().any(|m| m["modality"] == "audio" && list(&m["params_schema"]["modes"]).iter().any(|x| x == k));
+    json!({"edit": e, "upscale": u, "film": film, "pictures": pictures, "split": has("audio_separation"), "translate": has("video_translation")})
+}
+/// 工作室的声音都交给它：能按提示词出声音，也能照参考录音的音色说话
+pub async fn studio_audio(a: &App) -> Option<String> { catalog(a).await.iter().find(|m| m["modality"] == "audio" && format!("{} {}", mid(m), s(m, "name")).to_lowercase().replace(|c: char| !c.is_alphanumeric(), "").contains("seedaudio") && { let l = list(&m["params_schema"]["modes"]); l.is_empty() || !l.iter().any(|x| x == "tts" || x == "audio_separation" || x == "video_translation") || l.iter().any(|x| x == "omni_dubbing") }).map(mid) }
+/// 这个文本模型能不能看图
+pub fn sees(id: &str) -> bool { !id.to_lowercase().contains("deepseek") }
+/// 把中转站接到工作室：生成走本机转接口，写文字、看图和聊天助手用设置里选的文本模型
 pub async fn sync(a: &App) {
     use std::sync::atomic::Ordering; if !a.engine.up.load(Ordering::Relaxed) { return }
-    let c = conf(a); let set = async |ch: &str, v: Value| if let Err(e) = a.engine.ipc(&a.http, ch, v, 30).await { tracing::warn!("工作室设置没有写入（{ch}）：{e}") };
+    let c = conf(a); let text = if on(a) { s(&c, "text") } else { "" }; let set = async |ch: &str, v: Value| if let Err(e) = a.engine.ipc(&a.http, ch, v, 30).await { tracing::warn!("工作室设置没有写入（{ch}）：{e}") };
     set("settings:setFalKey", json!([if on(a) { a.engine.token.as_str() } else { "" }])).await;
-    let cur = a.engine.ipc(&a.http, "settings:get", json!([]), 10).await.unwrap_or_default(); let ours = a.kv("studio_llm"); let mine = cur["promptEngine"] == "openai" && cur["openaiUrl"].as_str().is_some_and(|u| ours == u);
-    if !s(&c, "text").is_empty() && (mine || cur["promptEngine"] == "local") { let u = format!("{}/v1", s(&c, "url")); set("settings:setOpenaiSecrets", json!([{"key": key(a, &c)}])).await; set("settings:set", json!([{"openaiUrl": u, "openaiModel": c["text"], "promptEngine": "openai"}])).await; let _ = a.set_kv("studio_llm", &json!(u)); }
-    else if mine { set("settings:setOpenaiSecrets", json!([{"key": ""}])).await; set("settings:set", json!([{"promptEngine": "local"}])).await }
+    set("settings:setText", json!([{"model": text, "vision": !text.is_empty() && sees(text)}])).await;
 }
 
 #[cfg(test)]
@@ -251,6 +286,13 @@ mod tests {
     #[test] fn studio_uses_the_same_model_only() {
         let l: Vec<Value> = ["happywan-edit", "happywan-prime", "happywan", "nano-banana-2", "sd-2.5-flash-720p"].iter().map(|i| json!({"id": i, "modality": if i.contains("nano") { "image" } else { "video" }, "params_schema": {"modes": if i.contains("edit") { json!(["video_edit"]) } else { json!(["t2v"]) }}})).collect(); let c = json!({});
         assert_eq!(pick(&l, &c, &["happywan"]).unwrap()["id"], "happywan"); assert!(pick(&l, &c, &["nano-banana-3"]).is_none()); assert!(pick(&l, &c, &["seedance-2.5"]).is_none()); assert_eq!(pick(&l, &c, &["sd-2.5-flash"]).unwrap()["id"], "sd-2.5-flash-720p"); assert_eq!(pick(&l, &json!({"videos": ["happywan-prime"]}), &["happywan"]).unwrap()["id"], "happywan-prime");
+    }
+    #[test] fn tools_say_what_the_relay_can_do() {
+        let none = tools(&[json!({"id": "happywan", "modality": "video", "params_schema": {}})], &Value::Null); assert_eq!((&none["edit"]["ready"], &none["upscale"]["ready"], &none["split"]), (&json!(false), &json!(false), &json!(false))); assert!(none["edit"]["detail"].as_str().unwrap().contains("支持视频编辑"));
+        let l = [json!({"id": "seedance_v2.5", "name": "S", "modality": "video", "params_schema": {"video_edit": true, "resolution": ["720p"]}}), json!({"id": "happywan-edit", "name": "H", "modality": "video", "params_schema": {"video_edit": true, "native_video_edit": true, "resolution": ["720P", "1080P"]}, "managed_pricing": {"base_points": 0, "per_second_points": 2, "rules": []}}),
+            json!({"id": "wavespeed-ai/video-upscaler", "name": "W", "modality": "upscale"}), json!({"id": "rh-upscale", "name": "R", "modality": "upscale", "credit_cost": 5}), json!({"id": "seed-audio-1.5", "modality": "audio", "params_schema": {"modes": ["tts", "audio_separation"]}})];
+        let t = tools(&l, &Value::Null); assert_eq!((&t["film"]["seedance"]["model"], &t["film"]["happywan"]), (&json!("S"), &Value::Null)); assert_eq!((&t["edit"]["model"], &t["edit"]["max"], &t["edit"]["tiers"]), (&json!("H"), &json!(45), &json!(["720p", "1080p"]))); assert_eq!(t["edit"]["points"]["720p"][0], json!(8.0)); assert_eq!((&t["upscale"]["model"], &t["upscale"]["fps"], &t["upscale"]["about"]), (&json!("R"), &json!(true), &json!(5.0))); assert_eq!((&t["split"], &t["translate"]), (&json!(true), &json!(false)));
+        assert_eq!(edit_secs(&l[0]), (4, 30)); assert!(!is_video(&l[1]) && is_video(&l[0]));
     }
     #[test] fn errors_from_both_layers() { assert_eq!(message(&json!({"error": "bad", "code": 1})), "bad"); assert_eq!(message(&json!({"error": {"message": "m", "user_message": "u"}})), "u"); assert_eq!(message(&json!({"status": "failed", "error_message": "e"})), "e"); }
 }

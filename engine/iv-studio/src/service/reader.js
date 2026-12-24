@@ -1,15 +1,12 @@
 // The reader: any video taken apart into shots with IV Studio's own tools. ffmpeg's scene score finds the cuts;
 // each shot gets its first, middle and last frame and a contact sheet of the three; a grey strip across the top
 // and the bottom fifth of the picture, sampled four times a second, shows when captions come and go; Reel's beat
-// finder gives the music's tempo, ffmpeg's ebur128 and silencedetect the loudness and the pauses; and when the
-// voice engine is set up, Whisper hears each shot's words. Nothing here guesses what a shot *is*: that's the
+// finder gives the music's tempo, ffmpeg's ebur128 and silencedetect the loudness and the pauses. Nothing here guesses what a shot *is*: that's the
 // writer's job (rebuild.js), looking at the sheets.
 //   <outDir>/shots/shot_NNN_{first,middle,last}.jpg, shot_NNN.jpg (the sheet), <outDir>/reading.json
 // Written for IV Studio's Rebuild workflow; Same format reuses it.
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
 import { probe } from './media.js'
 
 export const READER = { threshold: 0.28, minShot: 0.4, bandFps: 4, band: 0.22, bandWidth: 96, bandHeight: 24 }
@@ -108,12 +105,12 @@ export function parseSilences(text, duration) {
 }
 
 export class Reader {
-  constructor({ ffmpeg, ffprobe, run, runErr, beatsOf, voices = null, onLog }) {
-    Object.assign(this, { ffmpeg, ffprobe, run, runErr, beatsOf, voices })
+  constructor({ ffmpeg, ffprobe, run, runErr, beatsOf, onLog }) {
+    Object.assign(this, { ffmpeg, ffprobe, run, runErr, beatsOf })
     this.onLog = onLog || (() => {})
   }
 
-  async read(file, outDir, { speech = true } = {}) {
+  async read(file, outDir) {
     if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`)
     const info = await probe(this.ffprobe, file)
     if (info.kind !== 'video') throw new Error(`${path.basename(file)} isn't a video.`)
@@ -144,13 +141,11 @@ export class Reader {
       const inside = (t) => t >= s.start + 0.3 && t < s.end - 1 / READER.bandFps
       s.bandTop = bands.top.filter(inside)
       s.bandBottom = bands.bottom.filter(inside)
-      s.words = null
     }
 
     let music = null
     let loudness = null
     let silences = []
-    let speechState = info.hasAudio ? 'not_set_up' : 'no_sound'
     if (info.hasAudio) {
       this.onLog('Listening to the sound…')
       try {
@@ -159,21 +154,6 @@ export class Reader {
       } catch {}
       loudness = parseLoudness(await this.runErr(['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'ebur128', '-f', 'null', '-']).catch(() => ''))
       silences = parseSilences(await this.runErr(['-hide_banner', '-nostats', '-i', file, '-vn', '-af', 'silencedetect=n=-35dB:d=0.4', '-f', 'null', '-']).catch(() => ''), duration)
-      if (speech && this.voices?.status?.().ready) {
-        this.onLog('Hearing the words…')
-        speechState = 'read'
-        for (const s of shots) {
-          const wav = path.join(os.tmpdir(), `iv-read-${randomUUID().slice(0, 8)}.wav`)
-          try {
-            await this.run(['-y', '-v', 'error', '-ss', String(s.start), '-t', String(s.duration), '-i', file, '-vn', '-ac', '1', '-ar', '16000', wav])
-            s.words = (await this.voices.transcribe(wav)) || ''
-          } catch {
-            s.words = null
-          } finally {
-            fs.rmSync(wav, { force: true })
-          }
-        }
-      }
     }
 
     const reading = {
@@ -181,8 +161,7 @@ export class Reader {
       shots,
       music,
       loudness,
-      silences,
-      speech: speechState
+      silences
     }
     fs.writeFileSync(path.join(outDir, 'reading.json'), JSON.stringify(reading, null, 2))
     return reading

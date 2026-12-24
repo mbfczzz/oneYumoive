@@ -12,7 +12,7 @@ function targetOf(step) {
     let els
     try {
       // "step:Shape and size" is the Create-style step card with that heading
-      els = sel.startsWith('step:') ? [...document.querySelectorAll('.create-step')].filter((s) => s.querySelector('.step-head h2')?.textContent.trim() === sel.slice(5)) : document.querySelectorAll(sel)
+      els = sel.startsWith('step:') ? [...document.querySelectorAll('.create-step')].filter((s) => s.querySelector('.step-head h2')?.textContent.trim() === window.__yyZh(sel.slice(5))) : document.querySelectorAll(sel)
     } catch {
       continue
     }
@@ -316,9 +316,7 @@ export default function TourHost() {
         </div>
         <div className="tour-foot">
           {last ? (
-            <button className="link-btn mono small tour-quiet" onClick={() => window.ivstudio.learn?.openGuide?.().catch(() => {})}>
-              The full guide (PDF) ↗
-            </button>
+            <span />
           ) : (
             <button className="link-btn mono small tour-quiet" onClick={close}>
               Skip

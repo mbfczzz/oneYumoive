@@ -3,23 +3,6 @@
 // Stills live in memory only and go when IV Studio closes, so nothing about a render is written anywhere new, and
 // Incognito's stay as private as its renders.
 import { spawn } from 'node:child_process'
-import fs from 'node:fs'
-import path from 'node:path'
-
-const VIDEO = /\.(mp4|mov|webm|mkv|m4v)$/i
-
-// Only a video ComfyUI on this PC hands out: a cloud's address needs a key, which must not go on a command line.
-export const posterable = (search) => VIDEO.test(new URLSearchParams(search).get('filename') || '')
-
-// The same render on this PC's disk, or null. ComfyUI answers nothing while it lists its models, which IV Studio asks
-// for as it opens, so stills asked for through it came up to 12 seconds late. Only files inside the output folder.
-export function onDisk(outputDir, search) {
-  const q = new URLSearchParams(search)
-  if (!outputDir || (q.get('type') || 'output') !== 'output') return null
-  const root = path.resolve(outputDir)
-  const file = path.resolve(root, q.get('subfolder') || '', q.get('filename') || '')
-  return file.startsWith(root + path.sep) && fs.existsSync(file) ? file : null
-}
 
 export class Posters {
   // max: stills kept; atOnce: ffmpeg runs side by side; grab(input): Promise<Buffer | null> (tests)

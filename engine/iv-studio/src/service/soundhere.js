@@ -18,7 +18,7 @@ import { sections } from './lint.js'
 
 export const STRETCH = { min: 1, max: 30, start: 5 }
 export const STRETCH_KINDS = ['sfx', 'ambience', 'both']
-export const STRETCH_KIND_WORDS = { sfx: 'Sound effects', ambience: 'Ambience', both: 'Effects and ambience' }
+export const STRETCH_KIND_WORDS = { sfx: '音效', ambience: '环境音', both: '音效和环境音' }
 
 const r2 = (n) => Math.round(n * 100) / 100
 
@@ -44,7 +44,7 @@ export function checkStretch(from, to) {
 // The name the timeline shows on the clip and the Sounds page lists it under, so it reads as what it is
 export function stretchName({ kind = 'sfx', words = '', from = 0 } = {}) {
   const short = String(words).replace(/\s+/g, ' ').trim().split(/[.;\n]/)[0].replace(/,\s*$/, '').slice(0, 40).trim()
-  return `${STRETCH_KIND_WORDS[kind] || STRETCH_KIND_WORDS.sfx}${short ? `: ${short.charAt(0).toLowerCase() + short.slice(1)}` : ''} (at ${Number(from).toFixed(1)} s)`
+  return `${STRETCH_KIND_WORDS[kind] || STRETCH_KIND_WORDS.sfx}${short ? `: ${short.charAt(0).toLowerCase() + short.slice(1)}` : ''} （${Number(from).toFixed(1)} 秒处）`
 }
 
 // An H3 prompt's overall_soundscape is already a sound description (ambience and action sounds, no music or

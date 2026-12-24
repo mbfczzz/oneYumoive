@@ -21,6 +21,7 @@ const EXPORTS = path.join(DATA, 'exports')
 for (const d of [USER, EXPORTS]) fs.mkdirSync(d, { recursive: true })
 
 // ---------- tabs ----------
+const BOOT = crypto.randomUUID() // a tab that meets a new one loads itself again: Incognito and updates restart the engine
 const tabs = new Map() // client id -> SSE response
 const caller = new AsyncLocalStorage() // { client, saves: [] } of the IPC call being answered
 const waiting = new Map() // dialog id -> { resolve, client }
@@ -277,7 +278,7 @@ const server = http.createServer(async (req, res) => {
     if (u.pathname === '/events') {
       const id = u.searchParams.get('client')
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
-      res.write(': hello\n\n')
+      res.write(`data: ${JSON.stringify({ ui: 'boot', id: BOOT })}\n\n`)
       tabs.get(id)?.end()
       tabs.set(id, res)
       const beat = setInterval(() => res.write(': beat\n\n'), 20000)

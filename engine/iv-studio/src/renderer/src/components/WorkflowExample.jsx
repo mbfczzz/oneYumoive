@@ -5,7 +5,7 @@ import { reducedMotion } from '../a11y'
 // paragraph about it, Close and Try it (opens the tool). Its media ships with IV Studio in resources/examples and
 // plays through ivfile://. Nothing plays with sound until asked; with Reduce motion nothing plays until asked; every
 // video stops and lets go of its file when the pop-up closes. Esc, ×, Close and the backdrop close it.
-const fileUrl = (dir, name) => `ivfile://local/?p=${encodeURIComponent(`${dir}/${name}`)}`
+export const fileUrl = (dir, name) => `ivfile://local/?p=${encodeURIComponent(`${dir}/${name}`)}`
 // the first frame of each video, made with it (scripts/make-examples.mjs)
 export const posterOf = (name) => name.replace(/\.mp4$/, '.webp')
 
@@ -268,7 +268,7 @@ export default function WorkflowExample({ workflow, dir, onClose, onTry }) {
           {text}
         </p>
         <div className="modal-foot">
-          <span className="small dim">{ex.made || 'Made in IV Studio on one PC.'}</span>
+          <span className="small dim">{ex.made}</span>
           <span className="spacer" />
           <button className="btn btn-small" onClick={close}>
             Close

@@ -38,7 +38,7 @@ pub fn segments(d: &Doc, m: &Model) -> Result<Vec<(String, i64, i64, Vec<String>
     for sc in &d.scenes {
         let first = out.len();
         for s in d.shots.iter().filter(|s| s.scene_id == sc.id) {
-            if s.end_ms - s.start_ms > m.max_ms { return Err(format!("镜头“{}”长 {} 秒，超过{}的单次上限，请先拆镜。", s.title, plan::sec(s.end_ms - s.start_ms), m.name)) }
+            if s.end_ms - s.start_ms > m.max_ms { return Err(format!("镜头“{}”长 {} 秒，超过{}的单次上限。可以自动拆镜再生成。", s.title, plan::sec(s.end_ms - s.start_ms), m.name)) }
             let same = out.len() > first; match out.last_mut() { Some(l) if same && s.end_ms - l.1 <= m.max_ms => { l.2 = s.end_ms; l.3.push(s.id.clone()) } _ => out.push((sc.title.clone(), s.start_ms, s.end_ms, vec![s.id.clone()])) }
         }
         let n = out.len() - first; if n > 1 { for (k, o) in out[first..].iter_mut().enumerate() { o.0 = format!("{}（{}/{n}）", o.0, k + 1) } }
@@ -48,10 +48,11 @@ pub fn segments(d: &Doc, m: &Model) -> Result<Vec<(String, i64, i64, Vec<String>
 
 /// 发给模型的完整请求。在报价时就定稿，任务执行的一定是用户确认过的这一版。
 fn payload(a: &App, d: &Doc, m: &Model, ids: &[String], start: i64, end: i64, tier: &str, plain: bool) -> Result<Value, String> {
-    let secs = m.fit(end - start); let shots: Vec<&Shot> = d.shots.iter().filter(|s| ids.contains(&s.id)).collect();
+    let secs = m.fit(end - start);
     if m.mode == "stills" { return Ok(json!({"shots": ids, "res": tier, "doc": Doc { chat: vec![], raw: vec![], parse: vec![], timeline: vec![], ..d.clone() }})) }
     let mut refs: Vec<(String, String)> = vec![]; // (素材, 说明)
     let add = |x: &str, w: String, refs: &mut Vec<(String, String)>| { if !x.is_empty() && !refs.iter().any(|r| r.0 == x) && refs.len() < m.refs { refs.push((x.into(), w)) } };
+    let d = &plan::settle(d); let shots: Vec<&Shot> = d.shots.iter().filter(|s| ids.contains(&s.id)).collect();
     let text: String = if !d.prompts.edited.is_empty() && ids.len() == d.shots.len() { d.prompts.edited.clone() } else {
         let part = Doc { shots: shots.iter().map(|s| { let mut s = (*s).clone(); s.start_ms -= start; s.end_ms -= start; s }).collect(), lines: d.lines.iter().filter(|l| l.start_ms >= start && l.start_ms < end).map(|l| { let mut l = l.clone(); l.start_ms -= start; l.end_ms -= start; l }).collect(), duration_ms: end - start, platform: String::new(), prompts: Prompts::default(), ..d.clone() };
         plan::prompts(&part).1
@@ -63,7 +64,7 @@ fn payload(a: &App, d: &Doc, m: &Model, ids: &[String], start: i64, end: i64, ti
     } else {
         for x in &d.actors { if !shots.iter().any(|s| s.actors.contains(&x.id)) { continue }
             if let Some(l) = d.look_for(x, &shots[0].scene_id) { add(&l.asset, format!("{}的定妆图，全片保持这个长相和服装", x.name), &mut refs) } else if !x.photo.is_empty() && x.consent { add(&x.photo, format!("{}的长相参考", x.name), &mut refs) } }
-        for s in d.scenes.iter().filter(|s| shots.iter().any(|x| x.scene_id == s.id)) { add(&s.place.asset, format!("“{}”的场景图", s.place.name), &mut refs) }
+        for s in d.scenes.iter().filter(|s| shots.iter().any(|x| x.scene_id == s.id)) { add(&s.place.asset, format!("“{}”的场景图", s.place.name), &mut refs); for m in &s.place.more { add(&m.asset, format!("“{}”的局部：{}", s.place.name, if m.note.is_empty() { "细节参考" } else { &m.note }), &mut refs) } }
         for s in &shots { if !s.still.is_empty() { let n = d.shots.iter().position(|x| x.id == s.id).unwrap() + 1; add(&s.still, format!("镜头 {n:02} 的分镜图"), &mut refs) } }
         if refs.is_empty() { "text_to_video" } else { "multi_ref" }
     };
@@ -84,7 +85,7 @@ pub async fn quote(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     if !m.ratio(&d.aspect) { return Err(err(422, "incompatible", format!("{}不支持 {} 画幅。", m.name, d.aspect), json!({}))) }
     let block: Vec<plan::Issue> = plan::check(d).into_iter().filter(|i| i.level == "block").collect();
     if !block.is_empty() { return Err(err(422, "blocked", format!("还有 {} 处需要先处理，才能报价。", block.len()), json!({"issues": block}))) }
-    let mut segs = if b["redo"].is_object() { Ok(vec![]) } else { segments(d, &m) }.map_err(|e| err(422, "incompatible", e, json!({"alternatives": all.iter().filter(|x| x.id != m.id && x.max_ms >= d.duration_ms && x.ratio(&d.aspect)).map(|x| x.name.clone()).collect::<Vec<_>>()})))?;
+    let mut segs = if b["redo"].is_object() || b["only"].is_string() { Ok(vec![]) } else { segments(d, &m) }.map_err(|e| err(422, "incompatible", e, json!({"split_ms": if d.shots.iter().any(|s| s.end_ms - s.start_ms > m.max_ms) && !d.one_take { m.max_ms } else { 0 }, "alternatives": all.iter().filter(|x| x.id != m.id && x.max_ms >= d.duration_ms && x.ratio(&d.aspect)).map(|x| x.name.clone()).collect::<Vec<_>>()})))?;
     // 只重做一段：沿用原任务的分段边界
     let (mut parent, mut pidx) = (None, None);
     if let Some(j) = b["redo"]["job_id"].as_str() {
@@ -97,6 +98,8 @@ pub async fn quote(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
         segs = vec![(s.0, s.1, s.2, ids)]; parent = Some(j.to_string()); pidx = Some(i);
     }
     let (mut list, mut points) = (vec![], 0);
+    // 只拿一镜试拍，比较不同模型
+    let trial = b["only"].as_str().filter(|x| !x.is_empty()).map(String::from); if let Some(x) = &trial { let x = d.shot(x).ok_or_else(gone)?; segs = vec![(format!("试拍 {}", x.title), x.start_ms, x.end_ms.min(x.start_ms + m.max_ms), vec![x.id.clone()])] }
     for (t, s, e, ids) in &segs {
         let pl = payload(&a, d, &m, ids, *s, *e, &tier, b["no_refs"] == true).map_err(|e| err(422, "asset", e, json!({})))?; let secs = if paid { m.fit(e - s) } else { 0 }; let pt = secs * m.pps;
         if pl["refs"].as_array().is_some_and(|r| !r.is_empty()) && relay::public(&a).is_none() { return Err(err(422, "public_url", NEED_PUBLIC, json!({}))) }
@@ -106,41 +109,52 @@ pub async fn quote(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let provider = if paid { price(m.cost, sum) } else { "服务器合成，免费".into() };
     let id = format!("quo_{}", token(8)); let exp = now() + QUOTE_TTL;
     let show: Vec<Value> = list.iter().map(|s| json!({"title": s["title"], "start_ms": s["start_ms"], "end_ms": s["end_ms"], "secs": s["secs"], "points": s["points"], "refs": s["payload"]["refs"], "prompt": s["payload"]["request"]["prompt"]})).collect();
-    let spec = json!({"tier": tier, "aspect": d.aspect, "segments": list, "parent": parent, "parent_idx": pidx, "provider": provider});
+    let spec = json!({"tier": tier, "aspect": d.aspect, "segments": list, "parent": parent, "parent_idx": pidx, "provider": provider, "trial": trial});
     a.db().execute("INSERT INTO quotes VALUES(?,?,?,'video',?,?,?,?,?,?,NULL)", params![id, p.id, u.id, m.id, p.seq, plan::fingerprint(d), spec.to_string(), points, exp])?;
-    Ok(Json(json!({"id": id, "model": m.name, "model_id": m.id, "tier": tier, "aspect": d.aspect, "ms": segs.iter().map(|s| s.2 - s.1).sum::<i64>(), "segments": show, "points": points, "points_per_second": m.pps, "provider": provider, "expires": exp, "version": p.version, "seq": p.seq, "balance": u.points, "mode": if segs.len() > 1 { format!("分 {} 段生成", segs.len()) } else if d.one_take { "单次生成，一镜到底".into() } else { "单次生成，允许切镜".into() }})))
+    Ok(Json(json!({"id": id, "model": m.name, "model_id": m.id, "tier": tier, "aspect": d.aspect, "ms": segs.iter().map(|s| s.2 - s.1).sum::<i64>(), "segments": show, "points": points, "points_per_second": m.pps, "provider": provider, "expires": exp, "version": p.version, "seq": p.seq, "balance": u.points, "usual_ms": usual(&a, &m.id, "video"), "mode": if segs.len() > 1 { format!("分 {} 段生成", segs.len()) } else if d.one_take { "单次生成，一镜到底".into() } else { "单次生成，允许切镜".into() }})))
 }
 
 /// 封装层公布了价格表，能算出这一单扣多少；底层中转站只公布基础价，就不替它算，做完后显示实扣
 fn price(c: f64, sum: Option<f64>) -> String { if let Some(n) = sum { format!("中转站 {} 积分", (n * 100.0).round() / 100.0) } else if c > 0.0 { format!("中转站基础价 {c} 积分，按清晰度和时长结算，做完显示实扣") } else { "以中转站结算为准，做完显示实扣".into() } }
 fn cap(m: &Value) -> usize { let p = &m["params_schema"]; if p["modes"].as_array().is_some_and(|l| !l.is_empty() && !l.iter().any(|x| x == "i2i")) { 0 } else { p["ref_limits"]["image"].as_u64().unwrap_or(4) as usize } }
 pub async fn image_models(_: User, State(a): State<S>) -> R { Ok(Json(json!(relay::images(&a).await.iter().map(|m| json!({"id": m["id"], "name": m["name"], "max_refs": cap(m)})).collect::<Vec<_>>()))) }
-async fn quote_image(u: User, a: S, b: Value) -> R {
-    let p = a.project(&u, b["project_id"].as_str().unwrap_or(""))?; let d = &p.doc; let t = &b["target"];
-    let m = relay::images(&a).await.into_iter().find(|m| b["model"].as_str().is_none_or(str::is_empty) || m["id"] == b["model"]).ok_or_else(|| err(422, "not_ready", "还没有可用的生图模型。可以上传图片，或请管理员在“设置 → 中转站”里选用。", json!({})))?;
-    let note = b["prompt"].as_str().unwrap_or("").trim(); let mut refs: Vec<String> = vec![]; let style = media::style_words(d);
+/// 一张图要发给模型的完整请求
+fn image_item(a: &App, d: &Doc, m: &Value, t: &Value, note: &str, keep: bool, no_refs: bool) -> R<(String, Value, String, Vec<String>, Option<f64>)> {
+    let mut refs: Vec<String> = vec![]; let style = media::style_words(d);
     let (title, prompt) = match t["type"].as_str().unwrap_or("") {
         "look" => { let x = d.actor(t["actor_id"].as_str().unwrap_or("")).ok_or_else(gone)?; if !x.photo.is_empty() { if !x.consent { return Err(err(422, "consent", format!("先确认{}的照片已获使用授权。", x.name), json!({}))) } refs.push(x.photo.clone()) }
             let trial = t["trial"].as_str().map(|m| crate::lexicon::words_of("mediums", m)).filter(|w| !w.is_empty()).unwrap_or(style); (format!("{}定妆", x.name), format!("人物定妆图，胸像，正面，表情自然。{}{}。画面：{trial}。{}", x.features, if note.is_empty() { String::new() } else { format!("，服装：{note}") }, if refs.is_empty() { "" } else { "保持参考照片里的长相，只换服装和画面形式。" })) }
-        "scene" => { let x = d.scene(t["scene_id"].as_str().unwrap_or("")).ok_or_else(gone)?; ("场景图".into(), format!("空镜场景图，没有人物。{}。{}画面：{style}。", plan::place_words(d, x), if note.is_empty() { String::new() } else { format!("{note}。") })) }
-        "still" => { let i = d.shots.iter().position(|x| x.id == t["shot_id"]).ok_or_else(gone)?; let x = &d.shots[i]; for c in x.actors.iter().filter_map(|c| d.actor(c)) { if let Some(l) = d.look_for(c, &x.scene_id) { if !l.asset.is_empty() { refs.push(l.asset) } } } if let Some(s) = d.scene(&x.scene_id) { if !s.place.asset.is_empty() { refs.push(s.place.asset.clone()) } } if b["keep_layout"] == true && !x.still.is_empty() { refs.insert(0, x.still.clone()) }
+        "scene" => { let x = d.scene(t["scene_id"].as_str().unwrap_or("")).ok_or_else(gone)?; let part = t["part"].as_str().unwrap_or("").trim();
+            if part.is_empty() { ("场景图".into(), format!("空镜场景图，没有人物。{}。{}画面：{style}。", or(&plan::place_words(d, x), &x.title), if note.is_empty() { String::new() } else { format!("{note}。") })) } else { if !x.place.asset.is_empty() { refs.push(x.place.asset.clone()) } ("局部图".into(), format!("局部特写：{part}，属于这个场景：{}。没有人物，和参考图里的环境、光线一致。{}画面：{style}。", or(&plan::place_words(d, x), &x.title), if note.is_empty() || note == part { String::new() } else { format!("{note}。") })) } }
+        // 选画风前，用自己的故事试画一张
+        "style" => { let i = crate::lexicon::item("styles", t["style_id"].as_str().unwrap_or("")); if i.is_null() { return Err(gone()) } let me = if crate::lexicon::style_fits(t["style_id"].as_str().unwrap_or(""), &d.medium) { d.medium.clone() } else { i["mediums"][0].as_str().unwrap_or("").into() }; let what = d.shots.first().map(|s| s.action.clone()).filter(|x| !x.is_empty()).or_else(|| d.form.get(&d.video_type).and_then(|f| f.values().find(|x| !x.is_empty()).cloned())).unwrap_or_else(|| "一个人站在傍晚的街口".into());
+            (format!("{}样张", i["name"].as_str().unwrap_or("")), format!("电影画面单帧：{}。{}画面：{}，{}。", what.trim_end_matches('。'), if note.is_empty() { String::new() } else { format!("{note}。") }, crate::lexicon::words_of("mediums", &me), i["words"].as_str().unwrap_or(""))) }
+        "still" => { let i = d.shots.iter().position(|x| x.id == t["shot_id"]).ok_or_else(gone)?; let x = &d.shots[i]; for c in x.actors.iter().filter_map(|c| d.actor(c)) { if let Some(l) = d.look_for(c, &x.scene_id) { if !l.asset.is_empty() { refs.push(l.asset) } } } if let Some(s) = d.scene(&x.scene_id) { if !s.place.asset.is_empty() { refs.push(s.place.asset.clone()) } refs.extend(s.place.more.iter().filter(|m| !m.asset.is_empty()).map(|m| m.asset.clone())) } if keep && !x.still.is_empty() { refs.insert(0, x.still.clone()) }
             (format!("镜头 {:02} 分镜图", i + 1), format!("电影分镜单帧。{}\n{}\n画面：{style}。", plan::prompts(d).0[i].single, if note.is_empty() { String::new() } else { format!("修改要求：{note}") })) }
         _ => return Err(bad("不知道要画什么。")),
     };
-    refs.dedup(); refs.truncate(cap(&m)); if b["no_refs"] == true { refs.clear() } for r in &refs { media::file_of(&a, r).ok_or_else(|| bad("参考图找不到了，请重新选择。"))?; }
-    if !refs.is_empty() && relay::public(&a).is_none() { return Err(err(422, "public_url", NEED_PUBLIC, json!({}))) }
-    let has = |k: &str, v: &str| m["params_schema"][k].as_array().is_some_and(|l| l.iter().any(|x| x == v)); let mut q = json!({"model": m["id"], "prompt": prompt}); let ratio = if t["type"] == "look" { "1:1" } else { &d.aspect }; if has("aspect", ratio) { q["aspect_ratio"] = json!(ratio) } if let Some(r) = ["1k", "2k"].into_iter().find(|r| has("resolution", r)).or(m["params_schema"]["resolution"][0].as_str()) { q["resolution"] = json!(r) }
-    let cost = relay::points(&m, "", q["resolution"].as_str().unwrap_or(""), 0); let pl = json!({"target": t, "image": true, "refs": refs.iter().map(|r| json!([r, "参考图"])).collect::<Vec<_>>(), "path": if refs.is_empty() { "/v1/images/generations" } else { "/v1/images/edits" }, "request": q, "cost": cost});
-    let points = 1; let id = format!("quo_{}", token(8)); let exp = now() + QUOTE_TTL; let provider = price(m["credit_cost"].as_f64().unwrap_or(0.0), cost);
-    let spec = json!({"segments": [{"title": title, "start_ms": 0, "end_ms": 0, "points": points, "payload": pl}], "provider": provider});
-    a.db().execute("INSERT INTO quotes VALUES(?,?,?,'image',?,?,'',?,?,?,NULL)", params![id, p.id, u.id, m["name"].as_str().unwrap_or("生图"), p.seq, spec.to_string(), points, exp])?;
-    Ok(Json(json!({"id": id, "model": m["name"], "points": points, "provider": provider, "prompt": prompt, "refs": refs, "expires": exp, "balance": u.points, "title": title})))
+    let mut seen = HashSet::new(); refs.retain(|r| seen.insert(r.clone())); refs.truncate(cap(m)); if no_refs { refs.clear() } for r in &refs { media::file_of(a, r).ok_or_else(|| bad("参考图找不到了，请重新选择。"))?; }
+    if !refs.is_empty() && relay::public(a).is_none() { return Err(err(422, "public_url", NEED_PUBLIC, json!({}))) }
+    let has = |k: &str, v: &str| m["params_schema"][k].as_array().is_some_and(|l| l.iter().any(|x| x == v)); let mut q = json!({"model": m["id"], "prompt": prompt}); let ratio = if t["type"] == "look" { "1:1" } else if t["type"] == "style" { "16:9" } else { &d.aspect }; if has("aspect", ratio) { q["aspect_ratio"] = json!(ratio) } if let Some(r) = ["1k", "2k"].into_iter().find(|r| has("resolution", r)).or(m["params_schema"]["resolution"][0].as_str()) { q["resolution"] = json!(r) }
+    let cost = relay::points(m, "", q["resolution"].as_str().unwrap_or(""), 0); let pl = json!({"target": t, "image": true, "refs": refs.iter().map(|r| json!([r, "参考图"])).collect::<Vec<_>>(), "path": if refs.is_empty() { "/v1/images/generations" } else { "/v1/images/edits" }, "request": q, "cost": cost}); Ok((title, pl, prompt, refs, cost))
+}
+fn or(a: &str, b: &str) -> String { if a.trim().is_empty() { b.into() } else { a.into() } }
+async fn quote_image(u: User, a: S, b: Value) -> R {
+    let p = a.project(&u, b["project_id"].as_str().unwrap_or(""))?; let d = &p.doc; let batch = b["targets"].as_array().cloned(); let list = batch.clone().unwrap_or_else(|| vec![b["target"].clone()]); if list.is_empty() || list.len() > 80 { return Err(bad("一次画 1 到 80 张。")) }
+    let m = relay::images(&a).await.into_iter().find(|m| b["model"].as_str().is_none_or(str::is_empty) || m["id"] == b["model"]).ok_or_else(|| err(422, "not_ready", "还没有可用的生图模型。可以上传图片，或请管理员在“设置 → 中转站”里选用。", json!({})))?;
+    let note = b["prompt"].as_str().unwrap_or("").trim(); let mut segs = vec![]; let mut sum = Some(0.0); let mut first = None;
+    for t in list { let mut t = t; if batch.is_some() { t["fill"] = json!(true); if let Some(s) = t["shot_id"].as_str().and_then(|x| d.shot(x)) { t["was"] = json!(s.still) } }
+        let (title, pl, prompt, refs, cost) = image_item(&a, d, &m, &t, note, b["keep_layout"] == true, b["no_refs"] == true)?; sum = sum.zip(cost).map(|(a, b)| a + b); segs.push(json!({"title": title, "start_ms": 0, "end_ms": 0, "points": 1, "payload": pl})); if first.is_none() { first = Some((prompt, refs, title)) } }
+    let (prompt, refs, title) = first.unwrap(); let points = segs.len() as i64; let id = format!("quo_{}", token(8)); let exp = now() + QUOTE_TTL; let provider = price(m["credit_cost"].as_f64().unwrap_or(0.0) * points as f64, sum); let name = m["name"].as_str().unwrap_or("生图");
+    a.db().execute("INSERT INTO quotes VALUES(?,?,?,'image',?,?,'',?,?,?,NULL)", params![id, p.id, u.id, name, p.seq, json!({"segments": segs, "provider": provider}).to_string(), points, exp])?;
+    Ok(Json(json!({"id": id, "model": m["name"], "points": points, "count": points, "provider": provider, "prompt": prompt, "refs": refs, "expires": exp, "balance": u.points, "title": title, "usual_ms": usual(&a, name, "image")})))
 }
 
 pub async fn create(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let (qid, req) = (b["quote_id"].as_str().unwrap_or(""), b["request_id"].as_str().unwrap_or(""));
     if b["confirmed"] != true { return Err(err(422, "confirm", "请先核对费用和素材，再确认生成。", json!({}))) }
     if req.len() < 8 || req.len() > 80 { return Err(bad("缺少请求号。")) }
+    let names = a.kv("relay_models"); let name = |id: &str| if id == "preview" { "分镜预演".to_string() } else { names["list"].as_array().and_then(|l| l.iter().find(|m| m["id"] == id)?["name"].as_str().map(String::from)).unwrap_or_else(|| id.into()) };
     let job = {
         let mut db = a.db(); let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         if let Some(j) = tx.query_row("SELECT id FROM jobs WHERE user=? AND request_id=?", [&u.id, req], |r| r.get::<_, String>(0)).optional()? { return Ok(Json(json!({"id": j, "existing": true}))) }
@@ -151,22 +165,26 @@ pub async fn create(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
         if q.1 == "video" && plan::fingerprint(&p.doc) != q.3 { return Err(err(409, "quote_stale", "报价之后内容改过了，请重新核对费用。没有产生费用。", json!({}))) }
         let spec: Value = serde_json::from_str(&q.4)?; let id = format!("job_{}", token(8));
         if tx.execute("UPDATE users SET points=points-? WHERE id=? AND points>=?", params![q.5, u.id, q.5])? == 0 { return Err(err(402, "points", format!("点数不够：需要 {} 点，还有 {} 点。", q.5, u.points), json!({}))) }
-        if q.5 > 0 { tx.execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,?,?,?,?)", params![u.id, -q.5, format!("{} · {}", p.doc.title, q.2), id, now()])?; }
-        let kind = if spec["parent"].is_string() { "redo" } else { &q.1 };
-        tx.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", params![id, q.0, u.id, qid, req, kind, q.2, spec["parent"].as_str(), spec["parent_idx"].as_i64(), json!({"tier": spec["tier"], "aspect": spec["aspect"], "provider": spec["provider"], "version": p.version}).to_string(), q.5, now()])?;
+        if q.5 > 0 { tx.execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,?,?,?,?)", params![u.id, -q.5, format!("{} · {}", p.doc.title, name(&q.2)), id, now()])?; }
+        let kind = if spec["trial"].is_string() { "trial" } else if spec["parent"].is_string() { "redo" } else { &q.1 };
+        tx.execute("INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", params![id, q.0, u.id, qid, req, kind, q.2, spec["parent"].as_str(), spec["parent_idx"].as_i64(), json!({"trial": spec["trial"], "tier": spec["tier"], "aspect": spec["aspect"], "provider": spec["provider"], "version": p.version}).to_string(), q.5, now()])?;
         for (i, s) in spec["segments"].as_array().into_iter().flatten().enumerate() { tx.execute("INSERT INTO segments(id,job,idx,title,start_ms,end_ms,payload,points,status,updated) VALUES(?,?,?,?,?,?,?,?,'queued',?)", params![format!("seg_{}", token(8)), id, i as i64, s["title"].as_str(), s["start_ms"].as_i64(), s["end_ms"].as_i64(), s["payload"].to_string(), s["points"].as_i64(), now()])?; }
         tx.execute("UPDATE quotes SET job=? WHERE id=?", [&id, qid])?; tx.commit()?; id
     };
     a.wake.notify_one(); Ok(Json(json!({"id": job, "existing": false})))
 }
 
+/// 同一个模型平常一段要多久：看最近做完的 20 段
+fn usual(a: &App, model: &str, kind: &str) -> Option<i64> { let l: Vec<i64> = a.db().prepare("SELECT s.updated-j.created FROM segments s JOIN jobs j ON j.id=s.job WHERE j.model=? AND (j.kind=? OR (?='video' AND j.kind IN ('redo','trial'))) AND s.status='done' AND s.external!='' ORDER BY s.updated DESC LIMIT 20").and_then(|mut q| q.query_map([model, kind, kind], |r| r.get(0))?.collect()).ok()?; let mut l = l; l.sort(); l.get(l.len() / 2).copied() }
+/// 模型编号 → 给人看的名字；中转站已经下架的就显示编号
+fn called(a: &App, id: &str) -> String { if id == "preview" { return "分镜预演".into() } a.kv("relay_models")["list"].as_array().and_then(|l| l.iter().find(|m| m["id"] == id)?["name"].as_str().map(String::from)).unwrap_or_else(|| id.into()) }
 pub fn view(a: &App, user: &str, id: &str) -> R<Value> {
     let db = a.db();
     let mut j = db.query_row("SELECT id,project,kind,model,parent,parent_idx,spec,points,created FROM jobs WHERE id=? AND user=?", [id, user], |r| Ok(json!({"id": r.get::<_, String>(0)?, "project": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "model": r.get::<_, String>(3)?, "parent": r.get::<_, Option<String>>(4)?, "parent_idx": r.get::<_, Option<i64>>(5)?, "spec": serde_json::from_str::<Value>(&r.get::<_, String>(6)?).unwrap_or_default(), "points": r.get::<_, i64>(7)?, "created": r.get::<_, i64>(8)?}))).optional()?.ok_or_else(gone)?;
     let mut q = db.prepare("SELECT idx,title,start_ms,end_ms,status,error,asset,candidate,takes,points,note,payload,external FROM segments WHERE job=? ORDER BY idx")?;
     let s: Vec<Value> = q.query_map([id], |r| { let p: Value = serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(); Ok(json!({"idx": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "start_ms": r.get::<_, i64>(2)?, "end_ms": r.get::<_, i64>(3)?, "status": r.get::<_, String>(4)?, "error": r.get::<_, String>(5)?, "asset": r.get::<_, String>(6)?, "candidate": r.get::<_, String>(7)?, "takes": serde_json::from_str::<Value>(&r.get::<_, String>(8)?).unwrap_or_default(), "points": r.get::<_, i64>(9)?, "note": r.get::<_, String>(10)?, "shots": p["shots"], "refs": p["refs"], "target": p["target"], "prompt": p["request"]["prompt"], "external": r.get::<_, String>(12)?})) })?.collect::<Result<_, _>>()?;
     let c = |x: &str| s.iter().filter(|v| v["status"] == x).count(); let done = c("done"); let bad = c("failed") + c("cancelled"); let left = s.len() - done - bad;
-    j["status"] = json!(if left > 0 { "running" } else if bad == 0 { "done" } else if done > 0 { "partial" } else { "failed" }); j["done"] = json!(done); j["failed"] = json!(bad); j["active"] = json!(left); j["segments"] = json!(s); Ok(j)
+    j["status"] = json!(if left > 0 { "running" } else if bad == 0 { "done" } else if done > 0 { "partial" } else { "failed" }); j["done"] = json!(done); j["failed"] = json!(bad); j["active"] = json!(left); j["segments"] = json!(s); drop(q); drop(db); j["model_id"] = j["model"].clone(); if left > 0 { j["usual_ms"] = json!(usual(a, j["model"].as_str().unwrap_or(""), j["kind"].as_str().unwrap_or(""))) } j["model"] = json!(called(a, j["model_id"].as_str().unwrap_or(""))); Ok(j)
 }
 pub async fn get(u: User, State(a): State<S>, P(id): P<String>) -> R { Ok(Json(view(&a, &u.id, &id)?)) }
 pub async fn list(u: User, State(a): State<S>, P(id): P<String>) -> R { a.project(&u, &id)?; let ids: Vec<String> = { let db = a.db(); let mut q = db.prepare("SELECT id FROM jobs WHERE project=? AND user=? ORDER BY created DESC LIMIT 60")?; q.query_map([&id, &u.id], |r| r.get(0))?.collect::<Result<_, _>>()? }; Ok(Json(json!(ids.iter().map(|i| view(&a, &u.id, i)).collect::<R<Vec<_>>>()?))) }
@@ -205,6 +223,8 @@ pub fn meta(a: &App, id: &str) -> Value { a.db().query_row("SELECT meta FROM ass
 pub async fn rough_cut(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json<Value>) -> R {
     let j = view(&a, &u.id, b["job_id"].as_str().unwrap_or(""))?; if j["project"] != id.as_str() || j["kind"] != "video" { return Err(gone()) }
     let mut v: Vec<Clip> = j["segments"].as_array().unwrap().iter().map(|s| { let (st, e) = (s["start_ms"].as_i64().unwrap(), s["end_ms"].as_i64().unwrap()); Clip { id: format!("{}-{}", j["id"].as_str().unwrap(), s["idx"]), title: s["title"].as_str().unwrap().into(), start_ms: st, end_ms: e, asset: s["asset"].as_str().unwrap().into(), job_id: j["id"].as_str().unwrap().into(), in_ms: 0, out_ms: e - st, transition: "cut".into(), ..Default::default() } }).collect();
+    // 只补空位：粗剪之后才做完的片段填进去，已有的切点和顺序不动
+    if b["fill"] == true { let p = a.edit(&u.id, &id, |d| for c in d.timeline.iter_mut().filter(|c| c.asset.is_empty()) { if let Some(n) = v.iter().find(|n| n.id == c.id) { c.asset = n.asset.clone() } })?; return Ok(Json(p.view())) }
     v.sort_by_key(|c| c.start_ms); let p = a.edit(&u.id, &id, |d| { d.timeline = v; d.audio.subs.clear() })?; Ok(Json(p.view()))
 }
 
@@ -250,9 +270,14 @@ async fn step(a: &S, id: &str, st: &str, pl: &Value, ext: &str, user: &str, proj
     }
     let late = a.db().query_row("SELECT updated FROM segments WHERE id=?", [id], |r| r.get::<_, i64>(0)).is_ok_and(|t| now() - t > PATIENCE);
     match relay::check(a, ext).await {
-        Task::Done { urls, cost } => { let aid = format!("ast_{}", token(10)); match relay::fetch(a, &urls[0], &a.dir.join("assets"), &aid, kind).await { Ok(f) => store(a, id, user, project, title, &f, &aid, kind, pl["cost"].as_f64().or(cost)).await, Err(e) if late => Err(format!("{e}中转站任务号 {ext}。")), Err(_) => Ok(()) } } // 已经做好并扣费，下载不了就下次再取
+        Task::Done { urls, cost } => { let aid = format!("ast_{}", token(10)); match relay::fetch(a, &urls[0], &a.dir.join("assets"), &aid, kind).await { Ok(f) => { store(a, id, user, project, title, &f, &aid, kind, pl["cost"].as_f64().or(cost)).await?; hang(a, user, project, &pl["target"], &aid); Ok(()) } Err(e) if late => Err(format!("{e}中转站任务号 {ext}。")), Err(_) => Ok(()) } } // 已经做好并扣费，下载不了就下次再取
         Task::Bad(e) => Err(e), Task::Wait if late => Err(format!("超过 24 小时没有结果，请到中转站后台核对任务 {ext}。")), Task::Wait => Ok(()),
     }
+}
+/// 批量画的图做好就挂上去；这期间用户自己放了图的不覆盖
+fn hang(a: &App, user: &str, project: &str, t: &Value, aid: &str) {
+    if t["fill"] != true { return }
+    let _ = a.edit(user, project, |d| match t["type"].as_str() { Some("still") => if let Some(s) = d.shots.iter_mut().find(|s| t["shot_id"] == s.id.as_str() && (s.still.is_empty() || t["was"] == s.still.as_str())) { if !s.still.is_empty() { let o = s.still.clone(); s.still_prev.insert(0, o) } s.still = aid.into(); s.still_ok = false }, Some("scene") => if let Some(s) = d.scenes.iter_mut().find(|s| t["scene_id"] == s.id.as_str() && s.place.asset.is_empty()) { s.place.asset = aid.into() }, _ => {} });
 }
 async fn store(a: &S, seg: &str, user: &str, project: &str, title: &str, f: &std::path::Path, aid: &str, kind: &str, cost: Option<f64>) -> Result<(), String> {
     let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("mp4");

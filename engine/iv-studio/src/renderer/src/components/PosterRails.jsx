@@ -2,6 +2,7 @@ import { Children, useEffect, useRef, useState } from 'react'
 import WizIcon from './WizIcons'
 import Loading from './Loading'
 import { fileUrl } from './edit/model'
+import { poster } from '../media'
 
 // "New game / load game" rows of posters (Matthew 2026-11-30: "a catalog up here ... netflix style that you can mouse
 // wheel or arrow through"), shared by Projects, Shots and Edit: Start new (what you can make) and Continue (what you
@@ -252,7 +253,7 @@ export function StartPicker({ title, items, many = false, goLabel = 'Start', onP
               const k = on.indexOf(it.id)
               return (
                 <button key={it.id} type="button" className={`proj-cover-choice ${k >= 0 ? 'on' : ''}`} aria-pressed={many ? k >= 0 : undefined} onClick={() => (many ? setOn((cur) => (cur.includes(it.id) ? cur.filter((x) => x !== it.id) : [...cur, it.id])) : onPick([it.id]))} title={it.sub || it.name}>
-                  {it.video ? <video src={`${it.video}#t=0.3`} muted preload="metadata" /> : it.art ? <img src={it.art} alt="" loading="lazy" /> : <span className="proj-cover-blank mono small dim">{it.name}</span>}
+                  {it.video ? <video src={`${it.video}#t=0.3`} poster={poster(it.video)} muted preload="none" /> : it.art ? <img src={it.art} alt="" loading="lazy" /> : <span className="proj-cover-blank" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.4"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 5v14M17 5v14M3 9.7h4M3 14.3h4M17 9.7h4M17 14.3h4" /></svg></span>}
                   <span className="small">
                     {many && k >= 0 ? `${k + 1}. ` : ''}
                     {it.name}

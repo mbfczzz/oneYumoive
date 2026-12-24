@@ -6,14 +6,12 @@ import { ChoiceCard, Group, InOut, usePages } from './PageKit'
 import { ask } from './Confirm'
 import { MediaEditor, MediaTile } from './MediaEditor'
 import { ListSearch, MoreMenu, Player, Track, VoiceAvatar } from './AudioKit'
-import MicButton from './MicButton'
 
 const V = () => window.ivstudio.voices
 const KIND = { designed: 'Designed', clone: 'From a recording', ready: 'Ready-made' }
-const ENGINE_LABEL = { voxcpm2: 'VoxCPM2', cosyvoice: 'CosyVoice 3' }
+const ENGINE_LABEL = { voxcpm2: 'Seed Audio', cosyvoice: 'Seed Audio' }
 const DESIGN_EXAMPLE = 'A woman in her forties from Glasgow. Low, warm and a little gravelly; quick, dry and kind. Close, natural recording in a small room.'
 const LINE_EXAMPLE = 'Okay, so I found the café. And it’s closed. Of course it’s closed.'
-const GB = (b) => `${Math.round(b / 1024 ** 3)} GB`
 const secs = (d) => (d ? `${Math.round(d)} s` : null)
 // about how long a line takes to say: 2.6 words a second, a natural pace
 const sayTime = (text) => {
@@ -21,7 +19,7 @@ const sayTime = (text) => {
   return { words, seconds: Math.max(1, Math.round(words / 2.6)) }
 }
 
-// IV Studio's voice engine (VoxCPM2 and Whisper in its own folder), with Set up the first time.
+// Whether the relay can speak (voices.js status).
 export function useVoiceEngine() {
   const [status, setStatus] = useState(null)
   const check = () => V().status().then(setStatus, () => setStatus({ ready: false, engines: [] }))
@@ -31,66 +29,9 @@ export function useVoiceEngine() {
   return [status, check]
 }
 
-// A slim strip at the top of Voices and Lines: ready (and which models), or the one-time setup.
-export function EngineStatus({ status, check, notify, sameAs }) {
-  const [busy, setBusy] = useState(false)
-  const [more, setMore] = useState(false)
-  const [log, setLog] = useState('')
-  useEffect(() => V().onLog((line) => setLog(String(line).slice(0, 200))), [])
-  // a setup started elsewhere (another page, an agent) shows here until it finishes
-  useEffect(() => {
-    if (!status?.installing) return
-    const t = setInterval(check, 3000)
-    return () => clearInterval(t)
-  }, [status?.installing])
-  async function setup() {
-    setBusy(true)
-    try {
-      await V().setup()
-    } catch (err) {
-      notify(err.message)
-    } finally {
-      setBusy(false)
-      check()
-    }
-  }
-  if (!status) return <div className="engine-strip mono dim">Checking the voice engine…</div>
-  if (status.ready)
-    return (
-      <div className={`engine-strip ready pk-engine-line ${more ? 'open' : ''}`}>
-        <span className="engine-dot" />
-        <span className="mono">Voice engine ready</span>
-        <span className="small dim">
-          {status.cloud ? `in your ${status.cloud === 'runpod' ? 'RunPod' : 'Modal'} cloud` : 'on this PC'}
-          {sameAs ? ` · the same engine as ${sameAs}` : ''}
-        </span>
-        <button type="button" className="btn btn-small pk-engine-more" aria-expanded={more} onClick={() => setMore(!more)}>
-          {more ? 'Less' : 'More'}
-        </button>
-        {more && (
-          <p className="small dim pk-engine-models">
-            {status.setup?.models.map((m) => `${m.name}${m.by ? ` (${m.by}${m.licence ? `, ${m.licence}` : ''})` : ''}`).join(' · ') || 'IV Studio’s own voice engine'}
-          </p>
-        )}
-      </div>
-    )
-  const working = busy || status.installing
-  return (
-    <div className="engine-strip off">
-      <div>
-        <p className="mono pink">Voices need a one-time setup</p>
-        <p className="small dim">
-          {status.cloud
-            ? `IV Studio speaks with ${status.setup?.models.map((m) => `${m.name} (${m.by}, ${m.licence})`).join(' and ')}, running on your ${status.cloud === 'runpod' ? 'RunPod' : 'Modal'} cloud GPU beside ComfyUI. Setup puts about ${GB(status.setup?.size || 0)} in your cloud storage, once (${status.cloud === 'runpod' ? 'on a cloud GPU, 10–20 minutes, about $0.30' : 'on a CPU, a few cents'}). Each line then runs on the cloud GPU, billed by the second.`
-            : `IV Studio speaks with ${status.setup?.models.map((m) => `${m.name} (${m.by}, ${m.licence})`).join(' and ')}, running on this PC. Setup downloads about ${GB(status.setup?.size || 0)} into IV Studio's folder, once.`}
-        </p>
-        {working && <p className="mono small dim voice-log">{log}</p>}
-      </div>
-      <button className="btn btn-primary" disabled={working} onClick={setup}>
-        {working ? 'Setting up…' : `Set up voices${status.cloud ? ' in the cloud' : ''} · ${GB(status.setup?.size || 0)}`}
-      </button>
-    </div>
-  )
+// At the top of Voices and Lines: why the relay can't speak right now, when it can't.
+export function EngineStatus({ status }) {
+  return status && !status.ready ? <p className="notice">{status.problem || '中转站里没有可用的配音模型。'}</p> : null
 }
 
 // Seed with a dice button: another number gives another read of the same words.
@@ -106,16 +47,14 @@ function SeedField({ value, onChange, placeholder = 'Random' }) {
   )
 }
 
-// How a line is said (GitHub #52): VoxCPM2's control, CFG and steps. Empty and the defaults say it as before;
-// voices.js keeps the same ranges (lineTuning).
-const TUNE_DEFAULT = { control: '', cfg: 2, steps: 10 }
-const isDefaultTune = (t) => !t.control.trim() && Number(t.cfg) === TUNE_DEFAULT.cfg && Number(t.steps) === TUNE_DEFAULT.steps
+// How a line is said, in words.
+const TUNE_DEFAULT = { control: '' }
+const isDefaultTune = (t) => !t.control.trim()
 export function tuneLabel(l) {
-  return [l.control && `“${l.control}”`, l.cfg != null && `CFG ${l.cfg}`, l.steps != null && `${l.steps} steps`].filter(Boolean).join(' · ')
+  return l.control ? `“${l.control}”` : ''
 }
-function LineTuning({ value, onChange, who = 'their', seedField }) {
+function LineTuning({ value, onChange, seedField }) {
   const plain = isDefaultTune(value)
-  const [raw, setRaw] = useState(false)
   const set = (patch) => onChange({ ...value, ...patch })
   return (
     <div className="line-tune open pk-line-tune">
@@ -129,29 +68,7 @@ function LineTuning({ value, onChange, who = 'their', seedField }) {
             <input type="text" maxLength={200} value={value.control} placeholder="whispering, out of breath · slow and warm · shouting across a room" onChange={(e) => set({ control: e.target.value })} />
           </label>
           {value.control.trim() && <p className="small dim line-tune-note">With a style, the voice is copied from its recording alone, so the line follows your words rather than the recording’s own delivery.</p>}
-          <label className="line-tune-range pk-ends">
-            <span className="mono small dim">Voice</span>
-            <span className="small dim pk-end">Looser</span>
-            <input type="range" min="1" max="3" step="0.1" value={value.cfg} onChange={(e) => set({ cfg: Number(e.target.value) })} aria-label={`Voice: looser to closer to ${who} voice`} />
-            <span className="small dim pk-end">Closer to {who} voice</span>
-          </label>
-          <label className="line-tune-range pk-ends">
-            <span className="mono small dim">Quality</span>
-            <span className="small dim pk-end">Quicker</span>
-            <input type="range" min="4" max="30" step="1" value={value.steps} onChange={(e) => set({ steps: Number(e.target.value) })} aria-label="Quality: quicker to cleaner" />
-            <span className="small dim pk-end">Cleaner</span>
-          </label>
-          <div className={`more-settings ${raw ? 'open' : ''}`}>
-            <button type="button" className="more-settings-toggle mono" aria-expanded={raw} onClick={() => setRaw(!raw)}>
-              {raw ? '−' : '+'} More <span className="dim">· the raw numbers (CFG {Number(value.cfg).toFixed(1)}, {value.steps} steps) and the seed</span>
-            </button>
-            {raw && (
-              <div className="more-settings-body">
-                <p className="small dim">Voice is VoxCPM2’s CFG: higher keeps closer to the voice and the words; 2.0 is the usual. Quality is its steps: more is slower and can sound cleaner; 10 is the usual.</p>
-                {seedField}
-              </div>
-            )}
-          </div>
+          {seedField}
           {!plain && (
             <button type="button" className="link-btn mono small" onClick={() => onChange(TUNE_DEFAULT)}>
               Back to as recorded
@@ -165,7 +82,7 @@ function LineTuning({ value, onChange, who = 'their', seedField }) {
 
 // Audio > Voices: every voice IV Studio can speak in, which character has it, and two ways to make one.
 export function VoicesPage({ notify, characters, setCharacters, go }) {
-  const [status, check] = useVoiceEngine()
+  const [status] = useVoiceEngine()
   const [voices, setVoices] = useState(null)
   const [tab, setTab] = useState('design')
   // the design form's words and takes live here, so the banner's quick bar and the form below share them
@@ -206,7 +123,7 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
     <div className="voices audio-page">
       <Stage compact effect="speech" art="voices" title="Voices" kicker="A voice for every character" help="voices" back={{ label: 'Audio', onClick: () => go('audio') }} />
       <p className="cast-lede small dim">Give a character a voice, so their shots and lines speak in it. Only invented voices, your own, or someone who agreed to it.</p>
-      <EngineStatus status={status} check={check} notify={notify} />
+      <EngineStatus status={status} />
 
       <Group id="voices-yours" title="Your voices" sub="Grouped by who uses them." count={voices?.length || null}>
         {voices?.length === 0 && <p className="audio-empty dim">No voices yet. Make one below, or download Tess or Theo on the Characters page: their voices come with them.</p>}
@@ -230,7 +147,7 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
                 </div>
                 <p className="voice-desc small dim">Make one below, or give them one from Others.</p>
                 <button className="btn btn-primary" onClick={() => (setGiveTo(c.id), showBelow('.pk-new-voice'))}>
-                  Give {c.name} a voice
+                  {'给' + c.name + '配音色'}
                 </button>
               </div>
             ))}
@@ -274,8 +191,8 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
 
       <Group id="voices-new" title="New voice" sub="Pick what you have." className="pk-new-voice">
         <div className="pk-choices pk-voice-starts" role="radiogroup" aria-label="New voice from">
-          <ChoiceCard name="From words" role="radio" aria-checked={tab === 'design'} on={tab === 'design'} line={<InOut input="What they sound like" output="3 takes, keep the one that fits" />} runs="free" runsLabel={status?.cloud ? 'In your cloud' : 'Free on your PC'} onClick={() => setTab('design')} />
-          <ChoiceCard name="From a recording" role="radio" aria-checked={tab === 'clone'} on={tab === 'clone'} line={<InOut input="Up to 20 s of someone talking" output="That voice, saying anything" />} runs="free" runsLabel="Yours, invented, or someone who agreed" onClick={() => setTab('clone')} />
+          <ChoiceCard name="From words" role="radio" aria-checked={tab === 'design'} on={tab === 'design'} line={<InOut input="What they sound like" output="3 takes, keep the one that fits" />} runs="paid" runsLabel="走中转站，按量扣费" onClick={() => setTab('design')} />
+          <ChoiceCard name="From a recording" role="radio" aria-checked={tab === 'clone'} on={tab === 'clone'} line={<InOut input="Up to 20 s of someone talking" output="That voice, saying anything" />} runs="paid" runsLabel="只用自己的、虚构的，或本人同意的声音" onClick={() => setTab('clone')} />
         </div>
         <section className="audio-card">
           {tab === 'design' ? <DesignVoice notify={notify} ready={status?.ready} onSaved={load} d={d} characters={characters} giveTo={giveTo} setGiveTo={setGiveTo} onGive={giveTo2} /> : <CloneVoice notify={notify} ready={status?.ready} onSaved={load} />}
@@ -326,11 +243,10 @@ function DesignVoice({ notify, ready, onSaved, d, characters = [], giveTo = '', 
   }
   return (
     <div className="audio-card-body">
-      <p className="dim small">Describe a voice that doesn't exist yet. VoxCPM2 makes three takes, about 25 seconds each; keep the one that fits.</p>
+      <p className="dim small">Describe a voice that doesn't exist yet. 一次出三版，留下合适的那一版。</p>
       <label className="field">
         <span className="field-label mono">What they sound like</span>
         <textarea rows={3} value={description} placeholder={DESIGN_EXAMPLE} onChange={(e) => setDescription(e.target.value)} />
-        <MicButton />
       </label>
       <label className="field">
         <span className="field-label mono">
@@ -408,16 +324,6 @@ function CloneVoice({ notify, ready, onSaved }) {
     const [file] = await window.ivstudio.files.pick('audio')
     if (file) setItem({ kind: 'audio', path: file, info: await window.ivstudio.media.probe(file).catch(() => null) })
   }
-  async function read() {
-    setBusy('read')
-    try {
-      setText(await V().transcribe(item.path))
-    } catch (err) {
-      notify(err.message)
-    } finally {
-      setBusy(null)
-    }
-  }
   async function save() {
     setBusy('save')
     try {
@@ -455,12 +361,8 @@ function CloneVoice({ notify, ready, onSaved }) {
           <label className="field">
             <span className="field-label mono">
               The words in it
-              <button type="button" className="link-btn mono field-action" disabled={!ready || busy} onClick={read}>
-                {busy === 'read' ? 'Listening…' : 'Read them for me'}
-              </button>
             </span>
-            <textarea rows={3} value={text} placeholder="What's said in the recording. Leave it empty and it's read for you." onChange={(e) => setText(e.target.value)} />
-            <MicButton />
+            <textarea rows={3} value={text} placeholder="录音里说的话，可以不填。" onChange={(e) => setText(e.target.value)} />
           </label>
           <label className="field">
             <span className="field-label mono">Name</span>
@@ -483,7 +385,7 @@ function CloneVoice({ notify, ready, onSaved }) {
 
 // Audio > Lines: say anything in any voice; every line is kept, ready to use in a shot or an edit.
 export function LinesPage({ notify, characters, sendToCreate, go }) {
-  const [status, check] = useVoiceEngine()
+  const [status] = useVoiceEngine()
   const [voices, setVoices] = useState([])
   const [lines, setLines] = useState([])
   const [voiceId, setVoiceId] = useState(null)
@@ -524,7 +426,7 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
   async function speak() {
     setBusy(true)
     try {
-      await V().speak({ voiceId, text, seed: seed === '' ? undefined : Number(seed), ...(isDefaultTune(tune) ? {} : { control: tune.control, cfg: tune.cfg, steps: tune.steps }) })
+      await V().speak({ voiceId, text, seed: seed === '' ? undefined : Number(seed), ...(isDefaultTune(tune) ? {} : { control: tune.control }) })
       loadLines()
     } catch (err) {
       notify(err.message)
@@ -541,7 +443,7 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
     <div className="voices audio-page">
       <Stage compact effect="scope" art="lines" title="Lines" kicker="Say it in their voice" help="lines" back={{ label: 'Audio', onClick: () => go('audio') }} />
       <p className="cast-lede small dim">A line a shot lip-syncs to, in a character’s voice. Every line is kept here.</p>
-      <EngineStatus status={status} check={check} notify={notify} sameAs="Voices" />
+      <EngineStatus status={status} />
 
       <section className="audio-card composer">
         <div className="audio-card-head">
@@ -577,8 +479,7 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
               )}
             </div>
             <textarea className="composer-text" rows={4} value={text} placeholder={LINE_EXAMPLE} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && text.trim() && status?.ready && !busy && speak()} />
-            <MicButton />
-            <LineTuning key={tuneKey} value={tune} onChange={setTune} who={owner(voiceId) ? `${owner(voiceId).name}’s` : 'the'} seedField={<SeedField value={seed} onChange={setSeed} placeholder={String(voice?.seed ?? 41)} />} />
+            <LineTuning key={tuneKey} value={tune} onChange={setTune} seedField={<SeedField value={seed} onChange={setSeed} placeholder={String(voice?.seed ?? 41)} />} />
             <div className="composer-foot">
               <span className="mono small dim">{est.words ? `${est.words} words · about ${est.seconds} s` : 'Ctrl+Enter speaks'}</span>
               <button className="btn btn-primary" disabled={!status?.ready || busy || !text.trim()} onClick={speak}>
@@ -612,7 +513,7 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
                     </button>
                     <MoreMenu
                       items={[
-                        { label: 'Say it again in this voice', onClick: () => (setVoiceId(voices.find((v) => v.name === l.voice)?.id || voiceId), setText(l.text), setTune({ control: l.control || '', cfg: l.cfg ?? TUNE_DEFAULT.cfg, steps: l.steps ?? TUNE_DEFAULT.steps }), setTuneKey((k) => k + 1), window.scrollTo?.(0, 0), document.querySelector('.main')?.scrollTo({ top: 0, behavior: 'smooth' })) },
+                        { label: 'Say it again in this voice', onClick: () => (setVoiceId(voices.find((v) => v.name === l.voice)?.id || voiceId), setText(l.text), setTune({ control: l.control || '' }), setTuneKey((k) => k + 1), window.scrollTo?.(0, 0), document.querySelector('.main')?.scrollTo({ top: 0, behavior: 'smooth' })) },
                         { label: 'Show file', onClick: () => window.ivstudio.files.reveal(l.file) },
                         { label: 'Delete', danger: true, onClick: () => remove(l) }
                       ]}

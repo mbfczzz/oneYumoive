@@ -1,24 +1,21 @@
-// Making new footage from inside an edit. Each is an ordinary IV Studio job (a shot project, so it also shows
-// in Shots and the Library), tracked on the edit as edit.gens until its result lands on the timeline:
-//   extend  - carry a clip on past its end (Create's Continue a video, from the clip's last seconds)
-//   bridge  - fill a gap, or a new shot between two touching clips (First / last frame: clip A's last frame to
-//             clip B's first frame), three previews to pick from, then finished
-//   retake  - redo a stretch of a clip: picture and sound, picture only or sound only (H3 Retake, as Sequences)
-// A gen: { id, kind, status, name, track, at, length, ... jobs }. status: rendering -> (pick) -> finishing -> done,
-// or error / cancelled. advance() moves every open gen on; the window and the MCP server both call it.
+// Making new footage from inside an edit, through the relay. Each is an ordinary IV Studio job (a shot project, so it
+// also shows in Shots and the Library), tracked on the edit as edit.gens until its result lands on the timeline:
+//   extend  - carry a clip on past its end (a new shot that starts on the clip's last frame)
+//   bridge  - fill a gap, or a new shot between two touching clips (clip A's last frame to clip B's first frame)
+//   retake  - redo a stretch of a clip: the relay's video editor changes what the person describes and keeps the rest
+//   change  - the whole clip changed: other people, another place, night, rain… (relaytools.js VIDEO_EDITS)
+// A gen: { id, kind, status, name, track, at, length, ... jobs }. status: rendering -> done, or error / cancelled.
+// advance() moves every open gen on; the window and the MCP server both call it.
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ASPECTS } from './plan.js'
-import { RETAKE_MODES } from './sequence.js'
+import { editPrompt, relayTools, VIDEO_EDITS } from './relaytools.js'
 import { shotName } from './studio.js'
 import { applyOps, clipEnd, tracksOf } from './timeline.js'
 
-export const GEN_KINDS = ['extend', 'bridge', 'retake']
-export const EXTEND_SECONDS = [5, 10, 15]
-const OPEN = ['rendering', 'pick', 'finishing']
-const OVERLAP = 22 // Continue's overlap frames (the default on Create)
-export const OVERLAPS = [5, 22, 39, 56] // the choices: fewer carries less of the clip's motion into the join
+export const GEN_KINDS = ['extend', 'bridge', 'retake', 'change']
+const OPEN = ['rendering']
 const FPS = 24
 const round = (x) => Math.round(x * 1000) / 1000
 
@@ -33,10 +30,10 @@ export function nearestAspect(width, height) {
   }, '16:9')
 }
 
-// The video a job made, best first: the finished file, then what came before the upscale.
+// The video a job made: the finished file, else its take.
 function videoOut(job) {
   const outs = job?.outputs || []
-  for (const k of ['final', 'master', 'continued_before_dlss', 'before_dlss']) {
+  for (const k of ['final', 'preview']) {
     const o = outs.find((x) => x.kind === k)
     if (o) return o
   }
@@ -73,23 +70,6 @@ export class EditGen {
   ffmpeg = (args) => this.edits.run(['-hide_banner', '-loglevel', 'error', '-y', ...args])
 
   // ---------- making the inputs ----------
-  // A stretch of a media file as a 24 fps H.264 + AAC file H3 can read; silence is added when it has no sound.
-  // h3Size: scaled to H3's own sizes (sides on a 32-pixel grid, about that many megapixels at most), which
-  // H3 Retake needs; Continue resizes by itself.
-  async cut(m, from, to, name, { h3Size = 0 } = {}) {
-    fs.mkdirSync(this.dir(), { recursive: true })
-    const out = path.join(this.dir(), `${name}.mp4`)
-    const audio = m.hasAudio ? [] : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']
-    let size = []
-    if (h3Size && m.width && m.height) {
-      const s = Math.min(1, Math.sqrt((h3Size * 1024 * 1024) / (m.width * m.height)))
-      const grid = (x) => Math.max(256, Math.round((x * s) / 32) * 32)
-      size = ['-vf', `scale=${grid(m.width)}:${grid(m.height)}:flags=lanczos`]
-    }
-    await this.ffmpeg(['-ss', String(round(from)), '-to', String(round(to)), '-i', m.path, ...audio, '-map', '0:v:0', '-map', m.hasAudio ? '0:a:0' : '1:a:0', ...size, '-r', String(FPS), '-c:v', 'libx264', '-crf', '14', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-shortest', out])
-    const info = await this.edits.probe(out)
-    return { file: out, ...info }
-  }
   // One frame of a media file (or the picture itself) as a PNG.
   async still(m, t, name) {
     if (m.kind === 'image') return { file: m.path, width: m.width, height: m.height }
@@ -99,8 +79,7 @@ export class EditGen {
     return { file: out, width: m.width, height: m.height }
   }
 
-  // What IV Studio knows about the render a media file came from: its shot's request (prompt, character, LoRAs,
-  // aspect), so new footage for it starts the same way.
+  // What IV Studio knows about the render a media file came from: its shot's request (prompt, character, aspect), so new footage for it starts the same way.
   origin(m) {
     const base = path.basename(m.path || '').toLowerCase()
     if (!base) return null
@@ -116,7 +95,7 @@ export class EditGen {
         const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))
         if ((j.outputs || []).some((o) => String(o.filename || '').toLowerCase() === base)) {
           const r = j.plan?.request || j.previewPlan?.request
-          if (r) return { projectId: j.projectId, prompt: r.prompt, character: r.character, extraLoras: r.extraLoras || [], aspect: r.aspect }
+          if (r) return { projectId: j.projectId, prompt: r.prompt, character: r.character, aspect: r.aspect }
         }
       } catch {}
     }
@@ -141,45 +120,22 @@ export class EditGen {
   }
 
   // ---------- starting ----------
-  // spec: { kind, clip, prompt, character, extraLoras, seconds, next (bridge: the clip after), gap: {track, from, to}
-  // (bridge: a gap instead of a clip), from, to (retake: timeline seconds inside the clip), mode (retake) }
+  // spec: { kind, clip, prompt, character, seconds, next (bridge: the clip after), gap: {track, from, to} (bridge: a gap
+  // instead of a clip), from, to (retake: timeline seconds inside the clip), change (which of VIDEO_EDITS), pictures,
+  // spend: { approved } }
   async start(editId, spec) {
     const e = this.edits.get(editId)
     const studio = this.studio()
     if (!GEN_KINDS.includes(spec.kind)) throw new Error(`kind must be ${GEN_KINDS.join(', ')}.`)
-    if (!spec.prompt?.trim()) throw new Error('Describe what should happen.')
+    if (!spec.spend?.approved) throw Object.assign(new Error('这一步要花中转站的积分，还没有确认。'), { code: 'spend_not_approved' })
+    const wanted = spec.kind === 'change' ? editPrompt(spec.change, spec.prompt) : spec.prompt
+    if (!wanted?.trim()) throw new Error('Describe what should happen.')
     const id = randomUUID().slice(0, 8)
     const character = spec.character || 'none'
-    const extraLoras = spec.extraLoras || []
-    const seed = spec.seed ?? Math.floor(Math.random() * 1e9)
+    const spend = { ...spec.spend, approvedUsd: Number.MAX_SAFE_INTEGER }
     let gen
 
-    if (spec.kind === 'extend') {
-      const c = this.clip(e, spec.clip)
-      const m = this.video(e, c)
-      const seconds = Number(spec.seconds) || 5
-      if (!EXTEND_SECONDS.includes(seconds)) throw new Error(`An extension is ${EXTEND_SECONDS.join(', ')} seconds.`)
-      const overlap = spec.overlap ?? OVERLAP
-      if (!OVERLAPS.includes(overlap)) throw new Error(`The overlap is ${OVERLAPS.join(', ')} frames.`)
-      // the last few seconds of what the clip shows: Continue carries on from its final frames
-      const src = await this.cut(m, Math.max(c.in, c.out - 4), c.out, `${id}_source`)
-      const job = await studio.generatePreviews({
-        projectName: `${e.name}: extend`,
-        mode: 'continue',
-        prompt: spec.prompt,
-        character,
-        extraLoras,
-        // Continue counts its overlap inside the length, so ask for that much more (H3 stops at 15 s)
-        seconds: Math.min(15, round(seconds + (overlap + 1) / FPS)),
-        overlapFrames: overlap,
-        aspect: spec.aspect || nearestAspect(m.width, m.height),
-        megapixels: 1,
-        seed,
-        media: [{ kind: 'video', file: src.file, duration: src.duration, width: src.width, height: src.height, hasAudio: true }]
-      })
-      // Continue's video replays the source stretch first; the new footage starts where it ends
-      gen = { kind: 'extend', track: c.track, at: clipEnd(c), anchor: c.id, pos: 'end', rel: 0, length: seconds, clip: c.id, insert: true, trimStart: src.duration, previewsJob: job.id }
-    } else if (spec.kind === 'bridge') {
+    if (spec.kind === 'extend' || spec.kind === 'bridge') {
       let first, last, track, at, length, insert, anchor
       if (spec.gap) {
         // a gap on a track: from the clip before it to the clip after it
@@ -198,53 +154,59 @@ export class EditGen {
         if (length < 1 / FPS) throw new Error('There is no gap there.')
       } else {
         const a = this.clip(e, spec.clip)
-        const b = spec.next ? this.clip(e, spec.next) : null
+        const b = spec.kind === 'bridge' && spec.next ? this.clip(e, spec.next) : null
         first = await this.still(this.video(e, a), a.out - 1 / FPS, `${id}_first`)
         if (b) last = await this.still(this.video(e, b), b.in, `${id}_last`)
         track = a.track
         at = clipEnd(a)
         anchor = a.id
-        length = Number(spec.seconds) || 3
+        length = Number(spec.seconds) || (spec.kind === 'extend' ? 5 : 3)
+        if (!(length >= 1 && length <= 30)) throw new Error('新镜头是 1 到 30 秒。')
         insert = true
       }
-      const seconds = Math.min(15, Math.max(1, length))
-      const m0 = first
       const job = await studio.generatePreviews({
-        projectName: `${e.name}: ${spec.gap ? 'fill' : 'bridge'}`,
+        projectName: `${e.name}: ${spec.kind === 'extend' ? 'extend' : spec.gap ? 'fill' : 'bridge'}`,
         mode: 'frames',
-        prompt: spec.prompt,
+        prompt: spec.kind === 'extend' ? `紧接着第一帧往下拍，人物、光线、镜头运动保持连续。${wanted}` : wanted,
         character,
-        extraLoras,
-        seconds,
-        aspect: spec.aspect || nearestAspect(m0.width, m0.height),
-        previews: 3,
-        seed,
+        seconds: length,
+        aspect: spec.aspect || nearestAspect(first.width, first.height),
+        spend,
         media: [{ kind: 'picture', file: first.file, width: first.width, height: first.height }, ...(last ? [{ kind: 'picture', file: last.file, width: last.width, height: last.height }] : [])]
       })
       // the first frame repeats the clip before it, so it is left out
-      gen = { kind: 'bridge', track, at, anchor, pos: 'end', rel: 0, length, insert, gap: !!spec.gap, trimStart: 1 / FPS, previewsJob: job.id }
+      gen = { kind: spec.kind, track, at, anchor, pos: 'end', rel: 0, length, insert, gap: !!spec.gap, trimStart: 1 / FPS, job: job.id }
     } else {
       const c = this.clip(e, spec.clip)
       const m = this.video(e, c)
-      const mode = spec.mode || 'both'
-      if (!RETAKE_MODES[mode]) throw new Error(`mode must be ${Object.keys(RETAKE_MODES).join(', ')}.`)
-      const from = Math.max(c.start, Number(spec.from))
-      const to = Math.min(clipEnd(c), Number(spec.to))
+      if (m.kind !== 'video') throw new Error('That clip has no video.')
+      const whole = spec.kind === 'change'
+      const from = whole ? c.start : Math.max(c.start, Number(spec.from))
+      const to = whole ? clipEnd(c) : Math.min(clipEnd(c), Number(spec.to))
       if (!(to - from >= 0.5)) throw new Error('Retake at least half a second, inside the clip.')
-      // a short stretch of the source around it, so H3 re-encodes seconds, not the whole file
-      const srcFrom = Math.max(0, c.in + (from - c.start) - 1.5)
-      const srcTo = Math.min(m.duration || c.out, c.in + (to - c.start) + 1.5)
-      const src = await this.cut(m, srcFrom, srcTo, `${id}_source`, { h3Size: 1 })
-      const start = round(c.in + (from - c.start) - srcFrom)
-      const end = round(c.in + (to - c.start) - srcFrom)
-      const job = await studio.retakeFile({ name: `${e.name}: retake`, sourcePath: src.file, start, end, mode, prompt: spec.prompt, character, seed })
-      gen = { kind: 'retake', track: c.track, at: round(from), anchor: c.id, pos: 'start', rel: round(from - c.start), length: round(to - from), clip: c.id, insert: false, mode, trimStart: start, finishJob: job.id }
+      // the source's own seconds of that stretch. A stretch shorter than the model takes goes with what's around it, and
+      // the prompt says which seconds change
+      const a = c.in + (from - c.start)
+      const b = c.in + (to - c.start)
+      const least = ((await relayTools()).edit?.min || 4) + 0.1
+      const total = m.duration || c.out
+      let srcFrom = a
+      let srcTo = b
+      if (b - a < least) {
+        srcFrom = Math.max(0, a - (least - (b - a)) / 2)
+        srcTo = Math.min(total, srcFrom + least)
+        srcFrom = Math.max(0, srcTo - least)
+      }
+      const part = srcTo - srcFrom > b - a + 0.05 ? `只修改视频第 ${(a - srcFrom).toFixed(1)} 秒到第 ${(b - srcFrom).toFixed(1)} 秒，前后保持原样。` : ''
+      const label = whole ? VIDEO_EDITS[spec.change].label : '重拍一段'
+      const job = await studio.relayVideo({ tool: 'edit', file: m.path, from: round(srcFrom), to: round(srcTo), prompt: part + (whole ? wanted : `重拍这一段：${wanted}。人物长相、服装、场景和光线跟原来一致，开头和结尾的画面跟原片接得上。`), pictures: spec.pictures || [], sound: spec.newSound ? 'new' : 'keep', projectName: `${e.name}: ${label}`, label, spend: spec.spend })
+      gen = { kind: spec.kind, track: c.track, at: round(from), anchor: c.id, pos: 'start', rel: round(from - c.start), length: round(to - from), clip: c.id, insert: false, trimStart: round(a - srcFrom), change: spec.change || null, job: job.id }
     }
 
     // named from the idea the person typed, else from the shot's own words (not the prompt's field names)
     const idea = String(spec.idea || '').replace(/\s+/g, ' ').trim()
     const words = idea ? (idea.length > 40 ? `${idea.slice(0, 40).replace(/\s+\S*$/, '')}…` : idea) : shotName(spec.prompt, studio.characters().find((x) => x.id === character))
-    gen = { id, ...gen, status: 'rendering', prompt: spec.prompt, character, name: spec.name || `${{ extend: 'Extend', bridge: spec.gap ? 'Fill' : 'Bridge', retake: 'Retake' }[spec.kind]}: ${words}`, createdAt: new Date().toISOString() }
+    gen = { id, ...gen, status: 'rendering', prompt: wanted, character, name: spec.name || `${{ extend: '接着拍', bridge: spec.gap ? '补空隙' : '过渡镜头', retake: '重拍', change: VIDEO_EDITS[spec.change]?.label }[spec.kind]}: ${words}`, createdAt: new Date().toISOString() }
     this.saveGens(editId, (gens) => [...gens, gen])
     return gen
   }
@@ -273,8 +235,7 @@ export class EditGen {
     return (e.gens || []).some((g) => OPEN.includes(g.status))
   }
 
-  // Checks every open gen's job and moves it on: previews done -> finish (extend) or ask to pick (bridge);
-  // finish done -> the clip goes on the timeline. Returns the edit's gens.
+  // Checks every open gen's job; a finished one goes on the timeline. Returns the edit's gens.
   async advance(editId) {
     if (this.busy.has(editId)) return this.view(editId)
     // the app and an agent's MCP server can both be advancing: a lock file lets only one at a time
@@ -293,26 +254,12 @@ export class EditGen {
     try {
       const studio = this.studio()
       for (const g of this.edits.get(editId).gens || []) {
-        if (!OPEN.includes(g.status) || g.status === 'pick') continue
+        if (!OPEN.includes(g.status)) continue
         try {
-          if (g.status === 'rendering' && g.previewsJob) {
-            const j = await studio.refreshJob(g.previewsJob)
-            if (j.status === 'error' || j.status === 'cancelled') this.update(editId, g.id, { status: j.status === 'cancelled' ? 'cancelled' : 'error', error: j.error || null })
-            else if (j.status === 'success') {
-              if (g.kind === 'extend') {
-                const f = await studio.finishCandidate({ jobId: j.id, candidate: 1, upscale2x: (await studio.capabilities()).upscale2x, fps: 0, audio: 'pass' })
-                this.update(editId, g.id, { status: 'finishing', finishJob: f.id })
-              } else {
-                const candidates = j.outputs.filter((o) => o.kind === 'preview').map((o) => ({ n: o.candidate, url: o.url, path: o.path, seed: o.seed }))
-                this.update(editId, g.id, { status: 'pick', candidates })
-              }
-            } else this.live.set(g.id, { jobStatus: j.status, progress: j.progress || null, queuePosition: j.queuePosition || null })
-          } else if (g.status === 'rendering' || g.status === 'finishing') {
-            const j = await studio.refreshJob(g.finishJob)
-            if (j.status === 'error' || j.status === 'cancelled') this.update(editId, g.id, { status: j.status === 'cancelled' ? 'cancelled' : 'error', error: j.error || null })
-            else if (j.status === 'success') await this.place(editId, g, j)
-            else this.live.set(g.id, { jobStatus: j.status, progress: j.progress || null, queuePosition: j.queuePosition || null })
-          }
+          const j = await studio.refreshJob(g.job)
+          if (j.status === 'error' || j.status === 'cancelled') this.update(editId, g.id, { status: j.status === 'cancelled' ? 'cancelled' : 'error', error: j.error || null })
+          else if (j.status === 'success') await this.place(editId, g, j)
+          else this.live.set(g.id, { jobStatus: j.status, progress: j.progress || null, queuePosition: j.queuePosition || null })
         } catch (err) {
           this.update(editId, g.id, { status: 'error', error: err.message })
         }
@@ -352,21 +299,12 @@ export class EditGen {
     this.onChange(editId)
   }
 
-  // Bridge: the person picked preview n; it is finished at 2 MP and placed.
-  async pick(editId, genId, n) {
-    const g = (this.edits.get(editId).gens || []).find((x) => x.id === genId)
-    if (!g || g.status !== 'pick') throw new Error('That generation is not waiting for a pick.')
-    const f = await this.studio().finishCandidate({ jobId: g.previewsJob, candidate: Number(n), megapixels: 2, upscale2x: false, fps: 0, audio: 'pass' })
-    this.update(editId, genId, { status: 'finishing', finishJob: f.id, picked: Number(n) })
-    return f
-  }
-
   // Stops a gen: its job is cancelled (if IV Studio's and still running) and the placeholder goes away.
   async cancel(editId, genId) {
     const g = (this.edits.get(editId).gens || []).find((x) => x.id === genId)
     if (!g) throw new Error('No such generation.')
     if (OPEN.includes(g.status)) {
-      for (const jid of [g.finishJob, g.previewsJob].filter(Boolean)) {
+      for (const jid of [g.job].filter(Boolean)) {
         try {
           await this.studio().cancelJob(jid)
         } catch {}

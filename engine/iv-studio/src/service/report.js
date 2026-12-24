@@ -1,25 +1,11 @@
-// Report a problem: one small text file with what someone needs to look into a problem, which the person reads first
-// and can attach to a GitHub issue. IV Studio sends nothing: the window shows the exact text, then saves or copies it.
-//
-// It holds versions (IV Studio, the system, the graphics card and memory, ComfyUI and whether it runs on this PC or a
-// cloud, never its address), the node packs and their versions, which models are present by file name, the last failed
-// render's kind and settings, IV Studio's explanation (failures.js) and ComfyUI's original message.
-// It never holds prompts, character or project names, addresses, keys, tokens, passwords, sign-ins, chats, or the
-// person's user name and home folder: every value goes through scrub() before it reaches the text, and the settings of a
-// render are an allow-list, so a new field stays out until someone adds it here on purpose.
-//
-// makeReport({ studio, ... }) gathers and returns the text; buildReport(facts) is the pure part (test/report-problem.mjs).
+// Report a problem: a small text file about what went wrong that the person reads, then saves or copies. Nothing is sent.
+// It never holds prompts, names, addresses, keys, or the person's user name and home folder: every value goes through
+// scrub() before it reaches the text, and a failed render's settings are choices and numbers only.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { checkSetup } from './setup.js'
 import { explainFailure } from './failures.js'
-import { isLocalComfy } from './gpustat.js'
-
-export const REPORT_ISSUES_URL = 'https://github.com/hollisorg/iv-studio/issues/new'
-export const LEFT_OUT =
-  'Left out on purpose: prompts, character and project names, ComfyUI and cloud addresses, keys, tokens, passwords, sign-ins, chats, and the user name and home folder (shown as <home> and <user>).'
-const GB = 1024 ** 3
+import { filmModel, NO_FILM, relayTools } from './relaytools.js'
 
 // ---------- scrubbing ----------
 
@@ -243,193 +229,34 @@ export function jobSettings(job, { models = true } = {}) {
 
 // ---------- the text ----------
 
-export function osName({ platform, release, arch } = {}) {
-  const r = String(release || '')
-  if (platform === 'win32') {
-    const build = Number(r.split('.')[2]) || 0
-    return `Windows ${build >= 22000 ? '11' : '10'} (${r || 'unknown build'})${arch ? `, ${arch}` : ''}`
-  }
-  if (platform === 'darwin') {
-    const major = Number(r.split('.')[0]) || 0
-    return `macOS ${major >= 20 ? major - 9 : `(Darwin ${r})`}${arch ? `, ${arch}` : ''}`
-  }
-  if (platform === 'linux') return `Linux ${r}${arch ? `, ${arch}` : ''}`
-  return `${platform || 'unknown'} ${r}`.trim()
-}
-const gb = (bytes) => (Number(bytes) > 0 ? `${Math.round((Number(bytes) / GB) * 10) / 10} GB` : 'unknown')
-const WHERE = {
-  local: 'on this PC',
-  network: 'on another computer (not this PC, not a cloud IV Studio set up)',
-  'own-cloud': 'your own cloud GPU (set up by IV Studio)',
-  'comfy-cloud': 'Comfy Cloud (Comfy.org’s hosted ComfyUI)',
-  'iv-cloud': 'IV Cloud (IV’s own GPUs, on IV Cloud credits)'
-}
-const STATUS = { ok: 'ok', warn: 'needs a look', missing: 'missing' }
+const YES = (t) => (t?.ready ? `可以用${t.model ? `（${t.model}）` : ''}` : `用不了${t?.detail ? `：${t.detail}` : ''}`)
 
-// The report's text from what makeReport gathered. Pure: the same facts always make the same text. Every value from
-// the facts is scrubbed; the fixed words around them are IV Studio's own.
-export function buildReport(facts, { home = '', user = '', secrets = [], leaveOutModels = false } = {}) {
+// The report's text from what makeReport gathered. Every value from the facts is scrubbed.
+export function buildReport(facts, { home = '', user = '', secrets = [] } = {}) {
   const clean = (v) => scrub(v, { home, user, secrets })
-  const L = []
-  const line = (label, value) => L.push(`${label}: ${clean(value)}`)
-  const head = (t) => L.push('', `== ${t} ==`)
-  const f = facts || {}
-
-  head('IV Studio')
-  line('Version', f.app?.version || 'unknown')
-  if (f.app?.portable) L.push('Build: portable')
-
-  head('This computer')
-  line('System', osName(f.os))
-  if (f.pc?.cpu) line('Processor', `${f.pc.cpu}${f.pc.threads ? ` (${f.pc.threads} threads)` : ''}`)
-  if (f.pc?.ram) line('Memory', gb(f.pc.ram))
-  const gpus = f.pc?.gpus || []
-  if (!gpus.length) L.push('Graphics: none found')
-  for (const g of gpus) line('Graphics', [g.name || 'unknown card', g.vram ? gb(g.vram) : null, g.driver ? `driver ${g.driver}` : null].filter(Boolean).join(', '))
-
-  head('ComfyUI')
-  const c = f.comfy || {}
-  L.push(`Where: ${WHERE[c.where] || 'unknown'}`)
-  if (c.notAsked) L.push(`Asked: no. ${c.notAsked}`)
-  else if (!c.reached) line('Answered', `no. ${c.why || 'It did not answer.'}`)
+  const L = ['一语成影 问题报告', `生成时间：${facts.createdAt}`, '不包含：提示词、角色和项目的名字、地址、密钥、用户名和文件夹。', '', '== 中转站 ==']
+  if (facts.relayError) L.push(`没有连上：${clean(facts.relayError)}`)
+  for (const [k, v] of facts.relay || []) L.push(`${k}：${clean(v)}`)
+  L.push('', '== 失败的任务 ==')
+  const j = facts.job
+  if (!j) L.push('没有找到失败的任务。')
   else {
-    L.push('Answered: yes')
-    if (c.version) line('Version', c.version)
-    if (c.frontend) line('Frontend', c.frontend)
-    if (c.cloudVersion) line('Cloud version', c.cloudVersion)
-    if (c.os) line('Runs on', c.os)
-    if (c.python) line('Python', c.python)
-    if (c.pytorch) line('PyTorch', c.pytorch)
-    for (const d of c.devices || []) line('Device', [d.name, d.type, d.vram ? `${gb(d.vram)} total` : null, d.vramFree ? `${gb(d.vramFree)} free` : null].filter(Boolean).join(', '))
-    if (c.ram) line('ComfyUI sees memory', gb(c.ram))
+    if (j.createdAt) L.push(`开始：${j.createdAt}`)
+    if (j.finishedAt) L.push(`结束：${j.finishedAt}`)
+    if (j.settings.lines.length) L.push('设置：', ...j.settings.lines.map(([k, v]) => `  ${clean(k)}：${clean(v)}`))
+    if (j.explain) L.push(`说明：${j.explain.title}。${j.explain.why}`)
+    L.push('', '原始消息：', ...clean(cut(j.error || '（没有留下消息）')).split(/\r?\n/).map((l) => `  ${l}`))
   }
-
-  if (f.packs?.length) {
-    head('Node packs IV Studio uses')
-    for (const p of f.packs) line(`- ${p.label}`, `${STATUS[p.status] || p.status}${p.detail ? `. ${p.detail}` : ''}`)
-  } else if (c.reached && !c.notAsked) {
-    head('Node packs IV Studio uses')
-    L.push(f.setupError ? `Could not check: ${clean(f.setupError)}` : 'Could not check.')
-  }
-  if (f.folders?.length) {
-    head('Everything in custom_nodes')
-    for (const x of f.folders) line(`- ${x.name}`, x.version || 'no version found')
-    if (f.foldersMore) L.push(`(and ${f.foldersMore} more)`)
-  }
-
-  if (f.models) {
-    head('Models')
-    const present = f.models.filter((m) => m.status === 'ok')
-    const missing = f.models.filter((m) => m.status !== 'ok' && !m.optional)
-    const optionalMissing = f.models.filter((m) => m.status !== 'ok' && m.optional).length
-    if (leaveOutModels) L.push('Model file names left out (the person chose to). Counts only.')
-    L.push(`Present: ${present.length}`)
-    if (!leaveOutModels) for (const m of present) line(`- ${m.label}`, m.file || 'present')
-    L.push(`Missing (needed for shots): ${missing.length}`)
-    for (const m of missing) line(`- ${m.label}`, 'not found')
-    L.push(`Missing (optional tools): ${optionalMissing}`)
-  }
-
-  head('Last failed render')
-  const j = f.job
-  if (!j) L.push('None found.')
-  else {
-    if (j.kind) line('Kind', j.kind)
-    line('Ran', j.where === 'cloud' ? 'on a cloud ComfyUI' : 'on this ComfyUI')
-    if (j.createdAt) line('Started', j.createdAt)
-    if (j.finishedAt) line('Ended', j.finishedAt)
-    if (j.settings?.lines?.length) {
-      L.push('Settings:')
-      for (const [k, v] of j.settings.lines) L.push(`  ${clean(k)}: ${clean(v)}`)
-    } else L.push('Settings: none saved with it')
-    if (j.settings?.has?.length) L.push(`It had: ${j.settings.has.join(', ')} (left out)`)
-    if (j.settings?.hidden?.length) L.push(`Left out of the settings: ${j.settings.hidden.map(clean).join(', ')}`)
-    L.push('')
-    if (j.explain) {
-      line('IV Studio said', j.explain.title)
-      L.push(`  ${clean(j.explain.why)}`)
-    } else L.push('IV Studio said: it has no plain-words explanation for this message yet.')
-    L.push('', 'ComfyUI’s original message:')
-    for (const l of clean(cut(j.error || '(no message was saved)')).split(/\r?\n/)) L.push(`  ${l}`)
-  }
-
-  const top = [
-    'IV Studio problem report',
-    `Made ${f.createdAt || new Date().toISOString()} by IV Studio’s Report a problem button.`,
-    'IV Studio never sends this by itself. The person who made it could read it first and chose to share it.',
-    LEFT_OUT
-  ]
-  return [...top, ...L, ''].join('\n')
+  return [...L, ''].join('\n')
 }
 
-// ComfyUI's messages can list every model file it has; keep the start and the end
+// a long message keeps its start and its end
 function cut(text, max = 6000) {
   const s = String(text)
-  if (s.length <= max) return s
-  return `${s.slice(0, 4000)}\n[... ${s.length - 5500} characters cut ...]\n${s.slice(-1500)}`
+  return s.length <= max ? s : `${s.slice(0, 4000)}\n[…]\n${s.slice(-1500)}`
 }
 
 // ---------- gathering ----------
-
-// The version a node pack folder carries: IV Studio's VERSION file, pyproject.toml's version, or its git commit.
-export function folderVersion(dir) {
-  try {
-    const v = fs.readFileSync(path.join(dir, 'VERSION'), 'utf8').trim()
-    if (v && v.length < 40) return `version ${v}`
-  } catch {}
-  try {
-    const m = /^\s*version\s*=\s*["']([^"']{1,40})["']/m.exec(fs.readFileSync(path.join(dir, 'pyproject.toml'), 'utf8'))
-    if (m) return `version ${m[1]}`
-  } catch {}
-  try {
-    const head = fs.readFileSync(path.join(dir, '.git', 'HEAD'), 'utf8').trim()
-    let sha = /^[0-9a-f]{40}$/i.test(head) ? head : null
-    const ref = /^ref:\s*(\S+)/.exec(head)?.[1]
-    if (!sha && ref) {
-      try {
-        sha = fs.readFileSync(path.join(dir, '.git', ref), 'utf8').trim()
-      } catch {
-        const packed = fs.readFileSync(path.join(dir, '.git', 'packed-refs'), 'utf8')
-        sha = new RegExp(`^([0-9a-f]{40}) ${esc(ref)}$`, 'm').exec(packed)?.[1] || null
-      }
-    }
-    if (sha) return `git ${sha.slice(0, 12)}`
-  } catch {}
-  if (fs.existsSync(path.join(dir, '.tracking'))) return 'Comfy Registry install, no version file'
-  return null
-}
-
-// Every folder in this PC's custom_nodes (name and version, never its path), disabled ones marked.
-function customNodeFolders(dirs, max = 80) {
-  const out = []
-  for (const dir of dirs) {
-    let entries = []
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const e of entries) {
-      if (e.name.startsWith('__') || e.name === '.disabled') continue
-      if (e.isDirectory() && !e.name.startsWith('.')) out.push({ name: e.name, version: folderVersion(path.join(dir, e.name)) })
-      else if (e.isFile() && e.name.endsWith('.py')) out.push({ name: e.name, version: 'single file' })
-    }
-    // ComfyUI-Manager's switched-off packs
-    try {
-      for (const e of fs.readdirSync(path.join(dir, '.disabled'), { withFileTypes: true })) if (e.isDirectory()) out.push({ name: `${e.name} (switched off)`, version: folderVersion(path.join(dir, '.disabled', e.name)) })
-    } catch {}
-  }
-  out.sort((a, b) => a.name.localeCompare(b.name))
-  return { folders: out.slice(0, max), more: Math.max(0, out.length - max) }
-}
-
-// Where this ComfyUI is, as a kind, never the address
-export function comfyWhere(comfy) {
-  if (comfy?.ivCloud) return 'iv-cloud'
-  if (comfy?.hosted) return 'comfy-cloud'
-  if (comfy?.ownCloud) return 'own-cloud'
-  return isLocalComfy(comfy?.url) ? 'local' : 'network'
-}
 
 // The newest failed render in the data folder's jobs (the newest 300 looked at), or the one named.
 export function failedJob(dataDir, jobId = null) {
@@ -459,90 +286,29 @@ export function failedJob(dataDir, jobId = null) {
   return null
 }
 
-// Gathers everything and returns { text, facts }.
-// studio: the app's Studio (its ComfyUI client, manifest, workflow, characters, projects and jobs).
-// settings: the saved settings (only to know what to take out). hardware: scanHardware()'s answer, or null.
-// failure: { jobId, kind, error } from a failed-render box, or null for the newest failed render.
-export async function makeReport({ studio, settings = {}, hardware = null, app = {}, failure = null, leaveOutModels = false, home = os.homedir(), user = safeUser(), now = new Date() }) {
-  const comfy = studio.comfy
-  const facts = { createdAt: now.toISOString().replace(/\.\d+Z$/, 'Z'), app: { version: app.version, portable: !!app.portable } }
-  facts.os = hardware?.os || { platform: process.platform, release: os.release(), arch: process.arch }
-  facts.pc = { cpu: hardware?.cpu?.model || os.cpus()[0]?.model?.trim() || null, threads: hardware?.cpu?.threads || os.cpus().length, ram: hardware?.ram || os.totalmem(), gpus: (hardware?.gpus || []).map((g) => ({ name: g.name, vram: g.vram, driver: g.driver })) }
-
-  // ComfyUI: the person's own cloud GPU isn't asked (that would wake it, and it bills by the minute)
-  const where = comfyWhere(comfy)
-  facts.comfy = { where }
-  let stats = null
-  if (where === 'own-cloud') facts.comfy.notAsked = 'Asking would wake your cloud GPU, which is billed while it runs.'
-  else {
-    try {
-      stats = await comfy.systemStats({ timeout: 8000 })
-      const sys = stats?.system || {}
-      Object.assign(facts.comfy, {
-        reached: true,
-        version: sys.comfyui_version || null,
-        frontend: sys.comfyui_frontend_version || sys.frontend_version || null,
-        cloudVersion: sys.cloud_version || null,
-        os: sys.os ? ({ nt: 'Windows', win32: 'Windows', linux: 'Linux', darwin: 'macOS', posix: 'Linux or macOS' }[sys.os] || sys.os) : null,
-        python: typeof sys.python_version === 'string' ? sys.python_version.split(' ')[0] : null,
-        pytorch: sys.pytorch_version || null,
-        ram: sys.ram_total || null,
-        // ComfyUI's argv is left out: it can hold folders (--output-directory) and addresses (--listen)
-        devices: (stats?.devices || []).map((d) => ({ name: String(d.name || '').replace(/^cuda:\d+ /, '').replace(/ : \w+$/, ''), type: d.type, vram: d.vram_total, vramFree: d.vram_free }))
-      })
-    } catch (err) {
-      Object.assign(facts.comfy, { reached: false, why: err?.message || String(err) })
-    }
+// Gathers everything and returns { text }. failure: { jobId, kind, error } from a failed-render box, or null for the
+// newest failed render.
+export async function makeReport({ studio, settings = {}, failure = null, home = os.homedir(), user = safeUser(), now = new Date() }) {
+  const facts = { createdAt: now.toLocaleString('zh-CN', { hour12: false }) }
+  try {
+    const t = await relayTools()
+    facts.relay = [['新镜头', YES(filmModel(t) ? { ready: true, model: filmModel(t).model } : { detail: NO_FILM })], ['改视频', YES(t.edit)], ['放大', YES(t.upscale)]]
+  } catch (err) {
+    facts.relayError = err?.message || String(err)
   }
-
-  // node packs and models, the way Setup reads them (characters left out: their names are private)
-  if (stats) {
-    try {
-      const r = await checkSetup({ comfy, template: studio.template, manifest: studio.manifest, characters: [], chosen: studio.models || {} })
-      facts.packs = r.items.filter((i) => i.kind === 'node_pack').map((i) => ({ label: i.label, status: i.status, detail: i.detail }))
-      facts.models = r.items.filter((i) => i.kind === 'model').map((i) => ({ label: i.label, status: i.status, file: i.status === 'ok' ? i.detail : null, optional: !!i.optional }))
-    } catch (err) {
-      facts.setupError = err?.message || String(err)
-    }
-    if (where === 'local') {
-      try {
-        const paths = await comfy.req('/internal/folder_paths', { timeout: 8000 })
-        const dirs = (paths.custom_nodes || []).map((x) => (Array.isArray(x) ? x[0] : x)).filter((d) => d && fs.existsSync(d))
-        const { folders, more } = customNodeFolders(dirs)
-        facts.folders = folders
-        facts.foldersMore = more
-      } catch {}
-    }
-  }
-
-  // the failed render: its own record when the box named one, else the newest that failed
   let job = failedJob(studio.dataDir, failure?.jobId || null)
   if (failure?.jobId && job && job.id !== failure.jobId) job = null
-  if (!job && failure && (failure.error || failure.kind)) job = { kind: failure.kind || null, error: failure.error || '', where: comfy.remote ? 'cloud' : 'local' }
-  if (job) {
-    facts.job = {
-      kind: typeof job.kind === 'string' ? job.kind : null,
-      where: job.where,
-      createdAt: job.createdAt || null,
-      finishedAt: job.finishedAt || null,
-      settings: jobSettings(job, { models: !leaveOutModels }),
-      explain: explainFailure(job.error, { where: job.where, kind: job.kind }),
-      error: job.error || ''
+  if (!job && failure && (failure.error || failure.kind)) job = { kind: failure.kind || null, error: failure.error || '' }
+  if (job) facts.job = { createdAt: job.createdAt, finishedAt: job.finishedAt, settings: jobSettings(job), explain: explainFailure(job.error), error: job.error }
+  const list = (fn) => {
+    try {
+      return fn()
+    } catch {
+      return []
     }
-    if (facts.job.explain) facts.job.explain = { title: facts.job.explain.title, why: facts.job.explain.why }
   }
-
-  let characters = []
-  let projects = []
-  try {
-    characters = studio.characters()
-  } catch {}
-  try {
-    projects = studio.listProjects()
-  } catch {}
-  const secrets = privateValues({ settings, characters, projects, job, extra: [comfy.url, comfy.token, comfy.apiKey] })
-  const text = buildReport(facts, { home, user, secrets, leaveOutModels })
-  return { text, facts }
+  const secrets = privateValues({ settings, characters: list(() => studio.characters()), projects: list(() => studio.listProjects()), job })
+  return { text: buildReport(facts, { home, user, secrets }) }
 }
 
 function safeUser() {
@@ -553,5 +319,4 @@ function safeUser() {
   }
 }
 
-// The file's name: the date only, nothing about the person
-export const reportFileName = (now = new Date()) => `IV Studio problem report ${now.toISOString().slice(0, 10)}.txt`
+export const reportFileName = (now = new Date()) => `一语成影 问题报告 ${now.toISOString().slice(0, 10)}.txt`

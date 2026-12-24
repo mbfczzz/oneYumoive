@@ -1,19 +1,23 @@
 // Shred Incognito and auto-delete (Settings → Incognito).
 //
-// Shred: permanently deletes the whole Incognito data folder (<data>\incognito) and the Incognito folders in ComfyUI's
-// output and input (<output>\<Incognito folder>, <input>\<Incognito folder>), after the person has seen what will go
-// and typed SHRED. Every target is checked first: it must be exactly that folder inside its parent, not the parent
-// itself, not a link or junction (one leading elsewhere is refused), and the Incognito folder can't hold the normal
-// render folder. Inside, links are never followed: Incognito keeps junctions back to the shared cloud, voice engine,
-// Shinobi and LoRA folders (paths.js incognitoDir), and only the link itself goes, never what it points at. It also
-// clears the Incognito lock settings (keys starting incognitoLock), so a forgotten PIN can be escaped this way.
+// Shred: permanently deletes the whole Incognito data folder (<data>/incognito), after the person has seen what will go
+// and typed SHRED. It is checked first: it must be exactly that folder inside its parent, not the parent itself and not a
+// link (one leading elsewhere is refused). Inside, links are never followed: Incognito keeps links back to the shared
+// Shinobi folders (paths.js incognitoDir), and only the link itself goes, never what it points at. It also clears the
+// Incognito lock settings (keys starting incognitoLock), so a forgotten PIN can be escaped this way.
 //
 // Auto-delete: Off / 1 / 7 / 30 days. Each time Incognito starts, made things older than that go (renders, shots,
-// edits, songs, pictures, exports...) from the Incognito data folder and its ComfyUI folders, with the same checks.
-// Characters, voices, trainings and the shared links stay.
+// edits, songs, pictures, exports...) from the Incognito data folder, with the same checks.
+// Characters, voices and the shared links stay.
 import fs from 'node:fs'
 import path from 'node:path'
-import { insideDir } from './incogvault.js'
+
+// whether child is inside parent (not parent itself)
+export function insideDir(child, parent) {
+  if (!child || !parent) return false
+  const rel = path.relative(path.resolve(parent), path.resolve(child))
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel)
+}
 
 export const SHRED_WORD = 'SHRED'
 export const AUTO_DELETE_DAYS = [0, 1, 7, 30]
@@ -118,27 +122,14 @@ export function removeTree(dir, { keep = null } = {}) {
 }
 
 // The folders Shred would delete, each with its size, or refused with the reason.
-// base: IV Studio's data folder (settings live here); comfyOutput: ComfyUI's output folder on this PC (or null);
-// settings: for the Incognito and normal render folder names.
-export function shredPlan({ base, comfyOutput = null, settings = {} }) {
-  const priv = String(settings.privateFolder || 'IV Private').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-  const normal = String(settings.outputFolder || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-  const targets = []
-  const add = (label, dir, parent, extra) => {
-    const why = unsafeTarget(dir, parent) || extra?.()
-    const st = lstat(dir)
-    targets.push({ label, path: dir, exists: !!st, ...(why ? { refused: why } : {}), ...(st && !why ? measure(dir) : { files: 0, bytes: 0, links: 0 }) })
-  }
-  add('Incognito data', path.join(base, 'incognito'), base)
-  if (comfyOutput) {
-    const inputRoot = path.join(path.dirname(comfyOutput), 'input')
-    // the Incognito folder can't be (or hold) where normal renders save
-    const clash = () => (!priv ? 'No Incognito folder is set.' : normal && (normal.toLowerCase() === priv.toLowerCase() || normal.toLowerCase().startsWith(`${priv.toLowerCase()}/`)) ? 'Your normal renders save inside it.' : null)
-    add('ComfyUI output (Incognito renders)', path.join(comfyOutput, ...priv.split('/')), comfyOutput, clash)
-    add('ComfyUI input (Incognito uploads)', path.join(inputRoot, ...priv.split('/')), inputRoot, () => (!priv ? 'No Incognito folder is set.' : null))
-  }
+// base: IV Studio's data folder (settings live here).
+export function shredPlan({ base }) {
+  const dir = path.join(base, 'incognito')
+  const why = unsafeTarget(dir, base)
+  const st = lstat(dir)
+  const targets = [{ label: 'Incognito data', path: dir, exists: !!st, ...(why ? { refused: why } : {}), ...(st && !why ? measure(dir) : { files: 0, bytes: 0, links: 0 }) }]
   const ok = targets.filter((t) => !t.refused && t.exists)
-  return { targets, files: ok.reduce((a, t) => a + t.files, 0), bytes: ok.reduce((a, t) => a + t.bytes, 0), comfyFound: !!comfyOutput }
+  return { targets, files: ok.reduce((a, t) => a + t.files, 0), bytes: ok.reduce((a, t) => a + t.bytes, 0) }
 }
 
 // Deletes what the plan lists (each target checked again first). Returns { removed: [{label, files, bytes}], failed }.
@@ -180,12 +171,12 @@ export function clearSettingsKeys(base, prefix = 'incognitoLock', also = {}) {
 
 // ---------- auto-delete ----------
 // What stays in the Incognito data folder whatever its age: characters and voices (they came along or were made on
-// purpose), trainings (a character's LoRA comes from one), Create's saved templates, and the shared links.
-export const KEEP_TOP = new Set(['characters.json', 'characters', 'voices', 'trainings', 'cloud', 'voiceengine', 'loras', 'shinobi', 'create-memory.json'])
+// purpose), Create's saved templates, and the shared links.
+export const KEEP_TOP = new Set(['characters.json', 'characters', 'voices', 'shinobi', 'create-memory.json'])
 
-// Deletes made things older than days (0 = off). dataDir: the Incognito data folder; comfy: { output, input } roots
-// or null; priv: the Incognito folder name. Returns { files, bytes, kinds: { name: count } } or null when off.
-export function autoDelete({ dataDir, days, now = Date.now(), comfy = null, priv = 'IV Private' }) {
+// Deletes made things older than days (0 = off). dataDir: the Incognito data folder. Returns { files, bytes, kinds:
+// { name: count } } or null when off.
+export function autoDelete({ dataDir, days, now = Date.now() }) {
   days = Number(days) || 0
   if (!AUTO_DELETE_DAYS.includes(days) || !days) return null
   const cutoff = now - days * DAY
@@ -216,13 +207,6 @@ export function autoDelete({ dataDir, days, now = Date.now(), comfy = null, priv
           out.failed++
         }
       }
-    }
-  }
-  const clean = String(priv || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
-  if (comfy && clean) {
-    for (const [root, kind] of [[comfy.output, 'ComfyUI output'], [comfy.input, 'ComfyUI input']]) {
-      const dir = root && path.join(root, ...clean.split('/'))
-      if (dir && !unsafeTarget(dir, root)) sweep(dir, kind)
     }
   }
   return out

@@ -9,8 +9,6 @@ import ReportProblem from './ReportProblem'
 // onRetry: run it again (only offered where the page can).
 // Report a problem (ReportProblem.jsx) is on every box, explained or not: it makes the file for a GitHub issue.
 
-const SPEED_EVENT = 'iv:settings'
-
 export default function Failure({ job, error, explain, go, notify, onRetry }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(null)
@@ -39,24 +37,9 @@ export default function Failure({ job, error, explain, go, notify, onRetry }) {
   const act = async (fix) => {
     setBusy(fix.id)
     try {
-      if (fix.id === 'lower-memory') {
-        // the speed preset Settings → Your PC shows (speed.js); Create picks it up for the next shot
-        await window.ivstudio.settings.set({ speed: 'low' })
-        window.dispatchEvent(new CustomEvent(SPEED_EVENT))
-        notify?.('Switched to the Low memory preset. New shots use it; change it back in Settings → Your PC.')
-      } else if (fix.id === 'restart-comfy') {
-        await window.ivstudio.comfy.restart()
-        notify?.('Restarting ComfyUI. Give it a minute, then try again.')
-      } else if (fix.id === 'open-setup') to('setup')
-      else if (fix.id === 'open-cloud') to('cloud')
-      else if (fix.id === 'comfy-account' || fix.id === 'free-space') {
-        to('settings')
-        setTimeout(() => {
-          document.getElementById(fix.id === 'free-space' ? 'set-data' : 'set-providers')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          // the Comfy account's own pop-up in Providers (set it up, or a new key)
-          if (fix.id !== 'free-space') window.dispatchEvent(new CustomEvent('iv:add-provider', { detail: 'comfy' }))
-        }, 400)
-      } else if (fix.id === 'try-again') await onRetry?.()
+      if (fix.id === 'free-space') to('space')
+      else if (fix.id === 'relay-settings') window.top.location.hash = '#/settings'
+      else if (fix.id === 'try-again') await onRetry?.()
     } catch (err) {
       notify?.(err.message)
     }

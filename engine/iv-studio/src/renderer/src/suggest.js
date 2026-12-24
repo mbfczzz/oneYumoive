@@ -3,29 +3,29 @@
 // worked out on this PC. It never repeats a prompt, a shot's name (those start as the prompt's first words) or a file's
 // name, and says nothing personal in Incognito.
 export const STARTERS = [
-  'A fox crossing a frozen lake at dawn',
-  'A lighthouse keeper lights the lamp as a storm rolls in',
-  'A tiny robot waters the last plant on a rooftop',
-  'An old train pulls into a station covered in vines'
+  '黎明时分，一只狐狸走过结冰的湖面',
+  '暴风雨将至，守塔人点亮了灯塔',
+  '小机器人在天台上给最后一株植物浇水',
+  '一列旧火车驶进爬满藤蔓的车站'
 ]
 const SOLO = [
-  '{a} runs for the last train in the rain',
-  '{a} opens a door that wasn’t there yesterday',
-  '{a} walks through a night market, neon on wet streets',
-  '{a} finds a letter with their own name on it',
-  '{a} dances alone in an empty diner',
-  '{a} looks up as the city lights go out'
+  '{a}在雨里追赶末班车',
+  '{a}推开一扇昨天还不存在的门',
+  '{a}穿过夜市，霓虹映在湿漉漉的街上',
+  '{a}捡到一封写着自己名字的信',
+  '{a}在空荡荡的餐馆里独自跳舞',
+  '整座城市熄灯时，{a}抬起了头'
 ]
-const PAIR = ['{a} and {b} argue over a map in a tiny car', '{a} and {b} meet again after ten years', '{a} teaches {b} to skate', '{a} and {b} share the last slice of pizza on a rooftop']
+const PAIR = ['{a}和{b}挤在小车里为一张地图争吵', '{a}和{b}十年后重逢', '{a}教{b}滑冰', '{a}和{b}在天台分吃最后一块披萨']
 const SEASON = {
-  winter: ['{a} catches the first snow of the year', 'A snow globe where the village is alive'],
-  spring: ['{a} cycles under falling blossom', 'A garden wakes up in fast motion'],
-  summer: ['{a} jumps into the sea at sunset', 'An ice cream van chased across the dunes'],
-  autumn: ['{a} kicks through a street full of leaves', 'A scarecrow turns its head at dusk']
+  winter: ['{a}接住今年的第一片雪', '水晶球里的小村庄活了过来'],
+  spring: ['{a}骑车穿过落花', '一座花园在快进中苏醒'],
+  summer: ['日落时，{a}跃入大海', '一辆冰淇淋车在沙丘间被追赶'],
+  autumn: ['{a}踢开满街的落叶', '黄昏里，稻草人转过了头']
 }
 const seasonOf = (month) => ['winter', 'winter', 'spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter'][month]
 const first = (name) => String(name || '').trim().split(/\s+/)[0]
-const UNTITLED = /^(untitled|new |my (film|project))/i
+const UNTITLED = /^(未命名|untitled|new |my (film|project))/i
 const RECENT_DAYS = 45
 
 // { characters: [{ id, name }], shots: [{ character, updatedAt }], films: [{ id, name, kind, step, updatedAt }], incognito,
@@ -44,7 +44,7 @@ export function suggestions({ characters = [], shots = [], films = [], incognito
   const film = films.filter((f) => f.step !== 'watch' && f.name && !UNTITLED.test(f.name) && fresh(f)).sort((x, y) => String(y.updatedAt).localeCompare(String(x.updatedAt)))[0]
   const season = SEASON[seasonOf(now.getMonth())]
   const out = [
-    film && { text: `Pick up ${film.name} where you left off`, film: film.id },
+    film && { text: `接着做《${film.name}》`, film: film.id },
     a && { text: fill(pick(SOLO)) },
     a && b && a !== b && { text: fill(pick(PAIR)) },
     { text: a ? fill(season[0]) : season[1] },

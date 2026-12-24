@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, lazy, Suspense } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { fileUrl } from './edit/model'
-import { media, poster } from '../media'
+import { media } from '../media'
 import { ART } from './Hero'
 import Stage from './Stage'
 import QuickBar from './AudioQuick'
@@ -8,15 +8,9 @@ import { sendIdea } from './PromptWriter'
 import { toSets, Viewer } from './MediaLibrary'
 import { Poster, Rail } from './PosterRails'
 import Loading from './Loading'
-import { AgentPanel, useAgentRun } from './AgentRun'
-import WhatsNew, { NewsChip } from './WhatsNew'
 import { askAgent, useAgentName } from './ChatPanel'
 import { ask } from './Confirm'
-import { frameHuntBest, isRunning, watchRenders } from '../renders'
-import { FlowCard, Group, RunsLegend, StartChips, WaitingCard, renderWords } from './PageKit'
-import { shotRank } from './Library'
-import { STEPS } from './Projects'
-import { finalsWords, isFinal } from '../../../service/queuemath'
+import { FlowCard, Group, RunsLegend, StartChips } from './PageKit'
 import { suggestions } from '../suggest'
 
 // The home page (all-pages redesign, Matthew 2026-12-21 "lets build these into the new 1.3 update"): Waiting for you
@@ -24,96 +18,25 @@ import { suggestions } from '../suggest'
 // all when nothing waits), then Start something as cards filtered by "I'm starting with", each saying what goes in,
 // what comes out and what it runs on, then Recent and Your cast side by side as rows of posters (PosterRails.jsx).
 // Start something: id (start(id)), name, page art, what it takes, in, out, runs (PageKit RUNS), its own runs words
+const PAID = { runs: 'paid', runsLabel: '走中转站，先显示价格' }
 const QUICK = [
-  { id: 'shot', name: 'Shot', art: 'shots', starts: ['idea', 'picture', 'video', 'character'], input: 'An idea in words', output: 'A few previews to pick from', runs: 'mixed', runsLabel: 'H3 free, or online models', about: 'An idea in plain words becomes H3 previews. Start from a picture, your characters, or a video to carry on, and pick the take you like.' },
-  { id: 'picture', name: 'Picture', art: 'library', starts: ['idea', 'picture', 'character'], input: 'Words, or a picture to edit', output: 'New pictures', runs: 'mixed', runsLabel: 'Free models, or online ones', about: 'Make or edit a picture with your image models, on this PC or online with the price shown first.' },
-  { id: 'film', name: 'Short film', art: 'projects', starts: ['idea'], input: 'An idea or a script', output: 'Scenes, takes and a rough cut', runs: 'agent', runsLabel: 'Your agent writes, your PC renders', about: 'A script becomes shots, takes and a rough cut, scene by scene.' },
+  { id: 'shot', name: 'Shot', art: 'shots', starts: ['idea', 'picture', 'video', 'character'], input: 'An idea in words', output: '一段有画面、有声音的镜头', ...PAID, about: '用自己的话写一个想法，补成镜头提示词，再由视频模型拍出来。也可以从照片或视频开始。' },
+  { id: 'picture', name: 'Picture', art: 'library', starts: ['idea', 'picture', 'character'], input: 'Words, or a picture to edit', output: 'New pictures', ...PAID, about: '用文字生成图片，或者放进一张图片修改。' },
+  { id: 'film', name: 'Short film', art: 'projects', starts: ['idea'], input: 'An idea or a script', output: 'Scenes, takes and a rough cut', ...PAID, about: '把剧本拆成场景和镜头，逐个拍完，拼成粗剪。' },
+  { id: 'videofix', name: '改视频', art: 'replace', starts: ['video', 'picture'], input: '一段视频或一张照片', output: '改好的新视频', ...PAID, about: '换人、换场景、去掉东西、放大、翻译配音，照片也能动起来。' },
   { id: 'edit', name: 'Edit', art: 'edit', starts: ['video'], input: 'Your renders and a song', output: 'A cut on a timeline', runs: 'free', about: 'Your renders, music and titles on a timeline, exported as one film.' },
-  { id: 'music', name: 'Song', art: 'music', starts: ['idea'], input: 'A mood or lyrics', output: 'A song or a score', runs: 'free', about: 'A song or a score, made on this PC.' },
-  { id: 'line', name: 'Voice line', art: 'lines', starts: ['idea', 'character'], input: 'Words and a character', output: 'The line in their voice', runs: 'free', about: "Words in a character's own voice, made on this PC." },
-  { id: 'character', name: 'Character', art: 'characters', starts: ['picture', 'character'], input: 'A face, or a few photos', output: 'An actor who looks the same in every shot', runs: 'mixed', runsLabel: 'Ready-made free, training paid', about: 'Design and train a recurring actor, or get Tess or Theo ready-made.' },
-  { id: 'sizzle', name: 'Website film', art: 'sizzle', starts: ['website'], input: 'A web address', output: 'A promo film from the real site', runs: 'agent', runsLabel: 'Your agent plans, your PC renders', about: 'A web address becomes a promo film made from the real site.' }
+  { id: 'music', name: 'Song', art: 'music', starts: ['idea'], input: 'A mood or lyrics', output: 'A song or a score', ...PAID, about: '写下心情或歌词，得到一首歌或一段配乐。' },
+  { id: 'line', name: 'Voice line', art: 'lines', starts: ['idea', 'character'], input: 'Words and a character', output: 'The line in their voice', ...PAID, about: '写一句台词，用角色自己的声音说出来。' },
+  { id: 'character', name: 'Character', art: 'characters', starts: ['picture', 'character'], input: 'A face, or a few photos', output: 'An actor who looks the same in every shot', ...PAID, about: '用几张照片或一段描述定下一个角色，以后每个镜头都是同一个人。' }
 ]
 const STARTS = [
   ['idea', 'An idea'],
   ['picture', 'A picture'],
   ['video', 'A video'],
-  ['character', 'A character'],
-  ['website', 'A website']
+  ['character', 'A character']
 ]
-const DASH_RUNS = { free: 'Free on your PC', agent: 'Uses your Claude or ChatGPT', paid: 'Paid, price shown first', mixed: 'Your choice: free or paid' }
-const WAIT_MAX = 4
-// a film or commercial still going: touched in the last two weeks and not at its last step
-const FRESH_DAYS = 14
-const stillGoing = (p) => ['short', 'ad', undefined].includes(p.kind) && p.step !== 'watch' && Date.now() - new Date(p.updatedAt || 0).getTime() < FRESH_DAYS * 864e5
-const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
+const DASH_RUNS = { paid: '走中转站，按量扣费', free: '不花钱' }
 
-// What's waiting on you. Reads only what Shots, Projects, the renders and the queue already know.
-function Waiting({ openShot, openProject, go }) {
-  const [shots, setShots] = useState([])
-  const [films, setFilms] = useState([])
-  const [renders, setRenders] = useState([])
-  const [queue, setQueue] = useState({ items: [], finals: null })
-  const running = renders.filter(isRunning)
-  const busy = running.length
-  useEffect(() => watchRenders(setRenders), [])
-  // shots again whenever the number rendering changes: a finished render is a take to pick
-  useEffect(() => {
-    window.ivstudio.projects.list().then(setShots, () => {})
-  }, [busy])
-  useEffect(() => {
-    window.ivstudio.productions.list().then(setFilms, () => {})
-    const q = window.ivstudio.runQueue
-    if (!q) return
-    q.list().then(setQueue, () => {})
-    return q.onUpdate((next) => setQueue(next))
-  }, [])
-  const label = Object.fromEntries(STEPS)
-  const finals = queue.items.filter((i) => isFinal(i) && ['needs_ok', 'waiting'].includes(i.status))
-  const runningShots = new Set(running.map((r) => r.projectId).filter(Boolean))
-  const cards = [
-    ...shots
-      .filter((p) => shotRank(p) === 0)
-      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-      .map((p) => ({ key: `shot:${p.id}`, status: 'pick', video: p.cover && !p.coverPicture ? media(p.cover) : null, still: p.coverPicture ? null : poster(p.cover), picture: p.coverPicture ? fileUrl(p.coverPicture) : null, name: p.name, sub: p.previews > 1 ? plural(p.previews, 'take') : null, action: 'Pick a take', onOpen: () => openShot(p.id) })),
-    ...running.map((r) => ({
-      key: `render:${r.key}`,
-      status: 'run',
-      picture: ART.create,
-      name: r.name || 'Your render',
-      sub: renderWords(r.state),
-      action: r.projectId ? 'Watch it' : 'Open the tray',
-      onOpen: () => (r.projectId ? openShot(r.projectId) : window.dispatchEvent(new CustomEvent('iv:open-tray')))
-    })),
-    ...films
-      .filter(stillGoing)
-      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-      .slice(0, 2)
-      .map((p) => {
-        const at = Math.max(0, STEPS.findIndex(([id]) => id === (p.step || 'idea')))
-        return { key: `film:${p.id}`, status: 'next', picture: p.cover ? fileUrl(p.cover) : ART.projects, name: p.name, sub: `${p.kind === 'ad' ? 'Commercial' : 'Short film'} · ${label[p.step] || 'Idea'}, step ${at + 1} of ${STEPS.length}`, action: 'Continue', onOpen: () => openProject(p.id) }
-      }),
-    ...(finals.length ? [{ key: 'finals', status: 'tonight', statusWords: `Finals tonight · ${finals.length}`, picture: ART.shots, name: 'Overnight list', sub: finalsWords(queue.finals || {}, queue.items), action: 'Open the list', onOpen: () => window.dispatchEvent(new CustomEvent('iv:open-tray')) }] : [])
-  ].filter((c) => !(c.status === 'pick' && runningShots.has(c.key.slice(5))))
-  if (!cards.length) return null
-  // one row: up to two places for a render, the overnight list or a film (one film, while takes wait), the rest for the
-  // newest takes to pick
-  const picks = cards.filter((c) => c.status === 'pick')
-  const room = Math.max(1, WAIT_MAX - picks.length)
-  const next = cards.filter((c) => c.status === 'next').slice(0, room)
-  const chosen = [...cards.filter((c) => !['pick', 'next'].includes(c.status)), ...next].slice(0, Math.max(2, room))
-  const others = cards.filter((c) => chosen.includes(c)) // a render, then a film, then tonight's list
-  const row = [...picks.slice(0, WAIT_MAX - others.length), ...others]
-  return (
-    <Group id="dash-waiting" title="Waiting for you" more={picks.length > row.filter((c) => c.status === 'pick').length ? [`All ${picks.length} to pick`, () => go('library')] : null} className="dash-waiting">
-      <div className="pk-waiting">
-        {row.map(({ key, ...c }) => (
-          <WaitingCard key={key} {...c} />
-        ))}
-      </div>
-    </Group>
-  )
-}
 
 const RECENT = 12
 // Recent's sounds have no picture: their page's art stands in
@@ -125,7 +48,7 @@ const day = (at) => (at ? new Date(at).toLocaleDateString() : '')
 
 // Your recipes (recipes.js): requests that worked in the chat, saved by its agent when you asked ("save this as a
 // recipe"). A click sends it to the chat again; × takes the button away.
-function Recipes({ notify }) {
+export function Recipes({ notify }) {
   const [list, setList] = useState([])
   const agent = useAgentName()
   useEffect(() => {
@@ -161,79 +84,16 @@ function Recipes({ notify }) {
   )
 }
 
-// the game only loads when someone presses Play
-const FrameHunt = lazy(() => import('./FrameHunt'))
-
-// While something renders: Frame Hunt, with your best, a click away
-function WhileYouWait() {
-  const [running, setRunning] = useState(0)
-  const [playing, setPlaying] = useState(false)
-  const [best, setBest] = useState(frameHuntBest)
-  useEffect(() => watchRenders((list) => setRunning(list.filter(isRunning).length)), [])
-  useEffect(() => {
-    if (!playing) setBest(frameHuntBest())
-  }, [playing])
-  useEffect(() => {
-    if (!playing) return
-    const key = (e) => e.key === 'Escape' && setPlaying(false)
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
-  }, [playing])
-  if (!running && !playing) return null
-  return (
-    <>
-      <div className="while-you-wait">
-        <span className="mono while-you-wait-kicker">{running ? `${running} rendering · while you wait` : 'While you wait'}</span>
-        <span className="while-you-wait-name">Frame Hunt</span>
-        <span className="mono small dim">{best.score ? `Your best: ${best.score} · level ${best.level}` : 'No best yet'}</span>
-        <button className="btn btn-small btn-primary" onClick={() => setPlaying(true)}>
-          ▶ Play
-        </button>
-      </div>
-      {playing && (
-        <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && setPlaying(false)}>
-          <div className="modal render-popup" role="dialog" aria-modal="true" aria-label="Frame Hunt">
-            <div className="modal-head">
-              <span className="mono render-popup-kicker">While you wait</span>
-              <span className="spacer" />
-              <button className="lora-chip-x" aria-label="Close" onClick={() => setPlaying(false)}>
-                ×
-              </button>
-            </div>
-            <Suspense fallback={<p className="small dim">Loading the game…</p>}>
-              <FrameHunt />
-            </Suspense>
-          </div>
-        </div>
-      )}
-    </>
-  )
-}
-
 export default function Dashboard(ctx) {
-  const { characters, start, startShotWith, go, notify, info, setup, openShot, openProject } = ctx
+  const { characters, start, startShotWith, go, notify, info, openProject } = ctx
   const [idea, setIdea] = useState('')
   const [from, setFrom] = useState('any')
-  // a Mac has no NVIDIA GPU for H3: until the cloud is on, say where shots render
-  const macLocal = info?.platform === 'darwin' && setup && !setup.remote
   const [items, setItems] = useState(null)
   const [edits, setEdits] = useState([])
   const [voices, setVoices] = useState([])
   const [work, setWork] = useState(null) // the shots' cast and the projects, for the box's ideas
   const [ready, setReady] = useState([])
   const [open, setOpen] = useState(null)
-  const [newsOpen, setNewsOpen] = useState(false)
-  // the person's own Claude Code or Codex can make the idea here instead (AgentRun.jsx)
-  const agent = useAgentRun()
-  const agentBusy = agent?.run?.status === 'running'
-  const letAgent = async () => {
-    try {
-      await window.ivstudio.agentRun.start(idea)
-      setIdea('')
-    } catch (err) {
-      notify(err.message)
-    }
-  }
   useEffect(() => {
     window.ivstudio.library.all().then(setItems, (err) => (notify(err.message), setItems([])))
     window.ivstudio.edits.list().then(setEdits, () => {})
@@ -250,7 +110,7 @@ export default function Dashboard(ctx) {
 
   return (
     <div className="dashboard">
-      <Stage effect="pulse" art="eye" title="What if?" kicker="Infinite Variance Studio" help="home">
+      <Stage effect="pulse" art="eye" title="助手" kicker="说出想做什么，助手替你写提示词、拍镜头、剪片子。" help="home">
         {/* straight into Create, where the prompt writer turns the words into a shot (PromptWriter sendIdea) */}
         <QuickBar
           label="What do you want to make?"
@@ -262,37 +122,8 @@ export default function Dashboard(ctx) {
           goLabel="Make it"
           disabled={!idea.trim()}
           onGo={() => (start('shot'), sendIdea(idea, true), setIdea(''))}
-          after={
-            agent?.pick && (
-              <button
-                className="btn agent-go"
-                disabled={!idea.trim() || agentBusy || agent.cloud}
-                title={agent.cloud ? `${agent.name} only renders on this PC: switch Cloud to This PC to use it` : agentBusy ? `${agent.name} is still working on the last idea` : `${agent.name} writes the prompt and renders the previews here, on this PC`}
-                onClick={letAgent}
-              >
-                Let {agent.name} make it
-              </button>
-            )
-          }
         />
       </Stage>
-      <AgentPanel run={agent?.run} go={go} onStop={() => window.ivstudio.agentRun.stop().catch((err) => notify(err.message))} onDismiss={() => window.ivstudio.agentRun.dismiss().catch(() => {})} />
-      {/* once after an update: a small button that opens what this version brought (news.js, WhatsNew.jsx); all of
-          it stays on Settings → Updates */}
-      <NewsChip news={ctx.news} onOpen={() => setNewsOpen(true)} onDismiss={ctx.dismissNews} />
-      <WhileYouWait />
-      {newsOpen && ctx.news && <WhatsNew news={ctx.news} go={go} onClose={() => (setNewsOpen(false), ctx.dismissNews())} />}
-      {macLocal && (
-        <p className="notice">
-          On a Mac, shots render in the cloud: MiniMax H3 needs an NVIDIA graphics card. Set up your own RunPod or Modal account, or Comfy Cloud, and IV Studio sends the work there.{' '}
-          <button className="link-btn" onClick={() => go('cloud')}>
-            Set up the cloud →
-          </button>
-        </p>
-      )}
-
-      <Waiting openShot={openShot} openProject={openProject} go={go} />
-
       <Group id="dash-start" title="Start something" sub="Pick what you have. Each card says what goes in, what comes out and what it runs on." className="dash-start-group">
         <StartChips chips={startChips} value={from} onChange={setFrom} />
         <RunsLegend runs={DASH_RUNS} />
@@ -350,7 +181,7 @@ export default function Dashboard(ctx) {
               />
             )
           })}
-          <Poster n={characters.length} kind="new" art={ART.characters} icon="cast" plus="+ New" name="A character" sub={characters.length ? 'Design or train another actor.' : 'Get Tess or Theo, or train your own.'} onClick={() => start('character')} />
+          <Poster n={characters.length} kind="new" art={ART.characters} icon="cast" plus="+ New" name="A character" sub={characters.length ? 'Design another actor.' : '用照片或描述做一个角色。'} onClick={() => start('character')} />
         </Rail>
         </div>
       </div>

@@ -6,7 +6,7 @@
 // edit keep the edit as it was, so the log can offer Undo for any agent's change, not only the chat's.
 import fs from 'node:fs'
 import path from 'node:path'
-import { CHAT_READS, stepLabel } from './agentrun.js'
+import { CHAT_READS, stepLabel } from './chatsteps.js'
 
 export const ACTIVITY_FOLDER = 'activity'
 export const KEEP_DAYS = 30

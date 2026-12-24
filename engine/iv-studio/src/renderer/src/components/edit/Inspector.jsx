@@ -1,5 +1,4 @@
 import { clipKind, clipLength, fileUrl, timecode } from './model'
-import MicButton from '../MicButton'
 
 function Num({ label, value, onChange, step = 0.1, min = 0, max }) {
   return (
@@ -11,7 +10,7 @@ function Num({ label, value, onChange, step = 0.1, min = 0, max }) {
 }
 
 const SHORTCUTS = [
-  ['Space', 'play / pause'],
+  ['空格', 'play / pause'],
   ['J K L', 'shuttle back, stop, forward (again: faster)'],
   ['← →', 'one frame (Shift: 1 s)'],
   ['↑ ↓', 'previous / next edit point'],
@@ -120,7 +119,7 @@ export default function Inspector({ clip, media, meta, settings, markers, selMar
         <span className="ed-clip-words">
           <b title={m?.name || ''}>{kind === 'text' ? clip.text?.content || 'Title' : m?.source?.label || m?.label || m?.name || 'Clip'}</b>
           <span className="small dim mono">
-            {clip.track} · {timecode(clip.start)} to {timecode(clip.start + clipLength(clip))} · {clipLength(clip).toFixed(1)} s
+            {clip.track} · {timecode(clip.start)} – {timecode(clip.start + clipLength(clip))} · {clipLength(clip).toFixed(1)} s
           </span>
         </span>
       </div>
@@ -141,11 +140,10 @@ export default function Inspector({ clip, media, meta, settings, markers, selMar
       {kind === 'text' && (
         <>
           <textarea rows={3} value={clip.text.content} onChange={(e) => set({ text: { ...clip.text, content: e.target.value } })} />
-          <MicButton />
           <div className="segmented ed-seg">
-            {['top', 'center', 'lower', 'bottom'].map((p) => (
+            {[['top', '顶部'], ['center', '居中'], ['lower', '偏下'], ['bottom', '底部']].map(([p, name]) => (
               <button key={p} className={clip.text.position === p ? 'on' : ''} onClick={() => set({ text: { ...clip.text, position: p } })}>
-                {p}
+                {name}
               </button>
             ))}
           </div>

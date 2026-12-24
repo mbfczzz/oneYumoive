@@ -1287,6 +1287,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
+name = "rustface"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4f424114377bca2895e448e98949a3afa2cfcbb2fce1945bcc4fc815dc65760"
+
+[[package]]
 name = "rustls"
 version = "0.23.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2097,6 +2103,7 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "rust-embed",
+ "rustface",
  "serde",
  "serde_json",
  "sha2 0.10.9",

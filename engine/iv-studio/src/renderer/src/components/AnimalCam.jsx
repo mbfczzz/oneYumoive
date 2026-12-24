@@ -2,21 +2,21 @@ import { useEffect, useState } from 'react'
 import { media } from '../media'
 import { Progress } from './Shot'
 import Failure from './Failure'
-import { FirstRenders } from './Speed'
 import Stage from './Stage'
-import { ToolShelf, ShelfTile, Step, Summary, SummaryDock, SummaryFrame, ToolFlow, WorkflowNeeds } from './FlowKit'
+import { ToolShelf, ShelfTile, Step, Summary, SummaryDock, SummaryFrame, ToolFlow } from './FlowKit'
 import { Group, StartChips } from './PageKit'
 import { fileUrl } from './edit/model'
 import TileDelete from './TileDelete'
 import './animalcam.css'
 import { track } from '../renders'
+import { askFilm, askTool } from '../relayRun'
+import { DONE, PainterSelect, pick, Segments, useItem, useOpenItem, usePainters, when } from './ToolItem'
 
 // Animal Cam (src/service/animalcam.js): animal videos that look filmed on a phone. The service keeps seven parts;
 // the page shows three as steps (your animal, the idea, check and film) beside a Your clip card, and the other four
 // (who's filming, place and people, what happens, sound), filled in from the genre, under More. Each part saves as
 // you go; the checklist points back at the part that controls each miss and opens it. The parts borrow the Music
 // video and Keyframes editors' styles (studio.css .mv-*, .kf-*) plus .ac-* (animalcam.css).
-const DONE = ['success', 'error', 'cancelled']
 const api = () => window.ivstudio.animalcam
 const STEPS = [
   ['Your animal', 'Who it is, how big, what it wears'],
@@ -39,9 +39,9 @@ const GENRES = [
   ['wholesome', 'Wholesome', 'A small warm moment that feels like it really happened.']
 ]
 const DISTANCES = [
-  ['close', 'Close', 'About 2 m away, no zoom. Home, street, kitchen.'],
-  ['audience', 'Audience', 'Further back in a crowd. The only one that zooms, like a phone does.'],
-  ['secret', 'Secret', 'Peeking from behind a door; the door edge soft in the foreground.']
+  ['close', '站在近处', 'About 2 m away, no zoom. Home, street, kitchen.'],
+  ['audience', '在人群里', 'Further back in a crowd. The only one that zooms, like a phone does.'],
+  ['secret', '躲着偷拍', 'Peeking from behind a door; the door edge soft in the foreground.']
 ]
 const MOVES = [
   ['none', 'No special move', 'Just handheld drift. The safest choice.'],
@@ -51,40 +51,21 @@ const MOVES = [
   ['focus', 'Focus grab', 'Someone walks past the lens: focus jumps, then back.']
 ]
 const LOADS = [['none', 'Nothing heavy'], ['light', 'Light for it'], ['heavy', 'Far too heavy']]
-// The order a sheet's picture model is offered in (the first ready one is picked), from the sheet test of 2026-11-20
-// (one pet photo, one sheet each, docs/animal-cam.md): Flux 3 Klein kept the cat and wore the outfit in every panel
-// (40 s); ChatGPT Images kept the likeness but put the hat on the floor in one panel (40 s); Krea 2 drifted in eye
-// colour and dropped a strap (4 min); Qwen Image failed on this PC's text encoder (GitHub #46). Flux.2 Klein untested.
-const SHEET_ORDER = ['flux3', 'chatgpt', 'flux2', 'krea2', 'qwen21', 'h3image']
-const pick = async (kind) => {
-  const files = await window.ivstudio.files.pick(kind)
-  return (Array.isArray(files) ? files : files ? [files] : []).map((f) => f.path || f)
-}
-// The checklist's words name the service's seven parts by number ("in step 4"); the page shows them by name.
-const partWords = (t) => String(t || '').replace(/\bstep (\d)\b/g, (m, n) => (STEPS[n - 1] ? `“${STEPS[n - 1][0]}”` : m))
-const when = (t) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-
 export default function AnimalCam(props) {
-  const [open, setOpen] = useState(null)
-  // Open it from the render hub's reveal (App's openTarget): this page with that one open
-  useEffect(() => {
-    const pick = (e) => e.detail?.page === 'animalcam' && e.detail.id && setOpen(e.detail.id)
-    window.addEventListener('iv:open-item', pick)
-    return () => window.removeEventListener('iv:open-item', pick)
-  }, [])
+  const [open, setOpen] = useOpenItem('animalcam')
   return open ? <Wizard key={open} id={open} back={() => setOpen(null)} {...props} /> : <List openOne={setOpen} {...props} />
 }
 
-const FLOW = { input: 'Your pet, from a photo or words', output: 'A 5 to 15 s clip a stranger could have filmed', runs: 'free', runsLabel: 'H3 films it on your PC' }
+const FLOW = { runs: 'paid' }
 
 // One status per animal cam, from its real state: filmed, takes to pick, rendering, or the first step with a miss.
 function statusOf(x, v) {
-  if (x.finished) return ['done', `Filmed · ${x.seconds} s`]
+  if (x.finished) return ['done', `拍好了，${x.seconds} 秒`]
   if (!v) return ['next', 'In progress']
   if (v.state?.busy) return ['run', 'Rendering']
   if (v.state?.previews?.status === 'success') return ['pick', 'Pick a take']
   const miss = v.check?.items?.filter((i) => !i.ok).map((i) => i.step)
-  if (miss?.length) return ['next', `Step ${Math.min(...miss) + 1} of ${STEPS.length}`]
+  if (miss?.length) return ['next', `还差 ${miss.length} 项`]
   return ['next', 'Ready to film']
 }
 
@@ -120,16 +101,15 @@ function List({ openOne, notify, go }) {
   const shown = (list || []).filter((x) => !q.trim() || `${x.name} ${x.animal}`.toLowerCase().includes(q.trim().toLowerCase()))
   return (
     <div className="animalcam flow-page">
-      <Stage compact effect="film" art="sequences" help="animalcam" title="Animal Cam" kicker="Workflows · Animal videos that look filmed on a phone" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
+      <Stage compact effect="film" art="animalcam" title="Animal Cam" kicker="Animal videos that look filmed on a phone" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
         <ToolFlow {...FLOW} />
-        <WorkflowNeeds page="animalcam" />
       </Stage>
       <ToolShelf label="Your animal cams" sub="Open one to carry on where you left it." count={shown.length} q={q} setQ={setQ} empty="None yet. Start one below.">
         {shown.map((x) => (
           <ShelfTile
             key={x.id}
             onOpen={() => openOne(x.id)}
-            media={x.cover ? <img src={fileUrl(x.cover)} alt="" /> : <span className="shelf-empty-art">{x.species}</span>}
+            media={x.cover ? <img src={fileUrl(x.cover)} alt="" /> : <span className="shelf-empty-art">{SPECIES.find(([k]) => k === x.species)?.[1]}</span>}
             status={statusOf(x, views[x.id])}
             name={x.name}
             meta={[x.animal, GENRES.find((k) => k[0] === x.genre)?.[1], when(x.updatedAt)].filter(Boolean)}
@@ -191,51 +171,17 @@ function Pills({ items, value, onPick, disabled }) {
 
 // The four parts under More, filled in from the genre: [STEPS index, panel, one line of what's set now]
 const MORE = [
-  [2, 'Filmer', (v) => [DISTANCES.find((d) => d[0] === v.filmer.distance)?.[1], MOVES.find((m) => m[0] === v.filmer.move)?.[1]].filter(Boolean).join(', ')],
-  [3, 'Scene', (v) => [v.scene.place, v.scene.bystander].filter(Boolean).join(', ')],
+  [2, 'Filmer', (v) => [DISTANCES.find((d) => d[0] === v.filmer.distance)?.[1], MOVES.find((m) => m[0] === v.filmer.move)?.[1]].filter(Boolean).map((x) => (window.yyZh ? window.yyZh(x) : x)).join('，')],
+  [3, 'Scene', (v) => [v.scene.place, v.scene.bystander].filter(Boolean).join('，')],
   [4, 'Action', (v) => `${v.beatTimes.filter((b) => (v.beats[b.key] || '').trim()).length} of ${v.beatTimes.length} timed beats written`],
   [5, 'Sound', (v) => [v.sound.hook, v.sound.animal, v.sound.random].filter(Boolean).join(', ')]
 ]
 
 function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }) {
-  const [v, setV] = useState(null)
-  const [busy, setBusy] = useState('')
+  const { v, busy, run } = useItem({ id, notify, get: api().get, isIt: (r) => !!r?.animal && !!r.beatTimes, busyOf: (x) => x.state.busy || x.sheets.some((s) => !DONE.includes(s.status)), every: 4000 })
   const [moreOpen, setMoreOpen] = useState(false)
   const [part, setPart] = useState(null) // the open part under More (a STEPS index)
-  const load = () =>
-    api()
-      .get(id)
-      .then(setV)
-      .catch((err) => notify(err.message))
-  useEffect(() => {
-    load()
-  }, [id])
-  const sheetsBusy = !!v?.sheets?.some((s) => !DONE.includes(s.status))
-  const rendering = !!v?.state?.busy
-  useEffect(() => {
-    if (!rendering && !sheetsBusy) return
-    const t = setInterval(load, 4000)
-    return () => clearInterval(t)
-  }, [rendering, sheetsBusy])
-  const ours = [v?.state?.previews?.id, v?.state?.finish?.id].filter(Boolean)
-  const doneKey = ours.map((j) => `${j}:${live[j]?.status || ''}`).join(',')
-  useEffect(() => {
-    if (ours.some((j) => DONE.includes(live[j]?.status))) load()
-  }, [doneKey])
-
-  async function run(label, fn) {
-    setBusy(label)
-    try {
-      const r = await fn()
-      if (r?.animal) setV(r)
-      else await load()
-      return r
-    } catch (err) {
-      notify(err.message)
-    } finally {
-      setBusy('')
-    }
-  }
+  const [takes, setTakes] = useState(1)
   if (!v) return <div className="animalcam flow-page"><p className="dim">Loading…</p></div>
   const save = (patch) => run('save', () => api().save(id, patch))
   const part_ = (k) => (patch) => save({ [k]: patch })
@@ -249,25 +195,27 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
     }
     requestAnimationFrame(() => document.querySelector(under ? `.ac-part-${i}` : `.ac-s${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
   }
-  const props = { v, id, save, part: part_, run, busy, notify, live, go, characters, openEdit }
   const s = v.state
   const misses = v.check.items.filter((x) => !x.ok)
   const genre = GENRES.find((g) => g[0] === v.genre)?.[1]
-  const hunt = () => run('hunt', () => track(api().hunt(id, {}), { open: { page: 'animalcam', id }, what: 'video' }))
-  const action = { label: s.busy ? 'Rendering…' : s.previews ? 'Hunt new takes' : 'Film it: hunt takes', disabled: !!busy || s.busy || !!misses.length, onClick: hunt }
+  const hunt = (anyway = false) =>
+    run('hunt', async () => {
+      const spend = await askFilm({ seconds: Array(takes).fill(v.seconds), what: takes > 1 ? '备选' : '视频' })
+      if (spend) await track(api().hunt(id, { previews: takes, anyway, spend }), { open: { page: 'animalcam', id }, what: 'video', name: v.name })
+    })
+  const action = { label: s.busy ? '正在拍…' : s.previews ? '再拍一次' : '开始拍', disabled: !!busy || s.busy || !!misses.length, onClick: () => hunt() }
   const toFix = [...new Set(misses.map((x) => STEPS[x.step]?.[0]))].filter(Boolean)
   const facts = [
-    ['Films with', 'MiniMax H3'],
-    ['Runs on', 'This PC'],
-    ['To fix', misses.length ? `${misses.length} (${toFix.join(', ')})` : 'Nothing'],
-    ['Then', 'Pick the take that looks most real, finish it, make the edit']
+    ['时长', `${v.seconds} 秒，竖屏`],
+    ['拍', takes > 1 ? `${takes} 条，挑一条` : '1 条'],
+    ['待补', misses.length ? `${misses.length} 处` : '没有']
   ]
+  const props = { v, id, save, part: part_, run, busy, notify, live, go, characters, openEdit, takes, setTakes, hunt }
   const look = s.clip ? { src: media(s.clip.url), video: true } : v.animal.sheet ? { src: fileUrl(v.animal.sheet) } : v.animal.photo ? { src: fileUrl(v.animal.photo) } : {}
 
   return (
     <div className="animalcam create-v2 flow-page">
-      <Stage compact effect="film" art="sequences" help="animalcam-project" title={v.name} kicker={`Animal Cam · ${genre} · ${v.seconds} s`} back={{ label: 'Animal Cam', onClick: back }}>
-        <ToolFlow {...FLOW} />
+      <Stage compact effect="film" art="animalcam" help="animalcam-project" title={v.name} kicker={`Animal Cam · ${genre} · ${v.seconds} 秒`} back={{ label: 'Animal Cam', onClick: back }}>
       </Stage>
 
       <div className="ac-top">
@@ -276,14 +224,14 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
           <input className="ac-name" key={`name:${v.name}`} defaultValue={v.name} aria-label="Name" onBlur={(e) => e.target.value !== v.name && save({ name: e.target.value })} />
         </label>
         <span className="mono small dim ac-top-facts">
-          {v.animal.name || 'Your animal'} · {genre} · {v.seconds} s (H3 renders {v.real.toFixed(2)} s) · 9:16
+          {v.animal.name || 'Your animal'} · {genre} · {v.seconds} 秒 · 9:16
         </span>
         <div className="mv-progress">
           <span className="mv-progress-n">
             {v.check.items.length - v.check.misses}
             <span className="dim">/{v.check.items.length}</span>
           </span>
-          <span className="mono small dim">checklist</span>
+          <span className="small dim">项已符合</span>
           <span className="mv-meter">
             <span style={{ width: `${(100 * (v.check.items.length - v.check.misses)) / Math.max(1, v.check.items.length)}%` }} />
           </span>
@@ -292,13 +240,13 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
 
       <div className="create-layout">
         <div className="create-steps">
-          <Step n={1} title="What you bring" sub="Your animal: who it is, how big, what it wears." className="ac-s0" done={v.animal.sheet ? 'Sheet ready' : v.animal.characterId ? 'Character picked' : false} right={missesAt(0) > 0 && <span className="ac-step-miss">{missesAt(0)}</span>}>
+          <Step n={1} title="你的动物" sub="它是谁，多大，穿什么。" className="ac-s0" done={v.animal.sheet ? 'Sheet ready' : v.animal.characterId ? 'Character picked' : false} right={missesAt(0) > 0 && <span className="ac-step-miss">{missesAt(0)}</span>}>
             <Animal {...props} />
           </Step>
-          <Step n={2} title="How" sub="The idea in one line, the genre and how long." className="ac-s1" right={missesAt(1) > 0 && <span className="ac-step-miss">{missesAt(1)}</span>}>
+          <Step n={2} title="想法" sub="The idea in one line, the genre and how long." className="ac-s1" right={missesAt(1) > 0 && <span className="ac-step-miss">{missesAt(1)}</span>}>
             <Idea {...props} />
           </Step>
-          <Step n={3} title="What you get" sub="The checklist, then takes to pick from." className="ac-s6">
+          <Step n={3} title="检查和拍摄" sub="补齐下面几处，拍出来才像真的。" className="ac-s6">
             <Film {...props} />
           </Step>
 
@@ -316,7 +264,7 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
                     <button className="ac-part-head" aria-expanded={isOpen} onClick={() => setPart(isOpen ? null : k)}>
                       <b>{STEPS[k][0]}</b>
                       <span className="small dim ac-part-line">{line(v) || STEPS[k][1]}</span>
-                      {missesAt(k) > 0 && <span className="ac-step-miss" title={`${missesAt(k)} to fix`}>{missesAt(k)}</span>}
+                      {missesAt(k) > 0 && <span className="ac-step-miss" title={`还差 ${missesAt(k)} 项`}>{missesAt(k)}</span>}
                     </button>
                     {isOpen && (
                       <div className="ac-part-body">
@@ -331,9 +279,9 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
           </details>
         </div>
 
-        <Summary label="Your clip" kind="9:16" inout={{ input: `${v.animal.name || 'Your animal'}, one line, ${genre}`, output: `Takes of a ${v.seconds} s phone clip, 9:16` }} frame={<SummaryFrame aspect="9:16" src={look.src} video={look.video} tag={s.clip ? (s.fresh ? 'Finished' : 'Changed since') : null} empty="No take yet" />} facts={facts} action={action} note={misses.length ? `Or film it anyway, with ${misses.length} to fix (step 3).` : null} />
+        <Summary label="Your clip" kind="9:16" frame={<SummaryFrame aspect="9:16" src={look.src} video={look.video} tag={s.clip ? (s.fresh ? 'Finished' : 'Changed since') : null} empty="No take yet" />} facts={facts} action={action} note={misses.length ? `还要补：${toFix.map((x) => (window.yyZh ? window.yyZh(x) : x)).join('、')}` : null} />
       </div>
-      <SummaryDock facts={facts.slice(2, 3)} action={action} />
+      <SummaryDock facts={facts} action={action} />
     </div>
   )
 }
@@ -342,24 +290,21 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
 function Animal({ v, id, save, part, run, busy, notify, characters }) {
   const a = v.animal
   const set = part('animal')
-  const [families, setFamilies] = useState(null)
   const [model, setModel] = useState('')
-  useEffect(() => {
-    window.ivstudio.images
-      .status()
-      .then((st) => setFamilies(st?.families || []))
-      .catch(() => setFamilies([]))
-  }, [])
-  const fromPhoto = !!a.photo
-  const usable = (families || []).filter((f) => f.ready && (fromPhoto ? f.edit : true) && f.models?.length).sort((x, y) => (SHEET_ORDER.indexOf(x.id) + 99) % 99 - (SHEET_ORDER.indexOf(y.id) + 99) % 99)
-  const options = usable.flatMap((f) => f.models.map((m) => [m, `${f.label} · ${String(m).split(/[\\/]/).pop()}`]))
-  const chosen = options.some(([m]) => m === model) ? model : options[0]?.[0] || ''
-  const lookable = characters.filter((c) => c.lora || c.refmod || c.picture)
+  const all = usePainters()
+  const options = all?.filter((f) => !a.photo || f.edit)
+  const chosen = options?.find((f) => f.id === model) || options?.[0]
+  const make = () =>
+    run('make', async () => {
+      const spend = await askTool({ title: '画两张参考图？', model: chosen.label, points: chosen.points ? chosen.points * 2 : null })
+      if (spend) await api().makeSheet(id, { model: chosen.id, count: 2, spend })
+    })
+  const lookable = characters.filter((c) => c.picture)
   const sheetFiles = (v.sheets || []).flatMap((s) => s.files.map((f) => ({ f, set: s })))
   return (
     <div className="ac-step-body">
       <div className="ac-grid2">
-        <Field label="Its name" value={a.name} placeholder="Shadow" onSave={(name) => set({ name })} />
+        <Field label="Its name" value={a.name} placeholder="小黑" onSave={(name) => set({ name })} />
         <label className="ac-field">
           <span className="mono small dim">Or use a character</span>
           <select value={a.characterId || ''} onChange={(e) => set({ characterId: e.target.value || null })}>
@@ -367,7 +312,6 @@ function Animal({ v, id, save, part, run, busy, notify, characters }) {
             {lookable.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
-                {c.lora ? ' · H3 LoRA' : c.refmod ? ' · RefMod' : ' · picture'}
               </option>
             ))}
           </select>
@@ -387,7 +331,7 @@ function Animal({ v, id, save, part, run, busy, notify, characters }) {
               Use a sheet I have
             </button>
             {a.sheet && (
-              <button className="link-btn mono small" disabled={!!busy} onClick={() => run('character', () => api().saveCharacter(id)).then((r) => r && notify(`${r.animal.name || 'It'} is saved in Characters.`, 'info'))}>
+              <button className="link-btn mono small" disabled={!!busy} onClick={() => run('character', () => api().saveCharacter(id)).then((r) => r && notify(`${r.name || r.animal?.name || '它'}已存进角色。`, 'info'))}>
                 Save as a character
               </button>
             )}
@@ -412,16 +356,9 @@ function Animal({ v, id, save, part, run, busy, notify, characters }) {
           {!a.photo && <Field label="Or describe it" value={a.describe} rows={2} placeholder="A grey British Shorthair with copper eyes" onSave={(describe) => set({ describe })} />}
           <label className="ac-field">
             <span className="mono small dim">Picture model</span>
-            <select value={chosen} onChange={(e) => setModel(e.target.value)} disabled={!options.length}>
-              {!options.length && <option value="">{families ? (fromPhoto ? 'No picture model here can edit a photo' : 'No picture model is set up') : 'Looking…'}</option>}
-              {options.map(([m, label]) => (
-                <option key={m} value={m}>
-                  {label}
-                </option>
-              ))}
-            </select>
+            <PainterSelect list={options} value={chosen?.id} edit={!!a.photo} onChange={setModel} />
           </label>
-          <button className="btn btn-small btn-primary" disabled={!!busy || !chosen || (!a.photo && !a.describe)} onClick={() => run('make', () => api().makeSheet(id, { model: chosen, count: 2 }))}>
+          <button className="btn btn-small btn-primary" disabled={!!busy || !chosen || (!a.photo && !a.describe)} onClick={make}>
             {busy === 'make' ? 'Starting…' : 'Make two sheets'}
           </button>
         </div>
@@ -431,7 +368,7 @@ function Animal({ v, id, save, part, run, busy, notify, characters }) {
       {sheetFiles.length > 0 && (
         <div className="ac-sheets">
           {sheetFiles.map(({ f, set: s }) => (
-            <button key={f} className="ac-sheet-pick" onClick={() => run('sheet', () => api().setSheet(id, f))} title={`${s.family}: use this one`}>
+            <button key={f} className="ac-sheet-pick" onClick={() => run('sheet', () => api().setSheet(id, f))} title={`${s.family}，用这张`}>
               <img src={fileUrl(f)} alt="" />
               <span className="mono small">Use this</span>
             </button>
@@ -440,8 +377,8 @@ function Animal({ v, id, save, part, run, busy, notify, characters }) {
       )}
 
       <div className="ac-grid2">
-        <Field label="Everything it wears (comma between items)" value={a.outfit.join(', ')} placeholder="a straw hat, red suspenders, printed shorts" hint="Every item goes on the sheet too: anything not on the sheet drifts." onSave={(t) => set({ outfit: t.split(',').map((x) => x.trim()).filter(Boolean) })} />
-        <Field label={`Real size in cm (${a.species === 'parrot' || a.species === 'duck' ? 'standing' : 'shoulder'} height)`} type="number" value={a.cm ?? ''} placeholder={SIZE[a.species] ? String(SIZE[a.species]) : ''} hint={SIZE[a.species] ? `Left empty: about ${SIZE[a.species]} cm.` : 'Give its real size.'} onSave={(cm) => set({ cm })} />
+        <Field label="Everything it wears (comma between items)" value={a.outfit.join('，')} placeholder="a straw hat, red suspenders, printed shorts" hint="Every item goes on the sheet too: anything not on the sheet drifts." onSave={(t) => set({ outfit: t.split(/[,，、]/).map((x) => x.trim()).filter(Boolean) })} />
+        <Field label={`真实大小，${a.species === 'parrot' || a.species === 'duck' ? '站高' : '肩高'}（厘米）`} type="number" value={a.cm ?? ''} placeholder={SIZE[a.species] ? String(SIZE[a.species]) : ''} hint={SIZE[a.species] ? `不填就按 ${SIZE[a.species]} 厘米。` : 'Give its real size.'} onSave={(cm) => set({ cm })} />
       </div>
       <span className="mono small dim">In this scene it is</span>
       <Pills items={STATES} value={a.state} onPick={(state) => set({ state })} disabled={!!busy} />
@@ -476,7 +413,7 @@ function Idea({ v, id, save, run, busy }) {
       <span className="mono small dim">Genre (fills in the place and sound where they’re empty)</span>
       <Choice items={GENRES} value={v.genre} onPick={(genre) => save({ genre })} disabled={!!busy} />
       <span className="mono small dim">Length</span>
-      <Pills items={[[5, '5 s'], [10, '10 s'], [15, '15 s']]} value={v.seconds} onPick={(seconds) => save({ seconds })} disabled={!!busy} />
+      <Pills items={[[5, '5 秒'], [10, '10 秒'], [15, '15 秒']]} value={v.seconds} onPick={(seconds) => save({ seconds })} disabled={!!busy} />
     </div>
   )
 }
@@ -501,7 +438,7 @@ function Filmer({ v, part, busy }) {
       {f.move !== 'none' && (
         <div className="ac-grid2">
           <Field label="What causes it" value={f.trigger} placeholder="a gym bag drops off the bench with a crash" onSave={(trigger) => set({ trigger })} />
-          <Field label="At (seconds)" type="number" value={f.at ?? ''} placeholder={String(Math.round(v.real / 2))} onSave={(at) => set({ at })} />
+          <Field label="At (seconds)" type="number" value={f.at ?? ''} placeholder={String(Math.round(v.seconds / 2))} onSave={(at) => set({ at })} />
         </div>
       )}
     </div>
@@ -529,7 +466,7 @@ function Scene({ v, part, busy }) {
           <Field label="Who" value={x.who} placeholder="a man in a grey T-shirt" onSave={(who) => setExtra(i, { who })} />
           <Field label="One task" value={x.task} placeholder="walks with both hands on the side rails" onSave={(task) => setExtra(i, { task })} />
           <Field label="On what" value={x.thing} placeholder="a treadmill" onSave={(thing) => setExtra(i, { thing })} />
-          <button className="kf-pic-x ac-extra-x" onClick={() => set({ extras: extras.filter((_, k) => k !== i) })} aria-label={`Remove person ${i + 1}`}>
+          <button className="kf-pic-x ac-extra-x" onClick={() => set({ extras: extras.filter((_, k) => k !== i) })} aria-label={`去掉第 ${i + 1} 个人`}>
             ×
           </button>
         </div>
@@ -559,7 +496,7 @@ function Action({ v, id, part, run, busy }) {
       <Field label="What happens" value={a.what} rows={2} wide placeholder="one heavy rep on a 45-degree leg press" onSave={(what) => set({ what })} />
       <div className="ac-grid2">
         <Field label="The equipment and its parts" value={a.equipment} placeholder="a 45-degree leg press, two plates a side" onSave={(equipment) => set({ equipment })} />
-        <Field label={`Where its ${feet} are`} value={a.paws} placeholder="hind paws flat on the foot plate, forepaws on the side handles" hint={`${feet.charAt(0).toUpperCase()}${feet.slice(1)} press and push. Write “grips” and H3 grows fingers.`} onSave={(paws) => set({ paws })} />
+        <Field label={`它的${FEET[feet]}放在哪`} value={a.paws} placeholder="hind paws flat on the foot plate, forepaws on the side handles" hint="写它按、推、钩，别写“抓住”，否则会长出手指。" onSave={(paws) => set({ paws })} />
         <Field label="What the object does back" value={a.object} placeholder="the sled slides down its rails, the cushion dips" onSave={(object) => set({ object })} />
         <label className="ac-field">
           <span className="mono small dim">How heavy for it</span>
@@ -573,7 +510,7 @@ function Action({ v, id, part, run, busy }) {
         <button className="link-btn mono small" disabled={!!busy} onClick={() => run('beats', () => api().draftBeats(id, { overwrite: true }))}>
           Rewrite them all
         </button>
-        <span className="small dim">The prompt writer in Settings fills the empty beats from everything else you set. Write what is seen and heard, never what isn’t: H3 shows every thing you name.</span>
+        <span className="small dim">文字模型会按你前面填的内容把空着的节拍写好。只写看得见、听得见的，别写“没有什么”，写到的东西都可能出现在画面里。</span>
       </div>
       <div className="ac-beats">
         {v.beatTimes.map((b) => (
@@ -594,6 +531,7 @@ function Action({ v, id, part, run, busy }) {
     </div>
   )
 }
+const FEET = { paws: '爪子', feet: '脚', hooves: '蹄子', trotters: '蹄子', 'webbed feet': '脚蹼' }
 const BEAT_HINT = {
   hook: 'A striking action with a sharp real sound, and where it’s looking.',
   build: 'Exact mechanics: where each paw is, what it presses, the effort starting.',
@@ -610,7 +548,7 @@ function Sound({ v, part, busy }) {
   const pitch = PITCH[v.animal.species]
   return (
     <div className="ac-step-body">
-      <p className="small dim">List the only sounds in the clip. H3 hears this as the whole soundtrack, with no music.</p>
+      <p className="small dim">片子里只会有这里列出的声音，没有配乐。</p>
       <div className="ac-grid2">
         <Field label="Hook sound (first 1.5 s)" value={s.hook} placeholder="a sharp metallic clack" onSave={(hook) => set({ hook })} />
         <Field label="At (seconds)" type="number" value={s.hookAt ?? ''} onSave={(hookAt) => set({ hookAt })} />
@@ -636,7 +574,7 @@ function Sound({ v, part, busy }) {
 }
 
 // ---------- 7. Check and film ----------
-function Film({ v, id, save, run, busy, notify, live, go, openEdit }) {
+function Film({ v, id, save, run, busy, notify, live, go, openEdit, takes: count, setTakes, hunt }) {
   const [showPrompt, setShowPrompt] = useState(false)
   const [picked, setPicked] = useState(1)
   const [broke, setBroke] = useState(null)
@@ -648,45 +586,58 @@ function Film({ v, id, save, run, busy, notify, live, go, openEdit }) {
   async function assemble() {
     const r = await run('assemble', () => api().assemble(id))
     if (!r) return
-    notify(`It’s in Edit: ${r.seconds.toFixed(1)} s, vertical. Export it there.`, 'info')
+    notify(`已放进剪辑：${r.seconds.toFixed(1)} 秒，竖屏。`, 'info')
     openEdit?.(r.editId)
   }
   return (
     <div className="ac-step-body">
       <ul className="ac-checklist">
-        {v.check.items.map((x) => (
-          <li key={x.key} className={x.ok ? 'ok' : 'miss'}>
-            <span className="ac-tick" aria-hidden="true">{x.ok ? '✓' : '!'}</span>
+        {misses.map((x) => (
+          <li key={x.key} className="miss">
+            <span className="ac-tick" aria-hidden="true">!</span>
             <span>
               {x.label}
-              {!x.ok && (
-                <>
-                  <br />
-                  <span className="small dim">{partWords(x.why)} </span>
+              <br />
+                  <span className="small dim">{x.why} </span>
                   <button className="link-btn mono small" onClick={() => go(x.step)}>
-                    Go to {STEPS[x.step][0]}
+                    去改
                   </button>
-                </>
-              )}
             </span>
           </li>
         ))}
       </ul>
+      <details className="pk-fold ac-passed">
+        <summary>
+          <b>{misses.length ? '已经符合的' : '全部符合，可以拍了'}</b> <span className="dim">{v.check.items.length - misses.length} 项</span>
+        </summary>
+        <ul className="ac-checklist">
+          {v.check.items.filter((x) => x.ok).map((x) => (
+            <li key={x.key} className="ok">
+              <span className="ac-tick" aria-hidden="true">✓</span>
+              <span>{x.label}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
       <button className="link-btn mono small" onClick={() => setShowPrompt(!showPrompt)}>
-        {showPrompt ? 'Hide' : 'Show'} the H3 prompt
+        {showPrompt ? '收起提示词' : '看完整提示词'}
       </button>
       {showPrompt && <pre className="ac-prompt">{v.check.prompt || 'The prompt needs your animal first (step 1).'}</pre>}
       <label className="kf-check">
         <input type="checkbox" checked={v.phone} disabled={!!busy} onChange={() => save({ phone: !v.phone })} />
         Phone finish: the edit gets a 1080×1920 file with a phone-like bit rate and a faint grain
       </label>
-      <FirstRenders compact label="Takes" />
       <div className="ac-row">
-        <button className="btn" disabled={!!busy || s.busy || !!misses.length} onClick={() => run('hunt', () => track(api().hunt(id, {}), { open: { page: 'animalcam', id }, what: 'video' }))}>
-          {s.busy ? 'Rendering…' : s.previews ? 'Hunt new takes' : 'Film it: hunt takes'}
+        <span className="small dim">一次拍</span>
+        <Segments label="一次拍几条" items={[1, 2, 3, 4].map((n) => [n, `${n} 条`])} value={count} disabled={!!busy || s.busy} onPick={setTakes} />
+        <span className="small dim">每条都单独扣积分，多拍几条挑最真的。</span>
+      </div>
+      <div className="ac-row">
+        <button className="btn" disabled={!!busy || s.busy || !!misses.length} onClick={() => hunt()}>
+          {s.busy ? '正在拍…' : s.previews ? '再拍一次' : '开始拍'}
         </button>
         {misses.length > 0 && (
-          <button className="link-btn mono small" disabled={!!busy || s.busy} onClick={() => run('hunt', () => track(api().hunt(id, { anyway: true }), { open: { page: 'animalcam', id }, what: 'video' }))}>
+          <button className="link-btn mono small" disabled={!!busy || s.busy} onClick={() => hunt(true)}>
             Film it anyway ({misses.length} to fix)
           </button>
         )}
@@ -698,7 +649,7 @@ function Film({ v, id, save, run, busy, notify, live, go, openEdit }) {
       {fj?.status === 'error' && <Failure job={fj} notify={notify} />}
       {takes.length > 0 && !s.fresh && (
         <div className="mv-takes">
-          <span className="mono small dim">Watch them like a stranger would. Pick the one that looks most real, then finish it.</span>
+          <span className="mono small dim">像陌生人刷到一样看一遍，挑最像真的那条。</span>
           <div className={`candidates n${takes.length} ac-takes`}>
             {takes.map((o) => (
               <figure key={o.candidate} className={`candidate ${picked === o.candidate ? 'on' : ''}`} onClick={() => setPicked(o.candidate)}>
@@ -711,13 +662,13 @@ function Film({ v, id, save, run, busy, notify, live, go, openEdit }) {
             ))}
           </div>
           <button className="btn btn-primary" disabled={!!busy || (fj && !DONE.includes(fj.status))} onClick={() => run('finish', () => track(api().finish(id, { candidate: picked }), { open: { page: 'animalcam', id }, what: 'video' }))}>
-            {fj && !DONE.includes(fj.status) ? 'Finishing…' : `Finish take #${picked}`}
+            {`就用第 ${picked} 条`}
           </button>
         </div>
       )}
       {s.clip && (
         <div className="mv-final ac-final">
-          <span className="mono small dim">{s.fresh ? 'Finished' : 'The last finish (changed since)'}</span>
+          <span className="mono small dim">{s.fresh ? 'Finished' : '之前拍的，设置改过了'}</span>
           <video src={media(s.clip.url)} controls preload="metadata" />
           <div className="ac-row">
             <button className="btn btn-primary" disabled={!!busy || !s.fresh} onClick={assemble}>
@@ -725,7 +676,7 @@ function Film({ v, id, save, run, busy, notify, live, go, openEdit }) {
             </button>
             {v.phoneFile && (
               <button className="link-btn mono small" onClick={() => window.ivstudio.files.reveal(v.phoneFile)}>
-                Show the phone file
+                下载手机版
               </button>
             )}
           </div>
@@ -733,7 +684,7 @@ function Film({ v, id, save, run, busy, notify, live, go, openEdit }) {
       )}
       {(takes.length > 0 || s.clip) && (
         <div className="ac-broke">
-          <span className="mono small dim">What broke? Change only the one thing that controls it, then hunt again.</span>
+          <span className="mono small dim">哪里不对？只改管它的那一项，再拍一次。</span>
           <div className="ac-ideas">
             {FIXES.map((f) => (
               <button key={f.key} className={`ac-idea ${broke === f.key ? 'on' : ''}`} onClick={() => setBroke(broke === f.key ? null : f.key)}>

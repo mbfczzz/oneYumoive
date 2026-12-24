@@ -182,8 +182,8 @@ export default function SpacePage({ go, setup, notify }) {
 
   const r = report
   const kinds = r?.renders.kinds
-  const kindMax = r ? Math.max(1, ...KINDS.map(([k]) => kinds[k].bytes), r.renders.orphans.bytes, r.renders.others.bytes) : 1
-  const renderTotal = r ? r.renders.total.bytes + r.renders.orphans.bytes + r.renders.others.bytes : 0
+  const kindMax = r ? Math.max(1, ...KINDS.map(([k]) => kinds[k].bytes), r.renders.orphans.bytes) : 1
+  const renderTotal = r ? r.renders.total.bytes + r.renders.orphans.bytes : 0
   const shots = (r?.renders.shots || []).slice(0, 30)
   const shotMax = Math.max(1, ...shots.map((s) => s.bytes))
   const partMax = Math.max(1, ...(r?.data.parts || []).map((p) => p.bytes))
@@ -193,7 +193,7 @@ export default function SpacePage({ go, setup, notify }) {
   return (
     <div className="settings settings-v2 space-page">
       <Stage compact effect="dial" art="settings" title="Settings" kicker="Infinite Variance" help="space" />
-      <SettingsTabs tab="space" go={go} setup={setup} />
+      <SettingsTabs tab="space" go={go} />
 
       <div className="set-cards">
         <SetCard
@@ -201,9 +201,8 @@ export default function SpacePage({ go, setup, notify }) {
           n={1}
           title="Space"
           sub="Where IV Studio’s disk space went on this PC, and what you can clear. Clearing moves files to the Recycle Bin, and only after you’ve seen the list."
-          aside={r?.place === 'cloud' ? <Pill tone="warn">This PC only</Pill> : r?.incognito ? <Pill>Incognito</Pill> : null}
+          aside={r?.incognito ? <Pill>Incognito</Pill> : null}
         >
-          {r?.note && <p className="small set-plain space-note">{r.note}</p>}
           <div className="space-totals">
             <div>
               <span className="mono small dim">Renders</span>
@@ -256,7 +255,7 @@ export default function SpacePage({ go, setup, notify }) {
                         <select value={days} disabled={measuring} onChange={(e) => pickDays(Number(e.target.value))}>
                           {DAYS.map((d) => (
                             <option key={d} value={d}>
-                              {d} days
+                              {d} 天
                             </option>
                           ))}
                         </select>
@@ -274,23 +273,12 @@ export default function SpacePage({ go, setup, notify }) {
         )}
 
         {r && (
-          <SetCard id="space-renders" n={3} title="Renders" sub={r.output.found ? 'IV Studio’s renders in ComfyUI’s output folder, and takes made online kept in the data folder. Other tools’ files in the same folder aren’t counted.' : 'ComfyUI’s output folder wasn’t found on this PC, so only renders kept in the data folder are counted.'}>
-            {r.output.folder && (
-              <SetField label="Output folder">
-                <div className="set-inline grow">
-                  <SetPath path={r.output.folder} />
-                  <button className="btn btn-small" onClick={() => window.ivstudio.files.reveal(r.output.folder)}>
-                    Show
-                  </button>
-                </div>
-              </SetField>
-            )}
+          <SetCard id="space-renders" n={3} title="Renders" sub="中转站生成的视频，都存在数据文件夹里。">
             <ul className="space-rows">
               {KINDS.map(([k, label]) => (
                 <SizeRow key={k} label={label} bytes={kinds[k].bytes} count={kinds[k].count} max={kindMax} />
               ))}
               <SizeRow label="Left behind by deleted shots" bytes={r.renders.orphans.bytes} count={r.renders.orphans.count} max={kindMax} />
-              <SizeRow label="Other IV Studio files" sub="Pictures, music, effects and more. Counted here; clear them from their own pages." bytes={r.renders.others.bytes} count={r.renders.others.count} max={kindMax} />
             </ul>
           </SetCard>
         )}
@@ -301,7 +289,7 @@ export default function SpacePage({ go, setup, notify }) {
               {shots.map((s) => (
                 <li key={s.id || 'none'} className="space-shot">
                   <ul className="space-rows">
-                    <SizeRow label={s.name} sub={s.kind === 'sequence' ? 'Sequence' : s.kind === 'training' ? 'Character training' : s.kind === 'workflow' ? 'Workflow' : s.kind === 'none' ? null : s.clearable.count ? `${size(s.clearable.bytes)} could go` : null} bytes={s.bytes} count={s.count} max={shotMax}>
+                    <SizeRow label={s.name} sub={s.kind === 'sequence' ? 'Sequence' : s.kind === 'workflow' ? 'Workflow' : s.kind === 'none' ? null : s.clearable.count ? `${size(s.clearable.bytes)} could go` : null} bytes={s.bytes} count={s.count} max={shotMax}>
                       {s.id && s.clearable.count > 0 && (
                         <button className="btn btn-small" disabled={measuring || clearing} onClick={() => review('project', s.id, s.name)} aria-expanded={!!(open && open.projectId === s.id)}>
                           {open && open.projectId === s.id ? 'Hide' : 'Review'}
@@ -318,12 +306,9 @@ export default function SpacePage({ go, setup, notify }) {
 
         {r && (
           <SetCard id="space-data" n={5} title="Data folder" sub="IV Studio’s own folder, part by part. Links (Incognito’s links to the shared tools) count as links, not as what they point at. Settings → Data folder can move it to another drive.">
-            <SetField label="Folder" hint={`${size(r.data.bytes)} in ${files(r.data.files)}. Character trainings ${size(r.trainings.bytes)}, voice engine ${size(r.voiceEngine.bytes)}.`}>
+            <SetField label="Folder" hint={`${size(r.data.bytes)} in ${files(r.data.files)}.`}>
               <div className="set-inline grow">
                 <SetPath path={r.data.dir} />
-                <button className="btn btn-small" onClick={() => window.ivstudio.files.reveal(r.data.dir)}>
-                  Show
-                </button>
               </div>
             </SetField>
             <ul className="space-rows">

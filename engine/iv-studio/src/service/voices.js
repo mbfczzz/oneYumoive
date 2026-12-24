@@ -1,22 +1,16 @@
-// Voices: a voice for each character, and lines spoken in it for H3 to lip-sync.
-// IV Studio keeps every voice itself, as a short reference recording plus the words in it (the data
-// folder's voices/<id>/), so a voice belongs to the person, not to an engine. The speaking is done by IV
-// Studio's own voice engine (./voiceengine.js): VoxCPM2 (Apache-2.0) designs, clones and speaks, and Whisper
-// (MIT) reads the words in a recording. Voices made earlier with VoiceStudio keep working as they are.
+// Voices: a voice for each character, and lines spoken in it. Every voice is kept here as a short reference recording
+// plus the words in it (the data folder's voices/<id>/), so a voice belongs to the person, not to a model. The relay's
+// Seed Audio 1.5 (relayaudio.js) designs voices, speaks lines in them, and takes a recording's voice and background apart.
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { VOICE_SETUP, VoiceEngine } from './voiceengine.js'
+import { AUDIO_MODEL, audioProblem, sayLine, splitVoice } from './relayaudio.js'
 
-export const VOICE_ENGINES = [{ id: 'voxcpm2', label: 'VoxCPM2', design: true, maxRef: 30, note: 'Designs voices from a description and clones them. Apache-2.0.' }]
+export const VOICE_ENGINES = [{ id: 'seed', label: AUDIO_MODEL, design: true, maxRef: 30, note: '按描述设计音色，也能照录音的音色说话。' }]
 // A reference longer than this only slows every line down.
 const REF_SECONDS = 20
-// After this long without a line, the engine stops and gives the GPU back (a render on this PC stops it at
-// once). Loading VoxCPM2 again takes a little while, so not too eagerly.
-const IDLE_RELEASE_MS = 10 * 60 * 1000
-
 const readJson = (file, fallback) => {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -31,30 +25,12 @@ const writeJson = (file, value) => {
 }
 const now = () => new Date().toISOString()
 
-// How a line is said (GitHub #52), VoxCPM2's own options: control, how to say it in words ("whispering, out of
-// breath"); cfg, how closely it keeps to the voice and the words (1.0 to 3.0, 2.0 as before); steps, 4 to 30
-// (10 as before), more is slower and can be cleaner. Only what differs from the defaults is kept, so a line said
-// the old way keeps its old file.
-export const LINE_TUNING = { cfg: { min: 1, max: 3, step: 0.1, def: 2 }, steps: { min: 4, max: 30, step: 1, def: 10 }, controlMax: 200 }
-export function lineTuning({ control, cfg, steps } = {}) {
-  const out = {}
+// How a line is said, in words ("whispering, out of breath"). Kept only when given, so a line said without it keeps its file.
+export const LINE_TUNING = { controlMax: 200 }
+export function lineTuning({ control } = {}) {
   const c = String(control || '').replace(/[()\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, LINE_TUNING.controlMax)
-  if (c) out.control = c
-  const num = (v) => (v === '' || v == null ? NaN : Number(v))
-  const f = num(cfg)
-  if (Number.isFinite(f)) {
-    const v = Math.round(Math.min(LINE_TUNING.cfg.max, Math.max(LINE_TUNING.cfg.min, f)) * 10) / 10
-    if (v !== LINE_TUNING.cfg.def) out.cfg = v
-  }
-  const n = num(steps)
-  if (Number.isFinite(n)) {
-    const v = Math.round(Math.min(LINE_TUNING.steps.max, Math.max(LINE_TUNING.steps.min, n)))
-    if (v !== LINE_TUNING.steps.def) out.steps = v
-  }
-  return out
+  return c ? { control: c } : {}
 }
-// the part of a line's file name that says how it was said: empty for the defaults
-const tuningKey = (t) => (Object.keys(t).length ? [t.control || '', t.cfg ?? '', t.steps ?? ''].join('|') : null)
 const hash = (...parts) => createHash('sha1').update(parts.join('\u0000')).digest('hex').slice(0, 12)
 const WAV_SECONDS = (buf) => {
   // RIFF header: byte rate at 28, the data chunk's size follows the "data" tag
@@ -64,106 +40,34 @@ const WAV_SECONDS = (buf) => {
 }
 
 export class Voices {
-  // comfy: this PC's ComfyUI. When its queue is empty, it is asked to unload its models before the voice
-  // model loads; VoxCPM2 next to a full GPU loads several times slower.
-  // cloud: () => the voice engine on the person's own cloud (cloudvoice.js) while IV Studio renders there, else
-  // null. It has the same calls as the engine on this PC.
-  constructor({ dataDir, resourcesDir, ffmpeg, onLog, comfy = null, cloud = null }) {
+  constructor({ dataDir, ffmpeg }) {
     this.dir = path.join(dataDir, 'voices')
     this.ffmpeg = ffmpeg
-    this.comfy = comfy
-    this.cloud = cloud
-    this.engine = new VoiceEngine({ dataDir, resourcesDir, onLog, beforeLoad: () => this.makeRoom() })
-    this.idle = null
-  }
-  // the engine voices use now: the cloud's while rendering there, else this PC's
-  eng() {
-    return this.cloud?.() || this.engine
   }
 
-  // ---------- the engine ----------
-  // ready: set up and able to speak (the models load on the first line).
-  status() {
-    const e = this.eng().status()
-    return { ...e, ready: e.installed, engines: VOICE_ENGINES.map((x) => ({ ...x, available: e.installed })), setup: e.setup || VOICE_SETUP }
-  }
-  setup = () => this.eng().install().then(() => this.status())
-  async makeRoom() {
-    const comfy = typeof this.comfy === 'function' ? this.comfy() : this.comfy
-    if (!comfy || comfy.remote) return
-    const q = await comfy.queue()
-    if (!q.queue_running.length && !q.queue_pending.length) await comfy.freeMemory()
+  async status() {
+    const problem = await audioProblem()
+    return { ready: !problem, installed: !problem, problem, engines: VOICE_ENGINES.map((x) => ({ ...x, available: !problem })) }
   }
 
-  // Stops the engine so the GPU's memory goes back to ComfyUI.
-  async release() {
-    clearTimeout(this.idle)
-    this.engine.release()
-    this.cloud?.()?.release()
-  }
-  releaseSoon() {
-    clearTimeout(this.idle)
-    this.idle = setTimeout(() => this.release(), IDLE_RELEASE_MS)
-    this.idle.unref?.()
-  }
-
-  // The words in a recording. Any format: it goes to the engine as a 16 kHz WAV.
-  // Voice typing (voicetype.js) asks with local: true (this PC's engine even while rendering in the cloud, so the
-  // recording never leaves the PC), a language or none, device 'cpu' while a render has the GPU, and room: false.
-  async transcribe(file, { local = false, language = null, device = null, room = true } = {}) {
-    const wav = path.join(os.tmpdir(), `ivs-asr-${randomUUID().slice(0, 8)}.wav`)
-    try {
-      await this.ffmpegTo(file, wav, ['-ac', '1', '-ar', '16000'])
-      const extra = { ...(language ? { language } : {}), ...(device ? { device } : {}) }
-      const out = await (local ? this.engine : this.eng()).call('transcribe', { file: wav, ...extra }, { room })
-      this.releaseSoon()
-      return String(out.text || '').trim()
-    } finally {
-      fs.rmSync(wav, { force: true })
-    }
-  }
-
-  // The words with their times: [{ start, end, text }] in seconds, and the language Whisper heard.
-  async transcribeTimed(file) {
-    const wav = path.join(os.tmpdir(), `ivs-asr-${randomUUID().slice(0, 8)}.wav`)
-    try {
-      await this.ffmpegTo(file, wav, ['-ac', '1', '-ar', '16000'])
-      const out = await this.eng().call('transcribe_timed', { file: wav })
-      this.releaseSoon()
-      return { segments: out.segments || [], language: out.language || null, duration: out.duration ?? null }
-    } finally {
-      fs.rmSync(wav, { force: true })
-    }
-  }
-
-  // The voice splitter (Demucs) for Replace's voice swap: only on this PC's engine, set up once on request.
-  splitterReady() {
-    if (this.cloud?.()) return false
-    return !!this.engine.status().splitter?.installed
-  }
-  setupSplitter = () => this.engine.installSplitter().then(() => this.status())
-  // Voice and background of a recording apart: { vocals, background }, 44.1 kHz stereo WAVs.
+  // Voice and background of a recording apart: { vocals, background }, 44.1 kHz stereo WAVs. The relay takes MP3 or WAV of
+  // 2 to 360 s.
   async separate(file, { vocals, background }) {
-    if (!this.splitterReady()) throw new Error('The voice splitter isn’t set up.')
-    const wav = path.join(os.tmpdir(), `ivs-sep-${randomUUID().slice(0, 8)}.wav`)
+    const mp3 = path.join(os.tmpdir(), `yy-split-${randomUUID().slice(0, 8)}.mp3`)
     try {
-      await this.ffmpegTo(file, wav, ['-ac', '2', '-ar', '44100'])
-      await this.engine.call('separate', { file: wav, vocals, background })
-      this.releaseSoon()
-      return { vocals, background }
+      await this.ffmpegTo(file, mp3, ['-t', '360', '-ac', '2', '-ar', '44100'], ['-b:a', '192k'])
+      return await splitVoice({ ffmpeg: this.ffmpeg, file: mp3, vocals, background })
     } finally {
-      fs.rmSync(wav, { force: true })
+      fs.rmSync(mp3, { force: true })
     }
   }
 
-  // A line said in a voice, written to out (once: an existing file is used as it is). For Replace's voice swap.
-  async sayTo({ voiceId, text, seed = null, out, control, cfg, steps }) {
+  // A line said in a voice, written to out (once: an existing file is used as it is). For a rebuild's voice swap.
+  async sayTo({ voiceId, text, out, control }) {
     const say = String(text || '').trim()
     if (!say) throw new Error('No words to say.')
     const v = this.get(voiceId)
-    if (!v.text) this.update(v.id, { text: (v.text = await this.transcribe(v.reference)) })
-    if (!fs.existsSync(out)) await this.eng().call('speak', { text: say, out, ref_wav: v.reference, ref_text: v.text, seed: seed ?? v.seed ?? 41, ...lineTuning({ control, cfg, steps }) })
-    this.releaseSoon()
+    if (!fs.existsSync(out)) await sayLine({ ffmpeg: this.ffmpeg, text: say, ref: v.reference, out, ...lineTuning({ control }) })
     return { file: out, duration: WAV_SECONDS(fs.readFileSync(out)) }
   }
 
@@ -198,7 +102,7 @@ export class Voices {
     return { deleted: id }
   }
 
-  // Up to `count` candidate voices from a written description (VoxCPM2 voice design), each saying `text`.
+  // Up to `count` candidate voices from a written description each saying `text`.
   // They wait in voices/_drafts until one is kept with create().
   async design({ description, text, seed = 1, count = 3 }) {
     if (!String(description || '').trim()) throw new Error('Describe the voice first: age, accent, pitch, manner.')
@@ -210,16 +114,15 @@ export class Voices {
       const s = Number(seed) + i * 7
       const file = path.join(dir, `${hash(description, say, s)}.wav`)
       if (!fs.existsSync(file)) {
-        await this.eng().call('design', { text: say, description, out: file, seed: s })
+        await sayLine({ ffmpeg: this.ffmpeg, text: say, description, out: file })
       }
       out.push({ file, seed: s, text: say, description, duration: WAV_SECONDS(fs.readFileSync(file)) })
     }
-    this.releaseSoon()
     return out
   }
 
   // A voice from a recording: a design candidate, or someone's own recording (clone). The recording is cut
-  // to its first 20 seconds, mono, as the voice's reference. Words: given, or read from it by Whisper.
+  // to its first 20 seconds, mono, as the voice's reference. text: the words in it.
   async create({ name, file, text = '', description = '', seed = null, kind = 'clone', consent = false }) {
     if (!name?.trim()) throw new Error('Give the voice a name.')
     if (!file || !fs.existsSync(file)) throw new Error('Pick the recording first.')
@@ -228,17 +131,15 @@ export class Voices {
     const ref = path.join(this.folder(id), 'reference.wav')
     fs.mkdirSync(path.dirname(ref), { recursive: true })
     await this.convert(file, ref)
-    let words = String(text || '').trim()
-    if (!words) words = await this.transcribe(ref).catch(() => '')
-    return this.write({ id, name: name.trim(), kind, engine: 'voxcpm2', seed, description, text: words, reference: ref, source: file, duration: WAV_SECONDS(fs.readFileSync(ref)), createdAt: now() })
+    return this.write({ id, name: name.trim(), kind, engine: 'seed', seed, description, text: String(text || '').trim(), reference: ref, source: file, duration: WAV_SECONDS(fs.readFileSync(ref)), createdAt: now() })
   }
 
   convert(from, to) {
     return this.ffmpegTo(from, to, ['-t', String(REF_SECONDS), '-ac', '1', '-ar', '24000'])
   }
-  ffmpegTo(from, to, opts) {
+  ffmpegTo(from, to, opts, codec = ['-c:a', 'pcm_s16le']) {
     return new Promise((resolve, reject) => {
-      const p = spawn(this.ffmpeg, ['-y', '-v', 'error', '-i', from, ...opts, '-vn', '-c:a', 'pcm_s16le', to], { windowsHide: true })
+      const p = spawn(this.ffmpeg, ['-y', '-v', 'error', '-i', from, ...opts, '-vn', ...codec, to], { windowsHide: true })
       let err = ''
       p.stderr.on('data', (d) => (err += d))
       p.on('error', reject)
@@ -264,29 +165,26 @@ export class Voices {
     return { deleted: id }
   }
 
-  // `text` said in a voice: a WAV in voices/lines, kept in the history. The same words, voice, engine and
-  // seed give back the same file without asking the engine again.
+  // `text` said in a voice: a WAV in voices/lines, kept in the history. The same words, voice and
+  // seed give back the same file without asking (or paying) again.
   // keep: false says it without adding it to Lines (the chat reading its replies aloud); those files sit in
   // lines/_said and are replaced as new ones come.
-  // control, cfg and steps: how it's said (lineTuning above); left out, it's said as before.
-  async speak({ voiceId, text, seed = null, keep = true, control, cfg, steps }) {
+  // control: how it's said (lineTuning above).
+  async speak({ voiceId, text, seed = null, keep = true, control }) {
     const say = String(text || '').trim()
     if (!say) throw new Error('Type the line first.')
     const v = this.get(voiceId)
-    const eng = 'voxcpm2'
+    const eng = 'seed'
     const s = seed ?? v.seed ?? 41
-    const tune = lineTuning({ control, cfg, steps })
-    const tk = tuningKey(tune)
-    if (!v.text) this.update(v.id, { text: (v.text = await this.transcribe(v.reference)) })
-    const file = path.join(this.dir, 'lines', keep ? '' : '_said', `${v.id}_${tk ? hash(say, eng, s, v.text, tk) : hash(say, eng, s, v.text)}.wav`)
+    const tune = lineTuning({ control })
+    const file = path.join(this.dir, 'lines', keep ? '' : '_said', `${v.id}_${hash(say, eng, s, tune.control || '')}.wav`)
     if (!keep) {
       fs.mkdirSync(path.dirname(file), { recursive: true })
       // only the last few read-alouds are kept
       const old = fs.readdirSync(path.dirname(file)).map((f) => path.join(path.dirname(file), f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
       for (const f of old.slice(20)) fs.rmSync(f, { force: true })
     }
-    if (!fs.existsSync(file)) await this.eng().call('speak', { text: say, out: file, ref_wav: v.reference, ref_text: v.text, seed: s, ...tune })
-    this.releaseSoon()
+    if (!fs.existsSync(file)) await sayLine({ ffmpeg: this.ffmpeg, text: say, ref: v.reference, out: file, ...tune })
     if (!keep) return { voiceId: v.id, voice: v.name, text: say, file, duration: WAV_SECONDS(fs.readFileSync(file)) }
     const line = { id: randomUUID().slice(0, 8), voiceId: v.id, voice: v.name, text: say, engine: eng, seed: s, ...tune, file, duration: WAV_SECONDS(fs.readFileSync(file)), createdAt: now() }
     writeJson(this.linesFile(), [line, ...this.allLines()].slice(0, 500))

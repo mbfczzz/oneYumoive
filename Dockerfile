@@ -8,6 +8,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY engine/package.json engine/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY engine ./
+# 工作室页面里的配图用主站的
+COPY web/img /app/web/img
 RUN node build.mjs && npm prune --omit=dev --no-audit --no-fund && node_modules/node/bin/node --version
 
 # 2. Rust 服务。先只编译依赖，平时改代码不用重来
@@ -21,13 +23,16 @@ COPY server server
 COPY web web
 RUN touch server/src/main.rs && cargo build --release --locked
 
-# 3. 运行环境：ffmpeg 合成视频，Noto CJK 用来烧录中文字幕
+# 3. 运行环境：ffmpeg 合成视频，Noto CJK 用来烧录中文字幕；chromium 给智能剪辑渲染画面、读取产品网页，curl、git、procps 给工作室用
 FROM ${BASE_IMAGE_REGISTRY}/debian:trixie-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates ffmpeg fontconfig fonts-noto-cjk tini && rm -rf /var/lib/apt/lists/* \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates chromium curl ffmpeg fontconfig fonts-noto-cjk git procps tini && rm -rf /var/lib/apt/lists/* \
+    # 容器里没有 chromium 自带沙箱需要的权限，由容器本身隔离
+    && echo 'export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox --disable-dev-shm-usage"' > /etc/chromium.d/container \
     && useradd --uid 10001 --create-home --home-dir /home/yiyu --shell /usr/sbin/nologin yiyu && install -d -o yiyu -g yiyu -m 700 /data
 COPY --from=engine /app/engine /app/engine
 COPY --from=server /app/target/release/yiyuchengying /usr/local/bin/yiyuchengying
-ENV YIYU_ADDR=0.0.0.0:8090 YIYU_DATA=/data YIYU_ENGINE=/app/engine
+# 家目录放在数据卷里，升级镜像后设置还在
+ENV HOME=/data/home YIYU_ADDR=0.0.0.0:8090 YIYU_DATA=/data YIYU_ENGINE=/app/engine
 USER yiyu
 WORKDIR /app
 VOLUME /data

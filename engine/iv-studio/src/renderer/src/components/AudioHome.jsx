@@ -34,7 +34,6 @@ const KINDS = [
   { page: 'lines', label: 'A line', placeholder: 'What should they say? We open tomorrow, whatever it takes.' },
   { page: 'voices', label: 'A voice', placeholder: 'What should they sound like? A warm, tired baker in her fifties, a little hoarse…' }
 ]
-const CLOUD = { runpod: 'RunPod', modal: 'Modal' }
 const when = (x) => x?.createdAt || ''
 const DAY = 864e5
 const making = (s) => s.status === 'queued' || s.status === 'running' || s.status === 'verifying'
@@ -53,7 +52,7 @@ export default function AudioHome({ go, characters = [], sendToCreate }) {
   const [ready, setReady] = useState([])
   const A = window.ivstudio
   // a ready-made character's face lives in the catalog (as on the Dashboard)
-  const face = (c) => c.picture || ready.find((r) => r.id === c.id)?.picture
+  const face = (c) => ((p) => p && `/studio/proto/ivfile/local/?p=${encodeURIComponent(p)}`)(c.picture || ready.find((r) => r.id === c.id)?.picture)
   const loadMade = () =>
     Promise.all([A.music.list().catch(() => []), A.sounds.list().catch(() => [])]).then(([m, s]) => {
       setSongs(m)
@@ -92,7 +91,6 @@ export default function AudioHome({ go, characters = [], sendToCreate }) {
     if (page === 'sounds' && s.remote) return ['next', 'On this PC only']
     return s.ready ? ['done', 'Ready'] : ['next', 'To set up']
   }
-  const cloud = CLOUD[st.voices?.cloud]
 
   // the cast and their voices: their own, shared with someone, or none yet
   const cast = useMemo(
@@ -213,9 +211,8 @@ export default function AudioHome({ go, characters = [], sendToCreate }) {
         <div className="pk-audio-tiles">
           {AUDIO_TOOLS.map((t) => {
             const status = statusOf(t.page)
-            const runs = t.page === 'voices' && cloud ? `In your ${cloud} cloud` : t.page === 'lines' && cloud ? 'Same engine as Voices' : 'Free on your PC'
             return (
-              <button key={t.page} className="pk-audio-tile" id={`audio-${t.page}`} onClick={() => go(status?.[1] === 'Needs a voice' ? 'voices' : t.page)} title={`${t.about} ${runs}.`}>
+              <button key={t.page} className="pk-audio-tile" id={`audio-${t.page}`} onClick={() => go(status?.[1] === 'Needs a voice' ? 'voices' : t.page)} title={t.about}>
                 <span className="pk-audio-tile-art" style={CARD_ART[t.page] ? { backgroundImage: `url("${CARD_ART[t.page]}")` } : undefined} aria-hidden="true" />
                 <span className="pk-audio-tile-body">
                   <span className="pk-audio-tile-name">{t.name}</span>

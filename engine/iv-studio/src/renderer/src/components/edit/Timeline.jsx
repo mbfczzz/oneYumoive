@@ -108,7 +108,7 @@ function Clip({ c, m, kind, zoom, height, selected, tool, locked, onPointerDown,
       {(kind === 'video' || kind === 'image') && <Filmstrip m={m} strip={strip} from={c.in} to={c.out} width={width} height={kind === 'video' && wave ? inner - waveH : inner} />}
       {wave && (kind === 'audio' || kind === 'video') && (
         <div className={`tl-wave ${kind}`} style={{ height: waveH }}>
-          <Wave wave={wave} from={c.in} to={c.out} width={width} height={waveH} color={kind === 'video' ? 'rgba(244, 236, 220, 0.7)' : 'rgba(244, 123, 138, 0.9)'} />
+          <Wave wave={wave} from={c.in} to={c.out} width={width} height={waveH} color={kind === 'video' ? 'rgba(255, 255, 255, 0.6)' : 'rgba(255, 255, 255, 0.62)'} />
         </div>
       )}
       {c.fadeIn > 0 && <span className="tl-fade in" style={{ width: c.fadeIn * zoom }} />}
@@ -127,24 +127,20 @@ function Clip({ c, m, kind, zoom, height, selected, tool, locked, onPointerDown,
 }
 
 // A generation on its way (edit.gens): a striped box where the new clip will land, with how far it has got.
-const GEN_WORD = { extend: 'Extend', bridge: 'Bridge', retake: 'Retake' }
+const GEN_WORD = { extend: '接着拍', bridge: '过渡', retake: '重拍', change: '改画面' }
 function GenBox({ g, zoom, height, onClick }) {
   const state =
-    g.status === 'pick'
-      ? 'Pick a take ›'
-      : g.status === 'error'
+    g.status === 'error'
         ? 'Failed: click for details'
         : g.progress?.max
-          ? `${g.status === 'finishing' ? 'Finishing' : 'Rendering'} · step ${g.progress.value}/${g.progress.max}`
+          ? `Rendering · step ${g.progress.value}/${g.progress.max}`
           : g.queuePosition
             ? `Waiting · #${g.queuePosition}`
-            : g.status === 'finishing'
-              ? 'Finishing…'
-              : 'Rendering…'
+            : 'Rendering…'
   const pct = g.progress?.max ? (g.progress.value / g.progress.max) * 100 : 0
   return (
     <button className={`tl-gen ${g.status}`} style={{ left: g.at * zoom, width: Math.max(24, g.length * zoom), height }} onPointerDown={(e) => e.stopPropagation()} onClick={onClick} title={`${g.name} · ${state}`}>
-      <span className="tl-gen-name">{g.gap ? 'Fill' : GEN_WORD[g.kind]}</span>
+      <span className="tl-gen-name">{g.gap ? '补空隙' : GEN_WORD[g.kind]}</span>
       <span className="tl-gen-state mono">{state}</span>
       {g.progress?.max && <span className="tl-gen-bar" style={{ width: `${pct}%` }} />}
     </button>

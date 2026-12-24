@@ -68,8 +68,10 @@ pub fn units(text: &str, lang: &str) -> (usize, &'static str) {
 fn base_rate(lang: &str) -> f64 { match lang { "en" => 2.5, "ja" => 8.0, _ => 4.0 } }
 pub fn is_dialect(lang: &str) -> bool { matches!(lang, "zh-shandong" | "zh-dongbei" | "zh-sichuan" | "yue") }
 pub fn speed_of(s: &str) -> f64 { match s { "slow" => 0.8, "fast" => 1.2, _ => 1.0 } }
+/// 这一句用谁的音色：单句 > 角色 > 旁白
+pub fn voice_of<'a>(d: &'a Doc, l: &'a Line) -> &'a str { if !l.voice.is_empty() { return &l.voice } if l.actor_id == "narrator" { return &d.language.voice } d.actor(&l.actor_id).map(|a| a.voice.as_str()).unwrap_or("") }
 /// 录音或试听对应的是哪一版原句；改字、换语言或语速后旧时长作废
-pub fn audio_key(d: &Doc, l: &Line) -> String { format!("{}|{}|{}|{}|{}", l.text.trim(), d.lang_of(l), l.speed, l.tone, d.actor(&l.actor_id).map(|a| a.voice.as_str()).unwrap_or("")) }
+pub fn audio_key(d: &Doc, l: &Line) -> String { format!("{}|{}|{}|{}|{}", l.text.trim(), d.lang_of(l), l.speed, l.tone, voice_of(d, l)) }
 pub const PAUSE_MS: i64 = 500;
 
 pub fn estimate(d: &Doc, l: &Line) -> Estimate {

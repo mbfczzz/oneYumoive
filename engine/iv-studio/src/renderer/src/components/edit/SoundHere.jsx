@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { STRETCH, checkStretch } from '../../../../service/soundhere'
-import MicButton from '../MicButton'
 
 // Edit → right-click a clip → Sound for this stretch… (issue #60): sound effects, an ambience or both for 1 to 30 s
 // of a clip, made by Stable Audio 3 on this PC's ComfyUI. The main process makes it and lands it on a free audio
@@ -131,11 +130,10 @@ export function SoundDialog({ edit, spec, notify, onStart, onClose, go }) {
         <div className="gen-write">
           <input value={idea} placeholder="The sound, in a few words" onChange={(e) => setIdea(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && idea.trim() && !busy && write()} />
           <button className="btn btn-small" disabled={!idea.trim() || !!busy} onClick={write}>
-            ✦ Write it for me
+            Write it for me
           </button>
         </div>
         <textarea className="prompt" rows={4} value={description} placeholder={EXAMPLE[kind]} aria-label="What the sound is" onChange={(e) => setDescription(e.target.value)} />
-        <MicButton />
         {filled === 'soundscape' && <p className="small dim">From the sound the shot was rendered with. Change it as you like.</p>}
         {filled === 'prompt' && <p className="small dim">The few words are from the shot's prompt. Write it for me turns them into a sound, or write your own.</p>}
 
@@ -151,7 +149,7 @@ export function SoundDialog({ edit, spec, notify, onStart, onClose, go }) {
         )}
         <div className="gen-foot">
           <span className="small dim">
-            {STRETCH.min} to {STRETCH.max} s. Usually under a minute on your GPU.{c ? ' Undo takes it off again.' : ''}
+            {STRETCH.min}–{STRETCH.max} 秒。{c ? '不满意可以撤销。' : ''}
           </span>
           <button className="btn btn-primary" disabled={!description.trim() || !!busy || !!problem || !status || !!notReady} onClick={goMake}>
             {busy || 'Make the sound'}

@@ -1,6 +1,8 @@
 // The page side of the stand-in: IV Studio's own preload (../iv-studio/src/preload/index.js) runs in the page against
 // this instead of Electron, so window.ivstudio is the same object with the same 360 calls.
 const boot = window.__YY_ENGINE__ // { uploads } from /studio/boot.js
+// opened by its own address: the main site shows it inside its frame. The chat's own window stays as it is.
+if (window === top && !location.hash && !location.search) location.replace('/#/studio/home')
 const client = crypto.randomUUID()
 const listeners = new Map()
 const uploads = new Map() // server path -> promise of the upload that makes it
@@ -8,7 +10,7 @@ const uploads = new Map() // server path -> promise of the upload that makes it
 const toast = (text) => {
   const el = document.createElement('div')
   el.textContent = text
-  el.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#17292f;color:#fff;border:1px solid #ffc875;border-radius:8px;padding:12px 18px;z-index:99999;max-width:80vw;font:14px sans-serif'
+  el.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#1c1c1c;color:#fff;border:1px solid #333;border-radius:10px;padding:12px 18px;z-index:99999;max-width:80vw;font:15px/1.6 var(--body,sans-serif)'
   document.body.append(el)
   setTimeout(() => el.remove(), 8000)
 }
@@ -20,8 +22,11 @@ const b64 = (bytes) => {
 const pack = (v) => JSON.stringify(v, (_k, x) => (x instanceof ArrayBuffer ? { __bin: b64(new Uint8Array(x)) } : ArrayBuffer.isView(x) ? { __bin: b64(new Uint8Array(x.buffer, x.byteOffset, x.byteLength)) } : x))
 const unpack = (t) => JSON.parse(t, (_k, x) => (x && typeof x === 'object' && typeof x.__bin === 'string' ? Uint8Array.from(atob(x.__bin), (c) => c.charCodeAt(0)) : x))
 const post = async (url, data) => {
-  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-yy': '1' }, body: pack(data) })
-  if (r.status === 401) location.href = '/?next=/studio/'
+  const body = pack(data)
+  // the tab is closing or hidden: a small save still gets sent after the page is gone
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-yy': '1' }, body, keepalive: document.hidden && body.length < 20000 })
+  // signed out: the main site shows its login page and comes back here afterwards, with this page kept as it is
+  if (r.status === 401) parent !== window && parent.__yyOut ? parent.__yyOut() : (location.href = '/#/studio/home')
   const t = await r.text()
   if (!r.ok) {
     let msg = t
@@ -33,13 +38,19 @@ const post = async (url, data) => {
 
 // A File gets its place on the server at once (IV Studio reads paths synchronously); the bytes follow, and any call
 // that names the path waits for them.
-function pathOf(file) {
+function pathOf(file, progress) {
   if (file.__yy) return file.__yy
   const id = crypto.randomUUID()
   const name = file.name.replace(/[/\\\0]/g, '_') || 'file'
   const p = `${boot.uploads}/${id}/${name}`
-  const job = fetch(`/studio/upload/${id}/${encodeURIComponent(name)}`, { method: 'PUT', headers: { 'x-yy': '1' }, body: file }).then(async (r) => {
-    if (!r.ok) throw new Error(`上传失败：${name}（${(await r.text()) || r.status}）`)
+  const job = new Promise((ok, no) => {
+    const x = new XMLHttpRequest()
+    x.open('PUT', `/studio/upload/${id}/${encodeURIComponent(name)}`)
+    x.setRequestHeader('x-yy', '1')
+    if (progress) x.upload.onprogress = (e) => e.lengthComputable && progress(Math.min(99, Math.round((100 * e.loaded) / e.total)))
+    x.onload = () => (x.status < 300 ? (progress?.(100), ok()) : no(new Error(`上传失败：${name}（${x.responseText || x.status}）`)))
+    x.onerror = () => no(new Error(`上传失败：${name}（网络断开）`))
+    x.send(file)
   })
   job.catch((e) => toast(e.message))
   uploads.set(p, job)
@@ -47,63 +58,111 @@ function pathOf(file) {
   return p
 }
 
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag)
+  if (cls) e.className = cls
+  if (text != null) e.textContent = text
+  return e
+}
 const modal = (title, build) =>
   new Promise((done) => {
-    const d = document.createElement('dialog')
-    d.style.cssText = 'background:#14242a;color:#eef3f2;border:1px solid #36505a;border-radius:12px;padding:22px;width:min(520px,90vw);font:15px sans-serif'
-    const h = document.createElement('h3')
-    h.textContent = title
-    h.style.margin = '0 0 14px'
-    d.append(h)
+    const d = el('dialog', 'yy-dlg')
+    d.setAttribute('aria-label', title)
+    const head = el('div', 'yy-head')
+    const x = el('button', 'yy-x')
+    x.type = 'button'
+    x.setAttribute('aria-label', '关闭')
+    x.innerHTML = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>'
+    head.append(el('h2', '', title), x)
+    d.append(head)
     const end = (v) => (d.close(), d.remove(), done(v))
-    d.addEventListener('cancel', () => end(null))
+    x.onclick = () => end(null)
+    d.addEventListener('cancel', (e) => (e.preventDefault(), end(null)))
     build(d, end)
     document.body.append(d)
     d.showModal()
   })
 const button = (label, fn, main) => {
-  const b = document.createElement('button')
-  b.textContent = label
-  b.style.cssText = `padding:9px 16px;border-radius:8px;margin:14px 8px 0 0;cursor:pointer;border:1px solid #36505a;background:${main ? '#ffc875' : '#1d3239'};color:${main ? '#1a1408' : '#fff'}`
+  const b = el('button', `btn${main ? ' btn-primary' : ''}`, label)
+  b.type = 'button'
   b.onclick = fn
   return b
 }
-// The browser opens its file chooser only from a click, so the person presses the button here.
+const foot = (...b) => {
+  const f = el('div', 'yy-foot')
+  f.append(...b)
+  return f
+}
+const KINDS = [['图片', /^(png|jpe?g|webp|bmp|gif|avif|heic)$/i], ['视频', /^(mp4|mov|m4v|webm|mkv|avi)$/i], ['声音', /^(mp3|wav|m4a|flac|ogg|aac|opus|wma)$/i]]
+const size = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`)
+// The browser opens its file chooser only from a click, so the person presses here, or drops the files in. They go up
+// at once, and the dialog closes by itself when they are there.
 const pick = (m) =>
-  modal(m.title || (m.folder ? '服务器上的文件夹' : '选择文件'), (d, end) => {
-    const input = document.createElement('input')
-    input.style.cssText = 'width:100%;box-sizing:border-box;padding:10px;background:#0b1519;color:#fff;border:1px solid #36505a;border-radius:8px'
+  modal(m.title || (m.folder ? '服务器上的文件夹' : '添加文件'), (d, end) => {
     if (m.folder) {
-      input.placeholder = '/home/…（这是服务器上的路径）'
+      const input = el('input')
+      input.type = 'text'
+      input.placeholder = '/home/…'
       input.value = m.start || ''
-      d.append(input, button('确定', () => end(input.value.trim() ? [input.value.trim()] : null), true), button('取消', () => end(null)))
+      input.setAttribute('aria-label', '服务器上的路径')
+      const ok = () => end(input.value.trim() ? [input.value.trim()] : null)
+      input.onkeydown = (e) => e.key === 'Enter' && ok()
+      d.append(el('p', 'yy-dim', '填写服务器上的完整路径。'), input, foot(button('取消', () => end(null)), button('用这个文件夹', ok, true)))
       return
     }
+    const exts = m.extensions || []
+    const allowed = (f) => !exts.length || exts.some((x) => f.name.toLowerCase().endsWith(`.${x.toLowerCase()}`))
+    const kinds = KINDS.filter(([, re]) => exts.some((x) => re.test(x))).map(([k]) => k)
+    const zone = el('label', 'yy-drop')
+    const input = el('input')
     input.type = 'file'
     input.multiple = m.multiple
-    input.accept = (m.extensions || []).map((x) => `.${x}`).join(',')
-    const go = button('上传并使用', async () => {
-      if (!input.files.length) return
-      go.disabled = true
-      go.textContent = '正在上传…'
-      const paths = [...input.files].map(pathOf)
-      try {
-        await Promise.all(paths.map((p) => uploads.get(p)))
-        end(paths)
-      } catch {
-        go.disabled = false
-        go.textContent = '重试'
-        for (const f of input.files) delete f.__yy
+    input.accept = exts.map((x) => `.${x}`).join(',')
+    zone.innerHTML = '<svg viewBox="0 0 32 32" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21V6M10 11.500l6-6 6 6M5 20v4a3 3 0 003 3h16a3 3 0 003-3v-4"/></svg>'
+    zone.append(input, el('b', '', `把${kinds.length === 1 ? kinds[0] : '文件'}拖到这里，或点击选择`), el('span', '', exts.length ? `${kinds.join('、') || '支持'} · ${exts.slice(0, 6).map((x) => x.toUpperCase()).join('  ')}${exts.length > 6 ? ' 等' : ''}` : '不限格式'))
+    const list = el('div', 'yy-files')
+    const note = el('p', 'yy-dim')
+    note.setAttribute('role', 'status')
+    note.hidden = true
+    const send = async (files) => {
+      const ok = files.filter(allowed).slice(0, m.multiple ? undefined : 1)
+      if (!ok.length) {
+        note.hidden = false
+        note.textContent = '这种格式用不了，请换一个文件。'
+        return
       }
-    }, true)
-    d.append(input, go, button('取消', () => end(null)))
+      note.hidden = zone.hidden = true
+      list.replaceChildren()
+      const jobs = ok.map((f) => {
+        const row = el('div', 'yy-file')
+        const bar = el('i')
+        const pct = el('em', '', '0%')
+        row.append(el('b', '', f.name), el('span', '', size(f.size)), pct, bar)
+        list.append(row)
+        const p = pathOf(f, (v) => ((bar.style.width = `${v}%`), (pct.textContent = v < 100 ? `${v}%` : '完成')))
+        return uploads.get(p).then(() => p, (e) => {
+          delete f.__yy
+          pct.textContent = '失败'
+          throw e
+        })
+      })
+      const r = await Promise.allSettled(jobs)
+      if (!d.isConnected) return
+      if (r.every((x) => x.status === 'fulfilled')) return end(r.map((x) => x.value))
+      zone.hidden = note.hidden = false
+      note.textContent = '有文件没有传上去，请再选一次。'
+    }
+    input.onchange = () => input.files.length && send([...input.files])
+    for (const t of ['dragenter', 'dragover']) d.addEventListener(t, (e) => (e.preventDefault(), zone.classList.add('over')))
+    d.addEventListener('dragleave', (e) => !d.contains(e.relatedTarget) && zone.classList.remove('over'))
+    d.addEventListener('drop', (e) => (e.preventDefault(), e.stopPropagation(), zone.classList.remove('over'), !zone.hidden && e.dataTransfer.files.length && send([...e.dataTransfer.files])))
+    d.append(zone, list, note)
   })
 const askBox = (m) =>
   modal(m.message, (d, end) => {
-    const p = document.createElement('p')
-    p.textContent = m.detail
+    const p = el('p', 'yy-dim', m.detail)
     p.style.whiteSpace = 'pre-wrap'
-    d.append(p, ...m.buttons.map((b, i) => button(b, () => end(i), i === 0)))
+    d.append(p, foot(...m.buttons.map((b, i) => button(b, () => end(i), i === 0)).reverse()))
   })
 
 const ui = {
@@ -112,7 +171,7 @@ const ui = {
   toast: (m) => toast(m.text),
   reload: () => location.reload(),
   goto: (m) => location.assign(m.url),
-  copy: (m) => navigator.clipboard?.writeText(m.text).catch(() => modal('复制下面的内容', (d, end) => { const t = document.createElement('textarea'); t.value = m.text; t.style.cssText = 'width:100%;height:240px'; d.append(t, button('关闭', () => end(null))) })),
+  copy: (m) => navigator.clipboard?.writeText(m.text).catch(() => modal('复制下面的内容', (d, end) => { const t = document.createElement('textarea'); t.value = m.text; t.style.height = '240px'; t.setAttribute('aria-label', '内容'); d.append(t, foot(button('关闭', () => end(null)))) })),
   fullscreen: (m) => (m.on ? document.documentElement.requestFullscreen?.() : document.fullscreenElement && document.exitFullscreen())?.catch?.(() => {}),
   open: (m) => {
     if (window.open(m.url, '_blank', m.url.startsWith('/') ? 'width=520,height=860' : 'noopener') || !m.url.startsWith('/')) return
@@ -128,17 +187,44 @@ const ui = {
 
 let opened
 const ready = new Promise((r) => (opened = r))
-const es = new EventSource(`/studio/events?client=${client}`)
-es.onopen = opened
-es.onerror = () => opened() // calls still work without the event stream
-es.onmessage = (e) => {
-  const m = unpack(e.data)
-  if (m.ui) return ui[m.ui]?.(m)
-  for (const cb of listeners.get(m.channel) || []) cb({}, m.payload)
+let engine
+const connect = () => {
+  const es = new EventSource(`/studio/events?client=${client}`)
+  es.onopen = opened
+  es.onerror = () => {
+    opened() // calls still work without the event stream
+    // while the engine restarts the server answers with an error, and the browser gives up on its own
+    if (es.readyState === EventSource.CLOSED) setTimeout(connect, 1500)
+  }
+  es.onmessage = (e) => {
+    const m = unpack(e.data)
+    if (m.ui === 'boot') {
+      if (engine && engine !== m.id) location.reload()
+      engine = m.id
+      return
+    }
+    if (m.ui) return ui[m.ui]?.(m)
+    for (const cb of listeners.get(m.channel) || []) cb({}, m.payload)
+  }
 }
+connect()
 
+// A double-click on a "new" button is one new thing: the same request again within a second gets the first one's answer
+const MAKES = /^(edits|productions|sequences|kf|ac|mv|sizzle|shinobi):create$/
+const made = new Map()
 export const ipcRenderer = {
-  async invoke(channel, ...args) {
+  invoke(channel, ...args) {
+    if (!MAKES.test(channel)) return this.send(channel, args)
+    const key = channel + JSON.stringify(args)
+    const had = made.get(key)
+    if (had) return had
+    const job = this.send(channel, args)
+    made.set(key, job)
+    const drop = () => setTimeout(() => made.delete(key), 1000)
+    job.then(drop, () => made.delete(key))
+    return job
+  },
+  async send(channel, args) {
     await ready
     if (uploads.size) {
       const text = JSON.stringify(args) || ''
@@ -151,16 +237,3 @@ export const ipcRenderer = {
 }
 export const webUtils = { getPathForFile: pathOf }
 export const contextBridge = { exposeInMainWorld: (name, api) => (window[name] = api) }
-
-// The cloud models run through the operator's own relay (server/src/bridge.rs); IV Studio's own words still say fal.ai.
-if (boot.relay && !localStorage.yy_relay_note) {
-  const show = () => {
-    const el = document.createElement('div')
-    el.style.cssText = 'position:fixed;right:16px;bottom:16px;max-width:360px;background:#17292f;color:#fff;border:1px solid #ffc875;border-radius:10px;padding:14px 16px;z-index:99998;font:13px/1.6 sans-serif'
-    const p = document.createElement('div')
-    p.textContent = '云端生成走你的中转站。页面里的 fal.ai 字样和美元价格是原软件自带的，实际模型和扣费以中转站为准。本地模型、LoRA 训练和本地配音需要显卡，这台服务器上用不了。'
-    el.append(p, button('知道了', () => { localStorage.yy_relay_note = 1; el.remove() }, true))
-    document.body.append(el)
-  }
-  document.body ? show() : addEventListener('DOMContentLoaded', show)
-}

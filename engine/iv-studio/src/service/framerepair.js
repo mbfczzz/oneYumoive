@@ -5,22 +5,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { quickScan, visionScan, poseMap } from './repairscan.js'
-import { NB3_HF, NB3_COMFY_USD, NB3_NODE, nb3CliPriceParams } from './nanobanana3.js'
-import { falFamilyOf, falPicturePrice } from './fal.js'
 import { probe } from './media.js'
 
 const exec = promisify(execFile)
 const even = n => 2 * Math.round(n / 2)
 const check = (ok, message) => { if (!ok) throw new Error(message) }
-
-// Who redraws the grid: ChatGPT Images through Codex (on the person's ChatGPT plan), or Nano Banana 3 on whichever of
-// their own providers they pick (Higgsfield plan credits, a fal.ai key, Comfy credits), each priced and confirmed first.
-export const ENGINES = {
-  codex: { model: 'chatgpt-images', label: 'ChatGPT Images · Codex', paid: false },
-  hf: { model: 'hf-nano-banana-3', label: 'Nano Banana 3 · Higgsfield plan', paid: true },
-  fal: { model: 'fal-nano-banana-3', label: 'Nano Banana 3 · fal.ai key', paid: true },
-  comfy: { model: 'comfy-nano-banana-3', label: 'Nano Banana 3 · Comfy credits', paid: true }
-}
 
 export function layout(info, { start, size, points }) {
   check(Array.isArray(points) && points.length >= 1 && points.length <= 9 && Number.isInteger(start) &&
@@ -121,7 +110,7 @@ export class FrameRepair {
   }
 
   // A local scan may outlive the dialog. Keep only its progress and candidate ranges.
-  scan(id, { mode = 'quick', start, count } = {}, preferred) {
+  scan(id, { mode = 'quick', start, count } = {}) {
     const s = this.valid(id)
     check(!s.scan?.running, 'A scan is already running.')
     const deep = mode === 'vision'
@@ -138,7 +127,7 @@ export class FrameRepair {
     const controller = new AbortController()
     const state = { running: true, done: 0, total: poses?.length || s.last - s.first + 1, results: [], controller }
     s.scan = state
-    const work = deep ? visionScan(this.edits.ffmpeg, s, poses, state, controller.signal, preferred)
+    const work = deep ? visionScan(this.edits.ffmpeg, s, poses, state, controller.signal)
       : quickScan(this.edits.ffmpeg, s, state, controller.signal)
     work.then(result => {
       if (controller.signal.aborted) return
@@ -162,36 +151,6 @@ export class FrameRepair {
 
   stop(id) {
     this.sessions.get(id)?.scan?.controller.abort()
-  }
-
-  async quote(id, images, localOnly) {
-    this.valid(id)
-    check(!localOnly, 'Local only is on.')
-    const cli = images.studio.higgsfieldPlan?.()
-    check(cli, 'Sign in to Higgsfield under Settings → Providers.')
-    const credits = await cli.cost(nb3CliPriceParams({ aspect: '1:1' }), NB3_HF)
-    check(Number.isFinite(credits) && credits >= 0, 'Higgsfield did not return a valid quote.')
-    return credits
-  }
-
-  // The price of one Nano Banana 3 redraw on the provider picked (ENGINES), asked before anything is sent:
-  // Higgsfield's own free quote in credits, fal.ai's listed price, or the Comfy node's price. refs: the pictures sent
-  // (the grid, the clean frame next to it, a reference picture). -> { engine, credits } or { engine, usd, about }
-  async quoteFor(id, images, localOnly, engine = 'hf', refs = 1) {
-    this.valid(id)
-    check(ENGINES[engine]?.paid, 'Pick a Nano Banana 3 provider.')
-    if (engine === 'hf') return { engine, credits: await this.quote(id, images, localOnly) }
-    check(!localOnly, 'Local only is on.')
-    if (engine === 'fal') {
-      check(images.studio.falKey?.(), 'Add your fal.ai key under Settings → Providers.')
-      const price = falPicturePrice(falFamilyOf('fal-nano-banana-3'), { count: 1, refs, mode: 'edit' })
-      check(Number.isFinite(price?.usd) && price.usd >= 0, 'fal.ai did not give a price for Nano Banana 3.')
-      return { engine, usd: price.usd, about: !!price.about }
-    }
-    check(images.studio.partnerKey?.(), 'Add your Comfy.org API key under Settings → Providers → Comfy account.')
-    const info = await images.studio.comfy.objectInfo()
-    check(info?.[NB3_NODE], 'This ComfyUI has no Nano Banana 3 node yet. Update ComfyUI (the node came on 8 December 2026).')
-    return { engine, usd: NB3_COMFY_USD, about: true }
   }
 
   // The same patch of the clean frame next to the range, as a picture the redraw copies the look from. None when
@@ -260,16 +219,13 @@ export class FrameRepair {
     if (s && !s.sending) this.discard(s)
   }
 
-  async redraw(id, { grid, prompt, reference, neighbour = true, paid, credits, engine: picked, usd }, images, localOnly) {
-    const engine = picked || (paid ? 'hf' : 'codex')
-    check(ENGINES[engine], 'Pick who redraws the grid.')
+  // The marked patches of these frames, redrawn as one square grid by a picture model of the relay that edits pictures.
+  // model: its id, or null for the first one there is. spend: agreed in the window (images.create refuses without it).
+  async redraw(id, { grid, prompt, reference, neighbour = true, model = null, spend = null }, images) {
     const s = this.valid(id)
     check(s.grid && grid === s.grid, 'Prepare the grid again.')
-    check(!localOnly, 'Local only is on. Load a completed grid from disk.')
     check(!s.sending, 'A redraw is already starting.')
     check(typeof prompt === 'string' && prompt.trim(), 'Describe what to fix.')
-    check(engine !== 'hf' || (Number.isFinite(credits) && credits >= 0), 'Confirm the Higgsfield quote.')
-    check(!['fal', 'comfy'].includes(engine) || (Number.isFinite(usd) && usd >= 0), 'Confirm the price first.')
     // picture two is the same patch of the clean frame next to the damage; a person's own reference comes after it
     const beside = neighbour ? s.beside : null
     const look = [
@@ -284,10 +240,9 @@ export class FrameRepair {
       : `Edit this square ${side} by ${side} contact sheet of sequential video crops in reading order. Return one square image. Preserve the exact cell boundaries, crop positions, action, expression changes, lighting and occlusions of each distinct frame. No gutters, borders, lettering or new frames. Keep identity consistent. ${padding}${look} Change only this detail in each cell: ${prompt.trim()}`
     s.sending = true
     try {
-      const spend = engine === 'hf' ? { provider: 'higgsfield-plan', approvedCredits: credits } : ENGINES[engine].paid ? { approvedUsd: usd } : null
-      const rec = await images.create({ model: ENGINES[engine].model, mode: 'edit', count: 1, aspect: '1:1',
+      const rec = await images.create({ model, mode: 'edit', count: 1, aspect: '1:1',
         prompt: instruction, refs: [grid, beside?.file, reference].filter(Boolean), name: `Frame repair ${s.plan.start + 1}–${s.plan.start + s.plan.boxes.length}`,
-        ...(spend ? { spend } : {}) })
+        spend })
       s.saved = true
       return rec
     } finally {

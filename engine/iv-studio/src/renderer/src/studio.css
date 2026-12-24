@@ -3156,10 +3156,10 @@ div.workflow-card:has(.workflow-open:focus-visible) .workflow-art {
   background: #7cc4ff;
 }
 .wf-dot-paid {
-  background: #f2c46d;
+  background: #e8e8e8;
 }
 .wf-dot-mixed {
-  background: linear-gradient(90deg, #6ee7a8 50%, #f2c46d 50%);
+  background: linear-gradient(90deg, #6ee7a8 50%, #e8e8e8 50%);
 }
 .workflow-cards.wf-groups {
   display: block;
@@ -3324,7 +3324,7 @@ div.workflow-card.wf-card:has(.workflow-open:focus-visible) {
   background: #f19dac;
 }
 .proj-dot-ad {
-  background: #f2c46d;
+  background: #e8e8e8;
 }
 .proj-dot-mv {
   background: #7cc4ff;
@@ -5655,133 +5655,6 @@ button.nav-update:hover {
   background: var(--red-hi);
 }
 
-/* ---------- website sizzle ---------- */
-.sizzle .block {
-  margin-bottom: 34px;
-}
-.sizzle-start {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-bottom: 12px;
-}
-.sizzle-start input {
-  flex: 1 1 360px;
-  min-width: 0;
-}
-.sz-status {
-  margin: 6px 0 22px;
-}
-.sz-site {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(220px, 1fr);
-  gap: 18px;
-  align-items: start;
-}
-.sz-hero {
-  width: 100%;
-  display: block;
-  border: 1px solid var(--line);
-}
-.sz-kit h3 {
-  font: 800 26px/1.05 var(--display);
-  text-transform: uppercase;
-  color: var(--cream);
-  margin: 0 0 8px;
-}
-.sz-swatches {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 12px 0;
-}
-.sz-swatch {
-  width: 64px;
-  height: 46px;
-  border: 1px solid var(--line-strong);
-  display: flex;
-  align-items: flex-end;
-}
-.sz-swatch .mono {
-  font-size: 9px;
-  background: rgba(0, 0, 0, 0.6);
-  color: #fff;
-  padding: 1px 3px;
-}
-.sz-logo {
-  max-width: 180px;
-  max-height: 80px;
-  margin-top: 8px;
-  background: #fff1;
-  padding: 6px;
-}
-.sz-strip {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  margin-top: 12px;
-  padding-bottom: 6px;
-}
-.sz-strip figure {
-  margin: 0;
-  flex: none;
-}
-.sz-strip img {
-  height: 96px;
-  display: block;
-  border: 1px solid var(--line);
-}
-.sz-scenes {
-  display: grid;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.sz-scene {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  gap: 14px;
-  align-items: center;
-  padding: 8px;
-  background: var(--ink-2);
-  border: 1px solid var(--line);
-}
-.sz-scene.error {
-  border-color: var(--red);
-}
-.sz-media {
-  aspect-ratio: 16 / 9;
-  background: #000;
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-}
-.sz-media img,
-.sz-media video {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.sz-title {
-  font: 800 18px/1.05 var(--display);
-  text-transform: uppercase;
-  color: var(--cream);
-  text-align: center;
-  padding: 8px;
-}
-.sz-wait {
-  color: var(--paper-dim);
-}
-.sz-text {
-  display: grid;
-  gap: 4px;
-}
-.sz-final {
-  width: 100%;
-  max-height: 60vh;
-  background: #000;
-  margin-bottom: 12px;
-}
 .error-text {
   color: var(--red);
 }
@@ -8392,40 +8265,6 @@ button.nav-update:hover {
     max-width: none;
     text-align: left;
   }
-}
-
-/* Sizzle (Sizzle.jsx): the banner's two dots, the capture bar opening the page, the agent's own step */
-.sizzle .sz-runs {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-}
-.sizzle .sz-runs .sz-run {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.sizzle .sz-capture {
-  display: grid;
-  gap: 8px;
-  margin: 0 0 26px;
-}
-.sizzle .sz-capture .stage-panel {
-  box-shadow: none;
-}
-.sizzle .sz-capture .stage-panel input {
-  min-height: 44px;
-}
-.sizzle .sz-capture-note {
-  margin: 0;
-}
-.sizzle .sz-agent-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px 16px;
-  justify-content: space-between;
 }
 
 /* Shinobi (Shinobi.jsx): the engine as one To set up line; a film's How step with the styles, or one Copy */
@@ -13914,7 +13753,7 @@ li:not(.now) > .wel-scan-mark .wel-spin {
 .wel-card.s-good,
 .wel-state.s-good { --s: var(--cream) }
 .wel-card.s-ok,
-.wel-state.s-ok { --s: #f2c46d }
+.wel-state.s-ok { --s: #e8e8e8 }
 .wel-card.s-weak,
 .wel-state.s-weak { --s: var(--red) }
 .wel-card header {
@@ -14066,8 +13905,8 @@ li:not(.now) > .wel-scan-mark .wel-spin {
   gap: 16px;
   margin-top: 16px;
   padding: 14px 16px;
-  border: 1px solid #f2c46d;
-  background: rgba(242, 196, 109, 0.07);
+  border: 1px solid #e8e8e8;
+  background: rgba(255, 255, 255, 0.07);
 }
 .wel-callout p {
   margin: 0;
@@ -14606,8 +14445,8 @@ li:not(.now) > .wel-scan-mark .wel-spin {
 .train-ready-note {
   margin: 6px 0 14px;
   padding: 10px 14px;
-  border-left: 2px solid #f2c46d;
-  background: rgba(242, 196, 109, 0.07);
+  border-left: 2px solid #e8e8e8;
+  background: rgba(255, 255, 255, 0.07);
 }
 .train-ready-note p {
   margin: 0;
@@ -19781,29 +19620,6 @@ html.rm .agent-dot.live {
   opacity: 0.85;
   font-size: 11.5px;
 }
-.chat-report {
-  border: 1px solid var(--pink);
-  padding: 10px 12px;
-  display: grid;
-  gap: 8px;
-}
-.chat-report-title {
-  color: var(--pink);
-  letter-spacing: 0.08em;
-}
-.chat-report p {
-  margin: 0;
-}
-.chat-report-picks {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-.chat-report-picks .btn {
-  text-align: left;
-  white-space: normal;
-}
 .dash-recipes {
   margin-top: 18px;
   display: grid;
@@ -20213,14 +20029,6 @@ html.rm .agent-dot.live {
   cursor: pointer;
 }
 
-/* an overnight batch's dailies, under its report in the chat (dailies.js) */
-.chat-report-dailies {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: center;
-  margin-top: 6px;
-}
 /* trigger words are typed exactly, so they keep their case */
 .rec-facts dd.mono {
   text-transform: none;
@@ -21885,8 +21693,8 @@ html.chat-window body {
   color: var(--paper-dim);
 }
 .wiz-panel-model.paid {
-  color: #f2c46d;
-  border: 1px solid rgba(242, 196, 109, 0.5);
+  color: #e8e8e8;
+  border: 1px solid rgba(255, 255, 255, 0.5);
 }
 .wiz-models {
   display: flex;
@@ -22222,7 +22030,7 @@ html.chat-window body {
   color: var(--paper-dim);
 }
 .shot-model.paid .shot-model-sub {
-  color: #f2c46d;
+  color: #e8e8e8;
 }
 .shot-model-tag {
   position: absolute;
@@ -22248,7 +22056,7 @@ html.chat-window body {
   cursor: pointer;
 }
 .shot-payer.on {
-  border-color: #f2c46d;
+  border-color: #e8e8e8;
   color: var(--paper);
 }
 .shot-payer:disabled {
@@ -22665,7 +22473,7 @@ html.chat-window body {
 }
 .mv-editor {
   --mv-done: #6ee7a8;
-  --mv-busy: #f2c46d;
+  --mv-busy: #e8e8e8;
   display: grid;
   gap: 16px;
 }
@@ -22793,8 +22601,8 @@ html.chat-window body {
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--cream);
-  background: hsl(calc(338 + mod(var(--part, 0) * 17, 68)) 50% 26%);
-  border-top: 2px solid hsl(calc(338 + mod(var(--part, 0) * 17, 68)) 70% 58%);
+  background: hsl(0 0% 26%);
+  border-top: 2px solid hsl(0 0% calc(58% + mod(var(--part, 0) * 9%, 27%)));
 }
 .mv-tl-wave {
   position: relative;
@@ -22826,8 +22634,8 @@ html.chat-window body {
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--line);
-  border-top: 3px solid hsl(calc(338 + mod(var(--part, 0) * 17, 68)) 70% 58%);
-  background: hsl(calc(338 + mod(var(--part, 0) * 17, 68)) 35% 14%);
+  border-top: 3px solid hsl(0 0% calc(58% + mod(var(--part, 0) * 9%, 27%)));
+  background: hsl(0 0% 14%);
   cursor: pointer;
   transition: border-color 0.15s;
 }
@@ -23120,7 +22928,7 @@ html.chat-window body {
   gap: 14px;
   padding: 18px 20px 20px;
   border: 1px solid var(--line);
-  border-top: 3px solid hsl(calc(338 + mod(var(--part, 0) * 17, 68)) 70% 58%);
+  border-top: 3px solid hsl(0 0% calc(58% + mod(var(--part, 0) * 9%, 27%)));
   background: var(--ink-2);
 }
 .mv-scene2-head {
@@ -23863,7 +23671,7 @@ html.chat-window body {
   border-top: 1px solid var(--line);
   padding-top: 22px;
   --tone-lora: #6ee7a8;
-  --tone-pic: #f2c46d;
+  --tone-pic: #e8e8e8;
   --tone-words: var(--paper-dim);
 }
 .pm-head {
@@ -24674,7 +24482,7 @@ button.bible-chip {
 .ready-drops {
   position: fixed;
   right: 20px;
-  bottom: 66px;
+  top: 20px;
   z-index: 60;
   display: grid;
   gap: 10px;
@@ -24684,21 +24492,68 @@ button.bible-chip {
   position: relative;
   display: flex;
   align-items: stretch;
-  background: var(--ink-2, #17121a);
-  border: 1px solid rgba(var(--accent-rgb), 0.7);
-  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.25), 0 16px 48px rgba(0, 0, 0, 0.55), 0 0 36px rgba(var(--accent-rgb), 0.28);
-  animation: drop-in 0.7s cubic-bezier(0.2, 1.4, 0.4, 1) both, drop-glow 2.4s ease-in-out 0.7s infinite;
   overflow: hidden;
+  border-radius: 14px;
+  background: #161616;
+  box-shadow: inset 0 0 0 1px #ffffff14, 0 18px 50px rgba(0, 0, 0, 0.55);
+  animation: drop-in 0.28s ease-out both;
 }
-.ready-drop::before {
-  /* a light sweep across it as it lands, then every few seconds */
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.22) 50%, transparent 65%);
-  transform: translateX(-120%);
-  animation: drop-sweep 3.2s ease-in-out 0.5s infinite;
-  pointer-events: none;
+.ready-drop-thumb {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 46px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: #242424;
+}
+.ready-drop-thumb > * {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ready-card {
+  width: min(880px, calc(100vw - 32px));
+  overflow: hidden;
+  border-radius: 20px;
+  background: #121212;
+  box-shadow: inset 0 0 0 1px #ffffff14, 0 40px 120px rgba(0, 0, 0, 0.7);
+}
+.ready-media {
+  display: grid;
+  place-items: center;
+  background: #000;
+}
+.ready-media img,
+.ready-media video {
+  display: block;
+  width: 100%;
+  max-height: min(62vh, 560px);
+  object-fit: contain;
+}
+.ready-media.audio {
+  padding: 40px 28px;
+  background: #0b0b0b;
+}
+.ready-media audio {
+  width: 100%;
+}
+.ready-words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px 28px;
+  padding: 22px 24px 24px;
+}
+.ready-words h2 {
+  margin: 4px 0 0;
+  font-size: 22px;
+}
+.ready-actions {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
 }
 .ready-drop-open {
   display: flex;
@@ -24710,13 +24565,6 @@ button.bible-chip {
   color: inherit;
   text-align: left;
   font: inherit;
-}
-.ready-drop-crate {
-  width: 44px;
-  height: 38px;
-  color: var(--red);
-  animation: crate-bob 1.6s ease-in-out infinite;
-  filter: drop-shadow(0 0 10px rgba(var(--accent-rgb), 0.6));
 }
 .ready-drop-text {
   display: grid;
@@ -24747,172 +24595,14 @@ button.bible-chip {
   color: var(--paper);
 }
 @keyframes drop-in {
-  0% {
-    transform: translateY(40px) scale(0.85);
+  from {
+    transform: translateY(-12px);
     opacity: 0;
-  }
-  60% {
-    opacity: 1;
-  }
-  100% {
-    transform: none;
-  }
-}
-@keyframes drop-glow {
-  50% {
-    box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.45), 0 16px 48px rgba(0, 0, 0, 0.55), 0 0 56px rgba(var(--accent-rgb), 0.5);
-  }
-}
-@keyframes drop-sweep {
-  0%,
-  55% {
-    transform: translateX(-120%);
-  }
-  100% {
-    transform: translateX(120%);
-  }
-}
-@keyframes crate-bob {
-  50% {
-    transform: translateY(-3px) rotate(-3deg);
   }
 }
 
 /* the reveal: drop → shake → burst → open */
-.loot {
-  position: fixed;
-  inset: 0;
-  z-index: 120;
-  display: grid;
-  place-items: center;
-  background: radial-gradient(circle at 50% 50%, rgba(var(--accent-rgb), 0.22), transparent 55%), rgba(8, 6, 7, 0.94);
-  animation: loot-fade 0.3s ease both;
-  overflow: hidden;
-}
-.loot-rays {
-  position: absolute;
-  width: 160vmax;
-  height: 160vmax;
-  background: repeating-conic-gradient(from 0deg, rgba(var(--accent-rgb), 0.16) 0deg 7deg, transparent 7deg 20deg);
-  mask-image: radial-gradient(circle, #000 0%, transparent 55%);
-  opacity: 0;
-  transition: opacity 0.4s ease;
-}
-.loot.burst .loot-rays,
-.loot.open .loot-rays {
-  opacity: 1;
-  animation: rays-turn 14s linear infinite;
-}
-.loot-stage {
-  position: relative;
-  display: grid;
-  place-items: center;
-}
 /* the crate and the card share one spot, the middle of the window */
-.loot-stage > * {
-  grid-area: 1 / 1;
-}
-.loot-crate {
-  position: relative;
-  width: 170px;
-  height: 150px;
-  color: var(--red);
-  filter: drop-shadow(0 0 28px rgba(var(--accent-rgb), 0.55));
-}
-.loot-box {
-  position: absolute;
-  inset: 0;
-}
-.loot-lid {
-  position: absolute;
-  left: -4px;
-  right: -4px;
-  top: 8px;
-  height: 26px;
-  border: 3px solid currentColor;
-  background: var(--ink, #100c0e);
-  z-index: 1;
-}
-.loot.drop .loot-crate {
-  animation: crate-drop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) both;
-}
-.loot.shake .loot-crate {
-  animation: crate-shake 0.9s ease-in-out both;
-}
-.loot.burst .loot-crate,
-.loot.open .loot-crate {
-  animation: crate-burst 0.55s ease-in both;
-}
-.loot.burst .loot-lid,
-.loot.open .loot-lid {
-  animation: lid-pop 0.55s ease-out both;
-}
-.loot-card {
-  position: relative;
-  display: grid;
-  gap: 10px;
-  justify-items: center;
-  width: min(560px, 90vw);
-  padding: 22px 22px 18px;
-  background: var(--ink-2, #17121a);
-  border: 1px solid rgba(var(--accent-rgb), 0.75);
-  box-shadow: 0 0 80px rgba(var(--accent-rgb), 0.45), 0 30px 80px rgba(0, 0, 0, 0.6);
-  opacity: 0;
-  transform: translateY(60px) scale(0.6) rotateX(60deg);
-  pointer-events: none;
-}
-.loot.open .loot-card {
-  animation: card-rise 0.7s cubic-bezier(0.2, 1.3, 0.4, 1) both;
-  pointer-events: auto;
-}
-.loot-kicker {
-  color: var(--red);
-  font-size: 12px;
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-}
-.loot-media {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  display: grid;
-  place-items: center;
-  background: #000;
-  overflow: hidden;
-}
-.loot-media img,
-.loot-media video {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-.loot-name {
-  margin: 2px 0 0;
-  font-size: 24px;
-  text-align: center;
-}
-.loot-actions {
-  display: flex;
-  gap: 10px;
-  margin-top: 4px;
-}
-.loot-sparks span {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 6px;
-  height: 6px;
-  background: var(--red);
-  box-shadow: 0 0 12px var(--red);
-  opacity: 0;
-}
-.loot.burst .loot-sparks span {
-  animation: spark 0.9s ease-out both;
-}
-@keyframes loot-fade {
-  from {
-    opacity: 0;
-  }
-}
 @keyframes rays-turn {
   to {
     transform: rotate(360deg);
@@ -24985,60 +24675,16 @@ button.bible-chip {
 }
 
 /* Settings → Accessibility → When a render is ready → Simple: the drop and the card, nothing moving */
-.ready-drop.simple,
-.ready-drop.simple::before,
-.ready-drop.simple .ready-drop-crate,
-.loot.calm,
-.loot.calm .loot-rays,
-.loot.calm .loot-card {
-  animation: none !important;
-  transition: none !important;
-}
-.ready-drop.simple::before,
-.loot.calm .loot-rays,
-.loot.calm .loot-crate,
-.loot.calm .loot-sparks {
-  display: none;
-}
-.loot.calm.open .loot-card {
-  opacity: 1;
-  transform: none;
-}
 
 /* Reduce motion: the same steps, nothing moving */
 .rm .render-popup-bar span::after,
-.rm .ready-drop,
-.rm .ready-drop::before,
-.rm .ready-drop-crate,
-.rm .loot,
-.rm .loot-rays,
-.rm .loot-crate,
-.rm .loot-lid,
-.rm .loot-card,
-.rm .loot-sparks span {
+.rm .ready-drop {
   animation: none !important;
-  transition: none !important;
-}
-.rm .loot-crate,
-.rm .loot-sparks {
-  display: none;
-}
-.rm .loot.open .loot-card {
-  opacity: 1;
-  transform: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .render-popup-bar span::after,
-  .ready-drop,
-  .ready-drop::before,
-  .ready-drop-crate,
-  .loot-rays,
-  .loot-card {
+  .ready-drop {
     animation: none !important;
-  }
-  .loot.open .loot-card {
-    opacity: 1;
-    transform: none;
   }
 }
 
@@ -26120,9 +25766,9 @@ button.bible-chip {
   display: inline-block;
   margin-right: 8px;
   padding: 1px 7px;
-  border: 1px solid rgba(242, 196, 109, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.5);
   border-radius: 999px;
-  color: #f2c46d;
+  color: #e8e8e8;
   font-size: 10px;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -26203,10 +25849,10 @@ button.bible-chip {
   align-items: flex-start;
   margin: 0 0 12px;
   padding: 12px 14px;
-  border: 1px solid rgba(242, 196, 109, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.55);
   border-radius: 10px;
-  background: rgba(242, 196, 109, 0.08);
-  color: #f2c46d;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e8e8e8;
 }
 .ad-claims .small {
   color: var(--paper);
@@ -26412,8 +26058,8 @@ button.bible-chip {
 }
 .wiz-safe > span {
   position: absolute;
-  background: repeating-linear-gradient(135deg, rgba(242, 196, 109, 0.22) 0 8px, rgba(242, 196, 109, 0.1) 8px 16px);
-  outline: 1px dashed rgba(242, 196, 109, 0.75);
+  background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0 8px, rgba(255, 255, 255, 0.1) 8px 16px);
+  outline: 1px dashed rgba(255, 255, 255, 0.75);
 }
 .wiz-safe-top {
   left: 0;
@@ -26629,7 +26275,7 @@ button.bible-chip {
 }
 .ad-builder .b-hook,
 .ad-lane.b-hook {
-  --lane: #f2c46d;
+  --lane: #e8e8e8;
 }
 .ad-builder .b-moment,
 .ad-lane.b-moment {
@@ -26855,7 +26501,7 @@ button.bible-chip {
   background: color-mix(in srgb, var(--lane) 18%, transparent);
 }
 .ad-beat-chip.b-hook {
-  --lane: #f2c46d;
+  --lane: #e8e8e8;
 }
 .ad-beat-chip.b-moment {
   --lane: #7cc4ff;
@@ -27050,7 +26696,7 @@ button.bible-chip {
   width: var(--w);
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--red-hi), #f2c46d);
+  background: linear-gradient(90deg, var(--red-hi), #e8e8e8);
   transform-origin: left;
   animation: paid-grow 0.8s 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
@@ -27090,7 +26736,7 @@ button.bible-chip {
   background: var(--m);
 }
 .paid-row.m-seedance {
-  --m: #f2c46d;
+  --m: #e8e8e8;
 }
 .paid-row.m-magi2 {
   --m: #7cc4ff;
@@ -27336,8 +26982,8 @@ button.bible-chip {
   height: 96px;
   border-radius: 6px;
   border: 1px solid rgba(244, 236, 220, 0.14);
-  border-top: 3px solid hsl(calc(338 + mod(var(--part, 0) * 17, 68)) 70% 58%);
-  background: hsl(calc(338 + mod(var(--part, 0) * 17, 68)) 30% 12%);
+  border-top: 3px solid hsl(0 0% calc(58% + mod(var(--part, 0) * 9%, 27%)));
+  background: hsl(0 0% 12%);
 }
 .mv-tl-editor .mv-tl-scene .strip {
   position: absolute;
@@ -27359,7 +27005,7 @@ button.bible-chip {
   background: linear-gradient(180deg, rgba(11, 8, 9, 0.55), transparent 34%, transparent 70%, rgba(11, 8, 9, 0.45));
 }
 .mv-tl-editor .mv-tl-scene.empty {
-  background: repeating-linear-gradient(135deg, rgba(244, 236, 220, 0.05) 0 8px, transparent 8px 16px), hsl(calc(338 + mod(var(--part, 0) * 17, 68)) 25% 10%);
+  background: repeating-linear-gradient(135deg, rgba(244, 236, 220, 0.05) 0 8px, transparent 8px 16px), hsl(0 0% 10%);
 }
 .mv-tl-editor .mv-tl-scene.on {
   border-color: var(--cream);
@@ -27674,8 +27320,8 @@ button.bible-chip {
   margin: 4px 0 10px;
   padding: 10px 12px;
   border-radius: 10px;
-  border: 1px solid rgba(242, 196, 109, 0.35);
-  background: rgba(242, 196, 109, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.06);
 }
 @media (max-width: 760px) {
   .crew-row {

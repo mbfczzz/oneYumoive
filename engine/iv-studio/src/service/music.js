@@ -1,62 +1,36 @@
-// Music: songs and instrumentals made on this PC's ComfyUI, with its own nodes (no node packs).
-//   minimax  MiniMax Music 3 (MiniMax-Music3 Community Licence): full songs up to 5 minutes, the clearest
-//            sung words of the open models. A song takes minutes. Commercial use is allowed; a product
-//            that uses it shows "MiniMax-Music3", and above $20M a year it needs MiniMax's written OK.
-//   ace      ACE-Step 1.5 Turbo (Apache-2.0): a song in seconds, for drafts and background music.
-// Each song is a ComfyUI job (a project with tool 'music'); once it finishes, its audio is copied into the
-// data folder's music/, so Edit, Create and agents get a file on this PC whatever ComfyUI it ran on.
-// Remix: a song the person brings (or one made here) is encoded and partly re-noised, then ACE-Step redraws it
-// in a new style; strength is how much is redrawn. Core ComfyUI nodes only. Its tempo comes from Reel's beat
-// finder and its key from musickey.js; the person can change both.
-import { notOnIvCloud, notOnIvCloudSentence } from './ivcloudgates.js'
+// Music: songs and instrumentals made by the relay's Seed Audio 1.5 (relayaudio.js). A song's record keeps its request;
+// the finished file goes to the data folder's music/.
+// Remix: a song the person brings (or one made here) goes up as reference sound, up to 3 minutes of it, and comes back in
+// a new style; strength says how freely. Its tempo comes from Reel's beat finder and its key from musickey.js; the person
+// can change both.
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { estimateKey } from './musickey.js'
 import { findBeats } from './reel.js'
-import { comboOptions } from './setup.js'
+import { AUDIO_MODEL, audioProblem, begin, cancelled, now, refreshed, seedOf, upload } from './relayaudio.js'
 
-export const MUSIC_ENGINES = [
-  {
-    id: 'minimax',
-    label: 'MiniMax Music 3',
-    short: 'Best',
-    maxSeconds: 300,
-    note: 'Full songs up to 5 minutes with the clearest sung words. Takes a few minutes.',
-    licence: 'MiniMax-Music3 Community Licence: commercial use is allowed; show "MiniMax-Music3" in a product that uses it, and get MiniMax\'s written permission above $20M a year.',
-    models: ['music3_dit', 'music3_te', 'music3_vae']
-  },
-  {
-    id: 'ace',
-    label: 'ACE-Step 1.5 Turbo',
-    short: 'Quick',
-    maxSeconds: 600,
-    note: 'A song in seconds. Good for drafts and background music.',
-    licence: 'ACE-Step 1.5: Apache-2.0.',
-    models: ['ace15']
-  }
-]
-export const ACE_KEYS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'].flatMap((k) => [`${k} major`, `${k} minor`])
-export const MUSIC_DEFAULTS = { engine: 'minimax', seconds: 60, bpm: 120, key: 'C major', timesignature: '4', language: 'en' }
-const INSTRUMENTAL = '[Instrumental]'
-// Remix strength: how much of the song ACE-Step redraws (the sampler's denoise). Picked by ear on an IV Studio
-// score: 0.5 keeps nearly all of it, 0.65 restyles it and keeps its shape, 0.8 is a loose take. Outside
-// 0.4..0.9 it barely changes or barely resembles the song.
+export const MUSIC_ENGINES = [{ id: 'seed', label: AUDIO_MODEL, short: '中转站', maxSeconds: 300, note: '按描述生成配乐或歌曲，最长 5 分钟。', licence: '以中转站的条款为准。' }]
+export const MUSIC_KEYS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'].flatMap((k) => [`${k} major`, `${k} minor`])
+export const MUSIC_DEFAULTS = { engine: 'seed', seconds: 60, bpm: 120, key: 'C major', timesignature: '4', language: 'en' }
+// Remix strength: how freely the relay re-plays the song. Seed Audio reads up to six references of 30 s each.
 export const REMIX = {
   min: 0.4,
   max: 0.9,
   default: 0.65,
-  maxSeconds: 300,
+  maxSeconds: 180,
   presets: [
     { id: 'subtle', label: 'Subtle', strength: 0.5, note: 'The same song with a new sound' },
     { id: 'remix', label: 'Remix', strength: 0.65, note: 'Same shape, clearly restyled' },
     { id: 'reimagine', label: 'Reimagine', strength: 0.8, note: 'A loose take on the original' }
   ]
 }
+const REF_SECONDS = 30
+const keepWords = (n) => (n < 0.58 ? '旋律、和声、结构和速度都照原曲，只换编配和音色' : n < 0.75 ? '保留原曲的主旋律和段落结构，编配按新风格重做' : '只保留原曲主旋律的影子，其余按新风格自由发挥')
 const AUDIO = /\.(mp3|wav|flac|m4a|aac|ogg|opus|wma)$/i
 const RATE = 11025 // the rate songs are read at for their tempo and key
-// Below this much VRAM, MiniMax's audio is decoded in tiles (a little slower, a small risk of seams).
-const TILED_BELOW_GB = 20
 
 const readJson = (file, fallback) => {
   try {
@@ -70,57 +44,6 @@ const writeJson = (file, value) => {
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2))
   fs.renameSync(`${file}.tmp`, file)
 }
-const now = () => new Date().toISOString()
-const slug = (s) => (s || 'song').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'song'
-const base = (n) => n.replace(/\\/g, '/').split('/').pop()
-
-// MiniMax Music 3, as Comfy-Org's "Text to Music" template wires it: the text encoder plans the song and
-// says how long it is, the DiT draws it in 30 steps at cfg 1.7, the DAV decodes 32 kHz stereo.
-export function minimaxGraph({ dit, te, vae, caption, lyrics, seconds, seed, tiled, prefix }) {
-  return {
-    1: { class_type: 'UNETLoader', inputs: { unet_name: dit, weight_dtype: 'default' } },
-    2: { class_type: 'CLIPLoader', inputs: { clip_name: te, type: 'minimax', device: 'default' } },
-    3: { class_type: 'VAELoader', inputs: { vae_name: vae } },
-    4: { class_type: 'MiniMaxMusic3TextEncode', inputs: { clip: ['2', 0], caption, lyrics, seed, max_duration: seconds, cfg_scale: 1.7, top_k: 50 } },
-    5: { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['4', 0] } },
-    6: { class_type: 'EmptyMiniMaxMusic3LatentAudio', inputs: { seconds: ['4', 1], batch_size: 1 } },
-    7: { class_type: 'KSampler', inputs: { model: ['1', 0], positive: ['4', 0], negative: ['5', 0], latent_image: ['6', 0], seed, steps: 30, cfg: 1.7, sampler_name: 'euler', scheduler: 'simple', denoise: 1 } },
-    8: tiled ? { class_type: 'VAEDecodeAudioTiled', inputs: { samples: ['7', 0], vae: ['3', 0], tile_size: 1536, overlap: 64 } } : { class_type: 'VAEDecodeAudio', inputs: { samples: ['7', 0], vae: ['3', 0] } },
-    9: { class_type: 'SaveAudio', inputs: { audio: ['8', 0], filename_prefix: prefix } }
-  }
-}
-
-// ACE-Step 1.5 Turbo, as Comfy-Org's AIO template wires it: 8 steps at cfg 1 with shift 3. Its text encoder
-// also writes audio codes first (the slow, better path the template turns on).
-export function aceGraph({ ckpt, tags, lyrics, seconds, seed, bpm, key, timesignature, language, prefix }) {
-  return {
-    1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: ckpt } },
-    2: { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: 3 } },
-    3: { class_type: 'TextEncodeAceStepAudio1.5', inputs: { clip: ['1', 1], tags, lyrics, seed, bpm, duration: seconds, timesignature, language, keyscale: key, generate_audio_codes: true, cfg_scale: 2, temperature: 0.85, top_p: 0.9, top_k: 0, min_p: 0 } },
-    4: { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['3', 0] } },
-    5: { class_type: 'EmptyAceStep1.5LatentAudio', inputs: { seconds, batch_size: 1 } },
-    6: { class_type: 'KSampler', inputs: { model: ['2', 0], positive: ['3', 0], negative: ['4', 0], latent_image: ['5', 0], seed, steps: 8, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1 } },
-    7: { class_type: 'VAEDecodeAudio', inputs: { samples: ['6', 0], vae: ['1', 2] } },
-    8: { class_type: 'SaveAudio', inputs: { audio: ['7', 0], filename_prefix: prefix } }
-  }
-}
-
-// ACE-Step 1.5 Turbo redrawing a song: its audio is encoded and partly re-noised (denoise = strength) instead
-// of starting from silence. The text encoder's audio codes stay off: they plan a new song from the words and
-// drown out the one given (ComfyUI's own hint says to turn them off with an audio reference).
-export function remixGraph({ ckpt, audio, tags, seconds, seed, bpm, key, timesignature, language, strength, prefix }) {
-  return {
-    1: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: ckpt } },
-    2: { class_type: 'ModelSamplingAuraFlow', inputs: { model: ['1', 0], shift: 3 } },
-    3: { class_type: 'TextEncodeAceStepAudio1.5', inputs: { clip: ['1', 1], tags, lyrics: INSTRUMENTAL, seed, bpm, duration: seconds, timesignature, language, keyscale: key, generate_audio_codes: false, cfg_scale: 2, temperature: 0.85, top_p: 0.9, top_k: 0, min_p: 0 } },
-    4: { class_type: 'ConditioningZeroOut', inputs: { conditioning: ['3', 0] } },
-    5: { class_type: 'LoadAudio', inputs: { audio } },
-    6: { class_type: 'VAEEncodeAudio', inputs: { audio: ['5', 0], vae: ['1', 2] } },
-    7: { class_type: 'KSampler', inputs: { model: ['2', 0], positive: ['3', 0], negative: ['4', 0], latent_image: ['6', 0], seed, steps: 8, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: strength } },
-    8: { class_type: 'VAEDecodeAudio', inputs: { samples: ['7', 0], vae: ['1', 2] } },
-    9: { class_type: 'SaveAudio', inputs: { audio: ['8', 0], filename_prefix: prefix } }
-  }
-}
 
 // decode() for Music from an ffmpeg runner (Edits.run): a file as mono Float32 samples at `rate`.
 export const monoDecoder = (run) => async (file, rate) => {
@@ -129,12 +52,13 @@ export const monoDecoder = (run) => async (file, rate) => {
   return new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + (pcm.byteLength - (pcm.byteLength % 4))))
 }
 
+
 export class Music {
   // decode(file, rate): a file's sound as mono Float32 samples at that rate (ffmpeg); Remix reads tempo and key with it.
-  constructor({ studio, dataDir, probe, decode = null }) {
-    this.studio = studio
+  constructor({ dataDir, probe, ffmpeg, decode = null }) {
     this.dir = path.join(dataDir, 'music')
     this.probe = probe
+    this.ffmpeg = ffmpeg
     this.decode = decode
   }
 
@@ -142,75 +66,23 @@ export class Music {
   all = () => readJson(this.songsFile(), [])
   saveAll = (list) => writeJson(this.songsFile(), list)
 
-  // Each engine's models, found on this ComfyUI by file name (the manifest's name or one of its alts).
   async status() {
-    if (this.studio.comfy?.ivCloud) return { error: notOnIvCloudSentence('Music'), ready: false, engines: MUSIC_ENGINES.map((e) => ({ ...e, ready: false, missing: [] })) }
-    let info, stats
-    try {
-      // the person's own cloud: its saved model lists, and no GPU woken to ask for its memory
-      ;[info, stats] = await Promise.all([this.studio.comfy.objectInfo(), this.studio.comfy.ownCloud ? {} : this.studio.comfy.systemStats()])
-    } catch (err) {
-      return { error: err.message, ready: false, engines: MUSIC_ENGINES.map((e) => ({ ...e, ready: false, missing: [] })) }
-    }
-    const gpu = stats?.devices?.find((d) => d.type === 'cuda')
-    const engines = MUSIC_ENGINES.map((e) => {
-      const nodes = e.id === 'minimax' ? ['MiniMaxMusic3TextEncode', 'EmptyMiniMaxMusic3LatentAudio'] : ['TextEncodeAceStepAudio1.5', 'EmptyAceStep1.5LatentAudio']
-      const files = {}
-      const missing = []
-      for (const id of e.models) {
-        const m = this.studio.manifest.models.find((x) => x.id === id)
-        const [cls, input] = m.loader.split('.')
-        const names = [m.match, ...(m.alt || [])]
-        const opts = comboOptions(info, cls, input) || []
-        // the first name in the manifest's order wins, so fp16 is used over int8 when both are there
-        const found = names.map((n) => opts.find((o) => base(o) === n)).find(Boolean)
-        if (found) files[id] = found
-        else missing.push({ id, label: m.label, size: m.size, folder: m.folder })
-      }
-      const missingNodes = nodes.filter((n) => !info[n])
-      const ready = !missing.length && !missingNodes.length
-      // Remix (ACE only) also loads and encodes the song
-      const remix = e.id === 'ace' ? { remixReady: ready && !!info.LoadAudio && !!info.VAEEncodeAudio } : {}
-      return { ...e, ready, missing, missingNodes, files, ...remix }
-    })
-    return { ready: engines.some((e) => e.ready), engines, vramGb: gpu ? Math.round(gpu.vram_total / 1024 ** 3) : null }
+    const error = await audioProblem()
+    return { ready: !error, ...(error && { error }), engines: MUSIC_ENGINES.map((e) => ({ ...e, ready: !error })) }
   }
-
-  // Queues one song. Returns the song record; it fills in as the job runs (see list()).
-  async create({ engine = MUSIC_DEFAULTS.engine, name, caption = '', lyrics = '', instrumental = false, seconds = MUSIC_DEFAULTS.seconds, seed = null, bpm = MUSIC_DEFAULTS.bpm, key = MUSIC_DEFAULTS.key, timesignature = MUSIC_DEFAULTS.timesignature, language = MUSIC_DEFAULTS.language } = {}) {
-    notOnIvCloud(this.studio.comfy, 'Music')
-    const spec = MUSIC_ENGINES.find((e) => e.id === engine)
-    if (!spec) throw new Error(`Unknown music engine "${engine}". Use ${MUSIC_ENGINES.map((e) => e.id).join(' or ')}.`)
+  async create({ name, caption = '', lyrics = '', instrumental = false, seconds = MUSIC_DEFAULTS.seconds, seed = null } = {}) {
     const style = String(caption || '').trim()
-    if (!style) throw new Error('Describe the music first: genre, mood, instruments, voice, tempo.')
-    let words = String(lyrics || '').trim()
-    if (instrumental || !words) words = INSTRUMENTAL
-    const secs = Math.round(Number(seconds) || MUSIC_DEFAULTS.seconds)
-    if (secs < 5 || secs > spec.maxSeconds) throw new Error(`${spec.label} makes 5 to ${spec.maxSeconds} seconds.`)
-    if (engine === 'ace') {
-      if (!ACE_KEYS.includes(key)) throw new Error(`Key must be one of: ${ACE_KEYS.join(', ')}.`)
-      if (!['2', '3', '4', '6'].includes(String(timesignature))) throw new Error('Time signature is 2, 3, 4 or 6 beats.')
-      if (!(bpm >= 30 && bpm <= 300)) throw new Error('Tempo is 30 to 300 BPM.')
-    }
-    const st = await this.status()
-    if (st.error) throw new Error(st.error)
-    const eng = st.engines.find((e) => e.id === engine)
-    if (eng.missingNodes?.length) throw new Error(`This ComfyUI has no ${eng.missingNodes.join(', ')} node. Update ComfyUI (0.33 or newer has it).`)
-    if (eng.missing.length) throw new Error(`${spec.label} needs ${eng.missing.map((m) => m.label).join(', ')}. Download ${eng.missing.length === 1 ? 'it' : 'them'} on the Music page.`)
-
-    const id = randomUUID().slice(0, 8)
-    const s = seed == null || seed === '' ? Math.floor(Math.random() * 2 ** 31) : Math.floor(Number(seed))
-    const title = String(name || '').trim() || style.split(/[.,\n]/)[0].slice(0, 48)
-    const prefix = `iv_studio/music/${slug(title)}_${id}`
-    const graph =
-      engine === 'minimax'
-        ? minimaxGraph({ dit: eng.files.music3_dit, te: eng.files.music3_te, vae: eng.files.music3_vae, caption: style, lyrics: words, seconds: secs, seed: s, tiled: (st.vramGb || 24) < TILED_BELOW_GB, prefix })
-        : aceGraph({ ckpt: eng.files.ace15, tags: style, lyrics: words, seconds: secs, seed: s, bpm: Math.round(bpm), key, timesignature: String(timesignature), language, prefix })
-    const project = this.studio.createProject(`Music · ${title}`, null, null, 'music')
-    const job = await this.studio.submitGraph({ kind: 'music', graph, projectId: project.id, name: title, plan: { music: { songId: id }, request: { prompt: style } } })
-    const song = { id, name: title, engine, caption: style, lyrics: words === INSTRUMENTAL ? '' : words, instrumental: words === INSTRUMENTAL, seconds: secs, seed: s, ...(engine === 'ace' && { bpm: Math.round(bpm), key, timesignature: String(timesignature), language }), projectId: project.id, jobId: job.id, status: job.status, file: null, duration: null, createdAt: now() }
-    this.saveAll([song, ...this.all()])
-    return song
+    if (!style) throw new Error('先描述想要的音乐：类型、情绪、乐器、人声、快慢。')
+    const secs = Math.round(Number(seconds) || 60)
+    if (secs < 5 || secs > MUSIC_ENGINES[0].maxSeconds) throw new Error(`长度是 5 到 ${MUSIC_ENGINES[0].maxSeconds} 秒。`)
+    const words = instrumental ? '' : String(lyrics || '').trim()
+    const requests = await begin(words ? `一首约 ${secs} 秒的歌，由人声演唱。风格：${style}。歌词：\n${words}` : `一段约 ${secs} 秒的纯音乐，没有人声。风格：${style}。`, secs, 1)
+    return this.add({ name: String(name || '').trim() || style.split(/[.,，。、\n]/)[0].slice(0, 48), caption: style, lyrics: words, instrumental: !words, seconds: secs, seed: seedOf(seed), requests })
+  }
+  add(song) {
+    const s = { id: randomUUID().slice(0, 8), engine: 'seed', ...song, status: 'running', file: null, createdAt: now() }
+    this.saveAll([s, ...this.all()])
+    return s
   }
 
   // A song to remix: a sound file on this PC, or a finished song from the list (songId).
@@ -229,7 +101,7 @@ export class Music {
     return { file, name: mine?.name || path.basename(file).replace(/\.[^.]+$/, '') }
   }
 
-  // A song's length, tempo and key, read on this PC (no ComfyUI). The tempo is Reel's beat finder; the key a guess.
+  // A song's length, tempo and key, read on this machine. The tempo is Reel's beat finder; the key a guess.
   async analyse(opts) {
     const { file, name } = this.sourceOf(typeof opts === 'string' ? { source: opts } : opts)
     const duration = (await this.probe(file).catch(() => null))?.duration
@@ -244,79 +116,50 @@ export class Music {
     return out
   }
 
-  // Queues a remix of a song: ACE-Step redraws it in the new style. strength 0.4..0.9 (REMIX.presets); the tempo
-  // and key are read from the song unless given. Returns the song record (remix: what it came from).
-  async remix({ source, songId, name, caption = '', strength = REMIX.default, seed = null, bpm = null, key = null, timesignature = '4', language = MUSIC_DEFAULTS.language } = {}) {
-    notOnIvCloud(this.studio.comfy, 'Music')
+  // The song as reference sound: MP3 pieces of at most 30 s, all of them sent up.
+  async pieces(file, seconds) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yy-remix-'))
+    try {
+      const n = Math.max(1, Math.ceil(seconds / REF_SECONDS))
+      const each = seconds / n
+      const urls = []
+      for (let i = 0; i < n; i++) {
+        const out = path.join(dir, `${i + 1}.mp3`)
+        await new Promise((resolve, reject) => {
+          const p = spawn(this.ffmpeg, ['-v', 'error', '-y', '-ss', String(i * each), '-t', String(each), '-i', file, '-vn', '-ac', '2', '-ar', '44100', '-b:a', '192k', out])
+          p.on('error', reject)
+          p.on('close', (c) => (c === 0 ? resolve() : reject(new Error('这首歌读不出来。'))))
+        })
+        urls.push(await upload(out))
+      }
+      return urls
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+
+  // A song in a new style. strength 0.4..0.9 (REMIX.presets); the tempo and key are read from the song unless given.
+  async remix({ source, songId, name, caption = '', strength = REMIX.default, seed = null, bpm = null, key = null } = {}) {
     const style = String(caption || '').trim()
-    if (!style) throw new Error('Describe the new style first: genre, mood, instruments, tempo.')
+    if (!style) throw new Error('先描述新的风格：类型、情绪、乐器、快慢。')
     const amount = Number(strength)
     if (!(amount >= REMIX.min && amount <= REMIX.max)) throw new Error(`Strength is ${REMIX.min} to ${REMIX.max}.`)
-    if (!['2', '3', '4', '6'].includes(String(timesignature))) throw new Error('Time signature is 2, 3, 4 or 6 beats.')
-    if (key != null && key !== '' && !ACE_KEYS.includes(key)) throw new Error(`Key must be one of: ${ACE_KEYS.join(', ')}.`)
+    if (key && !MUSIC_KEYS.includes(key)) throw new Error(`Key must be one of: ${MUSIC_KEYS.join(', ')}.`)
     if (bpm != null && bpm !== '' && !(Number(bpm) >= 30 && Number(bpm) <= 300)) throw new Error('Tempo is 30 to 300 BPM.')
     const from = this.sourceOf({ source, songId })
-    const needs = bpm == null || bpm === '' || key == null || key === ''
-    const read = needs ? await this.analyse({ source: from.file }) : { duration: (await this.probe(from.file).catch(() => null))?.duration }
-    const seconds = read.duration
-    if (!seconds) throw new Error("Couldn't read that file's length. Is it a song?")
-    if (seconds < 5 || seconds > REMIX.maxSeconds) throw new Error(`Remix takes songs of 5 seconds to ${REMIX.maxSeconds / 60} minutes; this one is ${Math.round(seconds)} s. Trim it first.`)
-    const tempo = Math.round(Number(bpm || read.bpm || MUSIC_DEFAULTS.bpm))
-    const tone = key || read.key || MUSIC_DEFAULTS.key
-
-    const st = await this.status()
-    if (st.error) throw new Error(st.error)
-    const eng = st.engines.find((e) => e.id === 'ace')
-    if (eng.missingNodes?.length) throw new Error(`This ComfyUI has no ${eng.missingNodes.join(', ')} node. Update ComfyUI (0.33 or newer has it).`)
-    if (eng.missing.length) throw new Error(`Remix uses ACE-Step 1.5 Turbo, which needs ${eng.missing.map((m) => m.label).join(', ')}. Download ${eng.missing.length === 1 ? 'it' : 'them'} on the Music page.`)
-    if (!eng.remixReady) throw new Error("This ComfyUI can't load songs (no LoadAudio or VAEEncodeAudio node). Update ComfyUI.")
-
-    const id = randomUUID().slice(0, 8)
-    const s = seed == null || seed === '' ? Math.floor(Math.random() * 2 ** 31) : Math.floor(Number(seed))
-    const title = String(name || '').trim() || `${from.name} (remix)`.slice(0, 60)
-    const prefix = `iv_studio/music/${slug(title)}_${id}`
-    const audio = await this.studio.stage(from.file, 'iv_studio/remix')
-    const graph = remixGraph({ ckpt: eng.files.ace15, audio, tags: style, seconds: +seconds.toFixed(1), seed: s, bpm: tempo, key: tone, timesignature: String(timesignature), language, strength: amount, prefix })
-    const project = this.studio.createProject(`Music · ${title}`, null, null, 'music')
-    const job = await this.studio.submitGraph({ kind: 'music', graph, projectId: project.id, name: title, plan: { music: { songId: id }, request: { prompt: style } } })
-    const song = { id, name: title, engine: 'ace', caption: style, lyrics: '', instrumental: true, seconds: Math.round(seconds), seed: s, bpm: tempo, key: tone, timesignature: String(timesignature), language, remix: { source: from.file, sourceName: from.name, strength: amount }, projectId: project.id, jobId: job.id, status: job.status, file: null, duration: null, createdAt: now() }
-    this.saveAll([song, ...this.all()])
-    return song
+    const read = await this.analyse({ source: from.file })
+    if (read.duration < 5 || read.duration > REMIX.maxSeconds + 0.5) throw new Error(`改编的歌要在 5 秒到 ${REMIX.maxSeconds / 60} 分钟之间，这首有 ${Math.round(read.duration)} 秒，请先剪短。`)
+    const secs = Math.min(REMIX.maxSeconds, read.duration)
+    const tempo = Math.round(Number(bpm || read.bpm || 0)) || null
+    const tone = key || read.key || null
+    const refs = await this.pieces(from.file, secs)
+    const names = refs.map((_, i) => `@audio_file_${i + 1}`).join('、')
+    const prompt = `把参考音频里的这首曲子改编成新的风格。参考音频：${names}${refs.length > 1 ? '，按顺序接起来是一整首' : ''}。${keepWords(amount)}。新风格：${style}。${tempo ? `速度约 ${tempo} BPM。` : ''}${tone ? `调性 ${tone}。` : ''}成品约 ${Math.round(secs)} 秒，是完整的一段音乐，不要说话。`
+    const requests = await begin(prompt, secs, 1, refs)
+    return this.add({ name: String(name || '').trim() || `${from.name} (remix)`.slice(0, 60), caption: style, lyrics: '', instrumental: true, seconds: Math.round(secs), seed: seedOf(seed), bpm: tempo, key: tone, remix: { source: from.file, sourceName: from.name, strength: amount }, requests })
   }
 
-  // A song, brought up to date: a finished job's audio is copied into music/ once.
-  async refresh(song) {
-    if (['success', 'error', 'cancelled'].includes(song.status) && (song.status !== 'success' || song.file)) return song
-    let job
-    try {
-      job = await this.studio.refreshJob(song.jobId)
-    } catch (err) {
-      return { ...song, note: err.message }
-    }
-    const next = { ...song, status: job.status, progress: job.progress, queuePosition: job.queuePosition, seconds_taken: job.seconds }
-    if (job.status === 'error') next.error = job.error
-    if (job.status === 'success') {
-      const out = job.outputs?.find((o) => o.kind === 'audio')
-      if (!out) Object.assign(next, { status: 'error', error: 'ComfyUI finished but saved no audio.' })
-      else {
-        const src = await this.studio.localCopy(out, path.join(this.dir, '_comfy'))
-        const file = path.join(this.dir, `${slug(song.name)}_${song.id}${path.extname(src) || '.flac'}`)
-        fs.mkdirSync(this.dir, { recursive: true })
-        if (!fs.existsSync(file)) fs.copyFileSync(src, file)
-        if (path.dirname(src) === path.join(this.dir, '_comfy')) fs.rmSync(src, { force: true })
-        next.file = file
-        next.duration = (await this.probe(file).catch(() => null))?.duration ?? null
-        next.finishedAt = now()
-      }
-    }
-    if (['success', 'error', 'cancelled'].includes(next.status)) {
-      delete next.progress
-      delete next.queuePosition
-      this.saveAll(this.all().map((x) => (x.id === song.id ? next : x)))
-    }
-    return next
-  }
-
+  refresh = async (song) => refreshed(this, song)
   async list() {
     return Promise.all(this.all().map((s) => this.refresh(s)))
   }
@@ -337,24 +180,14 @@ export class Music {
     return s
   }
 
-  async cancel(id) {
-    const s = this.all().find((x) => x.id === id)
-    if (!s) throw new Error(`No song ${id}.`)
-    const r = await this.studio.cancelJob(s.jobId)
-    return { ...(await this.refresh(s)), result: r.result }
-  }
+  cancel = async (id) => cancelled(this, id)
 
-  // Removes the song and its copy in music/. A song still rendering is cancelled first. The file ComfyUI
-  // saved in its own output folder stays.
-  // files: false leaves the copy to the caller (Select, then Delete, sends it to the Recycle Bin first: bulkdelete.js).
+  // Removes the song and its file (a song still being made is only forgotten).
+  // files: false leaves the file to the caller (Select, then Delete, sends it to the Recycle Bin first: bulkdelete.js).
   async delete(id, { files = true } = {}) {
     const s = this.all().find((x) => x.id === id)
     if (!s) throw new Error(`No song ${id}.`)
-    if (!['success', 'error', 'cancelled'].includes(s.status)) await this.studio.cancelJob(s.jobId).catch(() => {})
     if (files && s.file) fs.rmSync(s.file, { force: true })
-    try {
-      this.studio.deleteProject(s.projectId)
-    } catch {}
     this.saveAll(this.all().filter((x) => x.id !== id))
     return { deleted: id }
   }

@@ -8,7 +8,7 @@ import { CAMERA_MOVES, HEIGHTS, LENSES, ROOM, cameraWords, defaultStage, lineChe
 //   before: the scene's previous shot's stage, for the line check. onChange(stage): on each drop or choice.
 const HALF = ROOM / 2
 const first = (s) => String(s || '').trim().split(/\s+/)[0]
-const SHADES = ['#e85d5d', '#f2c14e', '#6fb7e8', '#8fd18f']
+const SHADES = ['#ffffff', '#bdbdbd', '#8c8c8c', '#636363']
 const MOVES = Object.keys(CAMERA_MOVES)
 const MOVE_LABEL = { static: 'Static', push: 'Push in', pull: 'Pull back', 'pan-left': 'Pan left', 'pan-right': 'Pan right', 'arc-left': 'Arc left', 'arc-right': 'Arc right', 'track-left': 'Track left', 'track-right': 'Track right', handheld: 'Handheld' }
 

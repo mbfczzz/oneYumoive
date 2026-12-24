@@ -336,3 +336,11 @@
 .animalcam .ac-pills .mv-shape-btn {
   min-height: 44px;
 }
+.animalcam .ac-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+.animalcam .ac-choices .kf-join { min-height: 92px; padding: 14px; align-content: start; border: 0; border-radius: 12px; background: #0d0d0d; box-shadow: inset 0 0 0 1px #ffffff0d; }
+.animalcam .ac-choices .kf-join:hover { background: #141414; }
+.animalcam .ac-choices .kf-join.on { background: #1d1d1d; box-shadow: inset 0 0 0 1px #ffffff80; }
+.animalcam .ac-checklist .miss { border: 0; border-radius: 12px; padding: 14px 16px; background: #0d0d0d; }
+.ac-passed:has(li) { margin-top: 0; }
+.animalcam .prompt, .animalcam .ac-field textarea { field-sizing: content; min-height: 64px; }
+.animalcam .ac-final video { max-width: 260px; aspect-ratio: 9 / 16; object-fit: contain; background: #000; border-radius: 14px; }

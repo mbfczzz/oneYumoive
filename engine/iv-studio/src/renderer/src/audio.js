@@ -5,29 +5,29 @@ export const AUDIO_TOOLS = [
     page: 'voices',
     name: 'Voices',
     tag: 'A voice for every character',
-    about: 'Describe a voice that doesn’t exist yet, or save your own from a recording, and give it to a character so their shots speak in it.',
-    needs: ['The voice engine, set up once (about 12 GB) on this PC or your cloud']
+    about: '描述一个不存在的声音，或上传录音，再交给角色。',
+    needs: []
   },
   {
     page: 'lines',
     name: 'Lines',
     tag: 'Say it in their voice',
-    about: 'Type a line, pick a voice, and use it as a shot’s voice line: H3 lip-syncs the character to it.',
+    about: '写一句台词，选一个音色，放进镜头里对口型。',
     needs: ['A voice from Voices']
   },
   {
     page: 'music',
     name: 'Music',
     tag: 'Songs and scores',
-    about: 'Describe the music, add lyrics or keep it instrumental, or remix a song you already have, for an edit or a song a character sings.',
-    needs: ['A music model on this PC (Setup)']
+    about: '描述想要的音乐，可以加歌词，也可以改编已有的歌。',
+    needs: []
   },
   {
     page: 'sounds',
     name: 'Sounds',
     tag: 'Effects, ambiences and loops',
-    about: 'Describe a sound and make up to four takes at once, then put the one you like under an edit, on A2 beneath the music.',
-    needs: ['The sound model on this PC (Setup)']
+    about: '描述一个声音，一次出几条，挑一条放进剪辑。',
+    needs: []
   }
 ]
 

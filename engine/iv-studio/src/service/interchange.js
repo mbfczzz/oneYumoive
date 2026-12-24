@@ -290,7 +290,7 @@ export function writeZip(zipFile, entries) {
   }
 }
 
-const safe = (s) => String(s || 'edit').replace(/\s*·\s*/g, ' - ').replace(/[^\w -]+/g, '').replace(/\s+/g, ' ').trim() || 'edit'
+const safe = (s) => String(s || 'edit').replace(/\s*·\s*/g, ' - ').replace(/[^\p{L}\p{N}_ -]+/gu, '').replace(/\s+/g, ' ').trim() || 'edit'
 // Writes "<edit> - for Premiere and Resolve" into outDir: Media\ (copies of every file the timeline uses), the
 // three timeline files and README.txt; zip: also "<that>.zip" beside it. Returns what was written.
 // clean: async (file) => strips each copy's prompt and settings (cleanexport.js; Incognito's clean exports)

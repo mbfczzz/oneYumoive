@@ -1,17 +1,10 @@
 // Space (Settings → Space): where the disk went, and clearing what is no longer needed, safely.
 //
-// It measures two places on this PC:
-//   the data folder   each part of IV Studio's own folder (records, voices, trainings, the voice engine, Shinobi...),
-//                     walked without following links: Incognito keeps junctions back to the shared tools
-//                     (paths.js incognitoDir), and a link is counted as a link, never as what it points at.
-//   the renders       the files IV Studio's job records name (in ComfyUI's output folder, or in the data folder for
-//                     takes made online), by kind (previews, finals, enhanced copies, other) and by shot, plus the
-//                     files left behind by deleted shots and sequences in IV Studio's own H3 folders.
-//
-// People share one ComfyUI output folder between tools, so only two kinds of file are ever listed or cleared: a file
-// one of IV Studio's job records names, and a file in one of IV Studio's own H3 folders (RENDER_DIRS) whose name
-// carries the id of a shot or sequence that no longer exists. Models, node packs, other tools' outputs, settings and
-// sign-ins are never looked at. A cloud ComfyUI is never asked (asking wakes the GPU): the page covers this PC only.
+// It measures the data folder:
+//   its parts         records, voices, Shinobi..., walked without following links: Incognito keeps links back to the
+//                     shared tools (paths.js incognitoDir), and a link is counted as a link, never as what it points at.
+//   the renders       the files IV Studio's job records name, by kind (previews, finals, enhanced copies, other) and by
+//                     shot, plus the files deleted shots and sequences left behind in the take folders (TAKE_DIRS).
 //
 // Three clean-ups, each listed in full before anything happens:
 //   oldPreviews  previews of shots that already have a final, older than the days the person picks
@@ -26,33 +19,26 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { findOutputRoot } from './incogvault.js'
-import { isLocalUrl } from './comfylauncher.js'
 import { movableEntries } from './datafolder.js'
-import { cleanFolder } from './paths.js'
 
-// IV Studio's own render folders inside ComfyUI's output (studio.js and h3refine.js name their files there). Each
-// file's name carries its shot's or sequence's id (<name>_<id>_r<run>, <name>_<id>_v<n>), which is how a file left
-// behind by a deleted one is known. H3/remake is left out: Remake's own records own those files.
-export const RENDER_DIRS = ['H3/hunt', 'H3/final', 'H3/2mp', 'H3/continued', 'H3/enhanced', 'H3/refined', 'H3/sequences']
-// Pictures, songs, effects and online takes saved through ComfyUI: measured as one total, never cleared here.
-export const OTHER_DIRS = ['iv_studio', 'IV Studio']
-export const DAY_CHOICES = [7, 14, 30, 90]
+// Where the takes are kept (studio.js saves them there). Each file's name carries its shot's or sequence's id
+// (<name>_<id>_r<run>_c1), which is how a file left behind by a deleted one is known.
+export const TAKE_DIRS = ['seedance', 'happywan', 'kling']
 export const DEFAULT_DAYS = 14
 export const LISTS = ['oldPreviews', 'orphans', 'losingTakes', 'project']
 // a file left behind that changed in the last hour stays: a render may still be settling its record
 const FRESH_MS = 60 * 60 * 1000
 const DAY = 24 * 60 * 60 * 1000
 const DONE = ['success', 'error', 'cancelled']
-const FINAL_KINDS = ['final', 'master', 'before_dlss', 'continued_before_dlss']
+const FINAL_KINDS = ['final', 'master']
 // the id a render's file name carries: the last _<8 hex>_r<run> or _<8 hex>_v<n>
 const NAME_ID = /_([0-9a-f]{8})_[rv]\d+/gi
 
 // Where nothing names a render: logs, indexes, caches, tools and media. Everything else in the data folder that
 // names a file (an edit, a film, a sequence, a music video, a project's cover, Create's memory...) keeps it.
 // (The run queue's open items come in through busyJobs instead.)
-const SKIP_DIRS = new Set(['jobs', 'queue', 'chats', 'activity', 'undo', 'cloud', 'voiceengine', 'loras', 'incognito', 'media', 'renders', 'seedance', 'magi2', 'happywan', 'cache', 'work', 'node_modules', '.git', 'venv', 'models', 'comfy-snapshots'])
-const SKIP_FILES = new Set(['settings.json', 'library-index.json', 'usage.json', 'rank-weights.json', 'comfy-check.json', 'comfy-updates.json', 'smoke.json', 'data-folder.json'])
+const SKIP_DIRS = new Set(['jobs', 'queue', 'chats', 'activity', 'undo', 'incognito', 'media', 'seedance', 'happywan', 'kling', 'cache', 'work', 'node_modules', '.git', 'venv', 'models', 'comfy-snapshots'])
+const SKIP_FILES = new Set(['settings.json', 'library-index.json', 'usage.json', 'rank-weights.json', 'smoke.json', 'data-folder.json'])
 const USES_LIMIT = 25 * 1024 * 1024
 const MEDIA = /\.(mp4|m4v|mov|mkv|webm|avi|png|jpe?g|webp|gif|wav|flac|mp3|m4a|ogg|opus)$/i
 
@@ -61,20 +47,32 @@ const PART_LABELS = {
   projects: 'Shot records',
   jobs: 'Render records',
   sequences: 'Sequences',
+  keyframes: 'Keyframes',
+  animalcams: 'Animal Cam',
+  rebuild: 'Rebuild',
+  musicvideos: 'Music video',
+  'frame-repair': 'Repair frames',
+  imported: 'Imported media',
+  previs: '分镜小样',
+  reels: 'Reel',
+  turnarounds: '转身图',
+  covers: '封面',
+  posters: '封面',
+  queue: '队列',
+  undo: '撤销记录',
+  cloud: '智能剪辑的安装文件',
+  loras: '旧的风格文件',
+  videoedits: '改视频',
   edits: 'Edits',
   productions: 'Films',
   voices: 'Voices and lines',
-  voiceengine: 'Voice engine',
-  trainings: 'Character trainings',
   characters: 'Characters',
   shinobi: 'Shinobi',
-  cloud: 'Cloud',
-  loras: 'LoRAs',
   media: 'Imported media',
   seedance: 'Seedance takes',
-  magi2: 'MAGI-2 takes',
   happywan: 'HappyWan takes',
-  renders: 'Incognito renders',
+  kling: 'Kling takes',
+  relay: '发给中转站的参考素材',
   music: 'Music',
   sounds: 'Sounds',
   images: 'Pictures',
@@ -187,7 +185,7 @@ export async function measureTree(dir, { signal = null, tick = null, onFile = nu
   return out
 }
 
-// What the data folder still names: absolute paths, file names (also inside ivfile:// and ComfyUI /view addresses)
+// What the data folder still names: absolute paths, file names (also inside ivfile://)
 // and ids. records: [{ value, ids }] where ids says whether its ids count (a project's job list doesn't: a shot owns
 // its runs; a sequence's or a film's job ids keep those runs).
 export function usesOf(records) {
@@ -204,11 +202,6 @@ export function usesOf(records) {
     if (typeof v === 'string') {
       let s = v
       if (s.startsWith('ivfile://')) s = safe(() => new URL(s).searchParams.get('p'), '') || ''
-      if (/^https?:\/\/[^?]+\/view\?/i.test(s)) {
-        const f = safe(() => new URL(s).searchParams.get('filename'), '')
-        if (f) names.add(path.basename(f).toLowerCase())
-        return
-      }
       if (isAbs(s)) return addPath(s)
       if (MEDIA.test(s) && s.length < 400) return void names.add(path.basename(s.replace(/\\/g, '/')).toLowerCase())
       if (withIds && /^[A-Za-z0-9_-]{6,64}$/.test(s)) ids.add(s)
@@ -262,11 +255,11 @@ export function nameId(file) {
 
 export class Space {
   // studio: () => the Studio in use (its dataDir is what this run makes things in: <data> or <data>\incognito).
-  // baseDir: the data folder settings live in. settings: () => the settings. incognito: this run is in Incognito.
+  // baseDir: the data folder settings live in. incognito: this run is in Incognito.
   // trash: (path) => Promise, the Recycle Bin (shell.trashItem); the app's tests pass a stand-in folder.
-  // busyJobs: () => job ids an open queue item still needs. findRoot: ComfyUI's output folder (tests can pass one).
-  constructor({ studio, baseDir = null, settings = () => ({}), incognito = false, trash = null, busyJobs = () => [], findRoot = null, now = () => Date.now() }) {
-    Object.assign(this, { studioOf: typeof studio === 'function' ? studio : () => studio, baseDir, settings, incognito, trash, busyJobs, findRoot, now })
+  // busyJobs: () => job ids an open queue item still needs.
+  constructor({ studio, baseDir = null, incognito = false, trash = null, busyJobs = () => [], now = () => Date.now() }) {
+    Object.assign(this, { studioOf: typeof studio === 'function' ? studio : () => studio, baseDir, incognito, trash, busyJobs, now })
     this.measuring = null
     this.signal = null
     this.clearing = false
@@ -276,33 +269,13 @@ export class Space {
     return this.studioOf()
   }
 
-  // Where ComfyUI renders: 'local' (this PC), 'cloud' (RunPod, Modal, Comfy Cloud: never asked) or 'other' (an
-  // address on another computer: only files this PC can reach count). note: what the page says about it.
-  place() {
-    const s = this.settings() || {}
-    const comfy = this.studio?.comfy
-    if (s.target === 'cloud' || comfy?.remote) return { place: 'cloud', note: 'This page covers this PC only. Renders on your cloud ComfyUI aren’t counted or cleared here.' }
-    if (comfy?.url && !isLocalUrl(comfy.url)) return { place: 'other', note: 'ComfyUI runs on another computer, so only the renders this PC can reach are counted. This page covers this PC only.' }
-    return { place: 'local', note: null }
-  }
-
-  async outputRoot(place, hints) {
-    if (this.findRoot) return (await this.findRoot({ place, hints })) || null
-    const s = this.settings() || {}
-    // only this PC's ComfyUI is asked where it saves; a cloud or another computer's answer names their own folders
-    const comfy = place === 'local' && this.studio?.comfy ? this.studio.comfy : { req: () => Promise.reject(new Error('not asked')) }
-    return (await findOutputRoot({ comfy, hints, cached: s.comfyOutputDir || '', folder: s.comfyFolder || '' }).catch(() => null)) || null
-  }
-
   // Everything the page and the clean-ups need, read fresh: the job records and the files they name, what else the
-  // data folder still names, ComfyUI's output folder and the files left behind in IV Studio's H3 folders.
+  // data folder still names, and the files left behind in the take folders.
   async index({ signal = null, tick = null } = {}) {
     const st = this.studio
-    const s = this.settings() || {}
     const content = st.dataDir
     const base = this.baseDir || content
     const other = this.incognito ? base : path.join(base, 'incognito')
-    const { place, note } = this.place()
     const jobs = await readAll(path.join(content, 'jobs'))
     const projects = new Map((await readAll(path.join(content, 'projects'))).map((p) => [p.id, p]))
     const sequences = await readAll(path.join(content, 'sequences'))
@@ -314,21 +287,9 @@ export class Space {
     }
     const uses = usesOf(await recordsIn(content, { signal }))
 
-    const hints = []
-    for (const j of jobs) for (const o of j.outputs || []) if (o?.path && o.filename && isAbs(o.path)) hints.push({ fullpath: o.path, subfolder: o.subfolder || '', filename: o.filename })
-    const root = await this.outputRoot(place, hints.slice(-20).reverse())
-    const folder = cleanFolder(this.incognito ? s.privateFolder || 'IV Private' : s.outputFolder)
-    const otherFolder = cleanFolder(this.incognito ? s.outputFolder : s.privateFolder || 'IV Private')
-    const modeRoot = root ? (folder ? path.join(root, ...folder.split('/')) : root) : null
-    const otherRoot = root && otherFolder ? path.join(root, ...otherFolder.split('/')) : null
-    // a file may sit in ComfyUI's output folder (never in the other mode's folder) or in this run's data folder
-    const homeOf = (p) => (root && insideDir(p, root) && !(otherRoot && (insideDir(p, otherRoot) || norm(p) === norm(otherRoot))) ? root : insideDir(p, content) && !(norm(other) !== norm(content) && insideDir(p, other)) ? content : null)
-
-    const pathOf = (j, o) => {
-      if (o?.path && isAbs(o.path)) return o.path
-      if (j.where === 'cloud' || !root || !o?.filename) return null
-      return path.join(root, ...String(o.subfolder || '').split(/[\\/]+/).filter(Boolean), o.filename)
-    }
+    // only a file in this run's data folder, never in the other mode's
+    const homeOf = (p) => (insideDir(p, content) && !(norm(other) !== norm(content) && insideDir(p, other)) ? content : null)
+    const pathOf = (j, o) => (o?.path && isAbs(o.path) ? o.path : null)
     const files = new Map() // norm path -> { path, home, size, mtimeMs, refs: [{ job, output, index }] }
     let looked = 0
     for (const j of jobs) {
@@ -353,42 +314,25 @@ export class Space {
     const named = new Set(files.keys())
     for (const j of [...jobs, ...otherJobs]) for (const o of j.outputs || []) if (o?.path && isAbs(o.path)) named.add(norm(o.path))
 
-    // files left behind by deleted shots and sequences, in IV Studio's own folders only
+    // files left behind by deleted shots and sequences, in the take folders only
     const orphans = []
-    const others = { bytes: 0, files: 0 }
-    if (modeRoot) {
-      const now = this.now()
-      for (const rel of RENDER_DIRS) {
-        const dir = path.join(modeRoot, ...rel.split('/'))
-        if (!(await plainDirUnder(dir, root))) continue
-        await measureTree(dir, {
-          signal,
-          tick,
-          onFile: (p, stat) => {
-            const k = norm(p)
-            if (named.has(k) || uses.paths.has(k) || uses.names.has(path.basename(p).toLowerCase())) return
-            if (otherRoot && insideDir(p, otherRoot)) return
-            const id = nameId(p)
-            if (!id || live.has(id)) return
-            orphans.push({ path: path.resolve(p), size: stat.size, mtimeMs: stat.mtimeMs, fresh: now - stat.mtimeMs < FRESH_MS, folder: rel })
-          }
-        })
-      }
-      for (const rel of OTHER_DIRS) {
-        const dir = path.join(modeRoot, rel)
-        if (!(await plainDirUnder(dir, root))) continue
-        await measureTree(dir, {
-          signal,
-          tick,
-          onFile: (p, stat) => {
-            if (files.has(norm(p)) || (otherRoot && insideDir(p, otherRoot))) return
-            others.bytes += stat.size
-            others.files++
-          }
-        })
-      }
+    const now = this.now()
+    for (const rel of TAKE_DIRS) {
+      const dir = path.join(content, rel)
+      if (!(await plainDirUnder(dir, content))) continue
+      await measureTree(dir, {
+        signal,
+        tick,
+        onFile: (p, stat) => {
+          const k = norm(p)
+          if (named.has(k) || uses.paths.has(k) || uses.names.has(path.basename(p).toLowerCase())) return
+          const id = nameId(p)
+          if (!id || live.has(id)) return
+          orphans.push({ path: path.resolve(p), size: stat.size, mtimeMs: stat.mtimeMs, fresh: now - stat.mtimeMs < FRESH_MS, folder: rel })
+        }
+      })
     }
-    return { place, note, content, root, modeRoot, jobs, projects, sequences, uses, files, orphans, others, pathOf }
+    return { content, jobs, projects, sequences, uses, files, orphans, pathOf }
   }
 
   // Each job-named file's kind, shot and whether a clean-up may offer it.
@@ -400,7 +344,7 @@ export class Space {
     const busyShots = new Set()
     for (const j of ix.jobs) if (j.projectId && (!DONE.includes(j.status) || busy.has(j.id))) busyShots.add(j.projectId)
     for (const id of busy) if (ix.projects.has(id)) busyShots.add(id)
-    // a shot that has a final on this PC: a finish (or enhance) of it whose final is a file here
+    // a shot that has a final: a finish (or enhance) of it whose final is a file here
     const finished = new Set()
     for (const f of ix.files.values()) for (const r of f.refs) if (r.job.projectId && r.job.status === 'success' && ['finish', 'enhance'].includes(r.job.kind) && FINAL_KINDS.includes(r.output.kind)) finished.add(r.job.projectId)
     const cutoff = this.now() - Math.max(0, Number(days) || 0) * DAY
@@ -420,7 +364,7 @@ export class Space {
         if (ix.uses.ids.has(j.id)) return 'in use'
         const p = ix.projects.get(j.projectId)
         if (!p) return 'no shot'
-        if (p.sequenceId || p.trainingId) return 'part of a sequence or training'
+        if (p.sequenceId) return 'part of a sequence'
         const picks = (kids.get(j.id) || []).map((x) => Number(x.plan?.finish?.candidate)).filter(Boolean)
         if (picks.includes(Number(r.output.candidate))) return 'picked'
       }
@@ -504,18 +448,12 @@ export class Space {
       }
       const sum = (list) => ({ count: list.length, bytes: list.reduce((n, x) => n + x.size, 0) })
       const orphans = ix.orphans.filter((o) => !o.fresh)
-      const part = (id) => dataParts.find((x) => x.id.toLowerCase() === id) || { id, label: PART_LABELS[id], bytes: 0, files: 0, links: 0 }
       const report = {
         at: new Date(this.now()).toISOString(),
-        place: ix.place,
-        note: ix.note,
         incognito: !!this.incognito,
         days: Number(days) || DEFAULT_DAYS,
         data: { dir: content, bytes: done.bytes, files: done.files, parts: dataParts },
-        trainings: part('trainings'),
-        voiceEngine: part('voiceengine'),
-        output: { root: ix.root, folder: ix.modeRoot, found: !!ix.root },
-        renders: { kinds, orphans: sum(orphans), others: { count: ix.others.files, bytes: ix.others.bytes }, total: sum(rows), shots: [...shots.values()].sort((a, b) => b.bytes - a.bytes) },
+        renders: { kinds, orphans: sum(orphans), total: sum(rows), shots: [...shots.values()].sort((a, b) => b.bytes - a.bytes) },
         cleanups: { oldPreviews: sum(rows.filter((r) => r.old)), orphans: sum(orphans), losingTakes: sum(rows.filter((r) => r.losing)) }
       }
       this.last = report
@@ -547,15 +485,11 @@ export class Space {
     if (list === 'project' && !projectId) throw new Error('Which shot?')
     const ix = await this.index()
     const now = this.now()
-    const where = (p) => {
-      const home = ix.root && insideDir(p, ix.root) ? ix.root : ix.content
-      const rel = path.relative(home, p).split(path.sep).join('/')
-      return `${home === ix.root ? 'ComfyUI output' : 'Data folder'}/${rel}`
-    }
+    const where = (p) => `Data folder/${path.relative(ix.content, p).split(path.sep).join('/')}`
     const age = (t) => Math.max(0, Math.floor((now - t) / DAY))
     const items = []
     if (list === 'orphans') {
-      for (const o of ix.orphans) if (!o.fresh) items.push({ key: `o:${keyOf(o.path)}`, path: o.path, home: ix.root, name: path.basename(o.path), where: where(o.path), shot: 'A deleted shot or sequence', size: o.size, age: age(o.mtimeMs), why: 'Left behind', refs: [] })
+      for (const o of ix.orphans) if (!o.fresh) items.push({ key: `o:${keyOf(o.path)}`, path: o.path, home: ix.content, name: path.basename(o.path), where: where(o.path), shot: 'A deleted shot or sequence', size: o.size, age: age(o.mtimeMs), why: 'Left behind', refs: [] })
     } else {
       for (const r of this.classify(ix, { days })) {
         if (r.kind !== 'preview' || r.keep) continue

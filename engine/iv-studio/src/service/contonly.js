@@ -10,14 +10,6 @@ import path from 'node:path'
 
 export const H3_FPS = 24
 
-// Seconds of new picture in a continued take: its frames (overlap included) less the overlap.
-export function newPartSeconds({ frames, overlap, fps = H3_FPS }) {
-  const f = Number(frames)
-  const o = Number(overlap)
-  if (!(f > 0) || !(o >= 0) || f <= o) return 0
-  return (f - o) / fps
-}
-
 // Where the cut starts in the final (seconds), rounded to the final's own frames; null when there is nothing before
 // it (not a continued video, or a final no longer than its new part).
 export function newPartStart({ duration, seconds, fps = H3_FPS }) {

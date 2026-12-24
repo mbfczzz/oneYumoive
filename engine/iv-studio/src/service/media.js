@@ -85,7 +85,7 @@ export class MediaTools {
     if (kind !== 'image' && !(e - s >= 0.04)) throw new Error('The trimmed part must be longer than a frame.')
     const ext = kind === 'image' ? 'png' : kind === 'video' ? 'mp4' : 'wav'
     const key = createHash('sha1').update(JSON.stringify([file, fs.statSync(file).mtimeMs, filter, s, e, fitH3])).digest('hex').slice(0, 10)
-    const out = path.join(this.dir, `${path.basename(file).replace(/\.[^.]+$/, '').replace(/[^\w -]+/g, '_')}_${key}.${ext}`)
+    const out = path.join(this.dir, `${path.basename(file).replace(/\.[^.]+$/, '').replace(/[^\p{L}\p{N}_ -]+/gu, '_')}_${key}.${ext}`)
     if (fs.existsSync(out)) return { path: out, ...(await this.probe(out)) }
     fs.mkdirSync(this.dir, { recursive: true })
 

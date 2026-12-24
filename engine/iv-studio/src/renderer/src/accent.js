@@ -6,7 +6,7 @@
 import { PINK, RED } from './components/MotionCanvas'
 
 export const ACCENTS = [
-  { id: 'red', label: 'Red', hex: '#f44859', rgb: [244, 72, 89], pink: [241, 157, 172] },
+  { id: 'red', label: 'Red', hex: '#ffffff', rgb: [255, 255, 255], pink: [176, 176, 176] },
   { id: 'blue', label: 'Blue', hex: '#3d8bff', rgb: [61, 139, 255], pink: [156, 196, 255] },
   { id: 'purple', label: 'Purple', hex: '#a06bff', rgb: [160, 107, 255], pink: [205, 182, 255] },
   { id: 'orange', label: 'Orange', hex: '#ff7a2f', rgb: [255, 122, 47], pink: [255, 189, 143] },

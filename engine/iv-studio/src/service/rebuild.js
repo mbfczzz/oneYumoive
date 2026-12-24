@@ -1,36 +1,32 @@
-// Rebuild: a video the person made (or may rework) taken apart and made again on this PC. The reader
-// (reader.js) splits it into shots with frames, contact sheets, caption changes, beat and loudness; the agent,
-// or the writer set in Settings, says what each shot is; the person approves a plan of routes; text is painted
-// out of the H3 shots' frames (and anything swapped in); the person approves the frames; H3 renders each shot in
-// frames mode, the person picks a take, it's finished at 1 MP; and the first cut puts every shot back in its
-// slot in an Edit, captions as titles and the original sound as a guide.
+// Rebuild: a video the person made (or may rework) taken apart and made again. The reader (reader.js) splits it into
+// shots with frames, contact sheets, caption changes, beat and loudness; the writer says what each shot is and a plan
+// is drafted from that; the person changes and approves the plan; the relay's picture model takes the writing out of
+// the remade shots' frames (and paints anything swapped in); the person approves the frames; every shot is filmed
+// between its frames; and the first cut puts every shot back in its slot in an Edit, captions as titles and the
+// original sound as a guide.
 //   rebuild/<id>/rebuild.json  the project; source.<ext>, shots/, reading.json, frames/, takes/, cut/
-// Routes: h3 (render it again), still (a picture with a slow push), keep (the original footage), own (the
-// person's own clip), replace (keep it here; Replace remakes it on its own page). Nothing renders before the plan
-// is approved, and no H3 shot before the frames are. Free and local: the writer is the person's own (Ollama,
-// Claude Code or Codex), never the paid one.
+// Routes: h3 (film it again; the name is from older plans), still (a picture with a slow push), keep (the original
+// footage), own (the person's own clip). Nothing is made before the plan is approved, no shot before the frames are,
+// and pictures and shots only with the spend agreed in the window.
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { FORMATS } from './edits.js'
-import { harnessJson } from './harness.js'
+import { askWriter, writerModel } from './writer.js'
 import { IMAGE_ASPECTS } from './images.js'
-import { blocking, FIRST_FRAME_LINE, firstLastLine, withLine } from './lint.js'
 import { probe } from './media.js'
-import { ASPECTS } from './plan.js'
-import { localChat, localWriterModel } from './prompter.js'
 import { applyOps } from './timeline.js'
 
 export const KINDS = ['ai_video', 'live', 'code_graphics', 'screen', 'still', 'film_clip', 'unsure']
-export const ROUTES = ['h3', 'still', 'keep', 'own', 'replace']
+export const ROUTES = ['h3', 'still', 'keep', 'own']
 export const WHERE = ['top', 'middle', 'bottom']
 export const NO_TEXT = 'There is no writing anywhere in the picture.'
 export const CLEAN_TEXT = 'Remove every caption, title, label, sticker and on-screen text. Keep everything else exactly as it is: people, objects, framing, light and colours.'
 export const GUIDE_WARNING = "A1 is the reference video's own sound, as a guide. Replace it before you publish."
-export const voiceNote = (name, mode) => `A1 is the new voice track: the words in ${name || 'the new'}'s voice${mode === 'split' ? ', with the room sound and music kept' : '; the room sound dips under the new lines (set up the voice splitter to keep it)'}.`
 export const MAX_SECONDS = 120
-const MAX_FRAMES = 345 // 14.4 s, the longest take generate_previews makes; with a 1.25x slow-down, an 18 s shot
-const REPLACE_SECONDS = 14
+const FILM_MIN = 4 // seconds, the shortest take every video model makes
+const FILM_MAX = 15
+const FILM_ASPECTS = ['16:9', '9:16', '1:1', '4:3', '3:4']
 const DONE = ['success', 'error', 'cancelled']
 const RIGHTS = 'Rebuild is for video you made or have the right to rework. Confirm that (rights: true) to go on.'
 
@@ -54,54 +50,21 @@ const nearestKey = (keys, r) => keys.reduce((best, k) => (Math.abs(Math.log(rati
 // ---------- rules ----------
 export const defaultRoute = (kind) => (kind === 'ai_video' ? 'h3' : kind === 'still' ? 'still' : 'keep')
 
-// How H3 makes a shot of `duration` seconds: a length on its 17n+5 frame grid, never under its trained 124 frames
-// (5.17 s). Long enough that the cut slows it down at most 1.25x: then it gets the first and the last frame. A
-// shot so short that its take would need more than a 1.25x speed-up renders 5.17 s from the first frame only, with
-// the action written to happen at once, and the cut keeps its first `trimTo` seconds.
-export function h3Length(duration) {
-  const natural = 17 * Math.ceil((duration * 24) / 1.25 / 17 - 5 / 17) + 5
-  const frames = Math.max(124, natural)
-  const short = frames / 24 / duration > 1.25
-  return { frames, seconds: r3(frames / 24), short, useLast: !short, trimTo: short ? r3(duration) : null, tooLong: frames > MAX_FRAMES }
+// How a shot of `duration` seconds is filmed: whole seconds, FILM_MIN at least. Long enough that the cut slows it down at
+// most 1.25x: then it gets the first and the last frame. A shot so short that its take would need more than a 1.25x
+// speed-up is filmed from the first frame only, with the action written to happen at once, and the cut keeps its first
+// `trimTo` seconds.
+export function takeLength(duration) {
+  const seconds = Math.max(FILM_MIN, Math.ceil(duration / 1.25))
+  const short = seconds / duration > 1.25
+  return { seconds, short, useLast: !short, trimTo: short ? r3(duration) : null, tooLong: seconds > FILM_MAX }
 }
-
-// The opening line H3's frames mode needs (MiniMax's wording; lint.js checks it too).
-export const alignmentLine = ({ useLast, seconds }) => (useLast ? firstLastLine(seconds) : FIRST_FRAME_LINE)
 
 // A take of takeSeconds played into a slot of slotSeconds: the speed (slowed at most 1.25x, sped up at most 3x),
 // and whether it's then trimmed (true) or held on its last frame.
 export function retime(takeSeconds, slotSeconds) {
   const speed = r3(clamp(takeSeconds / slotSeconds, 1 / 1.25, 3))
   return { speed, trim: takeSeconds / speed > slotSeconds + 0.001 }
-}
-
-// ---------- the voice (remakevoice.js on the whole source) ----------
-// How a shot's piece of the new voices goes into its H3 take, so the lips land on the real timing once the cut has
-// fitted the take to its slot: the slot's piece, slowed by the speed the cut plays the take at (retime), padded to
-// the take's length. A short shot (trimTo) plays at its own speed, so its piece is only padded.
-export function shotVoicePiece(shot, planShot) {
-  const L = planShot.h3
-  const slot = shot.duration
-  const speed = L.trimTo ? 1 : retime(L.seconds, slot).speed
-  return { from: r3(shot.start), slot: r3(slot), tempo: r3(1 / speed), padTo: L.seconds }
-}
-// The ffmpeg arguments that cut that piece out of the voices (voice.stem) and fit it.
-export function shotVoiceArgs({ stem, from, slot, tempo, padTo, out }) {
-  const stretch = Math.abs(tempo - 1) > 0.001 ? `rubberband=tempo=${tempo}:formant=preserved,` : ''
-  return ['-y', '-v', 'error', '-ss', from.toFixed(3), '-t', slot.toFixed(3), '-i', stem, '-af', `${stretch}apad,atrim=end=${padTo.toFixed(4)}`, '-ar', '48000', '-ac', '2', '-c:a', 'pcm_s16le', out]
-}
-// The lines said during a shot (any part of them inside it).
-export const shotLines = (voice, shot) => (voice?.phrases || []).filter((p) => p.end > shot.start + 0.05 && p.start < shot.start + shot.duration - 0.05)
-// A shot's prompt with the swapped person's lines in it, so H3 knows the words it lip-syncs (lint.js withLine skips
-// a line already written).
-export function voicedPrompt(prompt, lines, who) {
-  return lines.filter((l) => l.swap).reduce((text, l) => withLine(text, who, l.text), prompt)
-}
-// Shots whose picture isn't remade while the swapped person talks in them: the old face with the new voice.
-export function keptWithVoice(rebuild) {
-  const voice = rebuild.voice
-  if (!voice?.phrases) return []
-  return (rebuild.plan?.shots || []).filter((p) => p.route !== 'h3' && shotLines(voice, rebuild.shots.find((s) => s.index === p.index)).some((l) => l.swap)).map((p) => p.index)
 }
 
 // The captions the reading found, as titles on T1 at their place in the film (a caption's from/to are seconds
@@ -150,17 +113,13 @@ const swapOf = (swap, exists, where = 'swap') => {
   if (!ask) throw new Error(`${where}: say what changes (ask).`)
   if (swap.picture && !exists(swap.picture)) throw new Error(`${where}: picture not found: ${swap.picture}`)
   const out = { ask, picture: swap.picture || null }
-  // the voice the person painted in speaks with (a voice from Audio > Voices), and their name for the prompts
-  if (swap.voiceId) out.voiceId = String(swap.voiceId)
-  if (swap.name) out.name = String(swap.name).trim()
-  if (swap.who) out.who = String(swap.who).trim()
   return out
 }
-// What the painter sees of a swap (a change of voice alone repaints nothing).
+// What the painter sees of a swap.
 const paintKey = (swap) => JSON.stringify(swap ? { ask: swap.ask, picture: swap.picture || null } : null)
 
 // Checks a plan against the rebuild's shots; returns it tidied, or throws naming the shot.
-export function validatePlan(rebuild, plan, { lint, exists = fs.existsSync }) {
+export function validatePlan(rebuild, plan, { exists = fs.existsSync } = {}) {
   const given = new Map()
   for (const p of plan?.shots || []) {
     const k = Number(p.index)
@@ -173,28 +132,44 @@ export function validatePlan(rebuild, plan, { lint, exists = fs.existsSync }) {
     const where = `Shot ${s.index}`
     if (!p) throw new Error(`${where} has no route in the plan (${ROUTES.join(', ')}).`)
     if (!ROUTES.includes(p.route)) throw new Error(`${where}: route is ${ROUTES.join(', ')}.`)
-    const out = { index: s.index, route: p.route, prompt: null, character: 'none', file: null, h3: null, note: p.note || null }
+    const out = { index: s.index, route: p.route, prompt: null, file: null, h3: null, note: p.note || null }
     if (p.route === 'h3') {
-      const L = h3Length(s.duration)
-      if (L.tooLong) throw new Error(`${where} is too long for one H3 take (about 18 s and up): split it, or keep it.`)
+      const L = takeLength(s.duration)
+      if (L.tooLong) throw new Error(`${where} is too long for one take (about 18 s and up): split it, or keep it.`)
       const prompt = String(p.prompt || '').trim()
-      if (!prompt) throw new Error(`${where}: an h3 shot needs its prompt.`)
-      const line = alignmentLine(L)
-      if (!prompt.startsWith(line)) throw new Error(`${where}: the prompt must open with H3's frames line for this shot (${L.useLast ? 'first and last frame' : 'first frame only'}):\n${line}`)
-      if (!prompt.includes(NO_TEXT)) throw new Error(`${where}: the prompt must say "${NO_TEXT}" (H3 copies writing it sees).`)
-      const media = L.useLast ? [{ kind: 'picture' }, { kind: 'picture' }] : [{ kind: 'picture' }]
-      const errors = blocking(lint(prompt, { mode: 'frames', seconds: L.seconds, media }) || [])
-      if (errors.length) throw new Error(`${where}: ${errors.map((e) => e.message).join(' ')}`)
-      Object.assign(out, { prompt, character: p.character || 'none', h3: L })
+      if (!prompt) throw new Error(`${where}: a shot that is filmed again needs its prompt.`)
+      Object.assign(out, { prompt: prompt.includes(NO_TEXT) ? prompt : `${prompt} ${NO_TEXT}`, h3: L })
     }
     if (p.route === 'own') {
       if (!p.file || !exists(p.file)) throw new Error(`${where}: your own clip wasn't found${p.file ? `: ${p.file}` : ' (file)'}.`)
       out.file = p.file
     }
-    if (p.route === 'replace' && s.duration > REPLACE_SECONDS) throw new Error(`${where} is ${s.duration.toFixed(1)} s; Replace takes clips up to ${REPLACE_SECONDS} s.`)
     return out
   })
   return { swap: plan?.swap !== undefined ? swapOf(plan.swap, exists, 'plan.swap') : swapOf(rebuild.swap, exists), shots, notes: plan?.notes || '' }
+}
+
+// The plan the readings suggest: AI video and animated pictures are filmed again, everything else stays; with a swap,
+// every shot with people or places in it is filmed again, so the change shows all through. A shot too long for one take
+// stays as it is.
+export function draftPlan(r) {
+  const swap = r.plan ? r.plan.swap : r.swap
+  return {
+    swap,
+    shots: r.shots.map((s) => {
+      const x = s.reading || {}
+      let route = swap && ['ai_video', 'live', 'film_clip', 'unsure'].includes(x.kind) ? 'h3' : defaultRoute(x.kind)
+      const L = takeLength(s.duration)
+      if (route === 'h3' && L.tooLong) route = 'keep'
+      return { index: s.index, route, ...(route === 'h3' ? { prompt: draftPrompt(s, swap) } : {}) }
+    }),
+    notes: ''
+  }
+}
+export function draftPrompt(s, swap = null) {
+  const x = s.reading || {}
+  const end = (t) => (t && !/[.!?。！？]$/.test(t) ? `${t}.` : t)
+  return [end(String(x.description || '').trim() || 'The shot carries on from its first frame'), swap && end(`Changed from the original: ${swap.ask}`), x.camera && end(`Camera: ${x.camera}`), x.light && end(`Light: ${x.light}`), takeLength(s.duration).short && 'The action happens at once, in the first second.', NO_TEXT].filter(Boolean).join(' ')
 }
 
 // ---------- the writer: what each shot is ----------
@@ -219,11 +194,9 @@ captions: every piece of writing laid over the picture, word for word, with when
 
 // ---------- the service ----------
 export class Rebuilds {
-  // voice: a VoiceSwap on rebuildHost(this) (remakevoice.js), set after construction; without it nothing is voiced.
-  constructor({ dataDir, reader, studio, images, remake, edits, writer, lint, onLog }) {
+  constructor({ dataDir, reader, studio, images, edits, onLog }) {
     this.dir = path.join(dataDir, 'rebuild')
-    Object.assign(this, { reader, studio, images, remake, edits, writer, lint })
-    this.voice = null
+    Object.assign(this, { reader, studio, images, edits })
     this.onLog = onLog || (() => {})
   }
 
@@ -298,7 +271,6 @@ export class Rebuilds {
       music: reading.music,
       loudness: reading.loudness,
       silences: reading.silences,
-      speechState: reading.speech,
       shots: reading.shots.map((s) => ({ ...s, reading: null })),
       status: 'reading',
       plan: null,
@@ -333,8 +305,8 @@ export class Rebuilds {
   // The writer from Settings looks at each shot still unread (or the ones in only) and answers for it.
   async readWithWriter(id, { only = null } = {}) {
     const r = this.get(id)
-    const w = this.writer()
-    if (!['local', 'claude', 'codex'].includes(w.engine)) throw new Error('Rebuild reads shots with the local writer, Claude or ChatGPT. Choose one in Settings → Prompt writer.')
+    // the shots are read from pictures: a writer that can't see says so before anything is sent
+    writerModel({ eyes: '看懂原片' })
     const todo = r.shots.filter((s) => (only ? only.includes(s.index) : !s.reading))
     const answers = []
     for (const s of todo) {
@@ -345,41 +317,27 @@ export class Rebuilds {
         'Pictures: sheet.jpg (its first, middle and last frame side by side), first.jpg, last.jpg.',
         s.bandTop.length && `Something changes in the top band at ${s.bandTop.map((t) => (t - s.start).toFixed(2)).join(', ')} s into the shot (a caption coming or going?).`,
         s.bandBottom.length && `Something changes in the bottom band at ${s.bandBottom.map((t) => (t - s.start).toFixed(2)).join(', ')} s into the shot.`,
-        s.words && `Words heard: "${s.words}"`,
         'Answer as JSON.'
       ].filter(Boolean).join('\n')
-      const a = w.engine === 'local' ? await this.localWriter({ model: w.model, user, images }) : await harnessJson({ engine: w.engine, model: w.model, system: WRITER_SYSTEM, user, schema: answerSchema(), images })
+      const a = await askWriter({ system: WRITER_SYSTEM, user, schema: answerSchema(), images, temperature: 0.2 })
       answers.push({ ...a, index: s.index })
     }
-    return this.saveReading(id, answers)
+    const saved = this.saveReading(id, answers)
+    return saved.shots.every((s) => s.reading) && !saved.plan ? this.savePlan(id, draftPlan(saved)) : saved
   }
-  async localWriter({ model, user, images }) {
-    const { name } = await localWriterModel(model, { needsEyes: 'read a shot' })
-    return localChat({
-      model: name,
-      system: WRITER_SYSTEM,
-      schema: answerSchema(),
-      temperature: 0.2,
-      ctx: 16384,
-      cpu: await this.studio?.gpuBusy?.().catch(() => false),
-      timeoutMs: 900000,
-      messages: [{ role: 'user', content: user, images: images.map((im) => im.data) }]
-    })
-  }
-
   // ---------- 3 the plan ----------
-  // plan: { swap?: { ask, picture? } | null, shots: [{ index, route, prompt?, character?, file? }], notes? }
+  // plan: { swap?: { ask, picture? } | null, shots: [{ index, route, prompt?, file? }], notes? }
   savePlan(id, plan) {
     const r = this.get(id)
     if (r.status === 'rendering') throw new Error('The shots are rendering from the approved plan. Wait for them (get_rebuild), then change the plan.')
-    const next = validatePlan(r, plan, { lint: this.lint, exists: fs.existsSync })
+    const next = validatePlan(r, plan)
     const before = new Map((r.plan?.shots || []).map((p) => [p.index, p]))
-    // a changed swap repaints every frame; a shot whose route, prompt or character changed loses its take
+    // a changed swap repaints every frame; a shot whose route or prompt changed loses its take
     if (paintKey(next.swap) !== paintKey(r.plan ? r.plan.swap : r.swap)) r.frames = {}
     for (const p of next.shots) {
       const b = before.get(p.index)
       if (p.route !== 'h3') delete r.frames[p.index]
-      if (!b || b.route !== p.route || b.prompt !== p.prompt || b.character !== p.character || !r.frames[p.index]) delete r.takes[p.index]
+      if (!b || b.route !== p.route || b.prompt !== p.prompt || !r.frames[p.index]) delete r.takes[p.index]
     }
     r.plan = { ...next, savedAt: now() }
     r.swap = next.swap
@@ -387,6 +345,19 @@ export class Rebuilds {
     r.framesApprovedAt = null
     r.status = 'planning'
     return this.write(r)
+  }
+  // One shot of the plan changed in the window: its route, prompt or clip.
+  setShot(id, index, patch = {}) {
+    const r = this.get(id)
+    if (!r.plan) throw new Error('Write the plan first.')
+    const s = this.shot(r, index)
+    const shots = r.plan.shots.map((p) => {
+      if (p.index !== s.index) return p
+      const next = { ...p, ...('route' in patch ? { route: patch.route } : {}), ...('prompt' in patch ? { prompt: patch.prompt } : {}), ...('file' in patch ? { file: patch.file } : {}) }
+      if (next.route === 'h3' && !String(next.prompt || '').trim()) next.prompt = draftPrompt(s, r.plan.swap)
+      return next
+    })
+    return this.savePlan(id, { ...r.plan, shots })
   }
   approvePlan(id) {
     const r = this.get(id)
@@ -398,15 +369,24 @@ export class Rebuilds {
   h3Shots = (r) => (r.plan?.shots || []).filter((p) => p.route === 'h3')
 
   // ---------- 4 the frames ----------
-  // The first (and, for longer shots, the last) frame of each H3 shot, with any writing painted out and the swap
-  // painted in, both ends with one seed so they match. A shot with no writing and no swap keeps its frames.
-  async makeFrames(id, { only = null } = {}) {
+  // The first (and, for longer shots, the last) frame of each remade shot, with any writing painted out and the swap
+  // painted in. A shot with no writing and no swap keeps its frames. model: a picture model that edits; spend: agreed in
+  // the window (framesToPaint is how many pictures that is).
+  framesToPaint(r, only = null) {
+    const swap = r.plan?.swap
+    return this.h3Shots(r).filter((p) => (only ? only.includes(p.index) : !r.frames[p.index])).reduce((n, p) => {
+      const s = this.shot(r, p.index)
+      return n + (swap || s.reading?.captions?.length || s.reading?.stickers?.length ? (p.h3.useLast ? 2 : 1) : 0)
+    }, 0)
+  }
+  async makeFrames(id, { only = null, model = null, spend = null } = {}) {
     let r = this.get(id)
     if (!r.planApprovedAt) throw new Error("The plan needs the person's OK first (approve_rebuild_plan once they say yes).")
     if (r.status === 'rendering') throw new Error('The shots are rendering. Wait for them first.')
     const todo = this.h3Shots(r).filter((p) => (only ? only.includes(p.index) : !r.frames[p.index]))
     const aspect = nearestKey(Object.keys(IMAGE_ASPECTS), r.source.width / r.source.height)
-    let painter = null
+    const images = typeof this.images === 'function' ? this.images() : this.images
+    if (this.framesToPaint(r, only) && !model) throw new Error('先选一个能改图的图片模型。')
     for (const p of todo) {
       const s = this.shot(r, p.index)
       const ends = p.h3.useLast ? ['first', 'last'] : ['first']
@@ -417,10 +397,10 @@ export class Rebuilds {
       for (const end of ends) {
         let file = s[end]
         if (edit) {
-          painter ||= await this.remake.painter()
           this.onLog(`Painting shot ${s.index}'s ${end} frame…`)
-          const set = await this.images.create({ mode: 'edit', model: painter.model, prompt: swap ? `${CLEAN_TEXT} Then: ${swap.ask}` : CLEAN_TEXT, refs: [s[end], swap?.picture].filter(Boolean), count: 1, seed, keepAspect: true, aspect, megapixels: 1, name: `Rebuild · shot ${s.index} ${end}`, tag: `rebuild:${id}` })
-          const done = await this.remake.waitPictures(set.id)
+          const set = await images.create({ mode: 'edit', model, spend, prompt: swap ? `${CLEAN_TEXT} Then: ${swap.ask}` : CLEAN_TEXT, refs: [s[end], swap?.picture].filter(Boolean), count: 1, seed, keepAspect: true, aspect, name: `重制 · 镜头 ${s.index} ${end === 'first' ? '首帧' : '尾帧'}`, tag: `rebuild:${id}` })
+          const done = (await images.settled(set.id)).files?.[0]
+          if (!done) throw new Error('图片模型没有交回画面，这一步没有扣费的可以重试。')
           fs.mkdirSync(this.folder(id, 'frames'), { recursive: true })
           file = this.folder(id, 'frames', `shot_${pad3(s.index)}_${end}_${Date.now()}${path.extname(done) || '.png'}`)
           fs.copyFileSync(done, file)
@@ -436,7 +416,7 @@ export class Rebuilds {
     }
     return this.get(id)
   }
-  // H3 stretches a frame that isn't its own shape: one that differs by more than 1% is cropped to it (the middle).
+  // A frame that isn't the take's own shape gets stretched: one that differs by more than 1% is cropped to it (the middle).
   async fitFrame(id, r, file, index, end) {
     const want = ratioOf(this.h3Aspect(r))
     const have = r.source.width / r.source.height
@@ -446,7 +426,7 @@ export class Rebuilds {
     await this.edits.run(['-y', '-v', 'error', '-i', file, '-vf', `crop='min(iw,ih*${want.toFixed(5)})':'min(ih,iw/${want.toFixed(5)})'`, out])
     return out
   }
-  h3Aspect = (r) => nearestKey(Object.keys(ASPECTS).filter((k) => /^\d+:\d+$/.test(k)), r.source.width / r.source.height)
+  h3Aspect = (r) => nearestKey(FILM_ASPECTS, r.source.width / r.source.height)
   approveFrames(id) {
     const r = this.get(id)
     if (!r.planApprovedAt) throw new Error("The plan needs the person's OK first.")
@@ -457,137 +437,63 @@ export class Rebuilds {
   }
 
   // ---------- 5 the shots ----------
-  // The voice swap for the whole source (remakevoice.js): who goes in says the same words in their saved voice.
-  async makeVoice(id, opts = {}) {
-    if (!this.voice) throw new Error('The voice swap isn’t set up here.')
-    return this.voice.make(id, opts)
-  }
-  setPhrase(id, index, patch, opts) {
-    if (!this.voice) throw new Error('The voice swap isn’t set up here.')
-    return this.voice.setPhrase(id, index, patch, opts)
-  }
-  // The voice the swapped-in person speaks with (a voice from Audio > Voices; null keeps the original voice), and
-  // their name for the prompts. The frames and approvals stay: a voice changes no picture.
-  setSwapVoice(id, { voiceId = null, name } = {}) {
-    const r = this.get(id)
-    const swap = r.plan ? r.plan.swap : r.swap
-    if (!swap) throw new Error('This rebuild changes no one: say what changes first (the plan’s swap).')
-    const next = { ...swap }
-    if (voiceId) next.voiceId = String(voiceId)
-    else delete next.voiceId
-    if (name != null) {
-      if (String(name).trim()) next.name = String(name).trim()
-      else delete next.name
-    }
-    r.swap = next
-    if (r.plan) r.plan.swap = next
-    return this.write(r)
-  }
-  // The voice the shots use, when the swap wants one and it's made for the current swap.
-  voiced(r) {
-    return !!(this.voice?.wanted(r) && r.voice?.stem && !this.voice.stale(r) && fs.existsSync(r.voice.stem))
-  }
-
-  async makeShots(id) {
+  // Every remade shot that has no take yet (or whose take failed) is sent to the relay. spend: agreed in the window.
+  shotsToFilm = (r) => this.h3Shots(r).filter((p) => !r.takes[p.index] || ['error', 'cancelled'].includes(r.takes[p.index].status))
+  async makeShots(id, { spend = null } = {}) {
     let r = this.get(id)
-    if (!r.framesApprovedAt) throw new Error("The frames need the person's OK first (approve_rebuild_frames once they say yes).")
-    // a swap with a voice: the new voice track first, so each shot's lips follow its piece of it
-    if (this.voice?.wanted(r) && !this.voiced(r)) r = await this.voice.make(id)
-    const voiced = this.voiced(r)
-    const voiceKey = voiced ? r.voice.madeAt : null
-    const who = r.plan.swap?.name || 'The person'
+    if (!r.framesApprovedAt) throw new Error("The frames need the person's OK first.")
     const aspect = this.h3Aspect(r)
-    for (const p of this.h3Shots(r)) {
-      const t = r.takes[p.index]
-      const s = this.shot(r, p.index)
-      const lines = voiced ? shotLines(r.voice, s) : []
-      // a take stays unless it failed, or its lips were drawn to another voice than the shot now has
-      const needsVoice = lines.some((l) => l.swap)
-      if (t && !['error', 'cancelled'].includes(t.status) && (!needsVoice || t.voiceKey === voiceKey)) continue
+    for (const p of this.shotsToFilm(r)) {
       const f = r.frames[p.index]
       const media = [{ kind: 'picture', file: f.first }, ...(p.h3.useLast ? [{ kind: 'picture', file: f.last }] : [])]
-      let voiceLine = null
-      let prompt = p.prompt
-      if (needsVoice) {
-        voiceLine = this.folder(id, 'voice', `shot_${pad3(p.index)}.wav`)
-        fs.mkdirSync(path.dirname(voiceLine), { recursive: true })
-        await this.edits.run(shotVoiceArgs({ stem: r.voice.stem, ...shotVoicePiece(s, p), out: voiceLine }))
-        prompt = voicedPrompt(p.prompt, lines, p.character && p.character !== 'none' ? '{char}' : who)
-      }
-      const job = await this.studio.generatePreviews({ mode: 'frames', prompt, character: p.character || 'none', aspect, seconds: p.h3.seconds, previews: r.plan.swap ? 3 : 2, seed: Math.floor(Math.random() * 1e6), steps: 8, media, ...(voiceLine ? { voiceLine } : {}), projectName: `Rebuild · ${r.name} · shot ${p.index}` })
+      const job = await this.studio.generatePreviews({ mode: 'frames', prompt: p.prompt, character: 'none', aspect, seconds: p.h3.seconds, previews: 1, audio: false, media, spend, projectName: `重制 · ${r.name} · 镜头 ${p.index}` })
       r = this.get(id)
-      r.takes[p.index] = { previewJob: job.id, status: job.status, previews: [], candidate: null, finishJob: null, final: null, error: null, ...(needsVoice ? { voiceKey, voiceLine } : {}) }
+      r.takes[p.index] = { job: job.id, status: job.status, final: null, error: null }
       r.status = 'rendering'
       this.write(r)
     }
     return this.get(id)
   }
-  // The person's pick among a shot's previews (1, 2 or 3). Picking another after it was finished finishes that one.
-  pick(id, index, candidate) {
+  // A shot filmed once more: its take is taken off, and the next makeShots films it.
+  redoShot(id, index) {
     const r = this.get(id)
-    const t = r.takes[Number(index)]
-    if (!t) throw new Error(`Shot ${index} has no takes yet.`)
-    const c = Number(candidate)
-    if (!Number.isInteger(c) || c < 1 || c > 3) throw new Error('candidate is 1, 2 or 3.')
-    if (t.previews.length && !t.previews.some((x) => x.candidate === c)) throw new Error(`Shot ${index} has previews ${t.previews.map((x) => x.candidate).join(', ')}.`)
-    if (t.candidate !== c) Object.assign(t, { candidate: c, finishJob: null, final: null, status: t.previews.length ? 'finishing' : t.status })
-    if (r.status === 'ready' && t.status === 'finishing') r.status = 'rendering'
+    delete r.takes[Number(index)]
     return this.write(r)
   }
-  // Brings the takes up to date: a picked preview is finished at 1 MP once, a finished take is copied in. A lock
-  // file keeps the window and the MCP server from finishing one preview twice.
+  // Brings the takes up to date: a finished take is copied in.
   async refresh(id) {
-    const lock = this.folder(id, '.refresh.lock')
-    let fd
-    try {
-      fd = fs.openSync(lock, 'wx')
-    } catch {
-      if (Date.now() - fs.statSync(lock).mtimeMs < 60000) return this.get(id)
-      fs.rmSync(lock, { force: true })
-      fd = fs.openSync(lock, 'wx')
-    }
-    try {
-      const r = this.get(id)
-      if (!['rendering', 'ready'].includes(r.status)) return r
-      for (const [index, t] of Object.entries(r.takes)) {
-        if (t.final) continue
-        if (!t.finishJob) {
-          const p = await this.studio.refreshJob(t.previewJob)
-          t.previews = (p.outputs || []).filter((o) => o.kind === 'preview').map((o) => ({ candidate: o.candidate, path: o.path || null }))
-          if (p.status !== 'success') {
-            Object.assign(t, { status: p.status, error: p.error || null })
-            continue
-          }
-          if (!t.candidate) {
-            t.status = 'pick'
-            continue
-          }
-          t.finishJob = (await this.studio.finishCandidate({ jobId: t.previewJob, candidate: t.candidate, megapixels: 1, upscale2x: false, fps: 0, audio: 'pass' })).id
-          t.status = 'finishing'
-        } else {
-          const j = await this.studio.refreshJob(t.finishJob)
-          if (j.status === 'success') {
-            const out = (j.outputs || []).find((o) => o.kind === 'final')
-            t.final = out ? await this.studio.localCopy(out, this.folder(id, 'takes')) : null
-            t.status = t.final ? 'done' : 'error'
-            if (!t.final) t.error = 'The finish made no video.'
-          } else Object.assign(t, { status: j.status === 'error' || j.status === 'cancelled' ? j.status : 'finishing', error: j.error || null })
-        }
-        this.onLog(`Shot ${index}: ${t.status}`)
+    const r = this.get(id)
+    if (r.status !== 'rendering') return r
+    for (const [index, t] of Object.entries(r.takes)) {
+      if (t.final || !t.job || DONE.includes(t.status)) continue
+      const j = await this.studio.refreshJob(t.job).catch(() => null)
+      if (!j) continue
+      t.status = j.status
+      t.error = j.error || null
+      if (j.status === 'success') {
+        const out = (j.outputs || []).find((o) => o.kind === 'preview')
+        fs.mkdirSync(this.folder(id, 'takes'), { recursive: true })
+        const file = out && (await this.studio.localCopy(out))
+        if (file) {
+          t.final = this.folder(id, 'takes', `shot_${pad3(index)}_${t.job}${path.extname(file) || '.mp4'}`)
+          fs.copyFileSync(file, t.final)
+        } else Object.assign(t, { status: 'error', error: '这一条没有交回视频。' })
       }
-      const takes = this.h3Shots(r).map((p) => r.takes[p.index])
-      if (r.status === 'rendering' && takes.every((t) => t && (t.final || DONE.includes(t.status)))) r.status = 'ready'
-      return this.write(r)
-    } finally {
-      fs.closeSync(fd)
-      fs.rmSync(lock, { force: true })
+      this.onLog(`Shot ${index}: ${t.status}`)
     }
+    const takes = this.h3Shots(r).map((p) => r.takes[p.index])
+    if (takes.every((t) => t && (t.final || DONE.includes(t.status)))) r.status = 'ready'
+    // what changed while asking the relay (a plan edit, another shot) stays
+    const fresh = this.get(id)
+    for (const [index, t] of Object.entries(r.takes)) if (fresh.takes[index]?.job === t.job) fresh.takes[index] = t
+    if (fresh.status === 'rendering') fresh.status = r.status
+    return this.write(fresh)
   }
 
   // ---------- 6 the first cut ----------
   // Every shot as a piece exactly its slot long (24 fps, the edit's frame), on V1 at its own start time; the
   // original sound on A1 as a guide. V1's own sound is muted. Captions go on T1 only over shots whose picture is
-  // new and clean (an H3 take from cleaned frames, the person's own clip): original footage and stills from it
+  // new and clean (a take from cleaned frames, the person's own clip): original footage and stills from it
   // already carry their writing, and a title over it would show every caption twice (seen on dual_role.mp4).
   async firstCut(id) {
     let r = this.get(id)
@@ -635,13 +541,11 @@ export class Rebuilds {
       segs.push({ s, file: out })
     }
     let guide = null
-    const voiced = this.voiced(r)
-    if (voiced) guide = r.voice.track
-    else if (r.source.hasAudio) {
+    if (r.source.hasAudio) {
       guide = path.join(cutDir, 'guide.wav')
       await this.edits.run(['-y', '-v', 'error', '-i', sourceFile, '-vn', '-ac', '2', '-ar', '48000', guide])
     }
-    const e = this.edits.create(`${r.name} · rebuild`)
+    const e = this.edits.create(`${r.name} · 重制`)
     e.settings = { ...e.settings, format, fps: 24 }
     const media = {}
     const ops = []
@@ -651,7 +555,7 @@ export class Rebuilds {
       ops.push({ op: 'add_clip', media: m.id, track: 'V1', start: s.start, in: 0, out: r3(Math.min(s.duration, m.duration || s.duration)), muted: true })
     }
     if (guide) {
-      const m = await this.edits.addMedia(guide, { type: 'rebuild', rebuildId: id, ...(voiced ? { voice: true } : { guide: true }) })
+      const m = await this.edits.addMedia(guide, { type: 'rebuild', rebuildId: id, guide: true })
       media[m.id] = m
       ops.push({ op: 'add_clip', media: m.id, track: 'A1', start: 0, in: 0, out: r3(Math.min(r.source.duration, m.duration || r.source.duration)) })
     }
@@ -659,14 +563,7 @@ export class Rebuilds {
     const res = applyOps({ ...e, media }, ops)
     Object.assign(e, { clips: res.clips, media: res.media, tracks: res.tracks, markers: res.markers })
     this.edits.write(e)
-    const name = r.plan.swap?.name || r.voice?.people?.[0]?.name || r.voice?.people?.[0]?.voiceName
-    const warnings = [voiced ? voiceNote(name, r.voice.mode) : GUIDE_WARNING]
-    if (voiced) {
-      const old = keptWithVoice(r)
-      if (old.length) warnings.push(`Shot ${old.join(', ')} ${old.length === 1 ? 'isn’t' : 'aren’t'} remade, but ${old.length === 1 ? 'its' : 'their'} words are now in ${name || 'the new'}'s voice: render ${old.length === 1 ? 'it' : 'them'} with H3 so the face matches.`)
-      const before = this.h3Shots(r).filter((p) => shotLines(r.voice, this.shot(r, p.index)).some((l) => l.swap) && r.takes[p.index]?.final && r.takes[p.index].voiceKey !== r.voice.madeAt).map((p) => p.index)
-      if (before.length) warnings.push(`Shot ${before.join(', ')} ${before.length === 1 ? 'was' : 'were'} rendered before this voice, so the lips follow the old sound: make the shots again to redo ${before.length === 1 ? 'it' : 'them'}.`)
-    }
+    const warnings = guide ? [GUIDE_WARNING] : []
     if (kept.length) warnings.push(`Shot ${kept.join(', ')} ${kept.length === 1 ? 'is' : 'are'} still the original footage.`)
     if (missing.length) warnings.push(`Shot ${missing.join(', ')} ${missing.length === 1 ? 'has' : 'have'} no new take yet, so the original footage stands in.`)
     r = this.get(id)
@@ -677,16 +574,18 @@ export class Rebuilds {
   }
 
   // ---------- views ----------
-  // The rebuild with each shot's route (or the suggested one) and, for H3 shots, how H3 makes it.
+  // The rebuild with each shot's route (or the suggested one) and, for a remade shot, how long its take is.
   view(r) {
     const planned = new Map((r.plan?.shots || []).map((p) => [p.index, p]))
     return {
       ...r,
+      toPaint: r.plan ? this.framesToPaint(r) : 0,
+      toFilm: r.plan ? this.shotsToFilm(r).map((p) => p.h3.seconds) : [],
       shots: r.shots.map((s) => {
         const p = planned.get(s.index)
         const suggested = s.reading ? defaultRoute(s.reading.kind) : null
         const route = p?.route || null
-        return { ...s, route, suggested, ...((route || suggested) === 'h3' && { h3: h3Length(s.duration) }), frames: r.frames[s.index] || null, take: r.takes[s.index] || null }
+        return { ...s, route, suggested, prompt: p?.prompt || null, clip: p?.file || null, h3: takeLength(s.duration), frames: r.frames[s.index] || null, take: r.takes[s.index] || null }
       })
     }
   }

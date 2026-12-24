@@ -7,7 +7,7 @@ import { useEffect, useRef } from 'react'
 // screen, and one settled still frame for Reduce motion (the app's own setting, html.rm, or the system's).
 
 export const RED = [244, 72, 89]
-export const PINK = [241, 157, 172]
+export const PINK = [176, 176, 176]
 export const CREAM = [244, 236, 220]
 export const rgba = ([r, g, b], a) => `rgba(${r},${g},${b},${a})`
 export const rand = (a, b) => a + Math.random() * (b - a)

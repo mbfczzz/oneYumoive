@@ -1,124 +1,95 @@
-// A turnaround sheet: five views of a character, turning around, from one picture of them. matlod's Turnaround LoRA
-// for MiniMax H3 (Contact-Sheet diffusion: five still pictures packed where a short video would go, so H3's
-// shot-to-shot consistency keeps one person across five angles) with matlowai's H3 Contact Sheet nodes, which pack
-// and unpack the five pictures around a stock sampler. The graph follows the node pack's own example: ref2va H3,
-// the LoRA through the stock loader, res_multistep / simple, 28 steps. Both downloads are the person's to make
-// (Recommended shelf and Setup); the LoRA keeps MiniMax's H3 Community Licence, the nodes their own (GPL).
-// Tried on Tess and Theo (2026-11-10, 512 px, a 4090, about a minute a sheet): at strength 1 the first views barely
-// turn and hair swings over the face; at 1.3 the camera goes front, three-quarter, profile with the face held. Some
-// seeds roll the camera sideways instead of turning, so each sheet gets a new seed. The studio-background wording
-// also rolls the camera with this checkpoint (the model card says only its s400 checkpoint honours it), so it isn't
-// offered.
-export const DEFAULT_STRENGTH = 1.3
-import { notOnIvCloud } from './ivcloudgates.js'
+// A turnaround sheet: five views of a character, turning around, from one picture of them. Each view is one picture the
+// relay's picture model makes from that picture (images.js, one set of five), then a strip of all five is put together
+// here. A sheet is saved when it starts, so it's still there if the page or IV Studio closes while it's being made.
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { RECOMMENDED } from './recommended.js'
+import ffmpegStatic from 'ffmpeg-ffprobe-static'
 
-export const TURNAROUND_LORA = RECOMMENDED.find((r) => r.id === 'rec-turnaround')
-export const CONTACT_SHEET_CLASSES = ['H3ContactSheet', 'H3ContactSheetDecode']
-const MODEL = { unet: 'minimax_h3_ref2va_pruned_int8_convrot.safetensors', clip: 'qwen3vl_32b_minimax_h3_int4_convrot.safetensors', vae: 'minimax_h3_video_vae_int8_convrot.safetensors' }
-export const SIZES = [512, 768, 1024]
-// What the LoRA was trained on: the camera orbiting a subject that starts facing it.
-export const turnaroundPrompt = ({ studio = false } = {}) => `the camera orbits the subject of <Picture 1> ninety degrees clockwise${studio ? ', neutral studio background, constant lighting' : ''}`
+export const VIEWS = [
+  ['front', '正面', 'seen straight from the front, looking at the camera'],
+  ['three-quarter', '四分之三侧', 'turned about 45 degrees to their left, so the camera sees a three-quarter view'],
+  ['profile', '侧面', 'turned a full 90 degrees, so the camera sees a clean side profile'],
+  ['back three-quarter', '斜后方', 'turned about 135 degrees, so the camera sees them from behind and to the side'],
+  ['back', '背面', 'turned completely away, seen straight from behind']
+]
+export const viewPrompt = (how, note = '') => `A character turnaround view of the person in the reference picture: the same face, hair, build, outfit, shoes and accessories, ${how}. Full body from head to feet, standing upright and relaxed, centred, plain light grey studio background, soft even light, natural photographic detail.${note ? ` ${note}` : ''}`
 
-export function turnaroundGraph({ ref, lora, size = 512, seed = 42, strength = 1, studio = false, prefix }) {
-  return {
-    unet: { class_type: 'UNETLoader', inputs: { unet_name: MODEL.unet, weight_dtype: 'default' } },
-    lora: { class_type: 'LoraLoaderModelOnly', inputs: { model: ['unet', 0], lora_name: lora, strength_model: strength } },
-    clip: { class_type: 'CLIPLoader', inputs: { clip_name: MODEL.clip, type: 'minimax', device: 'default' } },
-    vae: { class_type: 'VAELoader', inputs: { vae_name: MODEL.vae } },
-    ref: { class_type: 'LoadImage', inputs: { image: ref } },
-    sheet: { class_type: 'H3ContactSheet', inputs: { clip: ['clip', 0], vae: ['vae', 0], prompt: turnaroundPrompt({ studio }), ref_image: ['ref', 0], size } },
-    guider: { class_type: 'BasicGuider', inputs: { model: ['lora', 0], conditioning: ['sheet', 0] } },
-    sigmas: { class_type: 'BasicScheduler', inputs: { model: ['lora', 0], scheduler: 'simple', steps: 28, denoise: 1 } },
-    sampler: { class_type: 'KSamplerSelect', inputs: { sampler_name: 'res_multistep' } },
-    noise: { class_type: 'RandomNoise', inputs: { noise_seed: seed } },
-    run: { class_type: 'SamplerCustomAdvanced', inputs: { noise: ['noise', 0], guider: ['guider', 0], sampler: ['sampler', 0], sigmas: ['sigmas', 0], latent_image: ['sheet', 1] } },
-    decode: { class_type: 'H3ContactSheetDecode', inputs: { vae: ['vae', 0], samples: ['run', 0] } },
-    // node ids sort as views, then strip: the job's outputs keep that order
-    s1views: { class_type: 'SaveImage', inputs: { images: ['decode', 0], filename_prefix: `${prefix}_view` } },
-    s2strip: { class_type: 'SaveImage', inputs: { images: ['decode', 1], filename_prefix: `${prefix}_strip` } }
-  }
-}
-
-// What's missing before a sheet can be made: the nodes, the LoRA (its path as ComfyUI lists it, when found).
-export function turnaroundReady(info = {}) {
-  const loras = info.LoraLoaderModelOnly?.input?.required?.lora_name?.[0] || info.LoraLoaderModelOnly?.input?.required?.lora_name?.[1]?.options || []
-  const lora = loras.find((n) => n.split(/[\\/]/).pop() === TURNAROUND_LORA.match) || null
-  const nodes = CONTACT_SHEET_CLASSES.every((c) => info[c])
-  return { nodes, lora, ready: nodes && !!lora }
-}
+const DONE = ['success', 'error', 'cancelled']
 
 export class Turnarounds {
-  constructor({ dataDir, studio }) {
+  constructor({ dataDir, studio, images }) {
     this.dir = path.join(dataDir, 'turnarounds')
     this.studio = studio
+    this.images = images
   }
   file = (id) => path.join(this.dir, id, 'sheet.json')
+  save(sheet) {
+    fs.mkdirSync(path.dirname(this.file(sheet.id)), { recursive: true })
+    fs.writeFileSync(this.file(sheet.id), JSON.stringify(sheet, null, 2))
+    return sheet
+  }
+  read(id) {
+    try {
+      return JSON.parse(fs.readFileSync(this.file(id), 'utf8'))
+    } catch {
+      return null
+    }
+  }
   // every sheet, newest first (characterId: only that character's)
-  list(characterId = null) {
+  async list(characterId = null) {
     if (!fs.existsSync(this.dir)) return []
-    return fs
-      .readdirSync(this.dir)
-      .map((id) => {
-        try {
-          return JSON.parse(fs.readFileSync(this.file(id), 'utf8'))
-        } catch {
-          return null
-        }
-      })
-      .filter((s) => s && (!characterId || s.characterId === characterId))
-      .sort((a, b) => String(b.at).localeCompare(String(a.at)))
+    const sheets = fs.readdirSync(this.dir).map((id) => this.read(id)).filter((s) => s && (!characterId || s.characterId === characterId))
+    return (await Promise.all(sheets.map((s) => this.settle(s)))).sort((a, b) => String(b.at).localeCompare(String(a.at)))
   }
-  async status() {
-    const st = this.studio()
-    const info = await st.comfy.objectInfo().catch(() => ({}))
-    return { ...turnaroundReady(info), lora_id: TURNAROUND_LORA.id, size: TURNAROUND_LORA.size }
-  }
-  remove(id) {
+  async remove(id) {
     if (!/^[\w-]+$/.test(id)) throw new Error('No such sheet.')
+    const sheet = this.read(id)
+    if (sheet?.setId) await this.images().delete(sheet.setId).catch(() => {})
     fs.rmSync(path.join(this.dir, id), { recursive: true, force: true })
     return true
   }
-  // characterId (its face picture) or picture; size per view (512 takes about a minute on a 4090)
-  async make({ characterId = null, picture = null, size = 512, seed = Math.floor(Math.random() * 1e9), strength = DEFAULT_STRENGTH, studioBackground = false }) {
+  // characterId (its face picture) or picture; note: anything to keep in mind; spend: agreed in the window
+  async make({ characterId = null, picture = null, note = '', model = null, spend = null } = {}) {
     const st = this.studio()
-    notOnIvCloud(st.comfy, 'Turnaround sheets', { plural: true })
-    if (st.comfy.hosted) throw new Error('Turnaround sheets run on this PC’s ComfyUI or your own cloud (RunPod, Modal).')
     const ch = characterId ? st.characters().find((c) => c.id === characterId) : null
     if (characterId && !ch) throw new Error('No such character.')
     const ref = picture || (ch && st.facePicture(ch, st.resourcesDir))
     if (!ref || !fs.existsSync(ref)) throw new Error(ch ? `${ch.name} has no face picture yet. Add one first.` : 'Pick a picture of the character.')
-    if (!SIZES.includes(size)) throw new Error(`Size is ${SIZES.join(', ')} pixels a view.`)
-    const ready = turnaroundReady(await st.comfy.objectInfo().catch(() => ({})))
-    if (!ready.nodes) throw new Error('Turnaround sheets need the H3 Contact Sheet node pack. Install it from Settings → Setup, then restart ComfyUI.')
-    if (!ready.lora) throw new Error(`Turnaround sheets need the Turnaround LoRA (${Math.round(TURNAROUND_LORA.size / 1e6)} MB). Download it from LoRAs → Recommended.`)
-    const id = `ta${Date.now().toString(36)}`
-    const graph = turnaroundGraph({ ref: await st.comfy.upload(ref, 'iv_studio/turnaround'), lora: ready.lora, size, seed, strength, studio: studioBackground, prefix: `iv_studio/turnaround/${id}` })
-    const job = await st.submitGraph({ kind: 'turnaround', graph, name: `Turnaround${ch ? ` of ${ch.name}` : ''}`, plan: { images: true, turnaround: { characterId, size, seed, strength } } })
-    let j = job
-    for (const end = Date.now() + 20 * 60e3; Date.now() < end; await new Promise((r) => setTimeout(r, 3000))) {
-      j = await st.refreshJob(job.id)
-      if (['success', 'error', 'cancelled'].includes(j.status)) break
-    }
-    if (j.status !== 'success') throw new Error(j.error || `The sheet ${j.status || 'took too long'}.`)
-    const dir = path.join(this.dir, id)
-    fs.mkdirSync(dir, { recursive: true })
-    const imgs = (j.outputs || []).filter((o) => o.kind === 'image')
-    const copies = []
-    for (const o of imgs) {
-      // kept in IV Studio's data folder: a local render is copied out of ComfyUI's output, a cloud one downloaded
-      const got = await st.localCopy(o, dir)
-      const to = path.join(dir, path.basename(got))
-      if (path.resolve(got) !== path.resolve(to)) fs.copyFileSync(got, to)
-      copies.push(to)
-    }
-    const strip = copies.find((f) => /_strip/.test(path.basename(f))) || null
-    const views = copies.filter((f) => f !== strip)
-    if (views.length < 5) throw new Error(`The sheet came back with ${views.length} views instead of 5.`)
-    const sheet = { id, characterId, name: ch?.name || path.basename(ref), ref, size, seed, strength, studioBackground, views, strip, jobId: j.id, at: new Date().toISOString() }
-    fs.writeFileSync(this.file(id), JSON.stringify(sheet, null, 2))
+    const extra = [ch?.look, note].map((s) => String(s || '').trim()).filter(Boolean).join('. ')
+    const set = await this.images().create({ mode: 'reference', model, prompts: VIEWS.map(([, , how]) => viewPrompt(how, extra)), refs: [ref], aspect: '2:3', name: `转身图${ch ? ` ${ch.name}` : ''}`, tag: 'turnaround', spend })
+    const sheet = this.save({ id: `ta${Date.now().toString(36)}`, characterId, name: ch?.name || path.basename(ref), ref, setId: set.id, status: 'running', views: [], strip: null, at: new Date().toISOString() })
+    this.images().settled(set.id).then(() => this.settle(sheet)).catch(() => {})
     return sheet
+  }
+  // A sheet as it is now: once its set is done, the views are copied beside it and the strip is made, once.
+  settle(sheet) {
+    if (DONE.includes(sheet.status) || !sheet.setId) return sheet
+    const busy = (this.settling ||= new Map())
+    if (!busy.has(sheet.id)) busy.set(sheet.id, this.settleOnce(sheet).finally(() => busy.delete(sheet.id)))
+    return busy.get(sheet.id)
+  }
+  async settleOnce(sheet) {
+    const set = await this.images().get(sheet.setId).catch(() => null)
+    if (!set) return this.save({ ...sheet, status: 'error', error: '这组图片已经被删除。' })
+    if (!DONE.includes(set.status)) return { ...sheet, progress: set.progress }
+    const views = (set.files || []).map((f) => {
+      const no = Number(/_(\d+)\.png$/.exec(f)?.[1]) - 1
+      const to = path.join(this.dir, sheet.id, `view_${no + 1}.png`)
+      fs.copyFileSync(f, to)
+      return { file: to, view: VIEWS[no]?.[0] || 'other', label: VIEWS[no]?.[1] || '' }
+    })
+    if (!views.length) return this.save({ ...sheet, status: set.status === 'cancelled' ? 'cancelled' : 'error', error: set.error || null })
+    const strip = views.length > 1 ? path.join(this.dir, sheet.id, 'strip.png') : null
+    if (strip) await this.join(views.map((v) => v.file), strip).catch(() => {})
+    return this.save({ ...sheet, status: 'success', views, strip: strip && fs.existsSync(strip) ? strip : null, ...(set.note ? { note: set.note } : {}) })
+  }
+  join(files, out) {
+    const vf = `${files.map((_, i) => `[${i}:v]scale=-2:1024[v${i}]`).join(';')};${files.map((_, i) => `[v${i}]`).join('')}hstack=inputs=${files.length}[o]`
+    return new Promise((resolve, reject) => {
+      const p = spawn(ffmpegStatic.ffmpegPath, ['-v', 'error', '-y', ...files.flatMap((f) => ['-i', f]), '-filter_complex', vf, '-map', '[o]', '-frames:v', '1', out], { windowsHide: true })
+      p.on('error', reject)
+      p.on('close', (code) => (code === 0 ? resolve() : reject(new Error('Couldn’t put the views together.'))))
+    })
   }
 }

@@ -24,12 +24,6 @@ export function publicGuard(s) {
   out.hasIncognitoPin = !!s?.incognitoPin
   return out
 }
-// A settings:set patch from the window, with every guard key taken out (they change only through the guard's own calls).
-export function withoutGuard(patch) {
-  const out = { ...(patch || {}) }
-  for (const k of GUARD_KEYS) delete out[k]
-  return out
-}
 
 // ---------- the PIN ----------
 export const PIN_MIN = 4

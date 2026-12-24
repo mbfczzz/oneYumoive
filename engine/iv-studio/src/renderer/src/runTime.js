@@ -8,5 +8,5 @@ export function runTime(run, { now = new Date(), locale } = {}) {
   if (Number.isNaN(d.getTime())) return null
   const date = d.toLocaleDateString(locale, { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) })
   const time = d.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' })
-  return { label: `${run.finishedAt ? 'Finished' : 'Started'} ${date}, ${time}`, title: d.toLocaleString(locale, { dateStyle: 'full', timeStyle: 'medium' }), at: d.toISOString() }
+  return { label: `${run.finishedAt ? '完成于' : '开始于'} ${date}, ${time}`, title: d.toLocaleString(locale, { dateStyle: 'full', timeStyle: 'medium' }), at: d.toISOString() }
 }

@@ -3,10 +3,9 @@
 // they are what people move and back up; music videos, sequences and other workflows can follow.
 //
 // The file is a zip (interchange.js writeZip) holding:
-//   manifest.json  what wrote it (format version and IV Studio version), what is inside, the LoRAs and models it
-//                  needs by name (they are never packed), and the plain list of files with their sizes
+//   manifest.json  what wrote it (format version and IV Studio version), what is inside, and the plain list of files with their sizes
 //   project.json   the film's record, each shot's renders record (Studio project) and its jobs, the edit, the
-//                  characters it uses (their words and pictures, never their LoRA files) and, if ticked, voices
+//                  characters it uses (their words and pictures) and, if ticked, voices
 //   files/...      the pictures, videos and sounds those records point at: the chosen finals, the edit's media,
 //                  sketches, faces and place pictures, music. Previews only if ticked; voices and spoken lines
 //                  only if ticked, as a voice is someone's own.
@@ -105,7 +104,7 @@ function walk(v, visit, keys = []) {
 // ---------- saving ----------
 
 // What a film's project file would hold, without writing anything: the records ready to go, the files to copy in,
-// the LoRAs and models it needs and notes on anything left out. deps: { dataDir, films (Productions), edits }.
+// and notes on anything left out. deps: { dataDir, films (Productions), edits }.
 // previews: also the takes of each shot's newest hunt. voices: also its voices and spoken lines.
 export function planPack(filmId, { dataDir, films, edits }, { previews = false, voices = false } = {}) {
   const studio = films.studio()
@@ -259,7 +258,7 @@ export function planPack(filmId, { dataDir, films, edits }, { previews = false, 
     }
   }
 
-  // ---- the characters it uses: words and pictures, never LoRA files ----
+  // ---- the characters it uses: words and pictures ----
   const charIds = new Set()
   for (const c of film.cast || []) if (c?.characterId) charIds.add(c.characterId)
   for (const sc of film.scenes || []) for (const sh of sc.shots || []) if (sh.character && sh.character !== 'none') charIds.add(sh.character)
@@ -300,34 +299,10 @@ export function planPack(filmId, { dataDir, films, edits }, { previews = false, 
   // ---- last, what each render was made from (videos only when they're in the file anyway) ----
   for (const e of jobsToWalk) e.jobs = e.jobs.map((j) => walk(j, visitor('job')))
 
-  // ---- what it needs that never goes in the file ----
-  const needs = needsOf({ film, characters: characters.map((c) => all.find((x) => x.id === c.id) || c), jobs: shots.flatMap((e) => e.jobs) })
   const project = { film: filmOut, shots, edit, characters, voices: voiceList }
   const shotCount = (film.scenes || []).reduce((t, s) => t + (s.shots || []).length, 0)
   const contents = { scenes: (film.scenes || []).length, shots: shotCount, renders, previews: previewFiles, characters: characters.length, voices: voiceList.length, edit: !!edit, files: files.length, bytes: files.reduce((t, x) => t + x.bytes, 0) }
-  return { film, project, files, notes, needs, contents, previews, voices, homeForms, dataForms }
-}
-
-// LoRAs, RefMods and model files a film's records name (character LoRAs, the look's LoRAs, each render's), each once.
-export function needsOf({ film, characters = [], jobs = [] }) {
-  const loras = new Map()
-  const refmods = new Set()
-  const models = new Set()
-  const rel = (s) => typeof s === 'string' && s.trim() && !isPath(s) && s.length < 300
-  const addLora = (name, hash = null) => rel(name) && !loras.has(name.toLowerCase()) && loras.set(name.toLowerCase(), { name, hash: typeof hash === 'string' && /^[a-f0-9]{8,64}$/i.test(hash) ? hash : null })
-  for (const c of characters) {
-    addLora(c.lora, c.loraHash || c.sha256)
-    for (const l of c.models?.h3?.loras || []) addLora(l?.name, l?.hash || l?.sha256)
-    for (const r of [c.refmod, c.voiceRefmod, c.visualRefmod]) if (rel(r)) refmods.add(r)
-  }
-  for (const l of film?.look?.loras || []) addLora(l?.name, l?.hash || l?.sha256)
-  for (const j of jobs) {
-    const r = j.plan?.request || {}
-    for (const l of r.extraLoras || []) addLora(l?.name, l?.hash || l?.sha256)
-    for (const m of r.refmods || []) if (rel(m?.name)) refmods.add(m.name)
-    for (const m of [r.textEncoder, r.vae, j.plan?.resolved?.model]) if (rel(m) && /\.(safetensors|sft|gguf|ckpt|pt)$/i.test(m)) models.add(m)
-  }
-  return { loras: [...loras.values()], refmods: [...refmods], models: [...models] }
+  return { film, project, files, notes, contents, previews, voices, homeForms, dataForms }
 }
 
 // Size and contents of a film's project file, for the save dialog and the MCP's estimate_project_file.
@@ -340,7 +315,6 @@ export function estimatePack(filmId, deps, opts = {}) {
     size: gb(plan.contents.bytes + json),
     contents: plan.contents,
     files: plan.files.map((f) => ({ name: f.name.slice(6), what: f.what, kind: f.kind, bytes: f.bytes })),
-    needs: plan.needs,
     notes: plan.notes,
     previews: !!opts.previews,
     voices: !!opts.voices
@@ -358,7 +332,6 @@ export function pack(filmId, outFile, deps, opts = {}) {
     kind: 'film',
     name: plan.film.name,
     contents: plan.contents,
-    needs: plan.needs,
     files: plan.files.map((f) => ({ name: f.name, bytes: f.bytes, kind: f.kind, what: f.what }))
   }
   const projectText = JSON.stringify(plan.project)
@@ -380,7 +353,7 @@ export function pack(filmId, outFile, deps, opts = {}) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
-  return { file: outFile, bytes: fs.statSync(outFile).size, contents: plan.contents, notes: plan.notes, needs: plan.needs }
+  return { file: outFile, bytes: fs.statSync(outFile).size, contents: plan.contents, notes: plan.notes }
 }
 
 // ---------- opening ----------
@@ -650,7 +623,7 @@ const newId = (n, exists) => {
 }
 
 // Opens a project file as a new film. deps: { dataDir, films (Productions), edits }. Returns { filmId, name, shots,
-// characters: [{ name, from }], voices, files, bytes, notes, needs }.
+// characters: [{ name, from }], voices, files, bytes, notes }.
 export function openProjectFile(file, { dataDir, films, edits }, { limits = LIMITS } = {}) {
   const studio = films.studio()
   const { manifest, project, entries, refs } = readProjectFile(file, { limits })
@@ -836,7 +809,6 @@ export function openProjectFile(file, { dataDir, films, edits }, { limits = LIMI
     files: dest.size,
     bytes,
     notes,
-    needs: isObj(manifest.needs) ? cleanNeeds(manifest.needs) : { loras: [], refmods: [], models: [] },
     savedBy: isObj(manifest.app) && typeof manifest.app.version === 'string' ? manifest.app.version.slice(0, 40) : null
   }
 }
@@ -858,26 +830,4 @@ function namesIn(dir, fileOf) {
   })
 }
 
-// The manifest's needs, kept to plain names (it came from the file).
-function cleanNeeds(n) {
-  const names = (xs) => (Array.isArray(xs) ? xs : []).filter((x) => typeof x === 'string' && x.length < 300 && !isPath(x)).slice(0, 500)
-  const loras = (Array.isArray(n.loras) ? n.loras : [])
-    .filter((l) => isObj(l) && typeof l.name === 'string' && l.name.length < 300 && !isPath(l.name))
-    .slice(0, 500)
-    .map((l) => ({ name: l.name, hash: typeof l.hash === 'string' && /^[a-f0-9]{8,64}$/i.test(l.hash) ? l.hash : null }))
-  return { loras, refmods: names(n.refmods), models: names(n.models) }
-}
 
-// Which of a film's LoRAs and RefMods this ComfyUI doesn't list. have: { loras, refmods } (Studio.choices()). A LoRA
-// counts as there when ComfyUI has it in another folder too (same file name).
-export function missingFrom(needs, have) {
-  const key = (s) => String(s).replace(/\\/g, '/').toLowerCase()
-  const base = (s) => key(s).split('/').pop()
-  const loras = new Set((have?.loras || []).map(key))
-  const loraBases = new Set((have?.loras || []).map(base))
-  const refmods = new Set((have?.refmods || []).map(key))
-  return {
-    loras: (needs?.loras || []).filter((l) => !loras.has(key(l.name)) && !loraBases.has(base(l.name))),
-    refmods: (needs?.refmods || []).filter((r) => !refmods.has(key(r)))
-  }
-}

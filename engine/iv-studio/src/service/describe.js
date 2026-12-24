@@ -24,8 +24,6 @@ export function tidy(a) {
   if (!sentence) throw new Error('The writer gave no description.')
   return { sentence, tags }
 }
-// What a search matches: the sentence and tags.
-export const searchText = (about) => (about ? `${about.sentence} ${(about.tags || []).join(' ')}` : '')
 
 // JPEG frames of a file as base64 (three from a clip, one from a picture, at most 448 px wide), for a writer that
 // can see. The LoRA maker's captions use it too (loracaptions.js).
@@ -55,9 +53,9 @@ function durationOf(ffmpeg, file) {
 }
 
 export class Describer {
-  // files(): [{ path, type }] in the Library, newest first; idle(): Promise<bool>, true when ComfyUI has nothing to do;
+  // files(): [{ path, type }] in the Library, newest first; idle(): Promise<bool>, true when it may work;
   // enabled(): the setting; writer(): Promise<{ name, vision }> (localWriterModel); chat: localChat
-  constructor({ dataDir, ffmpeg, files, idle, enabled, writer, chat, onChange = () => {}, everyMs = 20000 }) {
+  constructor({ dataDir, ffmpeg, files, idle = async () => true, enabled, writer, chat, onChange = () => {}, everyMs = 20000 }) {
     this.file = path.join(dataDir, 'library-index.json')
     Object.assign(this, { ffmpeg, files, idle, enabled, writer, chat, onChange, everyMs })
     this.index = this.read()
@@ -133,13 +131,13 @@ export class Describer {
     this.onChange(this.status())
     try {
       const w = await this.writer()
-      if (!w.vision) throw new Error(`${w.name} can't see pictures, so the Library isn't described. Choose a vision model in Settings → Prompt writer.`)
+      if (!w.vision) throw new Error(`${w.model || '现在的文本模型'} 看不了图片，所以没法给素材写说明。请在网站设置里换一个能看图的文本模型。`)
       const images = await this.frames(next.path)
       if (!images.length) throw Object.assign(new Error('No frames could be read.'), { file: true })
-      const answer = tidy(await this.chat({ model: w.name, system: SYSTEM, schema: SCHEMA, temperature: 0.2, ctx: 8192, maxTokens: 400, timeoutMs: 180000, signal: abort.signal, messages: [{ role: 'user', content: `${images.length > 1 ? `${images.length} frames from one video, in order.` : 'One picture.'} Describe it.`, images }] }))
+      const answer = tidy(await this.chat({ model: w.model, system: SYSTEM, schema: SCHEMA, temperature: 0.2, maxTokens: 400, timeoutMs: 180000, signal: abort.signal, messages: [{ role: 'user', content: `${images.length > 1 ? `${images.length} frames from one video, in order.` : 'One picture.'} Describe it.`, images }] }))
       // the file may have moved on while it was looked at
       if (abort.signal.aborted) return { skipped: 'paused' }
-      this.index[this.key(next.path)] = { file: next.path, mtime: Math.round(fs.statSync(next.path).mtimeMs), ...answer, model: w.name, at: new Date().toISOString() }
+      this.index[this.key(next.path)] = { file: next.path, mtime: Math.round(fs.statSync(next.path).mtimeMs), ...answer, model: w.model, at: new Date().toISOString() }
       this.save()
       this.error = null
       return { described: next.path, ...answer }

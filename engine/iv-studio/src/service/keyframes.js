@@ -1,28 +1,18 @@
 // Keyframes: pictures in order become one video that moves from each picture to the next (and, looped, back to the
-// first). Three ways to render it, picked by `join`:
-//   onetake   up to KEYFRAME_MAX pictures in one H3 shot of up to 15 s: H3 Multishot's H3Keyframes anchors every
-//             picture at its frame (plan.js keyframes), so there are no joins at all
-//   carried   a chain: move 1 is H3 first/last frame (picture 1 -> 2); each later move continues the one before
-//             (its last 22 frames pinned, so the motion carries across) and ends on its picture (plan.js: continue
-//             with a picture). The last move's file is the whole video, as with Sequences' shot by shot
-//   plain     every move its own first/last-frame shot, joined back to back in Edit
-//   auto      onetake when it fits and this ComfyUI has H3Keyframes, else carried
-// The pure parts (the moves, the choice, timing, positions, keys) are tested without ComfyUI (test/keyframes.mjs).
+// first). Every move is its own shot on the relay, first frame one picture and last frame the next, so neighbouring
+// moves meet on the same picture and join back to back in Edit without a jump.
+// The pure parts (the moves, timing, prompts, keys) need no relay.
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { applyOps } from './timeline.js'
-import { KEYFRAME_MAX, resolveFrames } from './plan.js'
 
-export const KF_JOINS = ['auto', 'onetake', 'carried', 'plain']
-export const KF_SOUNDS = ['song', 'h3', 'silent']
+export const KF_SOUNDS = ['song', 'h3', 'silent'] // h3: the moves' own sound
 export const KF_ASPECTS = ['16:9', '9:16', '1:1']
 export const KF_PICTURES = 24
-export const KF_MIN = 2 // seconds a move takes, at least
-export const KF_MAX = 15 // H3's longest shot
-export const KF_ONETAKE_MAX = 15
-export const KF_OVERLAP = 22 // frames a carried move pins from the one before (Sequences' shot-by-shot number)
-export const KF_DEFAULTS = { join: 'auto', loop: false, pace: 4, sound: 'silent', aspect: '16:9', megapixels: 0.6 }
+export const KF_MIN = 4 // seconds a move takes, at least
+export const KF_MAX = 15
+export const KF_DEFAULTS = { loop: false, pace: 4, sound: 'silent', aspect: '16:9' }
 const PICTURE = /\.(png|jpe?g|webp|bmp)$/i
 const round3 = (n) => +n.toFixed(3)
 const now = () => new Date().toISOString()
@@ -56,69 +46,20 @@ export function movesOf(kf) {
 
 export const totalSeconds = (moves) => round3(moves.reduce((s, m) => s + m.seconds, 0))
 
-// How it renders: the join asked for, or (auto) one take when the pictures fit in one shot and this ComfyUI can.
-export function modeOf(kf, { hasKeyframes = true } = {}) {
-  const moves = movesOf(kf)
-  const anchors = moves.length + 1
-  const fits = hasKeyframes && moves.length >= 1 && anchors <= KEYFRAME_MAX && totalSeconds(moves) <= KF_ONETAKE_MAX
-  if (kf.join === 'onetake') return fits ? 'onetake' : null
-  if (kf.join === 'plain' || kf.join === 'carried') return kf.join
-  return fits ? 'onetake' : 'carried'
-}
-// Why one take can't be used, in words, or null.
-export function oneTakeProblem(kf, { hasKeyframes = true } = {}) {
-  const moves = movesOf(kf)
-  if (!hasKeyframes) return 'This ComfyUI has no H3 Multishot keyframes node. Install the node packs in Settings → Setup.'
-  if (moves.length + 1 > KEYFRAME_MAX) return `One take holds ${KEYFRAME_MAX} pictures at most${kf.loop ? ' (the loop back counts as one)' : ''}.`
-  if (totalSeconds(moves) > KF_ONETAKE_MAX) return `One take is ${KF_ONETAKE_MAX} s at most; these moves add up to ${totalSeconds(moves).toFixed(1)} s.`
-  return null
-}
-
-// One take: the pictures (the first again at the end when looped) at their frames on H3's grid. The last lands on
-// the shot's last frame. Returns { pictures, positions, seconds, frames }.
-export function oneTakePlan(kf) {
-  const moves = movesOf(kf)
-  const seconds = totalSeconds(moves)
-  const frames = resolveFrames(seconds)
-  const pictures = [moves[0].from, ...moves.map((m) => m.to)]
-  let t = 0
-  const positions = [0]
-  for (const m of moves) positions.push(Math.round(((t += m.seconds) / seconds) * (frames - 1)))
-  positions[positions.length - 1] = frames - 1
-  return { pictures, positions, seconds, frames }
-}
-
-// A carried move after the first is asked for its seconds plus the pinned frames it carries over, which come off
-// again: so it adds what was asked.
-export const carriedSeconds = (move) => round3(Math.min(KF_MAX, move.seconds + KF_OVERLAP / 24))
-
-// The prompt of a move (or of the one take): the whole video's idea and the move's own line.
+// The prompt of a move: the whole video's idea and the move's own line.
 export function movePrompt(kf, move) {
   const parts = [kf.idea?.trim(), move?.line?.trim()].filter(Boolean)
   return parts.join(' ') || 'The picture comes to life with gentle, natural motion and a slow camera move, flowing smoothly into the next picture.'
 }
-export function oneTakePrompt(kf) {
-  const moves = movesOf(kf)
-  const lines = moves.filter((m) => m.line?.trim()).map((m) => `From picture ${m.index + 1} to ${m.index + 2}${m.loopBack ? ' (back to the first)' : ''}: ${m.line.trim()}`)
-  return [kf.idea?.trim() || 'Gentle, natural motion and a slow camera move flow through each picture in turn.', ...lines].join('\n')
-}
 
-// What a render depends on: change any of it and the move (or the take) is changed since it was rendered.
-export function moveKey(kf, move, mode, prev = null) {
-  return JSON.stringify([mode, move.from.file, move.to.file, move.seconds, movePrompt(kf, move), kf.aspect, mode === 'carried' ? kf.megapixels : null, prev])
-}
-export function takeKey(kf) {
-  const p = oneTakePlan(kf)
-  return JSON.stringify(['onetake', p.pictures.map((x) => x.file), p.positions, p.seconds, oneTakePrompt(kf), kf.aspect])
-}
+// What a move depends on: change any of it and the move is changed since it was filmed.
+export const moveKey = (kf, move) => JSON.stringify([move.from.file, move.to.file, move.seconds, movePrompt(kf, move), kf.aspect])
 
 const clean = (kf) => ({
   ...kf,
-  join: KF_JOINS.includes(kf.join) ? kf.join : KF_DEFAULTS.join,
   sound: KF_SOUNDS.includes(kf.sound) ? kf.sound : KF_DEFAULTS.sound,
   aspect: KF_ASPECTS.includes(kf.aspect) ? kf.aspect : KF_DEFAULTS.aspect,
   pace: Math.min(KF_MAX, Math.max(KF_MIN, Number(kf.pace) || KF_DEFAULTS.pace)),
-  megapixels: [0.6, 0.9, 1.2].includes(Number(kf.megapixels)) ? Number(kf.megapixels) : KF_DEFAULTS.megapixels,
   loop: !!kf.loop
 })
 
@@ -157,7 +98,7 @@ export class Keyframes {
   }
 
   create({ name = '', pictures = [], idea = '', ...settings } = {}) {
-    const k = clean({ ...KF_DEFAULTS, ...settings, id: randomUUID().slice(0, 8), name: name.trim() || 'Keyframes', idea, pictures: [], moveSet: {}, jobs: {}, take: null, song: null, projectId: null, edits: [], createdAt: now() })
+    const k = clean({ ...KF_DEFAULTS, ...settings, id: randomUUID().slice(0, 8), name: name.trim() || 'Keyframes', idea, pictures: [], moveSet: {}, jobs: {}, song: null, projectId: null, edits: [], createdAt: now() })
     this.write(k)
     if (pictures.length) this.addPictures(k.id, pictures)
     if (settings.song) this.setSong(k.id, settings.song)
@@ -203,10 +144,10 @@ export class Keyframes {
     if (!song && k.sound === 'song') k.sound = 'silent'
     return this.write(k)
   }
-  // name, idea, join, loop, pace, sound, aspect, megapixels; move: { key, seconds, line }
+  // name, idea, loop, pace, sound, aspect; move: { key, seconds, line }
   save(id, { move, ...patch } = {}) {
     const k = this.get(id)
-    for (const f of ['name', 'idea', 'join', 'loop', 'pace', 'sound', 'aspect', 'megapixels']) if (f in patch) k[f] = patch[f]
+    for (const f of ['name', 'idea', 'loop', 'pace', 'sound', 'aspect']) if (f in patch) k[f] = patch[f]
     if (move?.key) {
       const cur = k.moveSet[move.key] || {}
       k.moveSet[move.key] = { ...cur, ...('seconds' in move ? { seconds: move.seconds == null ? undefined : Math.min(KF_MAX, Math.max(KF_MIN, Number(move.seconds))) } : {}), ...('line' in move ? { line: String(move.line || '') } : {}) }
@@ -225,88 +166,35 @@ export class Keyframes {
     return true
   }
 
-  async hasKeyframes() {
-    try {
-      return !!(await this.studio.comfy.objectInfo()).H3Keyframes
-    } catch {
-      return false
-    }
-  }
   project(k) {
-    if (!k.projectId) k.projectId = this.studio.createProject(`${k.name} (keyframes)`, null, null, 'keyframes').id
+    if (!k.projectId) k.projectId = this.studio.createProject(`${k.name}（关键帧）`, null, null, 'keyframes').id
     return k.projectId
   }
 
-  // Hunt one move (plain or carried), or the one take (index ignored). opts: { seed, speed, previews }.
-  async hunt(id, index = 0, opts = {}) {
-    const k = this.get(id)
-    const caps = { hasKeyframes: await this.hasKeyframes() }
-    const mode = modeOf(k, caps)
-    if (!mode) throw new Error(oneTakeProblem(k, caps))
-    if (k.pictures.length < 2) throw new Error('Add at least two pictures.')
-    const projectId = this.project(k)
-    const base = { projectId, aspect: k.aspect, character: 'none', ...(opts.seed != null ? { seed: opts.seed } : {}), ...(opts.speed ? { speed: opts.speed } : {}) }
-    if (mode === 'onetake') {
-      const p = oneTakePlan(k)
-      const j = await this.studio.generatePreviews({ ...base, mode: 'frames', prompt: oneTakePrompt(k), seconds: p.seconds, media: p.pictures.map((x) => ({ kind: 'picture', file: x.file })), keyframes: { positions: p.positions }, ...(opts.previews ? { previews: opts.previews } : {}) })
-      k.take = { previews: j.id, finish: null, key: takeKey(k) }
-      return this.record(k, j)
-    }
-    const moves = movesOf(k)
-    const move = moves[index]
-    if (!move) throw new Error(`No move ${Number(index) + 1}.`)
-    if (mode === 'plain' || index === 0) {
-      const j = await this.studio.generatePreviews({ ...base, mode: 'frames', prompt: movePrompt(k, move), seconds: move.seconds, media: [{ kind: 'picture', file: move.from.file }, { kind: 'picture', file: move.to.file }], ...(opts.previews ? { previews: opts.previews } : {}) })
-      k.jobs[move.key] = { previews: j.id, finish: null, key: moveKey(k, move, mode) }
-      return this.record(k, j)
-    }
-    // carried: continue from the move before's finished clip (its whole chain so far), ending on this picture
-    const v = this.view(id, caps)
-    const prev = v.moves[index - 1]
-    if (!prev.state.fresh || !prev.state.clip?.path) throw new Error(`Finish move ${index} first; move ${index + 1} carries on from it.`)
-    const j = await this.studio.generatePreviews({ ...base, mode: 'continue', prompt: movePrompt(k, move), seconds: carriedSeconds(move), megapixels: k.megapixels, overlapFrames: KF_OVERLAP, media: [{ kind: 'video', file: prev.state.clip.path }, { kind: 'picture', file: move.to.file }] })
-    k.jobs[move.key] = { previews: j.id, finish: null, key: moveKey(k, move, mode, prev.state.clip.path) }
-    return this.record(k, j)
-  }
-  record(k, j) {
-    k.jobLog = [...(k.jobLog || []), j.id]
-    this.write(k)
-    return j
-  }
-
-  // Finish a move's (or the take's) picked take. A carried chain finishes at its own size without DLSS, so the next
-  // move continues from it, as Sequences' shot by shot does; plain moves and the one take get the usual finish.
-  async finish(id, index = 0, { candidate = 1, speed } = {}) {
-    const k = this.get(id)
-    const mode = modeOf(k, { hasKeyframes: await this.hasKeyframes() })
-    const rec = mode === 'onetake' ? k.take : k.jobs[movesOf(k)[index]?.key]
-    if (!rec?.previews) throw new Error(mode === 'onetake' ? 'Hunt the take first.' : `Hunt move ${Number(index) + 1} first.`)
-    const opts = mode === 'carried' ? { megapixels: Math.max(0.5, k.megapixels), audio: 'pass', fps: 0, upscale2x: false } : { audio: 'pass' }
-    const j = await this.studio.finishCandidate({ jobId: rec.previews, candidate: Number(candidate), ...opts, ...(speed ? { speed } : {}) })
-    rec.finish = j.id
-    return this.record(k, j)
-  }
-
-  // Hunt everything that isn't finished and can start now (a carried chain only its next move).
-  async huntAll(id, opts = {}) {
-    const caps = { hasKeyframes: await this.hasKeyframes() }
-    const v = this.view(id, caps)
-    if (!v.mode) throw new Error(oneTakeProblem(this.get(id), caps))
-    if (v.mode === 'onetake') return { started: v.take?.state.busy || v.take?.state.fresh ? [] : [{ index: 0, jobId: (await this.hunt(id, 0, opts)).id }] }
+  // Films one move, or with index null every move that isn't filmed from its current pictures. spend: agreed in the
+  // window, which showed the price of just these moves.
+  async film(id, index = null, { spend = null } = {}) {
+    const v = this.view(id)
+    if (v.pictures.length < 2) throw new Error('Add at least two pictures.')
+    if (index != null && !v.moves[index]) throw new Error(`No move ${Number(index) + 1}.`)
+    const want = index != null ? [v.moves[index]] : v.moves.filter((m) => !m.state.fresh && !m.state.busy)
     const started = []
-    for (const m of v.moves) {
-      if (m.state.fresh || m.state.busy) continue
-      if (v.mode === 'carried' && !m.state.ready) break
-      started.push({ index: m.index, jobId: (await this.hunt(id, m.index, opts)).id })
-      if (v.mode === 'carried') break
+    for (const move of want) {
+      const k = this.get(id)
+      const projectId = this.project(k)
+      const j = await this.studio.generatePreviews({ projectId, aspect: k.aspect, character: 'none', mode: 'frames', prompt: movePrompt(k, move), seconds: move.seconds, previews: 1, media: [{ kind: 'picture', file: move.from.file }, { kind: 'picture', file: move.to.file }], audio: k.sound === 'h3', spend })
+      const was = k.jobs[move.key]
+      k.jobs[move.key] = { previews: j.id, finish: null, key: moveKey(k, move), ...(was?.finish ? { before: { finish: was.finish, key: was.key } } : {}) }
+      k.jobLog = [...(k.jobLog || []), j.id]
+      this.write(k)
+      started.push({ index: move.index, jobId: j.id })
     }
     return { started }
   }
 
-  // The keyframes video plus how it renders and each move's (or the take's) state.
-  view(id, caps = { hasKeyframes: true }) {
+  // The keyframes video plus each move's state.
+  view(id) {
     const k = this.get(id)
-    const mode = modeOf(k, caps)
     const job = (jid) => {
       if (!jid) return null
       try {
@@ -315,63 +203,46 @@ export class Keyframes {
         return null
       }
     }
-    const done = (j) => ['success', 'error', 'cancelled'].includes(j?.status)
-    const clipOf = (fj, kinds) => (fj?.status === 'success' ? kinds.map((kind) => fj.outputs?.find((o) => o.kind === kind)).find(Boolean) || null : null)
-    const stateOf = (rec, keyNow, kinds) => {
-      const previews = job(rec?.previews)
-      const finish = job(rec?.finish)
-      const clip = clipOf(finish, kinds)
-      return { previews, finish, clip, fresh: !!(clip && rec.key === keyNow), changed: !!rec?.key && rec.key !== keyNow, busy: !!((previews && !done(previews)) || (finish && !done(finish))) }
-    }
-    const moves = []
-    let prevClip = null
-    for (const m of movesOf(k)) {
-      if (mode === 'onetake') {
-        moves.push({ ...m, state: null })
-        continue
-      }
-      const carried = mode === 'carried'
-      const kinds = carried ? (m.index === 0 ? ['before_dlss', 'final'] : ['continued_before_dlss', 'continued', 'final']) : ['final']
-      const keyNow = moveKey(k, m, mode, carried && m.index > 0 ? prevClip : null)
-      const state = stateOf(k.jobs[m.key], keyNow, kinds)
-      state.ready = !carried || m.index === 0 || !!prevClip
-      moves.push({ ...m, state })
-      prevClip = carried ? (state.fresh ? state.clip?.path || null : null) : null
-    }
-    const take = mode === 'onetake' ? { ...oneTakePlan(k), state: stateOf(k.take, takeKey(k), ['final']) } : null
-    const finished = mode === 'onetake' ? (take.state.fresh ? 1 : 0) : moves.filter((m) => m.state?.fresh).length
-    const parts = mode === 'onetake' ? 1 : moves.length
-    return { ...k, mode, moves, take, seconds: totalSeconds(moves), finished, parts, oneTakeProblem: oneTakeProblem(k, caps) }
+    const moves = movesOf(k).map((m) => {
+      const rec = k.jobs[m.key]
+      const take = job(rec?.previews)
+      // a take that failed leaves the clip filmed before it
+      const failed = take && ['error', 'cancelled'].includes(take.status)
+      const used = failed && rec.before ? rec.before : rec
+      const clip = job(used?.finish)?.outputs?.find((o) => o.kind === 'final') || null
+      const keyNow = moveKey(k, m)
+      return { ...m, state: { take, clip, fresh: !!(clip && used.key === keyNow), changed: !!used?.key && used.key !== keyNow, busy: !!(take && !['success', 'error', 'cancelled'].includes(take.status)), error: failed ? take.error || '这一段没有生成成功。' : null } }
+    })
+    return { ...k, moves, seconds: totalSeconds(moves), finished: moves.filter((m) => m.state.fresh).length, parts: moves.length }
   }
+  // The view after asking the relay about the moves still being made; a move's one take is its final, free.
   async refresh(id) {
-    const k = this.get(id)
-    for (const jid of k.jobLog || []) {
+    for (const key of Object.keys(this.get(id).jobs)) {
+      const rec = this.get(id).jobs[key]
+      if (!rec?.previews || rec.finish) continue
       try {
-        const j = this.studio.getJob(jid, { refresh: false })
-        if (!['success', 'error', 'cancelled'].includes(j.status)) await this.studio.refreshJob(jid)
+        const j = await this.studio.refreshJob(rec.previews)
+        if (j.status !== 'success') continue
+        const f = await this.studio.finishCandidate({ jobId: j.id, candidate: 1, way: 'take' })
+        const k = this.get(id)
+        if (k.jobs[key]?.previews !== j.id) continue
+        k.jobs[key].finish = f.id
+        delete k.jobs[key].before
+        this.write(k)
       } catch {}
     }
-    return this.view(id, { hasKeyframes: await this.hasKeyframes() })
+    return this.view(id)
   }
 
-  // A new edit: the one take, the carried chain's last move (the whole chain), or the plain moves back to back on
-  // V1; the song on A1 from 0 (their own sound muted), or their own sound, or silence.
+  // A new edit: the moves back to back on V1; the song on A1 from 0 (their own sound muted), or their own sound, or
+  // silence.
   async assemble(id, { name = null } = {}) {
     const v = await this.refresh(id)
-    const files = []
-    if (v.mode === 'onetake') {
-      if (!v.take?.state.fresh) throw new Error('Finish the take first.')
-      files.push(v.take.state.clip.path)
-    } else if (v.mode === 'carried') {
-      const last = v.moves.at(-1)
-      if (!last?.state.fresh) throw new Error('Finish every move first: the last one carries the whole video.')
-      files.push(last.state.clip.path)
-    } else {
-      const missing = v.moves.filter((m) => !m.state.fresh).map((m) => m.index + 1)
-      if (missing.length) throw new Error(`Finish move${missing.length === 1 ? '' : 's'} ${missing.join(', ')} first.`)
-      files.push(...v.moves.map((m) => m.state.clip.path))
-    }
-    const e = this.edits.create(name || `${v.name} (keyframes)`)
+    if (!v.moves.length) throw new Error('Add at least two pictures.')
+    const missing = v.moves.filter((m) => !m.state.fresh).map((m) => m.index + 1)
+    if (missing.length) throw new Error(`Finish move${missing.length === 1 ? '' : 's'} ${missing.join(', ')} first.`)
+    const files = v.moves.map((m) => m.state.clip.path)
+    const e = this.edits.create(name || `${v.name}（关键帧）`)
     e.settings = { ...e.settings, format: v.aspect === '9:16' ? 'vertical' : v.aspect === '1:1' ? 'square' : '1080p', loudness: 'web' }
     const media = {}
     const ops = []

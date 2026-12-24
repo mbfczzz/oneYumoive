@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { reducedMotion } from '../a11y'
+import { fileUrl as exampleUrl } from './WorkflowExample'
+import { useEffect, useState } from 'react'
 import Stage from './Stage'
 import { ToolShelf, ShelfTile, Step, Choices, Summary, SummaryDock, SummaryFrame, ToolFlow, WorkflowNeeds } from './FlowKit'
-import { RunsDot, StatusPill } from './PageKit'
+import { RunsDot } from './PageKit'
 import { AspectTiles } from './CreateKit'
 import { SetCode } from './SettingsKit'
 import TileDelete from './TileDelete'
 import { fileUrl } from './edit/model'
-import MicButton from './MicButton'
 
 const ASPECTS = [
   ['16:9', 1280, 720],
@@ -14,11 +15,10 @@ const ASPECTS = [
   ['1:1', 1080, 1080]
 ]
 const RUNNING = ['running', 'queued']
-const base = (p) => String(p).split(/[\\/]/).pop()
 // a film's status as one pill (PageKit's STATUS colours), from what the list knows: a finished render, renders that
 // haven't finished, media in, or nothing yet
 const pill = (p) => (p.cover ? ['done', 'Rendered'] : p.renders ? ['next', 'No finished render'] : p.assets ? ['next', `${p.assets} media in`] : ['next', 'No media yet'])
-const FLOW = { input: 'Pictures, clips and sound', output: 'A finished edit, cut on the beat', runs: 'agent', runsLabel: 'A one-click style or your agent; renders on your PC' }
+const FLOW = { input: 'Pictures, clips and sound', output: 'A finished edit, cut on the beat', runs: 'agent', runsLabel: '一键风格不花钱' }
 
 // Set up the engine once, then films: create one or open one.
 export function ShinobiList({ openShinobi, notify, go }) {
@@ -27,9 +27,11 @@ export function ShinobiList({ openShinobi, notify, go }) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [log, setLog] = useState([])
+  const [dir, setDir] = useState(null) // the example videos
   const load = () => window.ivstudio.shinobi.status().then((s) => (setSt(s), s.installed && window.ivstudio.shinobi.projects().then(setList)))
   useEffect(() => {
     load()
+    window.ivstudio.app.info().then((i) => setDir(i.examplesDir || null), () => {})
     return window.ivstudio.shinobi.onLog((l) => setLog((x) => [...x.slice(-40), l]))
   }, [])
   async function install() {
@@ -66,17 +68,18 @@ export function ShinobiList({ openShinobi, notify, go }) {
         <WorkflowNeeds page="shinobi" />
       </Stage>
 
-      {/* the engine, once: one To set up line with one button (it used to fill the banner) */}
+      {/* the engine, once, beside what it makes */}
       {!st.installed && (
         <section className="sh-setup">
-          <div className="sh-setup-head">
-            <StatusPill status="next">To set up</StatusPill>
-            <b>Shinobi’s engine, once</b>
+          {dir && <video className="sh-setup-clip" src={exampleUrl(dir, 'shinobi.mp4')} poster={exampleUrl(dir, 'shinobi-3.webp')} muted loop playsInline autoPlay={!reducedMotion()} aria-hidden="true" />}
+          <div className="sh-setup-words">
+            <h2>素材放进来，直接出一条卡点成片</h2>
+            <p className="dim">自动找节拍、切镜头、加变速和字幕动画，选一种风格就能出片，不花积分。</p>
+            <button className="btn btn-primary" disabled={busy || !st.browser} onClick={install}>
+              {busy ? '正在安装…' : '安装剪辑引擎'}
+            </button>
+            <p className="small dim">{st.browser ? '只装一次，约 440 MB，装在服务器上。' : '服务器上还没有 Chrome 或 Chromium，装好以后刷新这一页。'}</p>
           </div>
-          <p className="small dim">{st.browser ? `About 440 MB in IV Studio’s own folder. It renders with ${base(st.browser).replace('.exe', '')} and IV Studio’s own ffmpeg, at a fixed version. Nothing else on your PC changes.` : 'About 440 MB. Shinobi needs Microsoft Edge or Google Chrome to draw frames: install one, then come back.'}</p>
-          <button className="btn btn-primary" disabled={busy || !st.browser} onClick={install}>
-            {busy ? 'Setting up…' : 'Set up Shinobi'}
-          </button>
         </section>
       )}
       {busy && log.length > 0 && <pre className="code cloud-log">{log.join('\n')}</pre>}
@@ -101,7 +104,7 @@ export function ShinobiList({ openShinobi, notify, go }) {
 }
 
 // One film: brief and media, a first cut from a recipe, the hand-off to an agent, renders.
-export function ShinobiProject({ projectId, notify, go }) {
+export function ShinobiProject({ named, missing, projectId, notify, go }) {
   const [p, setP] = useState(null)
   const [presets, setPresets] = useState([])
   const [lib, setLib] = useState(null)
@@ -117,7 +120,7 @@ export function ShinobiProject({ projectId, notify, go }) {
   const S = window.ivstudio.shinobi
   const load = () => S.project(projectId).then((x) => (setP(x), x))
   useEffect(() => {
-    load().then((x) => setBrief(x.brief))
+    load().then((x) => (setBrief(x.brief), named('shinobi-film', projectId, x.name || x.title)), () => missing(projectId))
     S.presets().then((list) => (setPresets(list), setPreset(list[0]?.name)))
   }, [projectId])
   const rendering = p?.renders.some((r) => RUNNING.includes(r.state))
@@ -223,7 +226,6 @@ Read the guides first (shinobi read_guide: agent, timeline, effects). Look at th
         <div className="create-steps">
           <Step n={1} title="What you bring" sub="What the film is, and the pictures, clips and sound it's cut from." done={p.assets.length ? `${p.assets.length} item${p.assets.length === 1 ? '' : 's'}` : false}>
             <textarea rows={4} value={brief} placeholder="What's the film? Mood, pace, length, aspect, music, the words on screen…" onChange={(e) => setBrief(e.target.value)} onBlur={() => S.saveBrief(projectId, brief)} />
-            <MicButton />
             <div className="media-actions">
               <button className="btn btn-small" onClick={() => act('Importing', async () => setP({ ...(await S.importFiles(projectId)), brief }))}>
                 + Files

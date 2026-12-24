@@ -19,6 +19,8 @@ model! {
         raw: Vec<Raw>, parse: Vec<ParseItem>, events: Vec<Event>, constraints: Vec<Constraint>,
         brief: Brief, prompts: Prompts, model: String, timeline: Vec<Clip>, audio: AudioMix,
         parent: String, last_step: String, last_device: String,
+        /// 片种交付物（话术、清单、提纲…），每个片种一份；prev 是短剧的上一集
+        sheets: BTreeMap<String, String>, prev: String,
     }
     Mix { people: String, scene: String, fx: String }
     Msg { id: String, role: String, text: String, options: Vec<String>, picked: String, key: String }
@@ -36,18 +38,24 @@ model! {
     }
     Prop { id: String, name: String, owner: String, note: String }
     /// 选词时把当时的描述一起存下；词库更新不影响旧项目
-    Pick { id: String, v: i64, name: String, text: String }
+    /// by/to：打斗招式由谁出、对谁用
+    Pick { id: String, v: i64, name: String, text: String, by: String, to: String, span: String }
     Change { id: String, actor_id: String, before: String, event: String, after: String }
     Knows { id: String, who: String, text: String }
-    Place { name: String, desc: String, asset: String, note: String }
-    Scene { id: String, title: String, start_ms: i64, end_ms: i64, purpose: String, event: String, carry: String, place: Place, env: Vec<Pick>, picks: Vec<Pick>, changes: Vec<Change>, knows: Vec<Knows> }
-    ActorPick { actor_id: String, picks: Vec<Pick>, note: String, strength: String }
+    Place { name: String, desc: String, asset: String, note: String, more: Vec<Detail> }
+    /// 一场戏里补充的局部图：门牌、桌面、道具…
+    Detail { id: String, asset: String, note: String }
+    /// edited：用户亲手改过，重排时保留；planned：排镜头时用的内容，和现在不一样就说明镜头旧了
+    Scene { edited: bool, planned: String, id: String, title: String, start_ms: i64, end_ms: i64, purpose: String, event: String, carry: String, place: Place, env: Vec<Pick>, picks: Vec<Pick>, changes: Vec<Change>, knows: Vec<Knows> }
+    ActorPick { actor_id: String, picks: Vec<Pick>, note: String, strength: String, cue: String, gaze: String, reply: String }
     Shot {
         id: String, scene_id: String, title: String, start_ms: i64, end_ms: i64, actors: Vec<String>, action: String, camera: String, light: String, sound: String,
-        state_in: String, state_out: String, still: String, still_ok: bool, still_prev: Vec<String>, note: String, picks: Vec<Pick>, acting: Vec<ActorPick>, prompt: String, locked: bool,
+        state_in: String, state_out: String, still: String, still_ok: bool, still_prev: Vec<String>, note: String, picks: Vec<Pick>, acting: Vec<ActorPick>, prompt: String, locked: bool, edited: bool,
     }
-    Line { id: String, actor_id: String, text: String, start_ms: i64, end_ms: i64, lang: String, tone: String, speed: String, locked: bool, audio: String, audio_ms: i64, audio_for: String, original_voice: bool, heard: bool }
-    Language { default: String, dialect: String, narrator: String, rates: BTreeMap<String, f64> }
+    Line { id: String, actor_id: String, text: String, start_ms: i64, end_ms: i64, lang: String, tone: String, speed: String, locked: bool, audio: String, audio_ms: i64, audio_for: String, original_voice: bool, heard: bool,
+        /// voice：这一句单独的音色；off：画外音；from：script 表示由口播稿拆出来
+        voice: String, off: bool, from: String }
+    Language { default: String, dialect: String, narrator: String, voice: String, rates: BTreeMap<String, f64> }
     Raw { id: String, text: String }
     /// 解析结果逐条保存，start/end 是原文里的字符位置
     ParseItem { id: String, raw_id: String, group: String, key: String, label: String, value: String, quote: String, start: usize, end: usize, status: String, question: String, options: Vec<String>, suggest: String, actor: String, ms: i64 }
@@ -56,8 +64,12 @@ model! {
     Constraint { id: String, kind: String, label: String, ms: i64, event_id: String, locked: bool, quote: String }
     Brief { text: String, edited: bool, confirmed_seq: i64, confirmed_version: i64, hash: String, keep_lines: bool }
     Prompts { edited: String, hash: String, confirmed: bool }
-    Clip { id: String, title: String, start_ms: i64, end_ms: i64, asset: String, job_id: String, in_ms: i64, out_ms: i64, transition: String, overlap_ms: i64, prev: Vec<String> }
-    AudioMix { source: String, duck: bool, keep_fx: bool, music: String, music_volume: i64, sub_pos: String, sub_check: bool, subs: Vec<Sub> }
+    Clip { id: String, title: String, start_ms: i64, end_ms: i64, asset: String, job_id: String, in_ms: i64, out_ms: i64, transition: String, overlap_ms: i64, prev: Vec<String>,
+        /// 声音先入：这一段的声音比画面早多少毫秒
+        lead_ms: i64 }
+    AudioMix { source: String, duck: bool, keep_fx: bool, music: String, music_volume: i64, sub_pos: String, sub_check: bool, subs: Vec<Sub>, fx: Vec<Sfx> }
+    /// 音效：跟着镜头走，at_ms 从镜头开头算
+    Sfx { id: String, shot_id: String, text: String, asset: String, at_ms: i64, volume: i64 }
     Sub { line_id: String, text: String, start_ms: i64, end_ms: i64 }
 }
 
@@ -76,6 +88,7 @@ impl Doc {
     }
     pub fn from_value(v: Value) -> Result<Self, serde_json::Error> { serde_json::from_value(v) }
     pub fn actor(&self, id: &str) -> Option<&Actor> { self.actors.iter().find(|a| a.id == id) }
+    pub fn shot(&self, id: &str) -> Option<&Shot> { self.shots.iter().find(|s| s.id == id) }
     pub fn scene(&self, id: &str) -> Option<&Scene> { self.scenes.iter().find(|s| s.id == id) }
     pub fn name_of(&self, id: &str) -> String {
         if id == "narrator" { return "旁白".into() }

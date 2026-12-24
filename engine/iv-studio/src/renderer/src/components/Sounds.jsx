@@ -5,14 +5,11 @@ import { ChoiceCard, Group, InOut } from './PageKit'
 import { ask } from './Confirm'
 import { ListSearch, MoreMenu, Track } from './AudioKit'
 import { soundHereProgress, startRender } from '../renders'
-import MicButton from './MicButton'
 import { SoundDialog } from './edit/SoundHere'
 
 // Audio -> Sounds: sound effects, ambiences, one-shots and loops from a description (Stable Audio 3, sounds.js).
 const S = () => window.ivstudio.sounds
 const DONE = ['success', 'error', 'cancelled']
-const ACTIVE_DL = ['queued', 'downloading', 'verifying']
-const GB = (b) => `${(b / 1024 ** 3).toFixed(1)} GB`
 const blank = { kind: 'sfx', idea: '', description: '', seconds: 4, takes: 2, name: '', seed: '' }
 const KIND_ICON = {
   sfx: 'M4 12h3l3-7 4 14 3-7h3',
@@ -22,55 +19,11 @@ const KIND_ICON = {
 }
 
 function state(s) {
-  if (s.status === 'queued') return s.queuePosition ? `Waiting · ${s.queuePosition} in ComfyUI's queue` : 'Waiting'
+  if (s.status === 'queued') return 'Waiting'
   if (s.status === 'running') return s.progress?.max ? `Making it · ${Math.floor((s.progress.value / s.progress.max) * 100)}%` : 'Making it…'
   if (s.status === 'error') return 'Failed'
   if (s.status === 'cancelled') return 'Cancelled'
   return null
-}
-
-function Needed({ status, dl, onDone }) {
-  const ids = status.missing.map((m) => m.id)
-  const busy = ids.some((id) => ACTIVE_DL.includes(dl[id]?.status))
-  const bytes = status.missing.reduce((n, m) => n + (m.size || 0), 0)
-  useEffect(() => {
-    if (ids.length && ids.every((id) => dl[id]?.status === 'done')) onDone()
-  }, [dl])
-  return (
-    <div className="music-needed">
-      <p className="small">
-        Sounds need {status.missing.length === 1 ? 'one model' : `${status.missing.length} models`} first ({GB(bytes)}). They download into ComfyUI's models folder and are checked against the SHA-256 Hugging Face publishes.
-      </p>
-      {status.missing.map((m) => {
-        const s = dl[m.id]
-        const pct = s?.total ? Math.floor((s.received / s.total) * 100) : null
-        return (
-          <div key={m.id} className="music-model">
-            <span>{m.label}</span>
-            <span className="mono dim">models/{m.folder}</span>
-            {s && ACTIVE_DL.includes(s.status) ? (
-              <div className="dl">
-                <div className="bar">
-                  <span style={{ width: `${pct ?? 6}%` }} className={pct == null ? 'indeterminate' : ''} />
-                </div>
-                <span className="mono dim">{s.status === 'queued' ? 'Queued' : s.status === 'verifying' ? 'Checking…' : `${pct}%`}</span>
-              </div>
-            ) : s?.status === 'error' ? (
-              <span className="small pink">{s.error}</span>
-            ) : s?.status === 'done' ? (
-              <span className="mono cloud-ok">✓</span>
-            ) : (
-              <span className="mono dim">{GB(m.size)}</span>
-            )}
-          </div>
-        )
-      })}
-      {status.missingNodes?.length > 0 && <p className="small pink">This ComfyUI has no {status.missingNodes.join(', ')}. Update ComfyUI.</p>}
-      <button className="btn btn-primary" disabled={busy} onClick={() => window.ivstudio.models.download(ids)}>
-        {busy ? 'Downloading…' : `Download · ${GB(bytes)}`}
-      </button>
-    </div>
-  )
 }
 
 function SoundRow({ sound, kinds, edits, notify, reuse, reload, openEdit }) {
@@ -169,7 +122,6 @@ export function SoundsPage({ notify, openEdit, go }) {
   const [form, setForm] = useState(blank)
   const [list, setList] = useState([])
   const [edits, setEdits] = useState([])
-  const [dl, setDl] = useState({})
   const [busy, setBusy] = useState(false)
   const [writing, setWriting] = useState(false)
   const [more, setMore] = useState(false)
@@ -187,8 +139,6 @@ export function SoundsPage({ notify, openEdit, go }) {
     const w = takeWords('sounds')
     if (w) set({ description: w, idea: w })
     window.ivstudio.edits.list().then(setEdits, () => {})
-    window.ivstudio.models.status().then(setDl)
-    return window.ivstudio.models.onUpdate((u) => setDl((all) => ({ ...all, [u.id]: u })))
   }, [])
   const making = list.some((s) => !DONE.includes(s.status))
   useEffect(() => {
@@ -244,28 +194,25 @@ export function SoundsPage({ notify, openEdit, go }) {
   return (
     <div className="voices music sounds audio-page" ref={top}>
       <Stage compact effect="ripple" art="sounds" title="Sounds" kicker="Effects, ambiences and loops" help="sounds" back={{ label: 'Audio', onClick: () => go('audio') }} />
-      <p className="cast-lede small dim">Make up to four takes at once and keep the one you like. Everything is made on this PC.</p>
-      {status?.remote && <p className="notice">Sounds are made on this PC's ComfyUI. Switch to "This PC" on the Cloud page to make them.</p>}
+      <p className="cast-lede small dim">Make up to four takes at once and keep the one you like.</p>
       {status?.error && <p className="notice">{status.error}</p>}
 
       <Group id="sounds-new" title="New sound" sub="Pick what you have.">
       <div className="pk-choices pk-sound-starts" role="radiogroup" aria-label="New sound from">
-        <ChoiceCard name="Words" role="radio" aria-checked={!videoSpec} on={!videoSpec} line={<InOut input="What makes it, and where" output="Up to 4 takes to pick from" />} runs="free" runsLabel="Free on your PC" onClick={() => setVideoSpec(null)} />
+        <ChoiceCard name="Words" role="radio" aria-checked={!videoSpec} on={!videoSpec} line={<InOut input="What makes it, and where" output="Up to 4 takes to pick from" />} runs="paid" runsLabel="走中转站，按量扣费" onClick={() => setVideoSpec(null)} />
         <ChoiceCard
           name="Part of a video"
           role="radio"
           aria-checked={!!videoSpec}
           on={!!videoSpec}
-          why={status?.remote ? 'Sounds are made on this PC’s ComfyUI' : null}
           line={<InOut input="A video and the stretch that needs sound" output="A sound fitted to it, in a new edit" />}
-          runs="free"
-          runsLabel="Free on your PC"
+          runs="paid"
+          runsLabel="走中转站，按量扣费"
           onClick={pickVideo}
         />
       </div>
       <section className="audio-card composer">
         <div className="audio-card-body">
-          {status && !status.ready && !status.remote && !status.error && <Needed status={status} dl={dl} onDone={check} />}
           <div className="engine-cards sound-kinds" role="radiogroup" aria-label="What kind of sound">
             {kinds.map((k) => (
               <button key={k.id} role="radio" aria-checked={form.kind === k.id} className={`engine-card ${form.kind === k.id ? 'on' : ''}`} onClick={() => set({ kind: k.id, seconds: k.seconds })}>
@@ -285,7 +232,6 @@ export function SoundsPage({ notify, openEdit, go }) {
               </button>
             </span>
             <textarea rows={3} value={form.description} placeholder={kind?.example} onChange={(e) => set({ description: e.target.value, idea: e.target.value })} />
-            <MicButton />
             <span className="field-hint dim small">What makes it, what it is made of, where it happens, how it starts and ends. A few words are enough for Write it for me.</span>
           </label>
 

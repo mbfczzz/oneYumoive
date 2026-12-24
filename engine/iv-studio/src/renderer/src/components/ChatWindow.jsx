@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import ChatPanel, { useChat } from './ChatPanel'
 import { applyA11y } from '../a11y'
-import VoiceTyping from './VoiceTyping'
 import TourHost from './Tour'
 
 // The chat in its own window (main process openChatWindow, opened at #chat): the same conversation as the panel,
@@ -38,7 +37,6 @@ export default function ChatWindow() {
         go={(page) => openRef(page === 'library' ? 'shots' : page)}
         onClose={() => window.close()}
       />
-      <VoiceTyping />
       {/* the chat's own How it works tour, in this window */}
       <TourHost />
       {toast && (

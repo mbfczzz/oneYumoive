@@ -12,10 +12,10 @@ fn base() -> Doc {
     let person = |id: &str, name: &str, rel: &str, f: &str, look: &str, desc: &str, img: &str| Actor { id: s(id), name: s(name), relation: s(rel), features: s(f), locked: true, origin: s("library"), looks: vec![Look { id: s("L01"), name: s(look), desc: s(desc), asset: s(img), trial: String::new() }], wear: vec![Wear { look_id: s("L01"), scope: s("all"), scene_id: String::new() }], weapon_follows: true, ..Default::default() };
     d.actors = vec![person("C01", "林川", "哥哥", "短发，二十多岁", "藏蓝雨衣", "藏蓝色连帽雨衣，被雨打湿", "lib:actor-linchuan"), person("C02", "阿禾", "妹妹", "黑色长发，二十岁上下", "黄色雨衣", "黄色连帽雨衣", "lib:actor-ahe")];
     d.actors[0].role = s("主角"); d.actors[0].traits = ["重情", "嘴硬"].iter().map(|x| lexicon::pick(x)).filter(|p| !p.id.is_empty()).collect(); d.actors[0].behavior = s("话到嘴边停住，先伸手接行李"); d.actors[0].goal = s("想送妹妹"); d.actors[0].worry = s("怕再次失约"); d.actors[1].lang = s("zh-sichuan");
-    d.props = vec![Prop { id: s("P01"), name: s("银色相机"), owner: s("C02"), note: s("换手要有明确动作") }];
+    d.props = vec![Prop { id: s("P01"), name: s("银色相机"), owner: s("C02"), note: s("换手要有明确动作"), ..Default::default() }];
     d.language.dialect = s("zh-CN"); d
 }
-fn dock() -> Place { Place { name: s("雨夜码头"), desc: s("雨夜里的渡轮码头，木栈道与雨棚，远处渡轮亮着灯"), asset: s("lib:scene-dock"), note: s("渡轮向右驶离，雨棚在左侧") } }
+fn dock() -> Place { Place { name: s("雨夜码头"), desc: s("雨夜里的渡轮码头，木栈道与雨棚，远处渡轮亮着灯"), asset: s("lib:scene-dock"), note: s("渡轮向右驶离，雨棚在左侧"), ..Default::default() } }
 fn line(id: &str, who: &str, t: &str, a: i64, b: i64, tone: &str) -> Line { Line { id: s(id), actor_id: s(who), text: s(t), start_ms: a, end_ms: b, tone: s(tone), speed: s("natural"), locked: true, ..Default::default() } }
 pub fn make(id: &str) -> Option<Doc> {
     Some(match id {

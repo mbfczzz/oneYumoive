@@ -3,8 +3,7 @@ import { CREDITS } from '../credits'
 
 const open = (url) => url && window.ivstudio.links.open(url)
 
-// Settings → About → Credits: who and what IV Studio is built on (credits.js), grouped by what each does here,
-// with a search. Esc or the backdrop closes it.
+// 设置 → 关于 → 开源致谢（credits.js），可搜索。按 Esc 或点空白处关闭。
 export default function Credits({ onClose }) {
   const [q, setQ] = useState('')
   const searchRef = useRef(null)
@@ -24,14 +23,14 @@ export default function Credits({ onClose }) {
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal credits" role="dialog" aria-modal="true" aria-labelledby="credits-title">
         <div className="modal-head">
-          <h2 id="credits-title">Credits</h2>
-          <span className="small dim">IV Studio is built on {total} pieces of other people’s work. Thank you.</span>
+          <h2 id="credits-title">开源致谢</h2>
+          <span className="small dim">这里用到了 {total} 项别人的作品，谢谢他们。</span>
           <span className="spacer" />
-          <button className="lora-chip-x" aria-label="Close the credits" onClick={onClose}>
+          <button className="lora-chip-x" aria-label="关闭" onClick={onClose}>
             ×
           </button>
         </div>
-        <input ref={searchRef} className="credits-search" placeholder="Search: a name, a maker, a page or a licence" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input ref={searchRef} className="credits-search" placeholder="搜索名称、作者或许可" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="credits-body">
           {groups.map((g) => (
             <section key={g.group} className="credits-group">
@@ -48,7 +47,7 @@ export default function Credits({ onClose }) {
                       ) : (
                         <span>{i.name}</span>
                       )}
-                      {i.by && <span className="dim"> by {i.by}</span>}
+                      {i.by && <span className="dim"> · {i.by}</span>}
                     </div>
                     <div className="credits-use small">{i.use}</div>
                     {(i.licence || i.note) && (
@@ -62,14 +61,14 @@ export default function Credits({ onClose }) {
               </ul>
             </section>
           ))}
-          {!groups.length && <p className="small dim">Nothing matches “{q}”.</p>}
+          {!groups.length && <p className="small dim">没有找到“{q}”。</p>}
         </div>
         <p className="small dim credits-foot">
-          IV Studio itself is MIT-licensed. Each model and tool keeps its own licence: check a model’s page before commercial use. The full licence texts ship with the app, and{' '}
+          每一项都沿用它自己的许可，完整的许可文本随程序一起提供，也可以看{' '}
           <button className="link-btn" onClick={() => open('https://github.com/hollisorg/iv-studio/blob/main/THIRD_PARTY_NOTICES.md')}>
-            THIRD_PARTY_NOTICES
-          </button>{' '}
-          lists what the app bundles.
+            第三方声明
+          </button>
+          。
         </p>
       </div>
     </div>

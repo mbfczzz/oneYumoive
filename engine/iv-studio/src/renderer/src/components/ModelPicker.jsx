@@ -16,13 +16,10 @@ import { RunsDot } from './PageKit'
 const exampleUrl = (dir, name) => `ivfile://local/?p=${encodeURIComponent(`${dir}/${name}`)}`
 
 export const MODEL_GROUPS = [
-  ['pc', 'On this PC', 'Free, on your graphics card'],
-  ['online', 'Online', 'Nothing is spent before you see the price']
+  ['online', '中转站的模型', '先看到价格，确认以后才扣费']
 ]
 const FILTERS = [
   ['all', 'All', () => true],
-  ['free', 'Free', (m) => m.runs === 'free'],
-  ['online', 'Online', (m) => m.group === 'online'],
   ['ready', 'Ready to use', (m) => !m.unset && !m.why]
 ]
 // what a search looks through
@@ -181,7 +178,7 @@ function PickerDialog({ title, starting, models, value, dir, footer, onPick, onC
                         </span>
                         <span className="mp-row-line small">{m.why || m.line}</span>
                       </span>
-                      <span className="mp-row-end small">{m.id === value ? <span className="mp-now mono">In use</span> : m.unset ? <span className="mp-need mono">Set up</span> : <i className={`wf-dot wf-dot-${m.runs}`} title={m.cost} />}</span>
+                      <span className="mp-row-end small">{m.id === value ? <span className="mp-now mono">In use</span> : m.unset ? <span className="mp-need mono">未上架</span> : <i className={`wf-dot wf-dot-${m.runs}`} title={m.cost} />}</span>
                     </button>
                   ))}
                 </div>

@@ -97,7 +97,7 @@ const READ_PAGE = `(() => {
     headings: uniq(all('h1, h2, h3').map(txt).filter((t) => t.length > 1 && t.length < 160)).slice(0, 24),
     ctas: uniq(all('a, button').filter((e) => filled(e) || /btn|button|cta/i.test(e.className)).map(txt).filter((t) => t.length > 1 && t.length < 40)).slice(0, 12),
     nav: uniq(all('nav a, header a').map(txt).filter((t) => t.length > 1 && t.length < 30)).slice(0, 12),
-    paragraphs: uniq(all('p, li').map(txt).filter((t) => t.length > 40 && t.length < 320)).slice(0, 16),
+    paragraphs: uniq(all('p, li').map(txt).filter((t) => t.length + (t.match(/[\u4e00-\u9fff]/g) || []).length > 40 && t.length < 320)).slice(0, 16),
     colors, fonts, images,
     logo: lr && lr.width > 8 && lr.height > 8 ? { x: lr.left + scrollX, y: lr.top + scrollY, width: lr.width, height: lr.height } : null,
     height: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)
@@ -137,8 +137,10 @@ export async function captureSite({ url, browser, outDir, onLog = () => {} }) {
     const open = async (metrics) => {
       await cdp.send('Emulation.setDeviceMetricsOverride', metrics)
       const loaded = cdp.once('Page.loadEventFired', 30000)
-      const nav = await cdp.send('Page.navigate', { url: target.href })
-      if (nav.errorText) throw new Error(`Couldn't open ${target.href}: ${nav.errorText}`)
+      let nav = await cdp.send('Page.navigate', { url: target.href })
+      // typed without https:// and the site has only http
+      if (nav.errorText && !/^https?:/i.test(url)) nav = await cdp.send('Page.navigate', { url: (target.protocol = 'http:', target.href) })
+      if (nav.errorText) throw new Error(`打不开 ${target.host}，请检查网址，或者换成能公开访问的页面。（${nav.errorText.replace(/^net::/, '')}）`)
       await loaded
       await sleep(2500)
       await evaluate(HIDE_BANNERS)

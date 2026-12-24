@@ -1,7 +1,7 @@
 // Create's first question, "What are you starting with?", as pictures (Matthew 2026-12-21: the row of small buttons
 // wasn't obvious, and he didn't know IV Studio could paint over a part). Each tile's picture shows what it does to the
 // same camper van; the line under the tiles says it in words. Art: assets/start/<art>.webp, made with ChatGPT Images.
-const FILES = Object.fromEntries(Object.entries(import.meta.glob('../assets/start/*.webp', { eager: true, import: 'default' })).map(([file, url]) => [file.split('/').pop().replace('.webp', ''), url]))
+const FILES = Object.fromEntries(Object.entries({ 'vid-words': 'type-drama', 'vid-frames': 'still-1', 'vid-refs': 'actor-ahe', 'vid-continue': 'scene-station', 'pic-words': 'style-ink', 'pic-refs': 'actor-linchuan', 'pic-edit': 'look-rain' }).map(([k, n]) => [k, `/img/hd/${n}.jpg`]))
 
 // groups: [{ label, tiles: [{ id, name, line, art }] }]
 export default function StartTiles({ title, groups, value, onChange }) {

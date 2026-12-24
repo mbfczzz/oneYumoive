@@ -59,7 +59,7 @@ export function parseScript(text) {
     ensure().elements.push({ type: 'action', text: p.join(' ').replace(/^!/, '') })
   }
   scenes.forEach((s, k) => {
-    if (!s.heading) s.heading = `SCENE ${k + 1}`
+    if (!s.heading) s.heading = '未命名场景'
   })
   const speakers = [...new Set(scenes.flatMap((s) => s.elements.filter((e) => e.type === 'dialogue').map((e) => e.who)))]
   return { title, scenes: scenes.filter((s) => s.elements.length || s.heading), speakers }

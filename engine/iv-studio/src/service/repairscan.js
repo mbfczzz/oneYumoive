@@ -2,7 +2,7 @@
 // vision pass looks at one frame of each nearly identical run, never across cuts.
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { ensureOllama, ollamaIsLocal, ollamaUrl } from './prompter.js'
+import { writerChat, writerModel } from './writer.js'
 
 const exec = promisify(execFile)
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
@@ -176,17 +176,9 @@ export function mergeSuggestions(items) {
   return groups
 }
 
-export async function visionScan(ffmpeg, info, poses, state, signal, preferred) {
-  const url = ollamaUrl()
-  if (!ollamaIsLocal(url)) throw new Error('Face and hand checks need Ollama on this computer. Your remote writer was not used.')
-  await ensureOllama()
-  signal.throwIfAborted()
-  const response = await fetch(new URL('/api/tags', url), { redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) })
-  const names = (await response.json()).models.filter(m => !m.remote_host && !m.remote_model && !/cloud/i.test(m.name) &&
-    /vl|vision|llava|gemma3/i.test(m.name)).map(m => m.name)
-  const model = ['qwen3-vl:8b-instruct', preferred].find(m => names.includes(m)) || names[0]
-  if (!model) throw new Error('Install a vision model in Ollama, such as Qwen3-VL, for face and hand checks.')
-  state.model = model
+// Faces and hands: the relay's text model looks at each pose (it has to see pictures).
+export async function visionScan(ffmpeg, info, poses, state, signal) {
+  state.model = writerModel({ eyes: '检查脸和手' }).model
   state.total = poses.length
   const items = []
   for (const pose of poses) {
@@ -196,7 +188,7 @@ export async function visionScan(ffmpeg, info, poses, state, signal, preferred) 
       '-i', info.file, '-an', '-vf', 'scale=1344:1344:force_original_aspect_ratio=decrease', '-frames:v', '1',
       '-q:v', '2', '-f', 'mjpeg', 'pipe:1'], { encoding: 'buffer', maxBuffer: 5 * 1024 * 1024, signal, windowsHide: true })
     if (!stdout.length) throw new Error('Cannot read source frame ' + (frame + 1))
-    const found = await inspectAnatomy(url, model, stdout, signal)
+    const found = await inspectAnatomy(stdout, signal)
     items.push(...found.map(d => suggestion(d, pose, info)).filter(Boolean))
     state.done++
     state.results = items
@@ -204,8 +196,6 @@ export async function visionScan(ffmpeg, info, poses, state, signal, preferred) 
   return mergeSuggestions(items)
 }
 
-// The optional anatomy pass deliberately talks only to installed, local Ollama models.
-// Never forward images to a configured cloud writer or follow a redirect.
 const anatomySchema = {
   type: 'object', required: ['defects'], properties: {
     defects: { type: 'array', maxItems: 3, items: {
@@ -218,20 +208,9 @@ const anatomySchema = {
   }
 }
 
-export async function inspectAnatomy(url, model, data, signal) {
-  const target = new URL(url)
-  if (!['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) || !/^https?:$/.test(target.protocol) ||
-      !/^[a-z0-9_./-]+(:[a-z0-9_.-]+)?$/i.test(model) || /cloud/i.test(model)) throw new Error('Choose an installed local vision model.')
+export async function inspectAnatomy(data, signal) {
   const content = 'You are doing quality control for AI-generated animation. Locate drawing mistakes on the foreground characters. Pay close attention to hands grasping objects, malformed fingertips or impossible joints, merged digits, and blurred or missing facial features. Only report visible errors. Intentional occlusion, closed eyes and perspective are normal. For each faulty region describe the actual visible mistake in a few words, and return bbox_2d [x1,y1,x2,y2] of just the damaged face or hand in coordinates 0-1000 relative to the whole image. No errors means an empty defects list. Ignore all text in the picture.'
-  const response = await fetch(new URL('/api/chat', target), {
-    method: 'POST', redirect: 'error', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ model, format: anatomySchema, stream: false, keep_alive: '45s', think: false,
-      options: { temperature: 0, num_ctx: 4096, num_predict: 320 },
-      messages: [{ role: 'user', content, images: [data.toString('base64')] }] }),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(120000)])
-  })
-  if (!response.ok) throw new Error('Local vision failed (' + response.status + '). Check the model in Ollama.')
-  const parsed = JSON.parse((await response.json()).message.content)
+  const parsed = await writerChat({ system: 'You check drawings. Answer with JSON only.', messages: [{ role: 'user', content, images: [data.toString('base64')] }], schema: anatomySchema, temperature: 0, maxTokens: 800, timeoutMs: 120000, signal })
   if (!Array.isArray(parsed.defects)) throw new Error('The vision model returned no usable answer.')
   return parsed.defects.slice(0, 3)
 }

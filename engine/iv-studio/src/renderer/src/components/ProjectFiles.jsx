@@ -225,7 +225,7 @@ export default function ProjectFiles({ v, notify, onChanged }) {
           <div className="pf-side-foot">
             {!chosen.missing && (
               <button className="btn btn-small" onClick={() => window.ivstudio.files.reveal(chosen.path).catch((err) => notify(err.message))}>
-                Show in folder
+                下载
               </button>
             )}
             <button className="btn btn-small" onClick={() => takeOut(chosen)}>

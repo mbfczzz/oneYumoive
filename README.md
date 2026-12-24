@@ -4,11 +4,22 @@
 
 - **业务与服务端**：Rust（axum + SQLite），见 `server/`
 - **网页**：`web/`，中文，电脑和手机都能用，编译时打进程序里
-- **IV Studio 工作室**：`engine/`，原项目 v1.3.1 的完整界面，管理员在 `/studio/` 打开。它仍是原来的 JavaScript，运行在自带的 Node 22 里，由 Rust 程序启动、看护和鉴权；界面是英文
+- **IV Studio 工作室**：`engine/`，基于原项目 v1.3.1 改写，生成全部走中转站，页面已和主站合并成一套导航（首页、项目、镜头、剪辑、角色、声音、工具、素材库），影片和工作室项目在同一个列表，粗剪能送进剪辑台，角色库两边共用，中文界面，外观与主站一致，仅管理员可用。它仍是原来的 JavaScript，运行在自带的 Node 22 里，由 Rust 程序启动、看护和鉴权
+
+## 能做什么
+
+**影片**：从一句话或整段原文（剧本、长提示词）开始。先听懂人物、地点、时间和要求，再写故事、分场和分镜；短剧、带货、口播、动作短片、纪录片等各走自己的步骤。人物和场景定稿后，可以先拿一镜试拍、批量画分镜图、批量配音，看过总价再整片生成，最后剪辑、配乐、加字幕、导出和分享。
+
+**工作室**：单个镜头、连续镜头、关键帧、改视频、放大、图片、角色、音色、歌曲、音效、动画、卡点短片等工具，另外还有：
+
+- **网站宣传片**：填一个网址，自动截图、读文案、写分镜，做好素材后按音乐节拍剪成片子。页面上没有依据的说法会标出来
+- **助手**：直接说要做什么。要花点或删除东西的，先出卡片说明价格和内容，点了允许才做
+- **批量和日报**：让助手一次排最多 12 个镜头、每个几条，关掉网页也会继续做；做完在对话里给出报告、合集视频和说明
+- **语音输入和朗读**：用浏览器自带的识别和朗读，不经过中转站。Chrome、Edge、Safari 可以用听写，部分浏览器会把声音发给它的厂商处理
 
 ## 安装与启动
 
-需要 Linux、Rust、Node.js 18+（含 npm）、ffmpeg；要烧录中文字幕还需要中文字体（如 `fonts-noto-cjk`）。
+需要 Linux、Rust、Node.js 18+（含 npm）、ffmpeg；要烧录中文字幕还需要中文字体（如 `fonts-noto-cjk`）；网站宣传片和读取产品网页需要 Chrome 或 Chromium。Docker 镜像里都带好了。
 
 ```bash
 ./setup.sh    # 装依赖并构建，可重复运行
@@ -51,7 +62,7 @@ docker compose pull && docker compose up -d           # 升级，数据保留
 
 保存后会读取中转站的 `/v1/models`，时长、清晰度、画幅和参考图上限都以它为准，不用手工配置。再勾选要给大家用的模型即可。
 
-用到的接口：`GET /v1/models`、`POST /openapi/v1/generations`（视频）、`POST /v1/images/generations` 和 `/v1/images/edits`、`POST /v1/audio/speech`、`POST /v1/chat/completions`、`GET /v1/tasks/{id}`。
+用到的接口：`GET /v1/models`、`POST /openapi/v1/generations`（视频）、`POST /v1/images/generations` 和 `/v1/images/edits`、`POST /v1/video/upscale`（放大）、`POST /v1/audio/speech` 和 `/v1/audio/generations`（配音、音乐、音效、翻译配音、人声分离）、`POST /v1/chat/completions`、`GET /v1/tasks/{id}`。
 
 不接中转站也能用剧本、分镜、提示词、版本、分镜预演、录音、剪辑和导出。「分镜预演」是在服务器上用图片拼成的动态样片，不是 AI 生成的影片。
 
@@ -59,7 +70,20 @@ docker compose pull && docker compose up -d           # 升级，数据保留
 - 提交途中断网或重启时，结果不明的任务不会自动重发，避免重复扣费
 - 中转站没有取消接口，已经交出去的任务会做完并照常扣费
 
-IV Studio 工作室的云端生成也会转到中转站，只用同型号的模型，对应关系列在「设置」里。它的本地模型、LoRA 训练、本地配音和语音转写需要显卡或本地引擎，不经过中转站。
+工作室也全部走中转站，用到的模型和对应关系列在「设置」里。要用齐全部功能，请在中转站上架：
+
+| 功能 | 中转站里需要 |
+| --- | --- |
+| 拍镜头、动画、连续镜头、关键帧、音乐视频 | Seedance 2.5、HappyWan、Kling 4.5 任一 |
+| 改视频（换人、换场景、去掉东西、换风格等） | HappyWan 或 Seedance 2.5，并勾上“支持视频编辑” |
+| 放大视频 | `rh-upscale` |
+| 图片、分镜草图、修帧 | 任一支持改图的图片模型 |
+| 配音、音乐、音效、翻译配音、人声分离 | Seed Audio 1.5 |
+| 写剧本和提示词、助手、审看 | 一个能看图、支持工具调用的文本模型 |
+
+Seed Audio 1.5 在中转站里默认下架，要先在中转站后台启用，再回到「设置」点「保存并刷新模型」。
+
+原版靠显卡的功能，中转站能做的都改成了走中转站；中转站没有对应能力的（LoRA 训练、自动听写视频字幕、深度图等）已去掉。
 
 ## 设置项（环境变量）
 
@@ -102,8 +126,10 @@ cargo run     # 调试版直接读取 web/ 里的文件，改完刷新即可
 
 ## 许可
 
-`web/img/hd/` 里的大图由 `web/img/` 的同名图用 Real-ESRGAN（BSD-3-Clause，realesr-general-x4v3）放大得到；换图时两处都要放。
+`web/img/hd/` 里的大图由 `web/img/` 的同名图用 Real-ESRGAN（BSD-3-Clause，realesr-general-x4v3）放大得到，首页三维画面用的 `web/img/wall/` 再由它裁成 768×480；换图时三处都要放。
 
 首页标题字体 `web/font/title.woff2` 取自 Noto Sans CJK（SIL OFL 1.1），只含标题用到的字；改标题文案要重新截取。
 
-`engine/iv-studio/` 来自 [hollisorg/iv-studio](https://github.com/hollisorg/iv-studio)，MIT 许可，版权归 Infinite Variance，原文件保留在 `LICENSE`、`TERMS.md` 和 `THIRD_PARTY_NOTICES.md`。源码没有修改，网页适配都在 `engine/shim/` 和 `engine/build.mjs`。
+照片里找人脸用 [rustface](https://github.com/atomashpolskiy/rustface) 和 SeetaFace 的模型 `server/data/face.bin`（BSD-2-Clause，见 `server/data/face-LICENSE.txt`），只在本机运行。
+
+`engine/iv-studio/` 来自 [hollisorg/iv-studio](https://github.com/hollisorg/iv-studio)，MIT 许可，版权归 Infinite Variance，原文件保留在 `LICENSE`、`TERMS.md` 和 `THIRD_PARTY_NOTICES.md`。源码已按中转站和本站界面改写，删掉了显卡、ComfyUI 和云端训练部分；运行适配在 `engine/shim/`，样式和中文在 `engine/embed/`。

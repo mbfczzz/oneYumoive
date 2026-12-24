@@ -11,26 +11,14 @@ import { cardText, hasCard, ideaFromCards, roleOf } from './refcards.js'
 //   names   how the prompt names the references (imagewriter.js refName)
 // Families not listed here make pictures from words only, or always follow picture 1 (see REFERENCE_NO).
 export const REFERENCE_FAMILIES = {
-  flux2: { max: 6, size: 'An empty Flux.2 latent at the chosen width and height; every reference goes in as a reference latent.', names: 'image 1, image 2' },
-  flux3: { max: 6, size: 'An empty Flux.2 latent at the chosen width and height; the references go in through ReferenceMultiLatent.', names: 'image 1, image 2' },
-  krea2: { max: 2, mp: 2, size: 'An empty latent at the chosen width and height (up to 2 MP); the Krea 2 edit nodes fit each reference to it (fit mode). Two references: the place first, then the person.', names: 'image 1, image 2' },
-  qwen21: { max: 3, size: 'An empty latent at the chosen width and height instead of the encoder’s latent in picture 1’s shape.', names: '<image1>, <image2>' },
-  h3image: { max: 16, size: 'MiniMax H3 Image conditioning at the chosen width and height (4 to 16 MP).', names: '<Picture 1>, <Picture 2>' },
-  chatgpt: { max: 4, size: 'The shape is asked for in the instruction, then the picture is cropped to it exactly. ChatGPT picks the size.', names: 'image 1, image 2' },
   'fal-nano-banana': { max: 10, size: 'aspect_ratio set to the chosen shape (Edit sends auto).', names: 'the first image, the second image' },
   'fal-nano-banana-3': { max: 14, size: 'aspect_ratio set to the chosen shape (Edit sends auto).', names: 'the first image, the second image' },
   'fal-seedream': { max: 10, size: 'image_size as width and height at about 4 MP (its 2K) in the chosen shape.', names: 'Image 1, Image 2' },
   'fal-flux3': { max: 10, size: 'aspect_ratio set to the chosen shape, at 1k (Edit sends auto).', names: 'image 1, image 2' },
-  'fal-gpt-image': { max: 16, size: 'image_size as width and height at about 1 MP in the chosen shape.', names: 'image 1, image 2' },
-  'hf-nano-banana-3': { max: 14, size: 'The CLI’s --aspect-ratio set to the chosen shape.', names: 'the first image, the second image' },
-  'comfy-nano-banana-3': { max: 14, size: 'The node’s aspect ratio set to the chosen shape.', names: 'the first image, the second image' }
+  'fal-gpt-image': { max: 16, size: 'image_size as width and height at about 1 MP in the chosen shape.', names: 'image 1, image 2' }
 }
 // Why the others can't, said on their tile.
 export const REFERENCE_NO = {
-  moss: 'Moss makes new pictures from words only.',
-  zimage: 'Z-Image Turbo makes new pictures from words only.',
-  sdxl: 'SDXL makes new pictures from words only.',
-  h3: 'An H3 still comes from words and your H3 character LoRAs.',
   'fal-ideogram': 'Ideogram takes no pictures, only words.'
 }
 
@@ -39,9 +27,8 @@ export const REFERENCE_NO = {
 export function withReference(f) {
   const r = REFERENCE_FAMILIES[f.id]
   if (!r) return { ...f, reference: false, canReference: false, referenceMax: 0, referenceNote: REFERENCE_NO[f.id] || `${f.label} can’t make a picture from references.` }
-  // the same parts as its Edit (Krea 2's edit LoRA and nodes, Flux 3's ReferenceMultiLatent, a fal.ai key...)
   const ready = !!f.ready && !!f.edit
-  return { ...f, reference: ready, canReference: f.canEdit !== false, referenceMax: r.max, referenceMp: r.mp || null, referenceNote: ready ? null : f.editNote || null }
+  return { ...f, reference: ready, canReference: f.canEdit !== false, referenceMax: r.max, referenceNote: ready ? null : f.editNote || null }
 }
 
 // The most pictures a family takes in this mode.

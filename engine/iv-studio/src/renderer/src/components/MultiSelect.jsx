@@ -188,7 +188,7 @@ export function BulkConfirmHost() {
         <div id="bulk-what" className="bulk-what">
           {plan.removes.length > 0 && (
             <div>
-              <p className="mono small dim">What goes</p>
+              <p className="mono small dim">会删除</p>
               <ul>
                 {plan.removes.map((l) => (
                   <li key={l}>{l}</li>
@@ -198,7 +198,7 @@ export function BulkConfirmHost() {
           )}
           {plan.stays.length > 0 && (
             <div>
-              <p className="mono small dim">What stays</p>
+              <p className="mono small dim">会保留</p>
               <ul>
                 {plan.stays.map((l) => (
                   <li key={l}>{l}</li>
@@ -208,14 +208,14 @@ export function BulkConfirmHost() {
           )}
           {plan.skip.length > 0 && (
             <div className="bulk-skip">
-              <p className="mono small dim">Left out ({plan.skip.length})</p>
+              <p className="mono small dim">跳过 {plan.skip.length} 项</p>
               <ul>
                 {plan.skip.slice(0, 5).map((s) => (
                   <li key={s.key}>
                     “{s.name}”: {s.why}
                   </li>
                 ))}
-                {plan.skip.length > 5 && <li>and {plan.skip.length - 5} more</li>}
+                {plan.skip.length > 5 && <li>还有 {plan.skip.length - 5} 项</li>}
               </ul>
             </div>
           )}
@@ -223,7 +223,7 @@ export function BulkConfirmHost() {
         {n > 0 && plan.typed && (
           <label className="bulk-typed">
             <span className="small">
-              {plan.inUse ? `${plan.inUse === 1 ? 'One of these is' : `${plan.inUse} of these are`} in use. ` : ''}Type <b>{plan.word}</b> (or DELETE) to delete {n === 1 ? 'it' : `all ${n}`}.
+              {plan.inUse ? `其中 ${plan.inUse} 项正在被使用。` : ''}输入 <b>{plan.word}</b> 确认删除。
             </span>
             <input ref={inputRef} className="confirm-input" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && ready && answer(true)} aria-label={`Type ${plan.word} to confirm`} autoComplete="off" spellCheck={false} />
           </label>

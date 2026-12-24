@@ -8,19 +8,12 @@
 // open: where Open it goes ({ page, id }, App's openTarget); what: what's ready ('shot', 'pictures', 'song', 'sound',
 // 'effect', 'take', 'video'), for its words.
 // Settings → Accessibility (and the welcome setup): renderPopup, whether the pop-up opens when a render starts;
-// readyFx, how a finished render is announced: 'full' (the drop and the crate reveal), 'simple' (the drop and the card,
-// nothing moving) or 'off' (a short notice). App hands the settings over whenever they change.
-export const READY_FX = [
-  ['full', 'Celebrate', 'A drop lands in the corner; click it and a crate bursts open to show what you made.'],
-  ['simple', 'Simple', 'The drop and the card that shows it, with nothing moving.'],
-  ['off', 'Just a notice', 'A short message at the bottom, nothing else.']
-]
-let prefs = { popup: true, fx: 'full' }
+// App hands the settings over whenever they change.
+let popup = true
 export function setRenderPrefs(s) {
-  prefs = { popup: s?.renderPopup !== false, fx: READY_FX.some(([id]) => id === s?.readyFx) ? s.readyFx : 'full' }
+  popup = s?.renderPopup !== false
 }
-export const renderPopupOn = () => prefs.popup
-export const readyFx = () => prefs.fx
+export const renderPopupOn = () => popup
 export function startRender(detail) {
   window.dispatchEvent(new CustomEvent('iv:render', { detail }))
 }
@@ -30,7 +23,7 @@ export function startRender(detail) {
 export function jobsOf(r) {
   if (!r || typeof r !== 'object') return []
   if (Array.isArray(r)) return r.flatMap(jobsOf)
-  if ('promptId' in r && r.id) return [r]
+  if (r.id && ('promptId' in r || (r.projectId && r.status))) return [r]
   if (Array.isArray(r.started)) return r.started.map((x) => x.jobId).filter(Boolean)
   if (Array.isArray(r.jobs)) return r.jobs.flatMap((j) => (typeof j === 'string' ? [j] : jobsOf(j)))
   return []
@@ -55,24 +48,19 @@ export async function rebuildProgress(id) {
   const done = takes.filter((t) => ok(t) || bad(t)).length
   return { stage: 'running', pct: takes.length ? Math.round((100 * done) / takes.length) : 0, count: takes.length, done, label: 'Rendering the shots' }
 }
-// Sizzle's pieces (stills and H3 shots): done when it says it's ready
+// A website film's pieces: done when every one is made (or stopped, and says why on its page)
 export async function sizzleProgress(id) {
   const s = await window.ivstudio.sizzle.get(id)
-  if (!s) return null
-  if (['ready', 'editing'].includes(s.status)) return { stage: 'done', pct: 100 }
-  const parts = Object.values(s.assets || {}).filter((a) => a && a.kind !== 'audio')
-  const done = parts.filter((a) => ['success', 'error', 'cancelled'].includes(a.status) || a.final).length
-  if (parts.length && parts.every((a) => ['error', 'cancelled'].includes(a.status))) return { stage: 'failed', error: 'Every piece stopped.' }
-  return { stage: 'running', pct: parts.length ? Math.round((100 * done) / parts.length) : 0, count: parts.length, done, label: 'Making the pieces' }
+  const [done, count] = s.made
+  if (s.status === 'rendering') return { stage: 'running', pct: count ? Math.round((100 * done) / count) : 0, count, done, label: '正在制作素材' }
+  return done || s.status !== 'approved' ? { stage: 'done', pct: 100, note: done < count ? `${count - done} 件没有做成，打开看原因。` : '素材齐了，可以剪成片子。' } : { stage: 'failed', error: '素材都没有做成，打开看原因。' }
 }
-
 // A shot made inside an edit (Edit → Generate): done when it's on the timeline, or its takes wait to be picked
 export async function editGenProgress(editId, genId) {
   const gens = await window.ivstudio.edits.gens(editId)
   const g = (Array.isArray(gens) ? gens : gens?.gens || []).find((x) => x.id === genId)
   if (!g) return null
   if (g.status === 'done') return { stage: 'done', pct: 100 }
-  if (g.status === 'pick') return { stage: 'done', pct: 100, note: 'Pick a take on the timeline to finish it.' }
   if (g.status === 'error' || g.status === 'cancelled') return { stage: 'failed', error: g.error || 'It stopped.' }
   return { stage: g.status === 'finishing' ? 'finishing' : 'running', pct: 0, label: g.status === 'finishing' ? 'Finishing' : 'Rendering' }
 }
@@ -99,22 +87,14 @@ export function jobTitle(name = '') {
   return words ? words[0].toUpperCase() + words.slice(1) : ''
 }
 
-// Where a video render stands, from its jobs: the take, then (One final) the finish it starts by itself.
-// { stage: 'queued' | 'running' | 'finishing' | 'done' | 'failed', pct, position, job (the one that matters), error }
+// Where a video render stands, from its job.
+// { stage: 'queued' | 'running' | 'done' | 'failed', pct, position, job (the one that matters), error }
 export function videoState(job, jobs = {}) {
   if (!job) return { stage: 'queued', pct: 0 }
   // deleted while it was followed (GitHub #63)
   if (job.status === 'gone') return { stage: 'gone', job }
-  const finish = job.autoFinishJob ? jobs[job.autoFinishJob] || { id: job.autoFinishJob, status: 'queued' } : null
   const pctOf = (j) => (j?.progress?.max ? Math.round((100 * j.progress.value) / j.progress.max) : 0)
   if (job.status === 'error' || job.status === 'cancelled') return { stage: 'failed', job, error: job.explain?.title || job.error || 'It stopped.' }
-  if (job.status === 'success' && job.plan?.autoFinish) {
-    if (job.autoFinishError) return { stage: 'failed', job, error: job.autoFinishError }
-    if (!finish) return { stage: 'finishing', pct: 0, job }
-    if (finish.status === 'success') return { stage: 'done', job: finish, pct: 100 }
-    if (finish.status === 'error' || finish.status === 'cancelled') return { stage: 'failed', job: finish, error: finish.explain?.title || finish.error || 'The finish stopped.' }
-    return { stage: 'finishing', pct: pctOf(finish), job: finish, position: finish.queuePosition }
-  }
   if (job.status === 'success') return { stage: 'done', job, pct: 100 }
   if (job.status === 'running') return { stage: 'running', pct: pctOf(job), job }
   return { stage: 'queued', pct: 0, job, position: job.queuePosition }
@@ -128,13 +108,13 @@ export function jobsState(list = [], jobs = {}) {
   if (failed) return failed
   if (states.every((s) => s.stage === 'done')) return { stage: 'done', pct: 100, job: states[states.length - 1].job, jobsDone: states.map((s) => s.job) }
   const pct = Math.round(states.reduce((a, s) => a + (s.stage === 'done' ? 100 : s.pct || 0), 0) / states.length)
-  const stage = states.some((s) => s.stage === 'running' || s.stage === 'finishing') ? (states.some((s) => s.stage === 'finishing') ? 'finishing' : 'running') : 'queued'
+  const stage = states.some((s) => s.stage === 'running') ? 'running' : 'queued'
   const position = states.map((s) => s.position).filter(Boolean).sort((a, b) => a - b)[0]
   return { stage, pct, position, count: states.length, done: states.filter((s) => s.stage === 'done').length }
 }
 
 // The words for what's ready
-export const READY = { shot: 'Your shot is ready', pictures: 'Pictures ready', song: 'Your song is ready', sound: 'Your sound is ready', effect: 'Your effect is ready', take: 'Your take is ready', video: 'Your video is ready', frames: 'Your frames are ready' }
+export const READY = { shot: 'Your shot is ready', pictures: 'Pictures ready', song: 'Your song is ready', sound: 'Your sound is ready', effect: 'Your effect is ready', take: 'Your take is ready', video: 'Your video is ready', pieces: '素材做好了', frames: 'Your frames are ready' }
 export const readyWords = (r) => READY[r.what] || (r.kind === 'image' ? READY.pictures : READY.shot)
 
 // Where a picture set stands
@@ -165,34 +145,26 @@ export function revealMedia(render, state, set = null) {
   return { kind, file, url: o.url || null, more: others, candidate: o.kind === 'preview' ? o.candidate || 1 : null, jobId: state?.job?.id || null }
 }
 
-// What the reveal can do next. again: the same H3 shot with a new seed (H3 only: Seedance would spend credits), or the
-// same pictures made again; finish: the take it shows, finished at full size (a hunt's take, not yet finished).
-export function nextSteps(render, state, media) {
-  const job = state?.job
-  const h3 = job && !job.plan?.engine
-  const again = (render.kind === 'video' && h3 && !!job.plan?.asked) || (render.kind === 'image' && ['generate', 'edit'].includes(render.set?.mode))
-  // Create's own shots only: the tools (Keyframes, Sequences...) finish through their own steps, which keep their records
-  const finish = !!(render.kind === 'video' && h3 && job.kind === 'previews' && !job.plan?.autoFinish && media?.candidate)
-  return { again, finish }
+// What the reveal can do next. again: the same shot or pictures with a new seed (the price is confirmed first).
+export function nextSteps(render, state) {
+  const again = (render.kind === 'video' && state?.job?.kind === 'previews' && !!state.job.plan?.asked) || (render.kind === 'image' && ['generate', 'edit'].includes(render.set?.mode))
+  return { again }
 }
-// The request for Again: the run as it was asked (its words, media and character), with a new seed; a One final
-// finishes itself again
+// The request for Again: the run as it was asked (its words, media and character), with a new seed
 export function againRequest(job, seed = Math.floor(Math.random() * 1e9)) {
   const q = job.plan?.request || {}
   const a = job.plan?.asked || {}
-  const keep = ['engine', 'aspect', 'megapixels', 'seconds', 'previews', 'steps', 'sampler', 'scheduler', 'overlapFrames', 'refmods', 'retention', 'extraLoras', 'photoSize', 'speed', 'continueFull', 'secondPass', 'writtenBy']
-  const af = job.plan?.autoFinish
+  const keep = ['engine', 'tier', 'aspect', 'seconds', 'previews', 'audio', 'continueFull', 'writtenBy', 'anime']
   return {
     ...Object.fromEntries(keep.filter((k) => q[k] !== undefined).map((k) => [k, q[k]])),
     prompt: a.prompt ?? q.prompt,
     mode: a.mode || q.mode,
     character: a.character ?? q.character ?? 'none',
     with: a.with || [],
-    media: (a.media || []).map((m) => ({ kind: m.kind, file: m.file, ...(m.softMouth ? { softMouth: true } : {}) })),
+    media: (a.media || []).map((m) => ({ kind: m.kind, file: m.file })),
     voiceLine: a.voiceLine || null,
     seed,
-    projectId: job.projectId,
-    ...(af ? { autoFinish: { megapixels: af.megapixels, enhancer: af.enhancer, ...(af.upscale2x != null ? { upscale2x: af.upscale2x } : {}) } } : {})
+    projectId: job.projectId
   }
 }
 
@@ -230,55 +202,3 @@ export function inQuietWindow(q, minutes) {
 export function isQuiet(now = new Date(), editing = false) {
   return inQuietWindow(quiet, now.getHours() * 60 + now.getMinutes()) || (quiet.editor && editing)
 }
-
-// ---------- Frame Hunt's best (kept on this PC) ----------
-const BEST_KEY = 'iv.frameHuntBest'
-export function frameHuntBest() {
-  try {
-    const b = JSON.parse(localStorage.getItem(BEST_KEY) || 'null')
-    return b && Number.isFinite(b.score) ? b : { score: 0, level: 1 }
-  } catch {
-    return { score: 0, level: 1 }
-  }
-}
-export function keepFrameHuntBest(score, level) {
-  const b = frameHuntBest()
-  if (score <= b.score) return false
-  try {
-    localStorage.setItem(BEST_KEY, JSON.stringify({ score, level, at: Date.now() }))
-  } catch {}
-  return true
-}
-
-// ---------- Quick finals (Create → Shape and size): a One final setup in one click ----------
-// built in, then the person's own (settings.quickFinals); each sets One final and only these fields
-export const QUICK_FINALS = [
-  { id: 'photo-2-none', label: 'Photo shape · 2 MP · no enhancer', matchPhoto: true, finalMp: 2, finalEnhancer: 'none', framesOnly: true },
-  { id: '2-none', label: '2 MP · no enhancer', finalMp: 2, finalEnhancer: 'none' },
-  { id: '2-dlss', label: '2 MP · DLSS 5', finalMp: 2, finalEnhancer: 'dlss' },
-  { id: '15-seedvr2', label: '1.5 MP · SeedVR2', finalMp: 1.5, finalEnhancer: 'seedvr2' }
-]
-const QUICK_KEYS = ['matchPhoto', 'aspect', 'finalMp', 'finalEnhancer', 'megapixels', 'steps']
-// a quick final from the form as it is now, named by what it does
-export function quickFinalOf(form) {
-  const q = Object.fromEntries(QUICK_KEYS.filter((k) => form[k] !== undefined).map((k) => [k, form[k]]))
-  // the photo's own shape only counts in First / last frame; elsewhere it's the aspect
-  q.matchPhoto = !!(form.matchPhoto && form.mode === 'frames')
-  // Second pass off: the take is made at megapixels and is the final (no MiniMax upscale), so that's its size
-  const onePass = form.secondPass === false
-  if (onePass) q.secondPass = false
-  const enh = { none: 'no enhancer', dlss: 'DLSS 5', seedvr2: 'SeedVR2' }[q.finalEnhancer] || q.finalEnhancer
-  const size = onePass ? `one pass · ${q.megapixels} MP` : `${q.finalMp} MP`
-  return { id: `mine-${Date.now().toString(36)}`, label: `${q.matchPhoto ? 'Photo shape' : q.aspect} · ${size} · ${enh}${q.steps === 4 ? ' · Draft' : ''}`, ...q }
-}
-// what a quick final changes in the form: One final on, and its own fields; one without secondPass has the second pass on
-export function applyQuickFinal(form, q) {
-  const patch = { oneFinal: true, secondPass: q.secondPass !== false }
-  for (const k of QUICK_KEYS) if (q[k] !== undefined) patch[k] = q[k]
-  if (q.matchPhoto === undefined && q.aspect) patch.matchPhoto = false
-  return { ...form, ...patch }
-}
-export const sameQuickFinal = (form, q) =>
-  !!form.oneFinal &&
-  (form.secondPass !== false) === (q.secondPass !== false) &&
-  QUICK_KEYS.every((k) => q[k] === undefined || (k === 'matchPhoto' ? !!(form.matchPhoto && form.mode === 'frames') === q[k] : k === 'aspect' && form.matchPhoto && form.mode === 'frames' ? false : form[k] === q[k]))

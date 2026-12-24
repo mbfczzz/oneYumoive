@@ -1,30 +1,10 @@
-import { isHarness } from './harness.js'
-// Writes Seedance 2.5, MAGI-2 and HappyWan prompts from a plain-words idea, with the same writers as H3 shots (the local model in
-// Ollama, or the person's Claude Code or Codex), following IV Studio's bundled Seedance guide
-// (resources/guides/seedance25: Matthew Hollis's playbook distilled from ByteDance/Dreamina's public guides).
-// Claude Code and Codex get the whole guide; the local 8B model gets the core rules below.
+// Writes a prompt from a plain-words idea for the model that will film it, with the relay's text model (writer.js):
+// Seedance, HappyWan and Kling 4.5 each have rules of their own, from what their makers publish.
 import fs from 'node:fs'
-import path from 'node:path'
-import { harnessJson } from './harness.js'
-import { jpegOf, localChat, localWriterModel } from './prompter.js'
+import { jpegOf, writerChat, writerModel } from './writer.js'
 import { lintSeedance, toSeedanceTags, noDashes, missingWords, requote } from './seedlint.js'
 
-export const GUIDE_FILES = ['guide.md', 'task-templates.md', 'craft.md', 'transitions.md', 'limits.md']
-
-export function loadSeedanceGuide(resourcesDir) {
-  const dir = path.join(resourcesDir, 'guides', 'seedance25')
-  return GUIDE_FILES.map((f) => {
-    try {
-      return `----- ${f} -----\n${fs.readFileSync(path.join(dir, f), 'utf8')}`
-    } catch {
-      return ''
-    }
-  })
-    .filter(Boolean)
-    .join('\n\n')
-}
-
-// The core of the guide, short enough for a small local model.
+// Matthew Hollis's playbook, distilled from ByteDance/Dreamina's public guides: its core.
 export const CORE_RULES = `Seedance (2.6 and 2.5) executes what is written, literally. Under-specified prompts fail, not the model.
 - Formula: Subject + Action/Event + Scene & Environment + Visual Style + Camera Movement + Audio. Plain sentences, no field names.
 - Every attached reference gets one line giving its role AND an exclusion, e.g. "@image1 defines Mara's face, hair and clothing. Do not use the image background." or "@video1 defines the camera path only. Do not use its people or place." or "@audio1 is Mara's voice."
@@ -34,22 +14,6 @@ export const CORE_RULES = `Seedance (2.6 and 2.5) executes what is written, lite
 - Spoken lines: name the language and the speaker, then the words in double quotes: Dialogue language: American English. Mara says quietly: "I thought you weren't coming." Short lines, few per shot.
 - Hold consistency: number of people, clothing, who holds what, screen direction. Keep each subject one continuous instance.
 - Control cutting: say "one continuous take" or name each cut. End with what you don't want, e.g. "No subtitles, no on-screen text, no background music."`
-
-// MAGI-2 (Sand AI), from Sand AI's own prompt guide and prompt-writing skill (sand.ai/resource/magi-2-prompt-guide,
-// github.com/SandAI-org/magi-skills magi2-prompt-guide-skill, read 2026-12-08), its API reference, and Higgsfield's
-// MAGI-2 guide: reference notes first, an overview, then a timed plan covering the whole clip, sound always stated,
-// a few locks at the end. MAGI-2 has no negative field; exclusions go in the words. IV Studio writes the references
-// @image1 here and sends them as Sand AI writes them, @Image1 (magi.js, seedlint.js providerTags).
-export const MAGI_RULES = `MAGI-2 follows a timed plan and reads long, detailed prompts well. Write it the way it plays, in this order:
-- Reference lines first, one per attached reference in attach order (@image1, @video1, @audio1, numbered per kind): what it supplies, what to keep, and what to leave out or may change, e.g. "@image1: the woman. Keep her face, hair and coat. Leave out the background and her pose." Give each person and place one name and use it every time. If several pictures show one person, say which picture gives which feature.
-- An overview in one or two sentences: who, where, what changes, how it ends, and the mood.
-- The timeline. Each segment starts with a line holding only its time range ("0-3 seconds"), and the action goes on the next line. Cover 0 to the shot's full length with no gaps or overlaps. Each segment has one main action (the start, the contact, the result, with weight, speed and direction) and one camera job (where the camera is, how it moves, where it ends). Fit the action to the length: one movement up to 10 seconds, one or two linked actions for 10 to 15, three or four for 15 to 30.
-- Write "One continuous take, no cuts." unless the idea asks for cuts; in one take, every change of view comes from camera or subject movement. If the idea asks for cuts, name each one at its time ("hard cut to a close-up of her hands").
-- Feelings only as visible cues (brows, mouth, shoulders, breath), never as labels.
-- Spoken lines go inside the segment where they are said: the speaker, how they say it, then the exact words in double quotes, in the language they are spoken in. About 8 to 16 words per 10 to 15 seconds. Add that their lips stay still outside their lines. Only the words the idea gives; if nobody speaks, write "No dialogue."
-- Sound: the steady sound of the place once, then each sound at its moment, tied to what makes it, loudest first. Always say the music, or "No music."
-- Then the rules for the whole clip: the light and the look, and the same people, clothing, props and counts throughout.
-- End with a few things that must hold and only the exclusions that matter, e.g. "No subtitles, no on-screen text, no watermark."`
 
 // HappyWan (Alibaba), from Alibaba's HappyWan API reference and model page (reference naming, no negative field, no
 // prompt rewriting), Alibaba's Wan 3.0 prompt guide (its predecessor: shots, dialogue, sound, exclusions) and fal's
@@ -87,19 +51,6 @@ ${KLING_BASE}`,
 ${KLING_BASE}`
 }
 
-// Muse Video 2.0 (Meta), from fal's Muse Video 2 pages (references named @Image1, @Video1, @Audio1 in the order sent;
-// dialogue in quotes with the speaker named; continue-video describes only what happens next) and Higgsfield's catalog
-// (native audio; video references for style, motion or a person). Meta has published no prompt guide (2026-12-17).
-// IV Studio writes @image1 here; muse.js sends @Image1.
-export const MUSE_RULES = `Muse Video 2 reads plain English and makes the sound with the picture. Write it in this order:
-- One line on the film and its look ("A handheld documentary shot, warm dusk light."), then "One continuous shot, no cuts." unless the idea asks for cuts.
-- References: name each attached one once, by kind and attach order (@image1, @video1, @audio1, numbered per kind), and give it one job with what to leave out, e.g. "@image1 is the man: keep his face and jacket, not the background." or "@video1 gives the camera move only." or "@audio1 is his voice." After that, call them by name.
-- People: apparent age and the details that must not change. Feelings only as visible cues.
-- The action in the present tense, in the order it happens, each beat a visible change; for several beats, one line per beat with its time range ("0-4 seconds: ...") running to the shot's full length.
-- Speech: name the speaker, how they say it, then the exact words in double quotes. Only the words the idea gives; if nobody speaks, write "No dialogue."
-- Sound: the place's steady sound, then each sound at its moment, tied to what makes it. Say the music, or "No background music."
-- End with the rules: "Keep every character identical throughout. No subtitles, no on-screen text, no watermark."`
-
 const MODE_RULES = {
   text: 'Text to video: no references unless listed below. Describe the people fully (age, build, hair, clothes).',
   reference: 'Reference to video: a NEW scene. A person’s picture gives the person, not their background; the idea gives the place unless a picture of a place is given for it.',
@@ -107,30 +58,17 @@ const MODE_RULES = {
   edit: 'Edit: @video1 is the clip to change. Say exactly what changes (who is swapped in from which picture, what is restyled, added or taken out) and that everything else in @video1 stays as it is: the camera, framing, cuts, setting, light, every movement and its timing, and the sound. Then describe the edited clip beat by beat, in the clip’s own timing.',
   continue: 'Extend: @video1 is the clip to carry on. Start with "Extend @video1 forward:" then describe only the new seconds, picking up exactly where the clip ends (same people, place, light, motion trend and sound).'
 }
-// MAGI-2 and HappyWan take first and last frames in a mode of their own, with no other references and no names for them
+// HappyWan and Kling take first and last frames in a mode of their own, with no other references and no names for them
 const FRAMES_UNNAMED = 'First / last frame: the attached first frame (and last frame, if given) already sets the people, place, light and framing. Never name them (no @image lines, no reference lines). Start from the first frame’s own framing and describe only what moves, what stays still, the camera and the sound; anything that leaves the shot leaves by a real exit. With a last frame, end exactly on it.'
 
 const TARGETS = {
   // Seedance 2.6 (2026-12-18) takes the same prompt forms, references and timed beats as 2.5
   seedance: { name: 'ByteDance Seedance 2.6 / 2.5', rules: CORE_RULES },
-  magi2: { name: 'Sand AI MAGI-2', rules: MAGI_RULES },
   happywan: { name: 'Alibaba HappyWan', rules: HAPPYWAN_RULES },
-  kling45: { name: 'Kling 4.5', rules: KLING_RULES.director, variants: KLING_RULES },
-  muse2: { name: 'Meta Muse Video 2', rules: MUSE_RULES }
+  kling45: { name: 'Kling 4.5', rules: KLING_RULES.director, variants: KLING_RULES }
 }
 
 const SCHEMA = {
-  type: 'object',
-  properties: {
-    direction: { type: 'string', description: 'One or two sentences: what the shot is for and where everyone is on screen. Not part of the prompt.' },
-    prompt: { type: 'string', description: 'The whole video prompt.' }
-  },
-  required: ['direction', 'prompt'],
-  additionalProperties: false
-}
-// The local writer answers with the prompt only: a small model (Qwen3-VL 8B, 2026-12-08) wrote the whole scene into
-// "direction" and left "prompt" with just the reference line.
-const LOCAL_SCHEMA = {
   type: 'object',
   properties: { prompt: { type: 'string', description: 'The whole video prompt: the reference lines, then the people, the place, the action, the camera and the sound, with any spoken words in double quotes.' } },
   required: ['prompt'],
@@ -156,10 +94,9 @@ export function referenceLabels({ mode, media = [], face = null, character = nul
   return out
 }
 
-// target: 'seedance' (ByteDance Seedance 2.5, with its bundled guide), 'magi2' (Sand AI MAGI-2, MAGI_RULES) or
-// 'happywan' (Alibaba HappyWan, HAPPYWAN_RULES). References are written @image1, @video1, @audio1 for all three.
+// target: seedance, happywan or kling45. References are written @image1, @audio1; each engine sends its own form.
 // variant: Kling 4.5's prompt mode (director or precision), for its rules; other targets have one set.
-export function seedanceSystem({ mode = 'text', seconds = 5, character = null, labels = [], full = null, target = 'seedance', local = false, variant = null }) {
+export function seedanceSystem({ mode = 'text', seconds = 5, character = null, labels = [], target = 'seedance', variant = null }) {
   const who = character?.name?.split(/\s+/)[0]
   const t = TARGETS[target] || TARGETS.seedance
   const seedance = t === TARGETS.seedance
@@ -168,8 +105,8 @@ export function seedanceSystem({ mode = 'text', seconds = 5, character = null, l
   // a reference card's words (refcards.js cardText) all say "take ..."
   const carded = named.some((l) => /: take /.test(l.what))
   return [
-    `You write prompts for ${t.name} video generation. Answer with JSON: ${local ? '{ prompt }, the whole prompt in that one field' : '{ direction, prompt }'}.`,
-    seedance && full ? `IV Studio's Seedance 2.5 guide (follow it; write references as @image1, @video1, @audio1, as below: IV Studio turns them into each provider's own form when the take goes out):\n\n${full}` : t.variants?.[variant] || t.rules,
+    `You write prompts for ${t.name} video generation. Answer with JSON: { prompt }, the whole prompt in that one field.`,
+    t.variants?.[variant] || t.rules,
     `This shot: ${seconds} seconds. ${unnamedFrames ? FRAMES_UNNAMED : MODE_RULES[mode] || MODE_RULES.text} ${seedance ? 'Size and length are set outside the prompt: don’t write them.' : `The shape is set outside the prompt; any time ranges run from 0 to ${seconds} seconds.`}`,
     named.length ? `Attached references, in order (name each one in the prompt with its role and exclusion):\n${named.map((l) => `${l.tag}: ${l.what}`).join('\n')}${carded ? '\nThese are the person’s own words for each reference: follow them over your own reading of the pictures, call each one by the name given, and write what each one does into the action, in order.' : ''}` : unnamedFrames ? '' : 'No references are attached: do not write @image, @video or @audio.',
     who ? `The character is ${who}: write their name, never "{char}". ${named.some((l) => /face/.test(l.what)) ? 'Their face comes from their reference; describe their clothes and actions, not their face.' : ''}` : '',
@@ -192,41 +129,23 @@ async function shown(labels) {
   return out
 }
 
-const parse = (text) => {
-  try {
-    return JSON.parse(String(text || '').replace(/<think>[\s\S]*?<\/think>/gi, ''))
-  } catch {
-    throw new Error('The writer returned something unreadable. Try again.')
-  }
-}
-
-// { engine: local | claude | codex, model, idea, mode, seconds, character, face, media, voiceLine, resourcesDir, cpu,
-// target: seedance | magi2 | happywan | kling45 | muse2, variant: Kling's prompt mode } -> the prompt. One more try when the checker finds an error in the first draft.
-export async function writeSeedance({ engine = 'local', model, idea, mode = 'text', seconds = 5, character = null, face = null, media = [], voiceLine = null, resourcesDir, cpu = false, target = 'seedance', variant = null }) {
+// { idea, mode, seconds, character, face, media, voiceLine, target: seedance | happywan | kling45, variant: Kling's prompt
+// mode } -> the prompt. One more try when the checker finds an error in the first draft.
+export async function writeVideoPrompt({ idea, mode = 'text', seconds = 5, character = null, face = null, media = [], voiceLine = null, target = 'seedance', variant = null }) {
   if (!idea?.trim()) throw new Error('Describe the idea first.')
+  const { vision } = writerModel()
   const labels = referenceLabels({ mode, media, face, character, voiceLine })
-  const full = engine === 'local' || target !== 'seedance' ? null : loadSeedanceGuide(resourcesDir)
-  const system = seedanceSystem({ mode, seconds, character, labels, full, target, local: !isHarness(engine), variant })
-  const pictures = await shown(labels)
-  const look = pictures.length ? `\n\nThe images ${engine === 'claude' ? 'in your working folder' : 'attached'} show the references, in this order:\n${pictures.map((p, i) => `Image ${i + 1}: ${p.label}`).join('\n')}\nWrite what you actually see (people, clothes, objects, place) into their reference lines.${engine === 'claude' ? ' Open each with the Read tool first.' : ''}` : ''
+  const system = seedanceSystem({ mode, seconds, character, labels, target, variant })
+  const pictures = vision ? await shown(labels) : []
+  const look = pictures.length ? `\n\nThe images attached show the references, in this order:\n${pictures.map((p, i) => `Image ${i + 1}: ${p.label}`).join('\n')}\nWrite what you actually see (people, clothes, objects, place) into their reference lines.` : ''
   const user = `Idea: ${idea.replace(/\{char\}/g, character?.name?.split(/\s+/)[0] || 'the person')}${look}\n\nAnswer with the JSON object only.`
   const refs = { pictures: labels.filter((l) => l.kind === 'picture'), videos: labels.filter((l) => l.kind === 'video'), audios: labels.filter((l) => l.kind === 'audio') }
 
-  let ask
-  if (isHarness(engine)) {
-    const images = pictures.map((p, i) => ({ ...p, name: `reference-${i + 1}.jpg` }))
-    ask = (extra = '') => harnessJson({ engine, model, system, user: user + extra, schema: SCHEMA, images })
-  } else {
-    const info = await localWriterModel(model)
-    ask = async (extra = '') => {
-      const message = { role: 'user', content: user + extra, ...(info.vision && pictures.length ? { images: pictures.map((p) => p.data) } : {}) }
-      return parse(await localChat({ model: info.name, system, messages: [message], schema: LOCAL_SCHEMA, temperature: 0.6, ctx: 12288, maxTokens: 3000, cpu, raw: true }))
-    }
-  }
+  const ask = async (extra = '') => writerChat({ system, messages: [{ role: 'user', content: user + extra, images: pictures.map((p) => p.data) }], schema: SCHEMA, temperature: 0.6, maxTokens: 3000 })
   const said = idea.replace(/\{char\}/g, character?.name?.split(/\s+/)[0] || 'the person')
   const clean = (p) => requote(noDashes(toSeedanceTags(String(p || '').trim())).replace(/\{char\}/g, character?.name?.split(/\s+/)[0] || 'the person'), said)
   // the checker's errors, plus the writer's own slips the checker can't see: a spoken line dropped, or a prompt that
-  // is little more than its reference lines (a small local writer did both, 2026-12-08; real prompts run 60+ words)
+  // is little more than its reference lines (real prompts run 60+ words)
   const problems = (p) => {
     const out = lintSeedance(p, { mode, seconds, refs, model: target }).filter((f) => f.level === 'error' || f.code === 'ref-unused' || f.code === 'frame-named')
     const lost = missingWords(p, said)

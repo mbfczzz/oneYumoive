@@ -81,7 +81,7 @@ function useWave(src, ref) {
 }
 
 // A player: the round button, the waveform (click or drag to jump) and the time. `file` is a path on this PC.
-export function Player({ file, duration, label = 'this', size = 'normal' }) {
+export function Player({ file, duration, label = '这一段', size = 'normal' }) {
   const src = file ? fileUrl(file) : null
   const el = useRef(null)
   const waveRef = useRef(null)
@@ -139,7 +139,7 @@ export function Player({ file, duration, label = 'this', size = 'normal' }) {
         onTimeUpdate={(e) => setT(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) => Number.isFinite(e.currentTarget.duration) && setDur(e.currentTarget.duration)}
       />
-      <button className="player-btn" onClick={toggle} disabled={!src} aria-label={on ? `Pause ${label}` : `Play ${label}`} title={on ? 'Pause' : 'Play'}>
+      <button className="player-btn" onClick={toggle} disabled={!src} aria-label={on ? `暂停${label}` : `播放${label}`} title={on ? 'Pause' : 'Play'}>
         {on ? (
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
             <rect x="3.5" y="2.5" width="3" height="11" rx="0.6" fill="currentColor" />
@@ -183,7 +183,7 @@ export function Track({ file, duration, title, titleClass = '', sub, meta, actio
         )}
         {sub && <div className="track-sub">{sub}</div>}
         {meta && <div className="track-meta mono">{meta}</div>}
-        {status ?? <Player file={file} duration={duration} label={typeof title === 'string' ? title.slice(0, 40) : 'this'} />}
+        {status ?? <Player file={file} duration={duration} label={typeof title === 'string' ? title.slice(0, 40) : '这一段'} />}
         {children}
       </div>
       {actions && <div className="track-actions">{actions}</div>}
@@ -239,7 +239,7 @@ export function MoreMenu({ items, label = 'More' }) {
 // A voice's face: the character who has it, or its first letter.
 export function VoiceAvatar({ name, picture, size = 36 }) {
   return (
-    <span className="voice-avatar" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden="true">
+    <span className="voice-avatar" style={{ width: size, height: size, fontSize: Math.max(11, size * 0.42) }} aria-hidden="true">
       {picture ? <img src={fileUrl(picture)} alt="" /> : (name || '?').trim().slice(0, 1).toUpperCase()}
     </span>
   )

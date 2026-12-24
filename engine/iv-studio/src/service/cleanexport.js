@@ -1,7 +1,7 @@
 // Clean exports (Settings → Incognito): files that leave IV Studio carry no prompt, workflow, seed or settings.
-// ComfyUI writes the whole graph (prompt, seed, models) into the PNGs it saves, and Video Helper Suite writes it into
-// its videos' comment; ffmpeg passes a source's tags on to what it makes from it. So a file on its way out:
-//   PNG   loses its text chunks (tEXt, zTXt, iTXt: ComfyUI's "prompt" and "workflow", A1111's "parameters"), eXIf and tIME
+// A picture or video can carry the prompt and settings it was made with, and ffmpeg passes a source's tags on to what it
+// makes from it. So a file on its way out:
+//   PNG   loses its text chunks (tEXt, zTXt, iTXt: where prompts and settings are kept), eXIf and tIME
 //   JPEG  loses EXIF and XMP (APP1), Photoshop/IPTC and other APP blocks, and comments; JFIF, the colour profile and
 //         Adobe's colour block stay, so it looks the same
 //   WebP  loses its EXIF and XMP chunks

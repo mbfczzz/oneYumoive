@@ -4,38 +4,32 @@
 // rather than deleted outright, and every single failure reported while the rest carry on.
 //
 // What goes and what stays is what each page's own Delete does:
-//   shot, sequence, a shot's run   leaves IV Studio; its videos stay in ComfyUI's output folder. In Incognito, the
-//                                  private copies Keep renders out of ComfyUI moved into Incognito's own folder
-//                                  (incogvault.js, job.vault.dir) go to the Recycle Bin with it.
-//   picture set, song, sound,      take IV Studio's copies of their files with them (to the Recycle Bin here);
-//   voice line, effect             ComfyUI's own copies stay in its output folder.
+//   shot, sequence, a shot's run   leaves IV Studio; its videos stay in the data folder (Settings → Space clears them).
+//   picture set, song, sound,      take their files with them (to the Recycle Bin here).
+//   voice line
 //   an edit's exports              the exported videos (to the Recycle Bin); the edit itself stays.
-//   a provider's render            left out: it lives in the person's account (the viewer's Remove from Library).
 // A file an edit, a film or a sequence still names stays on disk, and anything in use asks for the typed confirm. A
 // file outside IV Studio's data folder is never moved (an edit's own exports aside, which the single Delete removes).
 //
-// Keys: kind:id as the Library's tiles are keyed (project, sequence, image, music, sound, line, clipfx, edit,
-// provider), and run:<shot id>:<job id> for a shot's runs (the Shot page).
+// Keys: kind:id as the Library's tiles are keyed (project, sequence, image, music, sound, line, edit), and
+// run:<shot id>:<job id> for a shot's runs (the Shot page).
 import fs from 'node:fs'
 import path from 'node:path'
-import { OPEN, isFinal } from './queuemath.js'
-import { plural, runFamily, typedConfirm, typedOk } from './bulkrules.js'
+import { OPEN } from './queuemath.js'
+import { runFamily, typedConfirm, typedOk } from './bulkrules.js'
 
 const DONE = ['success', 'error', 'cancelled']
 export const NOUNS = {
-  project: ['shot', 'shots'],
-  sequence: ['sequence', 'sequences'],
-  run: ['run', 'runs'],
-  image: ['picture set', 'picture sets'],
-  music: ['song', 'songs'],
-  sound: ['sound', 'sounds'],
-  line: ['voice line', 'voice lines'],
-  clipfx: ['effect', 'effects'],
-  edit: ['set of edit exports', 'sets of edit exports'],
-  provider: ['provider render', 'provider renders']
+  project: '个镜头',
+  sequence: '场连续镜头',
+  run: '次生成',
+  image: '组图片',
+  music: '首歌',
+  sound: '个音效',
+  line: '条台词',
+  edit: '条剪辑的导出文件'
 }
 const SHOTLIKE = ['project', 'sequence', 'run']
-const COPIES = ['image', 'music', 'sound']
 const VIDEO = /\.(mp4|m4v|mov|mkv|webm|avi)$/i
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp)$/i
 const kindOfFile = (p) => (VIDEO.test(p || '') ? 'video' : IMAGE.test(p || '') ? 'image' : 'sound')
@@ -62,9 +56,6 @@ export function insideDir(child, parent) {
   const rel = path.relative(normPath(parent), normPath(child))
   return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel)
 }
-const are = (n) => (n === 1 ? 'is' : 'are')
-const joinWords = (list) => (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] || '')
-const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1)
 
 // Every file path and id that an edit, a film or a sequence names, and which of them names it. A source is
 // { label: 'the edit “Trailer”', owner: 'edit:e1', record }; owner keeps a thing from counting as using itself.
@@ -88,21 +79,19 @@ export function usesIndex(sources) {
   return { files, ids }
 }
 
-export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, clipfx, edits, productions, queue, trash, providerName }) {
+export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, edits, productions, queue, trash }) {
   let busy = false
   const sources = () => [
-    ...safe(() => edits.list(), []).map((e) => ({ label: `the edit “${e.name}”`, owner: `edit:${e.id}`, record: safe(() => edits.get(e.id)) })),
-    ...safe(() => productions?.list() || [], []).map((p) => ({ label: `the film “${p.name}”`, owner: `film:${p.id}`, record: safe(() => productions.get(p.id)) })),
-    ...safe(() => studio.listSequences(), []).map((s) => ({ label: `the sequence “${s.name}”`, owner: `sequence:${s.id}`, record: safe(() => studio.getSequence(s.id)) }))
+    ...safe(() => edits.list(), []).map((e) => ({ label: `剪辑“${e.name}”`, owner: `edit:${e.id}`, record: safe(() => edits.get(e.id)) })),
+    ...safe(() => productions?.list() || [], []).map((p) => ({ label: `影片“${p.name}”`, owner: `film:${p.id}`, record: safe(() => productions.get(p.id)) })),
+    ...safe(() => studio.listSequences(), []).map((s) => ({ label: `连续镜头“${s.name}”`, owner: `sequence:${s.id}`, record: safe(() => studio.getSequence(s.id)) }))
   ]
   const openQueue = () => safe(() => queue?.list?.() || [], []).filter((i) => OPEN.includes(i.status))
-  const queueWhy = (it) => (isFinal(it) ? 'waiting in Finals' : 'waiting in the queue')
+  const queueWhy = () => 'waiting in the queue'
   const rawJobs = (ids) => (ids || []).map((id) => safe(() => studio.getJob(id, { refresh: false }))).filter(Boolean)
   const rendering = (jobs) => jobs.some((j) => !DONE.includes(j.status))
   // the queue item that still needs any of these jobs or this shot
   const queuedFor = (jobIds, projectId) => openQueue().find((it) => (projectId && (it.projectId === projectId || it.input?.projectId === projectId)) || jobIds.includes(it.input?.jobId) || jobIds.includes(it.jobId))
-  const rendersDir = path.join(dataDir, 'renders')
-  const vaultDirs = (jobs) => [...new Set(jobs.map((j) => j.vault?.dir).filter((d) => d && insideDir(d, rendersDir) && exists(d)))]
   const outputsOf = (jobs) => jobs.flatMap((j) => (j.outputs || []).filter((o) => ['final', 'preview'].includes(o.kind)))
   const coverOf = (jobs) => {
     const outs = outputsOf(jobs)
@@ -112,20 +101,20 @@ export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, cl
   const pic = (f) => (f ? { type: kindOfFile(f), path: f } : null)
 
   // One thing to delete: { key, kind, name, thumb, why (left out when set), files (to move to the Recycle Bin),
-  // dirs (Incognito's private render folders), refs (its files that stay, to see who uses them), ids, remove() }
+  // refs (its files that stay, to see who uses them), ids, remove() }
   function unitOf(key) {
     const k = String(key || '')
     const at = k.indexOf(':')
     const kind = at > 0 ? k.slice(0, at) : ''
     const id = at > 0 ? k.slice(at + 1) : ''
-    const gone = (name = 'Something') => ({ key: k, kind, name, why: 'gone already' })
-    if (!NOUNS[kind] || !id) return { key: k, kind, name: 'Something', why: 'not something this can delete' }
+    const gone = (name = '未知项目') => ({ key: k, kind, name, why: '已经不在了' })
+    if (!NOUNS[kind] || !id) return { key: k, kind, name: '未知项目', why: '不能在这里删除' }
     if (kind === 'project') {
       const p = safe(() => studio.getProject(id))
       if (!p || p.trainingId || p.tool) return gone()
       const jobs = rawJobs(p.jobs)
       const q = queuedFor(jobs.map((j) => j.id), id)
-      return { key: k, kind, name: p.name, thumb: coverOf(jobs), why: rendering(jobs) ? 'rendering' : q ? queueWhy(q) : null, files: [], dirs: vaultDirs(jobs), refs: outputsOf(jobs).map((o) => o.path), ids: [id], remove: () => studio.deleteProject(id) }
+      return { key: k, kind, name: p.name, thumb: coverOf(jobs), why: rendering(jobs) ? '正在生成' : q ? queueWhy(q) : null, files: [], refs: outputsOf(jobs).map((o) => o.path), ids: [id], remove: () => studio.deleteProject(id) }
     }
     if (kind === 'sequence') {
       const s = safe(() => studio.getSequence(id))
@@ -133,7 +122,7 @@ export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, cl
       const own = s.projectId ? safe(() => studio.getProject(s.projectId)) : null
       const jobs = rawJobs([...(s.jobs || []), ...(own?.jobs || [])])
       const q = queuedFor(jobs.map((j) => j.id), s.projectId)
-      return { key: k, kind, name: s.name, thumb: coverOf(jobs), why: rendering(jobs) ? 'rendering' : q ? queueWhy(q) : null, files: [], dirs: vaultDirs(jobs), refs: outputsOf(jobs).map((o) => o.path), ids: [id], remove: () => studio.deleteSequence(id) }
+      return { key: k, kind, name: s.name, thumb: coverOf(jobs), why: rendering(jobs) ? '正在生成' : q ? queueWhy(q) : null, files: [], refs: outputsOf(jobs).map((o) => o.path), ids: [id], remove: () => studio.deleteSequence(id) }
     }
     if (kind === 'run') {
       const [pid, jid] = id.split(':')
@@ -153,9 +142,8 @@ export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, cl
         kind,
         name: `${p.name} · run ${n || 1}`,
         thumb: preview ? { type: 'video', path: preview.path || null, url: preview.url || null } : coverOf(jobs),
-        why: p.sequenceId ? 'part of a sequence' : rendering(jobs) ? 'rendering' : q ? queueWhy(q) : null,
+        why: p.sequenceId ? '属于一场连续镜头' : rendering(jobs) ? '正在生成' : q ? queueWhy(q) : null,
         files: [],
-        dirs: vaultDirs(jobs),
         refs: outputsOf(jobs).map((o) => o.path),
         ids: fam,
         strict: true, // a film or a sequence that names one of these runs would lose it: left out, not asked
@@ -165,18 +153,18 @@ export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, cl
     if (kind === 'image') {
       const r = safe(() => images.all(), []).find((x) => x.id === id)
       if (!r) return gone()
-      return { key: k, kind, name: r.name, thumb: pic((r.files || [])[0]), why: DONE.includes(r.status) ? null : 'still being made', files: r.files || [], dirs: [], refs: [], ids: [id], remove: () => images.delete(id, { files: false }) }
+      return { key: k, kind, name: r.name, thumb: pic((r.files || [])[0]), why: DONE.includes(r.status) ? null : '还在生成', files: r.files || [], refs: [], ids: [id], remove: () => images.delete(id, { files: false }) }
     }
     if (kind === 'music') {
       const s = safe(() => music.all(), []).find((x) => x.id === id)
       if (!s) return gone()
-      return { key: k, kind, name: s.name, thumb: { type: 'sound', path: s.file || null }, why: DONE.includes(s.status) ? null : 'still being made', files: s.file ? [s.file] : [], dirs: [], refs: [], ids: [id], remove: () => music.delete(id, { files: false }) }
+      return { key: k, kind, name: s.name, thumb: { type: 'sound', path: s.file || null }, why: DONE.includes(s.status) ? null : '还在生成', files: s.file ? [s.file] : [], refs: [], ids: [id], remove: () => music.delete(id, { files: false }) }
     }
     if (kind === 'sound') {
       const s = safe(() => sounds.all(), []).find((x) => x.id === id)
       if (!s) return gone()
       const files = (s.files || []).map((f) => f.file).filter(Boolean)
-      return { key: k, kind, name: s.name, thumb: { type: 'sound', path: files[0] || null }, why: DONE.includes(s.status) ? null : 'still being made', files, dirs: [], refs: [], ids: [id], remove: () => sounds.delete(id, { files: false }) }
+      return { key: k, kind, name: s.name, thumb: { type: 'sound', path: files[0] || null }, why: DONE.includes(s.status) ? null : '还在生成', files, refs: [], ids: [id], remove: () => sounds.delete(id, { files: false }) }
     }
     if (kind === 'line') {
       const lines = safe(() => voices.allLines(), [])
@@ -184,15 +172,10 @@ export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, cl
       if (!l) return gone()
       // another line said the same words into the same file: it keeps it
       const shared = lines.some((x) => x.id !== id && x.file === l.file)
-      return { key: k, kind, name: l.text, thumb: { type: 'sound', path: l.file || null }, why: null, files: shared || !l.file ? [] : [l.file], dirs: [], refs: [], ids: [id], remove: () => voices.deleteLine(id, { files: false }) }
+      return { key: k, kind, name: l.text, thumb: { type: 'sound', path: l.file || null }, why: null, files: shared || !l.file ? [] : [l.file], refs: [], ids: [id], remove: () => voices.deleteLine(id, { files: false }) }
     }
-    if (kind === 'clipfx') {
-      const r = safe(() => clipfx.runs(), []).find((x) => x.id === id)
-      if (!r) return gone()
-      const files = (r.files || []).map((f) => f.file).filter(Boolean)
-      return { key: k, kind, name: r.title || r.label || 'Effect', thumb: pic(files.find((f) => VIDEO.test(f)) || files[0]), why: r.status && !DONE.includes(r.status) ? 'still being made' : null, files, dirs: [], refs: [], ids: [id], remove: () => clipfx.deleteRun(id, { files: false }) }
-    }
-    if (kind === 'edit') {
+    {
+      // an edit's exports
       const e = safe(() => edits.get(id))
       if (!e) return gone()
       const files = (e.exports || []).map((x) => x.file).filter(Boolean)
@@ -202,10 +185,9 @@ export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, cl
         kind,
         name: `${e.name} exports`,
         thumb: pic(files.find(exists) || files[0]),
-        why: edits.exports?.has?.(id) ? 'exporting' : null,
+        why: edits.exports?.has?.(id) ? '正在导出' : null,
         files,
         anywhere: true, // an edit's exports sit where the person exported them; its own Delete removes them there
-        dirs: [],
         refs: [],
         ids: [],
         remove: () => {
@@ -213,8 +195,6 @@ export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, cl
         }
       }
     }
-    // provider: it lives in the person's account
-    return { key: k, kind, name: safe(() => providerName?.(k)) || 'A provider render', why: 'kept in your provider account' }
   }
 
   // What would happen, without touching anything. units: the inner list (with remove), for run().
@@ -234,7 +214,7 @@ export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, cl
       const byId = new Set()
       for (const id of u.ids || []) uses.ids.get(id) && [...uses.ids.get(id)].filter((s) => s.owner !== u.key).forEach((s) => (byId.add(s.label), by.add(s.label)))
       if (u.strict && byId.size) {
-        skip.push({ key: u.key, name: u.name, why: `used by ${[...byId][0]}` })
+        skip.push({ key: u.key, name: u.name, why: `${[...byId][0]}正在用` })
         continue
       }
       const trashFiles = []
@@ -251,11 +231,10 @@ export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, cl
     }
     const nouns = new Map()
     for (const u of go) nouns.set(u.kind, (nouns.get(u.kind) || 0) + 1)
-    const counts = [...nouns].map(([kind, n]) => plural(n, ...NOUNS[kind]))
+    const counts = [...nouns].map(([kind, n]) => `${n} ${NOUNS[kind]}`)
     const kinds = [...nouns.keys()]
-    const noun = kinds.length === 1 ? NOUNS[kinds[0]] : ['item', 'items']
+    const noun = kinds.length === 1 ? NOUNS[kinds[0]] : '项'
     const files = go.reduce((n, u) => n + u.trashFiles.length, 0)
-    const dirs = go.reduce((n, u) => n + u.dirs.length, 0)
     const kept = go.reduce((n, u) => n + u.kept.length, 0)
     const outside = go.reduce((n, u) => n + u.outside.length, 0)
     const inUse = go.filter((u) => u.usedBy.length).length
@@ -263,29 +242,26 @@ export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, cl
     const removes = []
     const stays = []
     if (go.length) {
-      removes.push(`${capital(joinWords(counts))} ${go.length === 1 ? 'leaves' : 'leave'} IV Studio.`)
-      if (nouns.has('project') || nouns.has('sequence')) removes.push(go.length === 1 ? 'It goes with all its runs and takes.' : 'Each shot and sequence goes with all its runs and takes.')
-      if (nouns.has('run')) removes.push(nouns.get('run') === 1 ? 'The run goes with the finals and enhanced copies made from it.' : 'Each run goes with the finals and enhanced copies made from it.')
-      if (files) removes.push(`${plural(files, 'file')} IV Studio kept ${are(files)} moved to the Recycle Bin, so you can get ${files === 1 ? 'it' : 'them'} back from there.`)
-      if (dirs) removes.push(`${plural(dirs, 'private render folder')} in Incognito’s own folder ${are(dirs)} moved to the Recycle Bin.`)
-      if (kinds.some((x) => SHOTLIKE.includes(x))) stays.push(dirs ? 'Videos outside Incognito’s folder stay where they are.' : 'Their videos stay in ComfyUI’s output folder.')
-      if (kinds.some((x) => SHOTLIKE.includes(x))) stays.push('Videos you already exported from an edit stay.')
-      if (kinds.some((x) => COPIES.includes(x))) stays.push('ComfyUI’s own copies stay in its output folder.')
-      if (kinds.includes('edit')) stays.push('The edits themselves stay as they are.')
-      if (kept) stays.push(`${plural(kept, 'file')} ${kept === 1 ? 'stays' : 'stay'} on disk because ${joinWords(usedBy.slice(0, 3))}${usedBy.length > 3 ? ` and ${usedBy.length - 3} more` : ''} ${usedBy.length === 1 ? 'uses' : 'use'} ${kept === 1 ? 'it' : 'them'}.`)
-      else if (inUse) stays.push(`In use by ${joinWords(usedBy.slice(0, 3))}${usedBy.length > 3 ? ` and ${usedBy.length - 3} more` : ''}. The files ${usedBy.length === 1 ? 'it uses' : 'they use'} stay on disk.`)
-      if (outside) stays.push(`${plural(outside, 'file')} outside IV Studio’s data folder ${outside === 1 ? 'stays' : 'stay'} where ${outside === 1 ? 'it is' : 'they are'}.`)
+      removes.push(`${counts.join('、')}`)
+      if (nouns.has('project') || nouns.has('sequence')) removes.push('镜头里的每次生成和全部备选')
+      if (nouns.has('run')) removes.push('由这些备选放大出来的成片')
+      if (files) removes.push(`${files} 个文件会移到回收站，还能找回来`)
+      const who = `${usedBy.slice(0, 3).join('、')}${usedBy.length > 3 ? ` 等 ${usedBy.length} 处` : ''}`
+      if (kinds.some((x) => SHOTLIKE.includes(x))) stays.push('视频文件还在数据目录里，可以到“设置 → 存储空间”清理', '已经导出的成片')
+      if (kinds.includes('edit')) stays.push('剪辑本身')
+      if (kept) stays.push(`${kept} 个文件，${who}还在用`)
+      else if (inUse) stays.push(`${who}正在用的文件`)
+      if (outside) stays.push(`${outside} 个数据目录以外的文件`)
     }
     const typed = typedConfirm({ count: go.length, inUse })
     return {
       count: units.length,
       go: go.map((u) => ({ key: u.key, kind: u.kind, name: u.name, thumb: u.thumb || null, usedBy: u.usedBy })),
       skip,
-      title: go.length ? `Delete ${plural(go.length, ...noun)}?` : 'Nothing here can be deleted',
+      title: go.length ? `删除 ${go.length} ${noun}？` : '这里没有可以删除的',
       removes,
       stays,
       files,
-      dirs,
       kept,
       inUse,
       usedBy,
@@ -308,7 +284,7 @@ export function bulkDeleter({ dataDir, studio, images, music, sounds, voices, cl
       let trashed = 0
       for (const u of p.units) {
         try {
-          for (const f of [...u.trashFiles, ...u.dirs]) {
+          for (const f of u.trashFiles) {
             if (!exists(f)) continue
             await trash(f)
             trashed++

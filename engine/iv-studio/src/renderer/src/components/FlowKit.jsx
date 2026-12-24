@@ -22,12 +22,7 @@ export function WorkflowNeeds({ page }) {
 // The tool-page template (all-pages redesign, step 8): the banner says what goes in, what comes out and what it runs
 // on, above the tool's one bar. Put it first inside the tool's Stage.
 export function ToolFlow({ input, output, runs, runsLabel }) {
-  return (
-    <div className="pk-tool-flow">
-      <InOut input={input} output={output} />
-      {runs && <RunsDot runs={runs} label={runsLabel} className="wf-runs small pk-tool-runs" />}
-    </div>
-  )
+  return runs === 'free' || runs === 'agent' ? null : <p className="small dim stage-needs">走中转站，花钱之前先显示价格。</p>
 }
 
 // The banner, with the way back to Workflows (or to the tool's own list).
@@ -179,7 +174,7 @@ export function ToolShelf({ label, sub, count, q, setQ, children, empty }) {
         <h2 className="tool-shelf-head">{label}</h2>
         {sub && <p className="small dim">{sub}</p>}
         <span className="pk-count mono">{count}</span>
-        {setQ && count > 4 && <input className="list-search" type="search" value={q} placeholder={`Search ${label.toLowerCase()}`} onChange={(e) => setQ(e.target.value)} aria-label={`Search ${label.toLowerCase()}`} />}
+        {setQ && count > 4 && <input className="list-search" type="search" value={q} placeholder="搜索" onChange={(e) => setQ(e.target.value)} aria-label="搜索" />}
       </div>
       {count === 0 ? <p className="dim tool-shelf-empty">{empty}</p> : <div className="shelf-grid">{children}</div>}
     </section>

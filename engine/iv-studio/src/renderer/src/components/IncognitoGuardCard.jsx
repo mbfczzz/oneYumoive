@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { SetCard, SetField, SetSwitch, Pill } from './SettingsKit'
+import { SetCard, SetField, Pill } from './SettingsKit'
 import { hotkeyFromKey, hotkeyWords, IDLE_MINUTES } from '../../../service/incognitoguard'
 import './IncognitoGuard.css'
 
@@ -99,11 +99,6 @@ export default function IncognitoGuardCard({ n, notify, info }) {
       aside={st.incognito ? <Pill tone="warn">{st.protected ? 'In Incognito, hidden from capture' : 'In Incognito now'}</Pill> : st.hasPin ? <Pill tone="ok">PIN set</Pill> : null}
       foot="The lock covers IV Studio, not the files: anyone signed in to this Windows account can still open the Incognito folder in the data folder."
     >
-      <SetField label="Screen sharing" hint="Screen shares, recordings (OBS too) and screenshots show a black box where IV Studio is. So do tools that take pictures of your screen, like an AI agent looking at your desktop. The normal space isn’t hidden.">
-        <SetSwitch checked={st.hide} onChange={(v) => save({ incognitoHide: v })}>
-          Hide IV Studio from screen capture while in Incognito
-        </SetSwitch>
-      </SetField>
 
       <SetField label="Lock" hint="IV Studio asks for the PIN before showing anything in Incognito: when it opens, after the panic key and after the idle lock. 4 to 12 numbers. Only a scrambled copy (a salted hash) is kept, never the PIN.">
         {!form && (
@@ -158,36 +153,8 @@ export default function IncognitoGuardCard({ n, notify, info }) {
         )}
       </SetField>
 
-      {st.hasPin && (
-        <SetField label={hello.name} hint={hello.available ? `The lock screen also offers ${hello.name} (face, fingerprint or its own PIN). The PIN always works too.` : `${hello.name} isn’t set up on this computer, so the PIN is the way in.`}>
-          <SetSwitch checked={hello.on} disabled={!hello.available} onChange={(v) => save({ incognitoHello: v })}>
-            Unlock with {hello.name}
-          </SetSwitch>
-        </SetField>
-      )}
 
-      <SetField label="Panic key" hint="Works anywhere on your computer while Incognito is open. Press it again, or open IV Studio again, to bring it back." warn={st.incognito && st.hotkeyError ? st.hotkeyError : null}>
-        <div className="set-inline">
-          <span className={`guard-key ${listening ? 'listening' : ''}`} aria-live="polite">
-            {listening ? 'Press the new keys…' : hotkeyWords(st.hotkey, platform)}
-          </span>
-          <button className="btn btn-small" onClick={() => setListening(!listening)}>
-            {listening ? 'Cancel' : 'Change…'}
-          </button>
-        </div>
-      </SetField>
 
-      <SetField label="Panic key does" hint={st.panic === 'leave' ? 'Goes straight back to the normal space, no questions. If something is still running, it hides the windows instead.' : `Hides every IV Studio window at once and mutes it; renders keep going.${st.hasPin ? ' With the lock set, it locks too.' : ''}`}>
-        <Segmented
-          label="Panic key does"
-          value={st.panic}
-          choices={[
-            ['hide', 'Hide'],
-            ['leave', 'Leave Incognito']
-          ]}
-          onPick={(v) => save({ incognitoPanic: v })}
-        />
-      </SetField>
 
       <SetField label="Leave when idle" hint="Counts only time with no typing or mouse in IV Studio’s windows. Never while a render, training, export or download is running: it waits for that to finish, then counts again. A 30 second notice with Stay comes first.">
         <Segmented label="Leave when idle" value={st.idle} choices={IDLE_MINUTES.map((m) => [m, IDLE_LABEL[m]])} onPick={(v) => save({ incognitoIdle: v })} />

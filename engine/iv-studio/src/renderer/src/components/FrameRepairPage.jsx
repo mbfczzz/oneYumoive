@@ -1,29 +1,22 @@
 import { useEffect, useState } from 'react'
 import { fileUrl } from './edit/model'
-import { Step, DropZone, Summary, SummaryDock, SummaryFrame, StageDrop, WorkflowNeeds } from './FlowKit'
+import { Step, DropZone, Summary, SummaryDock, SummaryFrame, WorkflowNeeds } from './FlowKit'
 import FrameRepair from './edit/FrameRepair'
 import Stage from './Stage'
 import ModelPicker from './ModelPicker'
 import { modelCover } from '../modelCovers'
-import { openProviders } from './Providers'
+import { pointsWords } from '../../../service/videoedits'
 
 // Repair frames as a workflow (Workflows → Repair frames): pick a video, pick who redraws, and the same frame repair
 // panel Edit opens from a clip's right-click menu (edit/FrameRepair.jsx, src/service/framerepair.js) opens on the
 // whole video. Applying writes a new copy; the original file is never changed. The copy can go straight to Edit.
 const VIDEO = /\.(mp4|mov|m4v)$/i
 const base = (p) => String(p).split(/[\\/]/).pop()
-const ENGINES = [
-  ['codex', 'ChatGPT Images', 'Through Codex, on your ChatGPT plan.', 'plan'],
-  ['hf', 'Nano Banana 3', 'On your Higgsfield plan. Priced in credits before it sends.', 'Higgsfield'],
-  ['fal', 'Nano Banana 3', 'On your fal.ai key. Priced in dollars before it sends.', 'fal.ai'],
-  ['comfy', 'Nano Banana 3', 'On your Comfy credits, through ComfyUI. Priced before it sends.', 'Comfy']
-]
-
 export default function FrameRepairPage({ notify, openEdit, go }) {
   const [file, setFile] = useState(null)
   const [recent, setRecent] = useState([])
-  const [engines, setEngines] = useState({ codex: true })
-  const [engine, setEngine] = useState('codex')
+  const [pics, setPics] = useState(null) // the relay's picture models that can edit
+  const [model, setModel] = useState(null)
   const [open, setOpen] = useState(false)
   const [result, setResult] = useState(null) // the repaired copy (an Edit media entry: { id, path, name })
   useEffect(() => {
@@ -31,10 +24,7 @@ export default function FrameRepairPage({ notify, openEdit, go }) {
       .all()
       .then((items) => setRecent((items || []).filter((i) => i.type === 'video' && VIDEO.test(i.file?.path || '')).sort((a, b) => String(b.at || '').localeCompare(String(a.at || ''))).slice(0, 8)))
       .catch(() => {})
-    window.ivstudio.frameRepair
-      .engines?.()
-      .then((e) => e && setEngines(e))
-      .catch(() => {})
+    window.ivstudio.images.status().then((s) => setPics(s.families.filter((f) => f.ready && f.edit)), () => setPics([]))
   }, [])
   const pick = async () => {
     const files = await window.ivstudio.files.pick('video')
@@ -59,45 +49,22 @@ export default function FrameRepairPage({ notify, openEdit, go }) {
       notify(err.message)
     }
   }
-  const engineModels = ENGINES.map(([id, name, about, who]) => ({
-    id,
-    name,
-    tag: id === 'codex' ? 'Default' : who,
-    line: about,
-    good: 'Redraws only the patch you mark, and keeps the rest of the frame',
-    group: 'online',
-    runs: id === 'codex' ? 'agent' : 'paid',
-    cost: id === 'codex' ? 'Your ChatGPT plan' : 'Price shown first',
-    sample: modelCover(id === 'codex' ? 'chatgpt' : 'nano-banana-3'),
-    unset: !engines[id],
-    setup: () => (
-      <button className="btn btn-primary" onClick={() => openProviders(go, { hf: 'hf-plan', fal: 'fal', comfy: 'comfy' }[id])}>
-        Set it up in Settings
-      </button>
-    )
-  }))
-  const label = ENGINES.find(([id]) => id === engine)
+  const now = pics?.find((m) => m.id === model) || pics?.[0]
+  const rows = (pics || []).map((f) => ({ id: f.id, name: f.label, tag: f.maker, line: f.note, good: 'Redraws only the patch you mark, and keeps the rest of the frame', group: 'online', runs: 'paid', cost: pointsWords(f.points), sample: modelCover(f.id), facts: [] }))
   const facts = [
     ['Video', file ? base(file) : 'none yet'],
-    ['Finds problems', 'On this PC'],
-    ['Redraws with', `${label[1]}${label[0] === 'codex' ? '' : ` · ${label[3]}`}`],
+    ['Redraws with', now?.label || '中转站里没有能改图的模型'],
     ['Original', 'Never changed']
   ]
   const action = {
     label: !file ? 'Pick a video first' : 'Open frame repair',
-    disabled: !file || open,
+    disabled: !file || !now || open,
     onClick: () => setOpen(true)
   }
 
   return (
     <div className="framerepair-page create-v2 flow-page">
       <Stage compact effect="film" art="framerepair" title="Repair frames" kicker="Fix the frames where hands or faces go wrong" help="framerepair" back={{ label: 'Workflows', onClick: () => go('workflows') }}>
-        <StageDrop onFiles={dropped}>
-          <span className="stage-drop-text">{file ? base(file) : 'Drop a video here'}</span>
-          <button className="btn btn-small" onClick={pick}>
-            + A video
-          </button>
-        </StageDrop>
         <WorkflowNeeds page="framerepair" />
       </Stage>
 
@@ -134,8 +101,8 @@ export default function FrameRepairPage({ notify, openEdit, go }) {
           </Step>
 
           <Step n={2} title="Who redraws the frames" sub="Only the small patch you pick is sent, never the whole video. You can change this inside the panel too.">
-            <ModelPicker title="Who redraws the frames" models={engineModels} value={engine} onPick={setEngine} />
-            {engines.localOnly && <p className="small pink">Local only is on, so nothing can be sent. You can still load a grid you redrew yourself.</p>}
+            <ModelPicker title="Who redraws the frames" models={rows} value={now?.id} onPick={setModel} loading={!pics} />
+            {pics && !pics.length && <p className="notice">中转站里没有能改图的模型，请先上架一个，再到设置里点“保存并刷新模型”。</p>}
           </Step>
 
           <Step n={3} title="Repair" sub="The panel finds likely problem frames, you place a patch over the fault, preview the grid, redraw it and pick which frames to keep.">
@@ -148,7 +115,7 @@ export default function FrameRepairPage({ notify, openEdit, go }) {
                     Open it in Edit
                   </button>
                   <button className="btn btn-small" onClick={() => window.ivstudio.files.reveal(result.path)}>
-                    Show in folder
+                    下载
                   </button>
                   <button
                     className="btn btn-small"
@@ -168,7 +135,7 @@ export default function FrameRepairPage({ notify, openEdit, go }) {
           </Step>
         </div>
 
-        <Summary label="Repair frames" kind={label[1]} frame={<SummaryFrame aspect="16:9" src={file && fileUrl(file)} video={!!file} tag={file ? base(file) : null} empty="No video yet" />} facts={facts} action={action} />
+        <Summary label="Repair frames" kind={now?.label || '还没有模型'} frame={<SummaryFrame aspect="16:9" src={file && fileUrl(file)} video={!!file} tag={file ? base(file) : null} empty="No video yet" />} facts={facts} action={action} />
       </div>
       <SummaryDock facts={facts} action={action} />
       {open && file && (
@@ -177,7 +144,7 @@ export default function FrameRepairPage({ notify, openEdit, go }) {
           clip={{ id: 'workflow', in: 0, out: 1e9 }}
           file={file}
           time={0}
-          engine={engine}
+          model={now?.id}
           onClose={() => setOpen(false)}
           onApply={(media) => {
             setOpen(false)

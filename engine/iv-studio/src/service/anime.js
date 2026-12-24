@@ -15,7 +15,7 @@
 // The style and palette presets are IV Studio's own, written as what can be seen in the drawing (lines, shading,
 // colour, backgrounds), not anyone's name or catalogue.
 
-export const ANIME_ENGINES = ['kling45', 'seedance', 'magi2', 'happywan', 'muse2']
+export const ANIME_ENGINES = ['seedance', 'happywan', 'kling45']
 
 export const ANIME_STYLES = [
   { id: 'tv-cel', name: 'Clean TV cel', about: 'Crisp lines, flat cel shading, bright clear colour', words: 'crisp even-weight ink line art, flat cel shading with one hard shadow tone, bright clear colours, simple painted backgrounds' },

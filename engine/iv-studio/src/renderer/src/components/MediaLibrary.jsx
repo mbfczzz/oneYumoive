@@ -8,27 +8,13 @@ import QuickBar from './AudioQuick'
 import { fileUrl } from './edit/model'
 import Loading from './Loading'
 import { dayGroup, groupBy, WHEN, inWhen, Chips, Near, useMore, Groups } from './ShelfKit'
-import { FiltersButton, Group, RunsLegend, StartChips, UseItPanel } from './PageKit'
+import { FiltersButton, Group, StartChips, UseItPanel } from './PageKit'
 import { askAgent, useAgentName } from './ChatPanel'
 import { ask } from './Confirm'
 import { deleteChoices, reuseKind } from '../libraryactions'
 import { deleteMany, SelectBar, SelectButton, selectProps, Tick, useMultiSelect } from './MultiSelect'
 
-// Everything made in IV Studio in one place: shot, sequence and Replace renders, Edit exports, pictures
-// (Create -> Image), songs and voice lines. The takes of one shot (its previews and finals), of one sequence or of one edit are a single
-// tile; clicking it opens a viewer that plays them big and steps through every version.
-const FILTERS = [
-  ['all', 'All'],
-  ['video', 'Videos'],
-  ['image', 'Images'],
-  ['music', 'Music'],
-  ['voice', 'Voice lines']
-]
 const src = (file) => (file.path ? fileUrl(file.path) : media(file.url))
-// a provider's render not downloaded yet (providerlib.js): its small picture, and where its download is
-const PROVIDER_STATE = { remote: 'Not downloaded', waiting: 'Waiting to download', downloading: 'Downloading…', failed: 'Download failed' }
-const remoteWord = (item) => PROVIDER_STATE[item.provider?.status] || 'Not downloaded'
-const download = (item, notify) => window.ivstudio.library.download(item.provider.key).catch((err) => notify?.(err.message))
 const secs = (d) => (d ? (d >= 60 ? `${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}` : `${Math.round(d)}s`) : null)
 const day = (at) => (at ? new Date(at).toLocaleDateString() : '')
 
@@ -58,13 +44,6 @@ function Player({ item }) {
       {child}
     </div>
   )
-  if (item.remote)
-    return (
-      <div className="viewer-remote">
-        {item.provider?.thumb ? <img className="viewer-remote-pic" src={fileUrl(item.provider.thumb)} alt="" /> : <div className="viewer-sound-art mono">{item.type === 'music' || item.type === 'voice' ? '♪' : '▶'}</div>}
-        <p className="mono small">{remoteWord(item)}{item.provider?.error ? `: ${item.provider.error}` : ''}</p>
-      </div>
-    )
   if (item.type === 'video') return frame(<video key={item.key} className="viewer-media" src={src(item.file)} controls autoPlay playsInline onLoadedMetadata={(e) => setAr(e.target.videoWidth / e.target.videoHeight || 16 / 9)} />)
   if (item.type === 'image') return frame(<img key={item.key} className="viewer-media" src={src(item.file)} alt={item.label} onLoad={(e) => setAr(e.target.naturalWidth / e.target.naturalHeight || 1)} />)
   return (
@@ -143,17 +122,9 @@ export function Viewer({ sets, at, setAt, onClose, onDeleted, edits, notify, sen
     askAgent({ about: `the ${KIND_WORD[item.type] || 'item'} “${set.name}”${item.variant ? ` (${item.variant})` : ''}: ${item.file.path}${ids.length ? `; ${ids.join(', ')}` : ''}` })
   }
   const sound = item.type !== 'video' && item.type !== 'image'
-  // a provider's render: Download while it isn't here; Remove from Library either way (nothing changes on the provider)
-  const removeProvider = async () => {
-    const saved = !item.remote
-    const ok = await ask({ title: 'Remove from your Library?', message: saved ? `The downloaded copy on this PC is deleted. It stays in your ${item.provider.name} account.` : `It stays in your ${item.provider.name} account.`, confirm: 'Remove', danger: saved })
-    if (!ok) return
-    onClose()
-    window.ivstudio.library.hide(item.provider.key).catch((err) => notify(err.message))
-  }
   const meta = [item.detail, secs(item.duration), new Date(item.at).toLocaleString()].filter(Boolean)
   // Delete (library:delete): this version, or the whole tile, as the kind allows; asks first and says what stays
-  const deletes = onDeleted && !item.provider ? deleteChoices(item, set) : []
+  const deletes = onDeleted ? deleteChoices(item, set) : []
   // Use these settings / Re-roll (App.jsx reuseInCreate): Create opens with how this was made
   const reuse = reuseInCreate && reuseKind(item)
   const again = (reroll) => (onClose(), reuseInCreate(item, { reroll }).catch((err) => notify(err.message)))
@@ -167,9 +138,7 @@ export function Viewer({ sets, at, setAt, onClose, onDeleted, edits, notify, sen
     }
   }
   // the one main thing to do next: pictures and sounds go into a shot; a render opens its shot or sequence
-  const primary = item.remote
-    ? ['remote', 'failed'].includes(item.provider?.status) && { label: item.provider?.status === 'failed' ? 'Try the download again' : 'Download', run: () => download(item, notify) }
-    : item.type === 'image'
+  const primary = item.type === 'image'
     ? { label: 'Use in a shot', run: () => (onClose(), pictureToShot(item.file.path)) }
     : sound
       ? { label: 'Use in a shot', run: () => sendToCreate({ kind: item.type === 'music' ? 'music' : 'line', file: item.file.path, text: item.type === 'voice' ? item.label : '', name: set.name }) }
@@ -252,8 +221,7 @@ export function Viewer({ sets, at, setAt, onClose, onDeleted, edits, notify, sen
                 Open sequence
               </button>
             )}
-            {item.remote && !primary && <span className="mono small dim">{remoteWord(item)}</span>}
-            {!item.remote && (
+            {(
             <div className="viewer-to-edit">
               <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Which edit">
                 <option value="">A new edit</option>
@@ -268,7 +236,7 @@ export function Viewer({ sets, at, setAt, onClose, onDeleted, edits, notify, sen
               </button>
             </div>
             )}
-            {!item.remote && (
+            {(
               <div className="viewer-to-edit viewer-to-project">
                 <select value={into} onChange={(e) => setInto(e.target.value)} aria-label="Which project">
                   <option value="">A new project</option>
@@ -283,19 +251,14 @@ export function Viewer({ sets, at, setAt, onClose, onDeleted, edits, notify, sen
                 </button>
               </div>
             )}
-            {agent && !item.remote && (
+            {agent && (
               <button className="btn viewer-ask" onClick={askAbout} title={`Ask ${agent} about this in the chat`}>
                 Ask {agent} about this
               </button>
             )}
-            {!item.remote && (
+            {(
               <button className="link-btn mono viewer-reveal" onClick={() => window.ivstudio.files.reveal(item.file).catch((err) => notify(err.message))}>
                 Show file
-              </button>
-            )}
-            {item.provider && (
-              <button className="link-btn mono viewer-reveal" onClick={removeProvider}>
-                Remove from Library
               </button>
             )}
             {deletes.map((d) => (
@@ -407,17 +370,9 @@ export function Tile({ set, onOpen, onPick, picked = false, ms = null }) {
   const ref = useRef(null)
   const count = set.items.length
   return (
-    <button className={`lib-item lib-tile lib-k-${kindOf(c)} ${c.type !== 'video' && c.type !== 'image' && !c.provider?.thumb ? 'lib-sound' : ''} ${picked ? 'picked' : ''}`} aria-pressed={onPick && !ms?.on ? picked : undefined} onClick={onPick || onOpen} onDoubleClick={onPick ? onOpen : undefined} onMouseEnter={() => ref.current?.play?.().catch(() => {})} onMouseLeave={() => ref.current?.pause?.()} {...(ms ? selectProps(ms, set.key, set.name) : {})}>
+    <button className={`lib-item lib-tile lib-k-${kindOf(c)} ${c.type !== 'video' && c.type !== 'image' ? 'lib-sound' : ''} ${picked ? 'picked' : ''}`} aria-pressed={onPick && !ms?.on ? picked : undefined} onClick={onPick || onOpen} onDoubleClick={onPick ? onOpen : undefined} onMouseEnter={() => ref.current?.play?.().catch(() => {})} onMouseLeave={() => ref.current?.pause?.()} {...(ms ? selectProps(ms, set.key, set.name) : {})}>
       {ms && <Tick ms={ms} on={ms.has(set.key)} />}
-      {c.remote ? (
-        c.provider?.thumb ? (
-          <div className="tile-media">
-            <img src={fileUrl(c.provider.thumb)} alt="" loading="lazy" />
-          </div>
-        ) : (
-          <div className="lib-wave mono">{c.type === 'music' || c.type === 'voice' ? '♪' : '▶'}</div>
-        )
-      ) : c.type === 'video' ? (
+      {c.type === 'video' ? (
         <div className="tile-media">
           <Near className="shelf-near">
             <video ref={ref} src={`${src(c.file)}#t=0.3`} muted loop playsInline preload="metadata" />
@@ -433,9 +388,8 @@ export function Tile({ set, onOpen, onPick, picked = false, ms = null }) {
       ) : (
         <div className="lib-wave mono">{c.type === 'music' ? '♪' : '“'}</div>
       )}
-      {c.remote && <span className={`lib-remote mono ${c.provider?.status || ''}`}>{remoteWord(c)}</span>}
       {count > 1 && <span className="lib-count mono">{count} {c.type === 'image' ? 'pictures' : 'versions'}</span>}
-      {c.model && <span className={`lib-model mono ${c.model}`}>{c.model === 'seedance' ? 'Seedance' : 'H3'}</span>}
+      {c.model && <span className={`lib-model mono ${c.model}`}>{RELAY_NAMES[c.model] || c.model}</span>}
       <span className="tile-body">
         <span className="tile-name" title={set.name}>
           {set.name}
@@ -443,7 +397,6 @@ export function Tile({ set, onOpen, onPick, picked = false, ms = null }) {
         <span className="tile-info small">{c.tile || [c.detail, secs(c.duration)].filter(Boolean).join(' · ') || c.variant}</span>
         <span className="dim small tile-where">
           <span>{[set.group, day(set.at)].filter(Boolean).join(' · ')}</span>
-          {onPick && <i className={`wf-dot wf-dot-${runsOfSet(set)} lib-dot`} title={LIB_RUNS[runsOfSet(set)]} aria-hidden="true" />}
         </span>
       </span>
     </button>
@@ -460,8 +413,7 @@ const KINDS = [
   ['sound', 'Sounds', 'Sound effects and ambience.']
 ]
 const kindOf = (x) => (x.type === 'music' && x.group === 'Sounds' ? 'sound' : x.type)
-const LIB_RUNS = { free: 'Made free on your PC', paid: 'Made online, paid', synced: 'Synced from your provider' }
-const runsOfSet = (x) => (x.cover.provider ? 'synced' : x.items.some((i) => (i.model && i.model !== 'h3') || i.cost > 0) ? 'paid' : 'free')
+const RELAY_NAMES = { seedance: 'Seedance', happywan: 'HappyWan', kling45: '可灵 4.5' }
 const PER_GROUP = 8
 const PICTURES = 7 // one large and six small fill the mosaic's two rows
 const IN_WORDS = { text: 'Words', reference: 'Pictures of who and where', frames: 'A picture', continue: 'A video' }
@@ -479,8 +431,7 @@ function UseIt({ set, ctx, onOpen }) {
   const kind = kindOf(set)
   const file = item.file?.path
   const sound = kind !== 'video' && kind !== 'image'
-  const runs = runsOfSet(set)
-  const pic = item.remote ? (item.provider?.thumb ? <img src={fileUrl(item.provider.thumb)} alt="" /> : null) : kind === 'video' ? <video src={`${src(item.file)}#t=0.3`} muted playsInline preload="metadata" /> : kind === 'image' ? <img src={src(item.file)} alt="" /> : <span className="lib-wave mono">{kind === 'voice' ? '“ ”' : '♪'}</span>
+  const pic = kind === 'video' ? <video src={`${src(item.file)}#t=0.3`} muted playsInline preload="metadata" /> : kind === 'image' ? <img src={src(item.file)} alt="" /> : <span className="lib-wave mono">{kind === 'voice' ? '“ ”' : '♪'}</span>
   const toEdit = async () => {
     try {
       ctx.openEdit((await window.ivstudio.library.toEdit(item, null)).id)
@@ -504,9 +455,7 @@ function UseIt({ set, ctx, onOpen }) {
     if (!projects) window.ivstudio.productions.list().then((l) => setProjects(l || []), () => setProjects([]))
   }
   const reuse = ctx.reuseInCreate && reuseKind(item)
-  const actions = item.remote
-    ? ['remote', 'failed'].includes(item.provider?.status) ? [{ label: item.provider?.status === 'failed' ? 'Try the download again' : 'Download it', hint: item.provider?.name, onClick: () => download(item, notify) }] : []
-    : [
+  const actions = [
         kind === 'image' && { label: 'Use it in a shot', hint: 'first frame', onClick: () => ctx.pictureToShot(file) },
         sound && { label: 'Use it in a shot', hint: kind === 'voice' ? 'the line' : 'the sound', onClick: () => ctx.sendToCreate({ kind: item.type === 'music' ? 'music' : 'line', file, text: item.type === 'voice' ? item.label : '', name: set.name }) },
         item.projectId && { label: 'Open its shot', hint: 'takes and finals', onClick: () => ctx.openShot(item.projectId) },
@@ -514,8 +463,7 @@ function UseIt({ set, ctx, onOpen }) {
         (kind === 'video' || kind === 'image' || sound) && { label: 'Put it in an edit', hint: 'a new edit', onClick: toEdit },
         kind === 'video' && ctx.shotFromVersion && { label: 'Carry it on', hint: 'a new shot', onClick: () => ctx.shotFromVersion({ plan: { request: {} } }, 'continue', file) },
         file && { label: 'Add to a project', hint: 'pick one', onClick: openAdd },
-        reuse && { label: 'Make it again', hint: 'same settings', onClick: () => ctx.reuseInCreate(item, { reroll: false }).catch((err) => notify(err.message)) },
-        kind === 'video' && ctx.remakeClip && { label: 'Change who’s in it', hint: 'Replace', onClick: () => ctx.remakeClip({ path: file, section: { start: 0, length: Math.min(item.duration || 14.3, 14.3) }, kind: 'swap' }) }
+        reuse && { label: 'Make it again', hint: 'same settings', onClick: () => ctx.reuseInCreate(item, { reroll: false }).catch((err) => notify(err.message)) }
       ].filter(Boolean)
   const versions = set.items.length
   return (
@@ -524,8 +472,7 @@ function UseIt({ set, ctx, onOpen }) {
       name={set.name}
       input={IN_WORDS[item.mode] || set.group}
       output={item.tile || [item.detail, secs(item.duration)].filter(Boolean).join(' · ') || item.variant}
-      runs={runs}
-      runsLabel={item.model ? (item.model === 'seedance' ? 'Seedance' : item.model === 'h3' ? 'MiniMax H3 on this PC' : item.model) : LIB_RUNS[runs]}
+      runsLabel={item.model ? RELAY_NAMES[item.model] || item.model : null}
       meta={[versions > 1 && `${versions} ${kind === 'image' ? 'pictures' : 'versions'}`, day(set.at)].filter(Boolean).join(' · ')}
       actions={actions}
       foot={
@@ -533,7 +480,7 @@ function UseIt({ set, ctx, onOpen }) {
           <button className="btn" onClick={onOpen}>
             How it was made
           </button>
-          {file && !item.remote && (
+          {file && (
             <button className="btn" onClick={() => window.ivstudio.files.reveal(item.file).catch((err) => notify(err.message))}>
               Show file
             </button>
@@ -582,41 +529,13 @@ function DescribeStatus() {
     return window.ivstudio.library.onDescribe(setSt)
   }, [])
   if (!st?.total) return null
-  if (!st.enabled) return <p className="small dim describe-status">Search by what’s in a file is off (Settings → Prompt writer).</p>
+  const turn = (on) => window.ivstudio.settings.set({ describeOnline: on }).then(() => window.ivstudio.library.describeStatus()).then(setSt, () => {})
+  if (!st.enabled) return <p className="small dim describe-status">想按画面内容搜索（比如“雨夜的船”），可以让文本模型看一遍每个视频和图片，按中转站计费。<button className="link-btn" onClick={() => turn(true)}>开启</button></p>
   return (
     <p className="small dim describe-status" title="Your prompt writer looks at each new video and picture while nothing renders, so search finds “red car” or “beach at night”. It stops as soon as a render starts.">
       {st.described === st.total ? `Search knows what’s in all ${st.total} videos and pictures.` : `Search knows what’s in ${st.described} of ${st.total} videos and pictures${st.running ? '; looking at one now' : '; more while nothing renders'}.`}
-      {st.error && <span className="pink"> {st.error}</span>}
+      {st.error && <span className="pink"> {st.error}</span>} <button className="link-btn" onClick={() => turn(false)}>关闭</button>
     </p>
-  )
-}
-
-// Renders from a provider not downloaded yet: how many, Download all, and Check now (Settings → Providers turns it on).
-function ProviderBar({ prov, items, notify }) {
-  const [checking, setChecking] = useState(false)
-  const on = Object.entries(prov?.sources || {}).filter(([, x]) => x.on)
-  if (!on.length || !items) return null
-  const check = () => (setChecking(true), window.ivstudio.library.syncProviders().catch((err) => notify(err.message)).finally(() => setChecking(false)))
-  return (
-    <div className="provider-bar">
-      {on.map(([id, x]) => {
-        const left = items.filter((i) => i.remote && i.provider?.source === id && ['remote', 'failed'].includes(i.provider.status)).length
-        const busy = items.filter((i) => i.remote && i.provider?.source === id && ['waiting', 'downloading'].includes(i.provider.status)).length
-        return (
-          <p key={id} className="small">
-            <b>From {x.name}:</b> {x.error ? <span className="pink">{x.error}</span> : <span>{`${x.count} render${x.count === 1 ? '' : 's'}, ${x.saved} downloaded${busy ? `, ${busy} downloading` : ''}.`}</span>}
-            {left > 0 && (
-              <button className="btn btn-small" onClick={() => window.ivstudio.library.download({ all: id }).catch((err) => notify(err.message))}>
-                Download all {left}
-              </button>
-            )}
-          </p>
-        )
-      })}
-      <button className="link-btn mono small" disabled={checking} onClick={check}>
-        {checking ? 'Checking…' : 'Check now'}
-      </button>
-    </div>
   )
 }
 
@@ -645,18 +564,6 @@ export default function MediaLibrary(ctx) {
     window.ivstudio.edits.list().then(setEdits, () => {})
   }, [])
   const deleted = () => (setOpen(null), ctx.notify?.('Deleted.', 'ok'), window.ivstudio.library.all().then(setItems, () => {}))
-  // a provider's renders (providerlib.js): the list again whenever a sync or a download changes something
-  const [prov, setProv] = useState(null)
-  useEffect(() => {
-    let t = null
-    window.ivstudio.library.providers().then(setProv, () => {})
-    const off = window.ivstudio.library.onProviders((st) => {
-      setProv(st)
-      clearTimeout(t)
-      t = setTimeout(() => window.ivstudio.library.all().then(setItems, () => {}), 400)
-    })
-    return () => (off(), clearTimeout(t))
-  }, [])
   const pick = (f) => {
     setFilter(f)
     try {
@@ -730,7 +637,7 @@ export default function MediaLibrary(ctx) {
           {allSets.length > 0 && (
             <FiltersButton id="library" active={active} onClear={clear} shown={sets.length} total={allSets.length}>
               <Chips label="When" value={period} onChange={setPeriod} options={WHEN.map(([id, label]) => [id, label, id === 'any' ? undefined : count('period', (x) => inWhen(id, x.at, now))])} />
-              {sources.length > 1 && <Chips label="From" value={from} onChange={setFrom} options={[['all', 'Anywhere'], ...sources.map((g) => [g, g, count('from', (x) => x.group === g)])]} />}
+              {sources.length > 1 && <Chips label="来源" value={from} onChange={setFrom} options={[['all', '全部来源'], ...sources.map((g) => [g, g, count('from', (x) => x.group === g)])]} />}
               {allSets.some((x) => x.cover.mode) && <Chips label="Kind" value={mode} onChange={setMode} options={[['all', 'Any'], ...MODES.map(([id, label]) => [id, label, count('mode', (x) => x.cover.mode === id)])]} />}
               {people.length > 1 && <Chips label="Who" value={who} onChange={setWho} options={[['all', 'Anyone'], ...people.map((id) => [id, nameOf(id), count('who', (x) => whoOf(x) === id)])]} />}
               {shapes.length > 1 && <Chips label="Shape" value={shape} onChange={setShape} options={[['all', 'Any'], ...shapes.map((x) => [x, x, count('shape', (y) => y.cover.aspect === x)])]} />}
@@ -748,7 +655,6 @@ export default function MediaLibrary(ctx) {
           </label>
           <SelectButton ms={ms} disabled={!sets.length} />
         </div>
-        <RunsLegend runs={prov && Object.values(prov.sources || {}).some((x) => x.on) ? LIB_RUNS : { free: LIB_RUNS.free, paid: LIB_RUNS.paid }} />
       </div>
       <DescribeStatus />
       {items === null && <Loading label="Loading your library" />}
@@ -781,9 +687,14 @@ export default function MediaLibrary(ctx) {
                     {more}
                   </>
                 )}
-            <ProviderBar prov={prov} items={items} notify={ctx.notify} />
           </div>
-          <UseIt set={picked} ctx={ctx} onOpen={() => picked && open1(picked)} />
+          {/* on a phone it is a sheet that comes up for the one tapped */}
+          <div className={`lib-use ${pickedKey ? 'chosen' : ''}`}>
+            <button className="lib-use-close" aria-label="关闭" onClick={() => setPickedKey(null)}>
+              ×
+            </button>
+            <UseIt set={picked} ctx={ctx} onOpen={() => picked && open1(picked)} />
+          </div>
         </div>
       )}
       <SelectBar ms={ms} matching={sets.length} shown={filter === 'all' && sort === 'new' ? kinds.reduce((n, [id, , , l]) => n + Math.min(id === 'image' ? PICTURES : PER_GROUP, l.length), 0) : Math.min(limit, sets.length)} onDelete={deletePicked} busy={deleting} />

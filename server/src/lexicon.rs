@@ -50,7 +50,7 @@ pub fn groups() -> Value {
 }
 /// 按名称或别名找词条
 pub fn find(name: &str) -> Option<Term> { all().into_iter().find(|t| t.name == name || t.aliases.iter().any(|a| a == name)) }
-pub fn pick(name: &str) -> Pick { find(name).map(|t| Pick { id: t.id, v: t.v, name: t.name, text: t.text }).unwrap_or_default() }
+pub fn pick(name: &str) -> Pick { find(name).map(|t| Pick { id: t.id, v: t.v, name: t.name, text: t.text, ..Default::default() }).unwrap_or_default() }
 /// 在一段话里找出词库动作（含别名），同一动作只算一次；引号里的台词由调用方先遮掉
 pub fn scan(text: &str) -> Vec<(Term, usize, usize)> {
     let mut hit: Vec<(Term, usize, usize)> = all().into_iter().filter(|t| t.group != "persona").filter_map(|t| {
@@ -77,8 +77,13 @@ pub fn clashes(picks: &[&Pick]) -> Vec<Clash> {
     for t in all().iter().filter(|t| has(&t.name)) { for c in &t.conflicts { if has(c) { out.push(Clash { a: t.name.clone(), b: c.clone(), why: format!("词库标注“{}”与“{c}”不能同时使用。", t.name), cut: false }) } } }
     out
 }
+/// 管理员新增或改过的画风，按编号覆盖内置的。改动很少，直接常驻内存
+static STYLES: LazyLock<RwLock<Vec<&'static Value>>> = LazyLock::new(Default::default);
+pub fn put_style(v: Value) { let v: &'static Value = Box::leak(Box::new(v)); let mut l = STYLES.write().unwrap(); match l.iter_mut().find(|x| x["id"] == v["id"]) { Some(x) => *x = v, None => l.push(v) } }
+pub fn changed_styles() -> Vec<&'static Value> { STYLES.read().unwrap().clone() }
+pub fn styles() -> Vec<&'static Value> { let own = STYLES.read().unwrap(); let base = CATALOG["styles"].as_array().unwrap(); base.iter().map(|s| own.iter().find(|x| x["id"] == s["id"]).copied().unwrap_or(s)).chain(own.iter().filter(|x| !base.iter().any(|b| b["id"] == x["id"])).copied()).collect() }
 pub fn item<'a>(list: &str, id: &str) -> &'a Value {
-    static NULL: Value = Value::Null;
+    static NULL: Value = Value::Null; if list == "styles" && let Some(s) = STYLES.read().unwrap().iter().find(|x| x["id"] == id) { return s }
     CATALOG[list].as_array().and_then(|a| a.iter().find(|x| x["id"] == id)).unwrap_or(&NULL)
 }
 pub fn name_of(list: &str, id: &str) -> String { item(list, id)["name"].as_str().unwrap_or("").to_string() }

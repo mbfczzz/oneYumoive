@@ -8,9 +8,8 @@ import Loading from './Loading'
 import { dayGroup, groupBy, WHEN, inWhen, Chips, Near, useMore, Groups } from './ShelfKit'
 import { CoverPicker } from './PosterRails'
 import { fileUrl } from './edit/model'
-import { FiltersButton, Group, RunsLegend, StartButtons, StartChips, StatusPill, renderWords, usePages } from './PageKit'
+import { FiltersButton, Group, StartChips, StatusPill, renderWords, usePages } from './PageKit'
 import { isRunning, watchRenders } from '../renders'
-import { isFinal } from '../../../service/queuemath'
 
 // Shots (all-pages redesign, docs/iv-studio-all-pages-redesign in the IVAI workspace): grouped by what each shot needs
 // from you. Pick a take shows the newest run's takes side by side with one button; Rendering says how far each one
@@ -30,8 +29,8 @@ const MODES = [
 ]
 // what went in, in the words of "New shot from"
 const MODE_IN = { text: 'Words', reference: 'Pictures of who and where', frames: 'A picture', continue: 'A video' }
-const ENGINE = { h3: 'H3', ltx: 'LTX 2.5', seedance: 'Seedance 2.5', magi2: 'MAGI-2', happywan: 'HappyWan', kling45: 'Kling 4.5', muse2: 'Muse Video 2' }
-const SHOTS_RUNS = { free: 'Made free on your PC', paid: 'Made online, paid' }
+const ENGINE = { seedance: 'Seedance 2.5', happywan: 'HappyWan', kling45: 'Kling 4.5', relay: '中转站' }
+const madeOn = (p) => ENGINE[p.engine] || '旧版镜头'
 const SORTS = [
   ['new', 'Newest'],
   ['old', 'Oldest'],
@@ -39,30 +38,20 @@ const SORTS = [
   ['runs', 'Most runs']
 ]
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
-const runsOf = (p) => (p.paid ? 'paid' : 'free')
-const outWords = (p) => (p.finals > 0 ? (p.finals === 1 ? 'A final' : `${p.finals} finals`) : p.previews ? plural(p.previews, 'take') : 'Nothing yet')
-const madeWith = (p) => [ENGINE[p.engine] || 'H3', plural(p.jobCount, 'run'), when(p.updatedAt)].join(' · ')
+// one take is the video itself; there is something to pick only between several
+const finished = (p) => p.finals > 0 || p.previews === 1
+const outWords = (p) => (p.finals > 0 ? (p.finals === 1 ? 'A final' : `${p.finals} finals`) : p.previews ? (p.previews === 1 ? '一段视频' : plural(p.previews, 'take')) : 'Nothing yet')
+const madeWith = (p) => [madeOn(p), plural(p.jobCount, 'run'), when(p.updatedAt)].join(' · ')
 
-// Shots' "New shot from" (Matthew 2026-11-30, "how do we do the same with shots, edits pages"; the redesign makes the
-// six posters four buttons): each opens Create already on that way of making a shot. Keyframes and Sequences live
-// in Workflows.
-const NEW_FROM = [
-  { id: 'text', name: 'Words' },
-  { id: 'frames', name: 'A picture' },
-  { id: 'reference', name: 'Pictures of who and where' },
-  { id: 'continue', name: 'A video' }
-]
-const startShot = (k) => window.dispatchEvent(new CustomEvent('iv:go', { detail: { page: 'create', create: 'video', mode: k.id } }))
 
 // waiting for a pick first, then rendering, then the rest; newest first within each (the Dashboard's Waiting for you
 // and the order inside each group)
-export const shotRank = (p) => (p.previews && !p.finals && !p.running ? 0 : p.running ? 1 : 2)
-// which group a shot sits in: tonight = a final for it is on the overnight list
-const statusOf = (p, tonight) => (p.running ? 'run' : tonight.has(p.id) ? 'tonight' : p.finals > 0 ? 'done' : p.previews ? 'pick' : 'empty')
+export const shotRank = (p) => (p.previews && !finished(p) && !p.running ? 0 : p.running ? 1 : 2)
+// which group a shot sits in
+const statusOf = (p) => (p.running ? 'run' : finished(p) ? 'done' : p.previews ? 'pick' : 'empty')
 const GROUPS = [
-  ['pick', 'Pick a take', 'The previews are in. Pick the best and it’s finished at full size.'],
+  ['pick', 'Pick a take', '拍了好几条，打开挑一条最好的。'],
   ['run', 'Rendering', 'Running now. You can close this page.'],
-  ['tonight', 'Finals tonight', 'On the overnight list: they finish at the time you set.'],
   ['done', 'Finished', 'Open one to watch it, try again from the same settings, or put it in an edit.'],
   ['empty', 'Nothing to pick', 'These runs stopped or never started. Open one to try again.']
 ]
@@ -71,7 +60,7 @@ const GROUPS = [
 function ShotTile({ p, status, onOpen, onDelete, onCover, ms }) {
   const ref = useRef(null)
   const key = `project:${p.id}`
-  const pill = status === 'tonight' ? 'Final tonight' : status === 'done' ? (p.finals === 1 ? 'Finished' : `${p.finals} finals`) : status === 'empty' ? 'No take yet' : null
+  const pill = status === 'done' ? (p.finals < 2 ? 'Finished' : `${p.finals} finals`) : status === 'empty' ? 'No take yet' : null
   return (
     <div className="tile-wrap shelf-item">
       <button className="shelf-tile pk-shot" onClick={onOpen} onMouseEnter={() => ref.current?.play?.().catch(() => {})} onMouseLeave={() => ref.current && (ref.current.pause(), (ref.current.currentTime = 0.3))} {...selectProps(ms, key, p.name)}>
@@ -100,7 +89,7 @@ function ShotTile({ p, status, onOpen, onDelete, onCover, ms }) {
             {MODE_IN[p.mode] || 'Words'} <span aria-hidden="true">→</span> {outWords(p)}
           </span>
           <span className="pk-shot-meta small">
-            <i className={`wf-dot wf-dot-${runsOf(p)}`} aria-hidden="true" /> {madeWith(p)}
+            {madeWith(p)}
           </span>
         </span>
       </button>
@@ -138,7 +127,7 @@ function PickCard({ p, onOpen, ms }) {
       </div>
       <div className="pk-pick-foot">
         <span className="small pk-pick-meta">
-          <i className={`wf-dot wf-dot-${runsOf(p)}`} aria-hidden="true" /> {[`${MODE_IN[p.mode] || 'Words'} → ${p.seconds ? `${Math.round(p.seconds * 10) / 10} s` : 'takes'}`, ENGINE[p.engine] || 'H3', new Date(p.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })].join(' · ')}
+          {[`${MODE_IN[p.mode] || 'Words'} → ${p.seconds ? `${Math.round(p.seconds * 10) / 10} s` : 'takes'}`, madeOn(p), new Date(p.updatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })].join(' · ')}
         </span>
         <button className="btn pk-pick-go" onClick={onOpen}>
           Pick a take
@@ -175,7 +164,7 @@ function RenderRow({ p, render, onOpen }) {
         <span className="pk-run-bar" aria-hidden="true">
           <i style={{ width: `${pct}%` }} />
         </span>
-        <span className="small dim">{[render ? renderWords(st) : 'Rendering', ENGINE[p.engine] || 'H3', p.paid ? 'online' : 'on this PC'].join(' · ')}</span>
+        <span className="small dim">{[render ? renderWords(st) : 'Rendering', madeOn(p)].join(' · ')}</span>
       </div>
       <div className="pk-run-acts">
         <button className="btn" onClick={onOpen}>
@@ -211,21 +200,13 @@ export default function Library({ openShot, go, notify, characters = [] }) {
   useEffect(() => {
     if (projects) reload()
   }, [busy])
-  // tonight's finals (the overnight list): the shots they belong to
-  const [queue, setQueue] = useState([])
-  useEffect(() => {
-    window.ivstudio.runQueue.list().then((s) => setQueue(s.items || []), () => {})
-    return window.ivstudio.runQueue.onUpdate((s) => setQueue(s.items || []))
-  }, [])
-  const tonight = useMemo(() => new Set(queue.filter((i) => isFinal(i) && ['waiting', 'needs_ok'].includes(i.status)).map((i) => i.projectId || i.input?.projectId).filter(Boolean)), [queue])
-
   const all = projects || []
   // who's in it: one of your characters, nobody, or a character that's since gone
   const whoOf = (p) => (p.character === 'none' || characters.some((c) => c.id === p.character) ? p.character : 'other')
   const now = Date.now()
   // each filter's own test, so the counts show what the other filters leave
   const tests = {
-    show: (p) => show === 'all' || statusOf(p, tonight) === show,
+    show: (p) => show === 'all' || statusOf(p) === show,
     period: (p) => inWhen(period, p.updatedAt, now),
     mode: (p) => mode === 'all' || p.mode === mode,
     who: (p) => who === 'all' || whoOf(p) === who,
@@ -235,7 +216,7 @@ export default function Library({ openShot, go, notify, characters = [] }) {
   const passing = (except) => all.filter((p) => Object.entries(tests).every(([k, t]) => k === except || t(p)))
   const count = (except, fn) => passing(except).filter(fn).length
 
-  const key = `${q}|${show}|${period}|${mode}|${who}|${shape}|${sort}|${tonight.size}`
+  const key = `${q}|${show}|${period}|${mode}|${who}|${shape}|${sort}`
   const shown = useMemo(() => {
     const list = passing()
     if (sort === 'old') return [...list].reverse()
@@ -243,10 +224,10 @@ export default function Library({ openShot, go, notify, characters = [] }) {
     if (sort === 'runs') return [...list].sort((a, b) => b.jobCount - a.jobCount)
     return list
   }, [projects, key])
-  const byStatus = useMemo(() => GROUPS.map(([id, title, sub]) => [id, title, sub, shown.filter((p) => statusOf(p, tonight) === id)]).filter(([, , , list]) => list.length), [shown])
-  const finished = byStatus.find(([id]) => id === 'done')?.[3] || []
-  const days = sort === 'name' ? [['A to Z', finished]] : sort === 'runs' ? [['Most runs first', finished]] : groupBy(finished, (p) => dayGroup(p.updatedAt, now))
-  const [limit, more] = useMore(finished.length, 36, key)
+  const byStatus = useMemo(() => GROUPS.map(([id, title, sub]) => [id, title, sub, shown.filter((p) => statusOf(p) === id)]).filter(([, , , list]) => list.length), [shown])
+  const ended = byStatus.find(([id]) => id === 'done')?.[3] || []
+  const days = sort === 'name' ? [['A to Z', ended]] : sort === 'runs' ? [['Most runs first', ended]] : groupBy(ended, (p) => dayGroup(p.updatedAt, now))
+  const [limit, more] = useMore(ended.length, 36, key)
   // Select, then Delete (MultiSelect.jsx): Select all takes every shot the filters and search leave, in the order shown
   const order = useMemo(() => byStatus.flatMap(([, , , list]) => list.map((p) => `project:${p.id}`)), [byStatus])
   const ms = useMultiSelect(order)
@@ -269,7 +250,7 @@ export default function Library({ openShot, go, notify, characters = [] }) {
       ms={ms}
       onOpen={() => openShot(p.id)}
       onCover={p.cover || p.coverPicture ? () => setCovering(p) : null}
-      onDelete={<TileDelete name={p.name} keeps="Its videos stay in ComfyUI's output folder." notify={notify} onDelete={async () => (await window.ivstudio.projects.delete(p.id), setProjects(await window.ivstudio.projects.list()))} />}
+      onDelete={<TileDelete name={p.name} keeps="" notify={notify} onDelete={async () => (await window.ivstudio.projects.delete(p.id), setProjects(await window.ivstudio.projects.list()))} />}
     />
   )
 
@@ -278,7 +259,6 @@ export default function Library({ openShot, go, notify, characters = [] }) {
       <Stage compact effect="projector" art="shots" title="Shots" kicker="Every shot you've made">
         <QuickBar search label="Search shots" placeholder="Search your shots, even the words of a prompt" value={q} onChange={setQ} results=".shelf-tools" found={shown.length} noun="shot" alt={{ label: '+ New shot', onClick: () => go('create') }} />
       </Stage>
-      <StartButtons label="New shot from" items={NEW_FROM.map((k) => [k.id, k.name, () => startShot(k)])} note="Opens Create on that start. Keyframes and Sequences live in Workflows." />
       <div className="shelf-tools pk-tools">
         <StartChips
           label="Show"
@@ -286,7 +266,7 @@ export default function Library({ openShot, go, notify, characters = [] }) {
           onChange={setShow}
           chips={[
             ['all', 'Everything', count('show', () => true)],
-            ...GROUPS.filter(([id]) => id !== 'empty').map(([id, title]) => [id, title, count('show', (p) => statusOf(p, tonight) === id), id])
+            ...GROUPS.filter(([id]) => id !== 'empty').map(([id, title]) => [id, title, count('show', (p) => statusOf(p) === id), id])
           ]}
         />
         <div className="pk-bar">
@@ -309,7 +289,6 @@ export default function Library({ openShot, go, notify, characters = [] }) {
           </label>
           <SelectButton ms={ms} disabled={!shown.length} />
         </div>
-        <RunsLegend runs={SHOTS_RUNS} />
       </div>
       {projects === null && <Loading label="Loading your shots" />}
       {projects?.length === 0 && (
@@ -329,7 +308,7 @@ export default function Library({ openShot, go, notify, characters = [] }) {
         </p>
       )}
       {byStatus.map(([id, title, sub, list]) => (
-        <Group key={id} id={`shots-${id}`} title={title} sub={sub} count={list.length} className={`pk-shots-${id}`} more={id === 'tonight' ? ['Open the list', () => window.dispatchEvent(new CustomEvent('iv:open-tray'))] : null}>
+        <Group key={id} id={`shots-${id}`} title={title} sub={sub} count={list.length} className={`pk-shots-${id}`}>
           {id === 'pick' && <Picks list={list} ms={ms} openShot={openShot} filter={`${q}|${show}|${active.join()}|${sort}`} />}
           {id === 'run' && (
             <div className="pk-runs">
@@ -344,7 +323,7 @@ export default function Library({ openShot, go, notify, characters = [] }) {
               {more}
             </>
           )}
-          {(id === 'tonight' || id === 'empty') && <div className="shelf-grid">{list.map((p) => tile(p, id))}</div>}
+          {id === 'empty' && <div className="shelf-grid">{list.map((p) => tile(p, id))}</div>}
         </Group>
       ))}
       <SelectBar ms={ms} matching={shown.length} shown={shown.length} onDelete={deletePicked} busy={deleting} />

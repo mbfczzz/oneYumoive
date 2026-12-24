@@ -24,8 +24,6 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 export const countWords = (line) => String(line || '').trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length
 // How long H3 takes to say a line, in seconds (its words at H3's pace)
 export const lineSeconds = (line) => +(countWords(line) / H3_PACE).toFixed(2)
-// The shot length a line needs: its words at H3's pace plus about a second, at least MIN_SHOT_SECONDS
-export const lineNeed = (line) => (countWords(line) ? clamp(Math.ceil(lineSeconds(line) + LINE_LEAD), MIN_SHOT_SECONDS, 15) : null)
 // How long the shot's line runs: its recording's length, else H3's pace
 export const spokenLength = (sh) => (sh?.voiceLine?.duration > 0 ? +Number(sh.voiceLine.duration).toFixed(2) : sh?.line ? lineSeconds(sh.line) : 0)
 
@@ -104,17 +102,3 @@ export function languageWarning(lineLang, sampleLang) {
   return `The line is in ${langName(a)} but the voice sample is in ${langName(b)}. H3 can start with a garbled false start: use a sample in ${langName(a)}, or leave the sample off this shot and describe the voice in words.`
 }
 
-// The reference-mode words for a voice sample: <Audio n> named as the voice-timbre reference for who speaks, in the
-// full-reference format withRoom writes (its subject definitions, summary and retention). The line itself stays in
-// the shot's <d> tag, and nothing is locked.
-export function withVoiceSample(prompt, { who = 'the speaker', n = 1 } = {}) {
-  const tag = `<Audio ${n}>`
-  let text = String(prompt || '')
-  if (text.includes(`${tag} is the voice-timbre reference`)) return text
-  const define = `${tag} is the voice-timbre reference for ${who} (S1): ${who} speaks the line in that voice.`
-  const keep = `${tag}: reference - the voice timbre of ${who} only; the words come from the line in this prompt, said once.`
-  text = /subject_definitions:\n/.test(text) ? text.replace(/subject_definitions:\n/, `subject_definitions:\n${define}\n`) : `subject_definitions:\n${define}\n\n${text}`
-  text = text.replace(/(summary:\n\[)([^\]]*)\]/, (m, a, b) => (/audio reference/.test(b) ? m : `${a}${b} + audio reference]`))
-  text = /retention_analysis:\n/.test(text) ? text.replace(/(retention_analysis:\n(?:.+\n)*)/, (m) => `${m}${keep}\n`) : text
-  return text
-}

@@ -1,0 +1,86 @@
+// 工作室页面：功能来自 IV Studio，外框、导航和地址由主站管。页面放在一个常驻的框里，切来切去不丢正在填的内容。
+import { h, $, out } from './core.js'
+export const NAV = [['projects', '项目'], ['create', '镜头'], ['edits', '剪辑'], ['characters', '角色'], ['audio', '声音'], ['workflows', '工具'], ['media', '素材库']]
+// 一个需求一个入口：相近的页面放在同一栏的分页里。带 # 的是主站自己的页面
+const SUB = {
+  create: [['create', '新建镜头'], ['library', '全部镜头']],
+  audio: [['audio', '总览'], ['voices', '音色'], ['lines', '台词'], ['music', '音乐'], ['sounds', '音效']],
+  settings: [['#/settings', '中转站与账号'], ['settings', '工作室']],
+}
+const UP = { shot: 'create', library: 'create', project: 'projects', edit: 'edits', character: 'characters', voices: 'audio', lines: 'audio', music: 'audio', sounds: 'audio', space: 'settings' }
+const PAGES = new Set([...NAV.map((x) => x[0]), ...Object.values(SUB).flat().map((x) => x[0]), 'home', 'space'])
+const TOOLS = ['videofix', 'keyframes', 'sequences', 'sequence', 'animalcam', 'rebuild', 'sizzle', 'framerepair', 'anime', 'shinobi', 'shinobi-film', 'reel', 'musicvideo']
+const tab = (p) => UP[p] || (TOOLS.includes(p) ? 'workflows' : p)
+const name = (p) => p === 'home' ? '助手' : p === 'settings' ? '设置' : [...NAV, ...Object.values(SUB).flat()].find((x) => x[0] === p)?.[1] || name(tab(p) === p ? 'projects' : tab(p))
+/** 主导航。at 是当前页；'' 表示首页 */
+export const bar = (at) => h('nav', { class: 'site', 'aria-label': '主导航' }, [['', '首页'], ...NAV].map(([k, n]) => h('a', { href: k ? `#/studio/${k}` : '#/', 'aria-current': (at === '' ? '' : tab(at)) === k ? 'page' : null }, n)))
+/** 同一栏里的分页 */
+export const subs = (page) => { const t = page[0] === '#' ? 'settings' : tab(page), on = ({ shot: 'library', space: 'settings' })[page] || page; return SUB[t] && h('nav', { class: 'subs', 'aria-label': name(t) }, SUB[t].map(([k, n]) => h('a', { href: k[0] === '#' ? k : `#/studio/${k}`, 'aria-current': k === on ? 'page' : null }, n))) }
+/** 直接调用工作室的功能 */
+export async function ipc(channel, ...args) { const r = await fetch('/studio/ipc', { method: 'POST', headers: { 'content-type': 'application/json', 'x-yy': '1' }, body: JSON.stringify({ client: 'main', channel, args }) }), v = await r.json().catch(() => ({})); if (r.status === 401) out(); if (!v.ok) throw new Error(v.error || '工作室没有回应。'); return v.value }
+/** 工作室里的图片、视频在主站上的地址 */
+export const file = (p) => (p ? `/studio/proto/ivfile/local/?p=${encodeURIComponent(p)}` : '')
+export const media = (u) => (u || '').replace(/^https?:\/\/[^/]+\/view\?/, '/studio/proto/ivmedia/view/?').replace(/^ivmedia:\/\//, '/studio/proto/ivmedia/').replace(/^ivfile:\/\//, '/studio/proto/ivfile/')
+/** 在当前页面旁边打开或收起助手 */
+export async function chat() { await ready(); frame.contentWindow.__yyOpen({ page: 'chat', flip: true }) }
+export const incognito = () => frame?.contentWindow?.__yyIncognito?.()
+/** 打开一页并交给它一句话：{idea} 写成镜头，{text} 交给助手 */
+let gift = null
+export function give(page, what) { gift = what; const to = `#/studio/${page}`; if (location.hash === to) dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = to }
+let box = null, frame = null, now = null, off = 0, asked = 0, label = null
+const inside = () => frame?.contentWindow?.__yyOpen
+const same = (a, b) => a && b && a.page === b.page && (a.id || null) === (b.id || null)
+const hash = (t) => `#/studio/${t.page}${t.id ? '/' + encodeURIComponent(t.id) : ''}`
+/** 页面在框里自己换了，地址和导航跟着走 */
+function moved(e) {
+  now = { page: e.detail.page, id: e.detail.id }
+  // 框刚打开时报的是它自己的起始页，不算用户换了页
+  if (e.detail.first) return
+  // 主站刚让它打开的那一页，或者发现内容已经不在、退回了列表
+  const swap = Date.now() - asked < 5000 || e.detail.swap; asked = 0
+  if (!location.hash.startsWith('#/studio') || location.hash === hash(now)) return
+  // 主站刚打开的那一页自己换了地址（编号不认识、只是个入口）：替掉原地址，后退键才不会在两页之间打转
+  if (swap) { history.replaceState(null, '', hash(now)); title(now.page, now.id) } else location.hash = hash(now)
+}
+const title = (page, id) => { document.title = `${label && label.page === page && label.id === (id || null) ? label.name : name(page)} · 一语成影` }
+/** 打开的那部片子、那个镜头叫什么：写进标签页标题 */
+function named(e) { label = { ...e.detail, id: e.detail.id || null }; if (location.hash.startsWith('#/studio') && now?.page === label.page) title(label.page, label.id) }
+const put = (to) => { asked = Date.now(); frame.contentWindow.__yyOpen(to) }
+function build() {
+  frame = h('iframe', { title: '工作室', src: '/studio/?in=1', allow: 'fullscreen; microphone; clipboard-write; autoplay' }); box = h('div', { class: 'studio', hidden: true }, h('div', { class: 'loading' }, '正在打开…'), frame); document.body.append(box)
+  frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); w.addEventListener('keydown', () => {}, { passive: true }) }
+}
+export function hide() { if (box) box.hidden = true; clearTimeout(off) }
+export function drop() { box?.remove(); box = frame = now = null }
+/** 顶栏里的任务状态：几个在生成、几个等你确认。点开的列表在工作室页面里，从右上角展开 */
+let pill = null
+function drawTray() {
+  const t = frame?.contentWindow?.__yyTray; if (!pill) return
+  pill.hidden = !t?.label; if (!t?.label) return
+  const [first, ...more] = t.label.split(' · '); pill.className = `btn s tray${t.busy ? ' busy' : ''}`; pill.setAttribute('aria-expanded', String(!!t.open)); pill.setAttribute('aria-label', `任务：${t.label.replaceAll(' · ', '，')}`)
+  pill.replaceChildren(h('i', { 'aria-hidden': 'true' }), h('span', {}, first), more.length ? h('span', { class: 'more' }, ` · ${more.join(' · ')}`) : '')
+}
+// 点了顶栏之后焦点在主站这边：Esc、点顶栏其他地方，也要能收起列表
+const shut = (e) => { const t = frame?.contentWindow?.__yyTray; if (t?.open && (e.key === 'Escape' || (e.type === 'pointerdown' && !pill?.contains(e.target)))) t.toggle() }
+addEventListener('keydown', shut); addEventListener('pointerdown', shut)
+export const tray = () => { pill = h('button', { type: 'button', class: 'btn s tray', hidden: true, onclick: () => frame?.contentWindow?.__yyTray?.toggle() }); drawTray(); return pill }
+export const knows = (page) => page === 'chat' || PAGES.has(page) || TOOLS.includes(page) || !!UP[page]
+export async function open(shell, page, id) {
+  const g = gift; gift = null
+  if (page === 'chat') { await show(shell, 'home'); history.replaceState(null, '', hash({ page: 'home' })); if (g?.text) { await ready(); frame.contentWindow.__yyOpen({ page: 'chat', ...g }) } return }
+  if (g?.idea) { await show(shell, page); await ready(); return void frame.contentWindow.__yyOpen({ page, ...g }) }
+  await show(shell, page, id)
+}
+const ready = async () => { for (let i = 0; i < 300 && !inside(); i++) await new Promise((r) => setTimeout(r, 100)); if (!inside()) throw new Error('工作室没有打开，请刷新页面再试。') }
+async function show(shell, page, id) {
+  shell(page, subs(page))
+  if (!box) build()
+  if (box.hidden) { box.hidden = false; frame.contentWindow?.dispatchEvent(new Event('yy:show')) } const top = $('header.top'), lay = () => { const s = $('.subs'); box.style.top = `${(s || $('nav.site') || top).getBoundingClientRect().bottom > top.getBoundingClientRect().bottom ? (s || $('nav.site')).getBoundingClientRect().bottom : top.getBoundingClientRect().bottom}px` }
+  $('nav.site [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); lay(); onresize = () => { if (!box?.hidden && $('header.top')) lay() }
+  title(page, id)
+  const want = { page, id: id || null }; if (same(now, want)) return
+  box.classList.add('wait'); try { await ready() } finally { box?.classList.remove('wait') }
+  // 具体的镜头、项目要有编号才打得开；没有就回到它所在的列表
+  if (['shot', 'project', 'edit', 'character', 'shinobi-film'].includes(page) && !id) { page = { shot: 'library', project: 'projects', edit: 'edits', character: 'characters' }[page] || 'workflows'; history.replaceState(null, '', hash({ page })) }
+  if (location.hash.startsWith('#/studio') && !same(now, { page, id: id || null })) put({ page, ...(id ? { id } : {}) })
+}

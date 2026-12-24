@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { reducedMotion } from '../a11y'
 
 // The page kit (all-pages redesign, docs/iv-studio-all-pages-redesign in the IVAI workspace): the pieces every page is
 // built from, lifted from the Workflows redesign so each page reads the same way: "I'm starting with" chips, the
@@ -190,11 +191,15 @@ export function ChoiceCard({ name, tag, line, need, runs, runsLabel, on = false,
 // stretched over the card), and More (its long words and Needs) and an extra button (extra: [label, onClick, aria])
 // sit on top of that. art: a picture URL. fresh: a NEW tag. status: [STATUS id, words] in the picture's corner (Audio's
 // Ready / To set up).
-export function FlowCard({ id, art, fresh, status, name, tag, input, output, runs, runsLabel, about, needs, onOpen, extra }) {
+export function FlowCard({ id, art, fresh, status, name, tag, input, output, runs, runsLabel, about, needs, onOpen, extra, clip }) {
   const [open, setOpen] = useState(false)
+  // clip: the tool's example video, played in the card's picture while the pointer is on it
+  const [live, setLive] = useState(false)
+  const play = clip && !reducedMotion()
   return (
-    <div className="workflow-card wf-card">
+    <div className="workflow-card wf-card" onPointerEnter={(e) => play && e.pointerType === 'mouse' && setLive(true)} onPointerLeave={() => setLive(false)}>
       <span className="wf-art" aria-hidden="true" style={art ? { backgroundImage: `url("${art}")` } : undefined}>
+        {live && <video className="wf-clip" src={clip} muted loop playsInline autoPlay onPlaying={(e) => e.currentTarget.classList.add('on')} />}
         {fresh && <span className="wf-new mono">NEW</span>}
         {status && <StatusPill status={status[0]}>{status[1]}</StatusPill>}
       </span>
@@ -268,7 +273,7 @@ export function WaitingCard({ status, statusWords, video, still, picture, name, 
   return (
     <button className="pk-wait" onClick={onOpen} title={action}>
       <span className="pk-wait-media">
-        {still && !plain ? <img src={still} alt="" onError={() => setPlain(true)} /> : video ? <video src={`${video}#t=0.3`} muted playsInline preload="metadata" /> : picture ? <img src={picture} alt="" /> : null}
+        {still && !plain ? <img src={still} alt="" onError={() => setPlain(true)} /> : video ? <video src={`${video}#t=0.3`} muted playsInline preload="metadata" /> : picture ? <img src={picture} alt="" /> : <span className="portrait-initial pk-wait-initial" aria-hidden="true">{String(name).slice(0, 1)}</span>}
         {status !== 'pick' && <StatusPill status={status}>{statusWords}</StatusPill>}
       </span>
       <span className="pk-wait-name">{name}</span>

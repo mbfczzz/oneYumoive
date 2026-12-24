@@ -168,6 +168,10 @@ pub async fn compose(a: &App, d: &Doc, res: &str, burn: bool, out: &Path) -> Res
         if d.audio.duck && !voices.is_empty() { f += "[bgm][key]sidechaincompress=threshold=0.02:ratio=10:attack=60:release=500[mus];" } else { f += "[bgm]anull[mus];"; if !voices.is_empty() { f += "[key]anullsink;" } }
         mix.push("[mus]".into());
     } else if !voices.is_empty() { f += "[key]anullsink;" }
+    // 音效：跟着镜头走，剪掉的镜头不响
+    for (j, (p, s, v)) in d.audio.fx.iter().filter_map(|x| { let sh = d.shot(&x.shot_id)?; Some((file_of(a, &x.asset)?, map_time(d, (sh.start_ms + x.at_ms).min(sh.end_ms - 1))?, x.volume.clamp(0, 200))) }).enumerate() { args.push("-i".into()); args.push(p.to_string_lossy().into()); f += &format!("[{k}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={},adelay={s}|{s},apad,atrim=duration={}[fx{j}];", v as f64 / 100.0, total as f64 / 1000.0); mix.push(format!("[fx{j}]")); k += 1 }
+    // 声音先入：下一段的声音提前一点响起，画面还停在上一段
+    for (i, c) in d.timeline.iter().enumerate().skip(1) { let l = c.lead_ms.min(c.in_ms).min(at[i]); if l < 80 || (dub && !d.audio.keep_fx) { continue } let p = file_of(a, &c.asset).context("片段找不到了")?; if probe(&p).await?["audio"] != true { continue } args.push("-i".into()); args.push(p.to_string_lossy().into()); let s = at[i] - l; f += &format!("[{k}:a:0]atrim=start={}:end={},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,afade=t=in:d={},adelay={s}|{s},apad,atrim=duration={}[ld{i}];", (c.in_ms - l) as f64 / 1000.0, c.in_ms as f64 / 1000.0, (l as f64 / 1000.0).min(0.2), total as f64 / 1000.0); mix.push(format!("[ld{i}]")); k += 1 }
     f += &format!("{}amix=inputs={}:normalize=0:duration=first,alimiter=limit=0.95[aout];", mix.concat(), mix.len());
     if burn { let p = t.write("s.ass", &ass(d, w, h))?; f += &format!("{v}subtitles=filename='{p}'[vout]") } else { f += &format!("{v}null[vout]") }
     args.push("-filter_complex".into()); args.push(f);

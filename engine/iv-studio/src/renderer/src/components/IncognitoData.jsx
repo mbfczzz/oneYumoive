@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { SetCard, SetField, SetSwitch, Pill, SetPath } from './SettingsKit'
 
-// Settings → Incognito (src/main/incognitodata.js): renders kept out of ComfyUI's folders, Local only, clean exports,
-// auto-delete and Shred Incognito. IncognitoCard is the card; LocalOnlyBadge is the title bar's "Local only" mark;
-// useIncognitoNotices shows auto-delete and Shred notices and the plain message when Local only stops something.
+// Settings → Incognito (src/main/incognitodata.js): clean exports, auto-delete and Shred Incognito. useIncognitoNotices
+// shows the auto-delete and Shred notices.
 
 const D = () => window.ivstudio.incogData
 const size = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : b >= 1024 ** 2 ? `${Math.round(b / 1024 ** 2)} MB` : b ? `${Math.max(1, Math.round(b / 1024))} KB` : '0 MB')
@@ -53,8 +52,6 @@ export function IncognitoCard({ n, settings, setSettings, notify, incognito }) {
     setShredding(false)
   }
   const s = settings
-  const vault = s.incognitoVault !== false
-  const local = !!s.incognitoLocalOnly
   const clean = s.incognitoCleanExports !== false
   const days = Number(s.incognitoAutoDelete) || 0
   const ready = plan && plan.targets.some((t) => t.exists && !t.refused)
@@ -66,33 +63,11 @@ export function IncognitoCard({ n, settings, setSettings, notify, incognito }) {
       sub="How Incognito keeps what you make private. These apply while you’re in Incognito, unless a line says otherwise."
       aside={incognito ? <Pill tone="warn">In Incognito now</Pill> : null}
     >
-      <SetField
-        label="Keep renders out of ComfyUI"
-        hint={
-          vault
-            ? 'As soon as an Incognito render is done, its files move out of ComfyUI’s output folder into Incognito’s own data folder (below), and ComfyUI forgets it. When ComfyUI needs one again (a finish, Continue, a frame, a retake), IV Studio puts it back for that job and takes it away after.'
-            : `Off: Incognito renders stay in ComfyUI’s output\\${(s.privateFolder || 'IV Private').trim()} folder, and leave its history when you leave Incognito.`
-        }
-      >
-        <SetSwitch checked={vault} onChange={(v) => save({ incognitoVault: v })}>
-          Move Incognito renders into Incognito’s folder
-        </SetSwitch>
-        {vault && status?.rendersDir && <SetPath path={status.rendersDir} />}
-      </SetField>
-
-      <SetField label="Local only" hint={local ? 'Nothing that would send a prompt, picture or file to another computer runs while you’re in Incognito. Only this PC’s own addresses are reached.' : 'Off. Turn it on to keep everything on this PC while you’re in Incognito.'}>
-        <SetSwitch checked={local} onChange={(v) => save({ incognitoLocalOnly: v })}>
-          Keep everything on this PC
-        </SetSwitch>
-        {local && status?.blocks && <p className="small incog-blocks-head">Stopped while you’re in Incognito:</p>}
-        {local && status?.blocks && (
-          <ul className="incog-blocks small dim" aria-label="Stopped while you’re in Incognito">
-            {status.blocks.map((b) => (
-              <li key={b}>{b}</li>
-            ))}
-          </ul>
-        )}
-      </SetField>
+      {status?.rendersDir && (
+        <SetField label="存放位置" hint="无痕空间里做的东西单独放在这里。">
+          <SetPath path={status.rendersDir} />
+        </SetField>
+      )}
 
       <SetField label="Clean exports" hint="Files you save, download or export carry no prompt, workflow, seed or settings: picture text and EXIF are stripped and videos are copied without their tags (not re-encoded).">
         <SetSwitch checked={clean} onChange={(v) => save({ incognitoCleanExports: v })}>
@@ -113,7 +88,7 @@ export function IncognitoCard({ n, settings, setSettings, notify, incognito }) {
         </div>
       </SetField>
 
-      <SetField label="Shred Incognito" hint="Permanently deletes everything made in Incognito and its folders in ComfyUI. Your normal space, and the characters and voices kept there, aren’t touched. This also removes the Incognito lock, if you set one.">
+      <SetField label="Shred Incognito" hint="Permanently deletes everything made in Incognito. Your normal space, and the characters and voices kept there, aren’t touched. This also removes the Incognito lock, if you set one.">
         {!plan ? (
           <button className="btn btn-small" onClick={preview}>
             Show what would be deleted…
@@ -129,7 +104,6 @@ export function IncognitoCard({ n, settings, setSettings, notify, incognito }) {
                 </li>
               ))}
             </ul>
-            {!plan.comfyFound && <p className="small dim">ComfyUI’s folder wasn’t found, so only Incognito’s data folder is listed. Start ComfyUI to include its Incognito folders.</p>}
             {plan.lock && <p className="small">The Incognito lock is removed too.</p>}
             <p className="small">
               {ready ? (
@@ -156,21 +130,7 @@ export function IncognitoCard({ n, settings, setSettings, notify, incognito }) {
   )
 }
 
-// The title bar's mark while Local only is in force
-export function LocalOnlyBadge({ on }) {
-  if (!on) return null
-  return (
-    <span className="mono local-only-badge" title="Local only is on in Incognito: nothing leaves this PC (Settings → Incognito)">
-      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="3" y="4" width="18" height="12" rx="1.5" />
-        <path d="M8 20h8M12 16v4" />
-      </svg>
-      Local only
-    </span>
-  )
-}
-
-// Auto-delete and Shred notices, and the plain message when Local only stops something (the same one at most every 8 s)
+// Auto-delete and Shred notices (the same one at most every 8 s)
 export function useIncognitoNotices(notify) {
   const last = useRef({})
   useEffect(() => {
@@ -184,8 +144,6 @@ export function useIncognitoNotices(notify) {
       notify(text, kind)
     }
     api.notice().then((t) => show(t, 'info'), () => {})
-    const off1 = api.onNotice((t) => show(t, 'info'))
-    const off2 = api.onBlocked((t) => show(t))
-    return () => (off1?.(), off2?.())
+    return api.onNotice((t) => show(t, 'info'))
   }, [])
 }

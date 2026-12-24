@@ -27,6 +27,13 @@ re!(ACT, r"(攻击|出招|飞向|飞去|砸|踢|打|击|斩|劈|刺|挥|格挡|�
 re!(MISS, r"(闪避开|躲开|闪开|避开|躲过|闪过|躲避|闪避|落空|翻滚)");
 re!(BLOCK, r"(格挡|挡下|挡住|挡开|拍开|架住)");
 re!(HIT, r"(击中|打中|命中|踢中|砸落|砸下|击飞|震飞|受伤|痛苦|击碎|碎裂|坠地|击高|打高)");
+re!(NAMED, r"(?:名叫|名字叫|叫做|叫|名为)([\p{Han}]{2,3})(?:的|，|。|、|$)");
+// 句子开头的“林川跑到……”：姓氏开头的两三个字，后面紧跟动作
+re!(FULL, r"(?:^|[，。；！？\n和跟给])([张王李赵刘陈杨黄周吴徐孙马朱胡林郭何高罗郑梁谢宋唐许邓冯韩曹曾彭萧蔡潘田董袁于余叶蒋杜苏魏程吕丁沈任姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严武戴莫孔向汤][\p{Han}]{1,2}?)(?:跑|走|站|坐|想|在|把|和|跟|拿|推|回|终于|一个人|正|找|等|看|带|赶|去|来|从|抱|举|拉|低|抬|偷|冲|追|骑|开|蹲|扶|收|送)");
+const NOT_NAME: &[&str] = &["马上", "马路", "高处", "高楼", "高兴", "高中", "白天", "白色", "白发", "黄色", "黄昏", "金色", "石阶", "石桥", "石头", "夏天", "夏夜", "江边", "江面", "江上", "雷声", "雷雨", "武士", "武馆", "钟声", "钟表", "方才", "任何", "于是", "向前", "向左", "向右", "向后", "向着", "陆续", "江南", "韦陀", "顾客", "常常", "程序", "胡同", "汽车", "周围", "周末", "高高", "余下", "龙舟", "范围", "金鱼", "路上", "史上", "万一", "万人", "严肃", "毛巾", "熊猫", "何时", "何必", "许多", "许久", "田里", "田野", "孔雀"];
+re!(NICK, r"(?:^|[，。、；！？\n的和跟与给对让把])((?:小|老|阿)[张王李赵刘陈杨黄周吴徐孙马朱胡林郭何高罗郑梁谢宋唐许邓冯韩曹曾彭萧蔡潘田董袁于余叶蒋杜苏魏程吕丁沈任姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严武戴莫孔向汤禾满美明强花宝])");
+re!(WHO, r"((?:橘|黑|白|花|流浪|小)?(?:猫|狗)|剑客|侠客|刺客|将军|外卖员|快递员|出租车司机|司机|医生|护士|警察|消防员|宇航员|程序员|厨师|画家|歌手|舞者|店主|摊主|船长|渔夫|撑船人|守塔人|木匠|铁匠|机器人|公主|国王|书生|少年|少女|女孩|男孩|小女孩|小男孩|老人|老奶奶|老爷爷|客人|陌生人)");
+re!(AT, r"(?:在|去|到|来到|回到|走进|离开|穿过)([\p{Han}]{0,5}?(?:书店|花店|酒吧|咖啡馆|咖啡店|图书馆|博物馆|旅馆|酒店|超市|菜市场|市场|剧院|戏院|电影院|地铁站|火车站|加油站|灯塔|灯下|地铁|公寓|出租屋|客厅|卧室|浴室|阳台|屋顶|楼顶|工地|工厂|仓库|汽修厂|厂里|厂房|厂|操场|球场|体育馆|寺庙|庙里|竹林|森林|树林|草原|沙漠|雪山|山顶|山洞|悬崖|云海|湖边|河边|江边|岛上|桥上|街头|街角|路口|隧道|太空|月球|火星|飞船|船上|车上|家里|院子|田里|果园))");
 re!(HANDS, r"(结印|掐诀|双手托|双手推|合掌)");
 
 /// 引号内替换成等长占位，避免把台词当操作命令
@@ -278,17 +285,23 @@ pub fn facts(text: &str) -> Vec<(String, String, String)> {
     let mut out: Vec<(String, String, String)> = vec![];
     let sent = |p: usize| { let s = text[..p].rfind(['。', '，', '！', '？', '\n']).map(|i| i + text[i..].chars().next().unwrap().len_utf8()).unwrap_or(0); let e = text[p..].find(['。', '，', '！', '？', '\n']).map(|i| p + i).unwrap_or(text.len()); text[s..e].trim().to_string() };
     let people: Vec<(&str, usize)> = ["妹妹", "哥哥", "姐姐", "弟弟", "父亲", "爸爸", "母亲", "妈妈", "爷爷", "奶奶", "外婆", "外公", "老师", "师傅", "朋友", "同事", "女儿", "儿子", "妻子", "丈夫", "男友", "女友", "老板", "邻居"].into_iter().filter_map(|w| text.find(w).map(|p| (w, p))).collect();
-    if !people.is_empty() {
-        let mut names: Vec<String> = people.iter().map(|x| x.0.to_string()).collect();
+    // 称呼、职业和动物，以及“叫某某”“小某”“老某”这样的名字，按出现的先后记
+    let mut names: Vec<(usize, String)> = people.iter().map(|x| (x.1, x.0.to_string())).collect();
+    for r in [&*NAMED, &*NICK, &*WHO] { for c in r.captures_iter(text) { let m = c.get(1).unwrap(); let n = m.as_str().to_string(); if !names.iter().any(|x| x.1.contains(&n) || n.contains(&x.1) || (x.0 < m.end() && m.start() < x.0 + x.1.len())) { names.push((m.start(), n)) } } }
+    for c in FULL.captures_iter(text) { let m = c.get(1).unwrap(); let n = m.as_str().to_string(); if !NOT_NAME.iter().any(|x| n.starts_with(x)) && !names.iter().any(|x| x.1.contains(&n) || n.contains(&x.1) || (x.0 < m.end() && m.start() < x.0 + x.1.len())) { names.push((m.start(), n)) } }
+    names.sort(); names.truncate(6);
+    if !names.is_empty() {
+        let at = names[0].0; let mut names: Vec<String> = names.into_iter().map(|x| x.1).collect();
         if text.contains('我') { names.insert(0, "我".into()) }
-        out.push(("人物".into(), names.join("和"), sent(people[0].1)));
+        out.push(("人物".into(), names.join("和"), sent(at)));
     }
     for (label, words) in [
         ("地点", vec![("码头", "码头"), ("渡口", "渡口"), ("车站", "车站"), ("机场", "机场"), ("医院", "医院"), ("学校", "学校"), ("教室", "教室"), ("面馆", "面馆"), ("店里", "店里"), ("厨房", "厨房"), ("老家", "老家"), ("村", "村里"), ("巷", "巷子"), ("海边", "海边"), ("山上", "山上"), ("办公室", "办公室"), ("公园", "公园"), ("天台", "天台")]),
-        ("天气", vec![("暴雨", "暴雨"), ("雨特别大", "大雨"), ("大雨", "大雨"), ("小雨", "小雨"), ("细雨", "小雨"), ("下雨", "下雨"), ("冒雨", "下雨"), ("雪", "下雪"), ("雾", "有雾"), ("晴", "晴天"), ("刮风", "刮风")]),
-        ("时间", vec![("清晨", "清晨"), ("早上", "早上"), ("中午", "中午"), ("下午", "下午"), ("傍晚", "傍晚"), ("黄昏", "黄昏"), ("晚上", "晚上"), ("今晚", "晚上"), ("深夜", "深夜"), ("半夜", "深夜")]),
+        ("天气", vec![("暴雨", "暴雨"), ("雨特别大", "大雨"), ("大雨", "大雨"), ("小雨", "小雨"), ("细雨", "小雨"), ("下雨", "下雨"), ("冒雨", "下雨"), ("雨夜", "下雨"), ("雨天", "下雨"), ("雨里", "下雨"), ("雨中", "下雨"), ("雪", "下雪"), ("雾", "有雾"), ("晴", "晴天"), ("刮风", "刮风")]),
+        ("时间", vec![("清晨", "清晨"), ("早上", "早上"), ("中午", "中午"), ("下午", "下午"), ("傍晚", "傍晚"), ("黄昏", "黄昏"), ("晚上", "晚上"), ("今晚", "晚上"), ("深夜", "深夜"), ("半夜", "深夜"), ("雨夜", "晚上"), ("夜里", "晚上")]),
         ("结局", vec![("还在等", "重逢"), ("重逢", "重逢"), ("见上一面", "见面"), ("没能道别", "没能道别"), ("错过", "错过"), ("和好", "和好"), ("松一口气", "松了一口气")]),
     ] { if let Some((v, p)) = words.iter().filter_map(|(w, v)| text.find(w).map(|p| (*v, p))).next() { out.push((label.into(), v.into(), sent(p))) } }
+    if !out.iter().any(|x| x.0 == "地点") { if let Some(m) = AT.captures(text).and_then(|c| c.get(1)) { let i = out.iter().position(|x| x.0 != "人物").unwrap_or(out.len()); out.insert(i, ("地点".into(), m.as_str().into(), sent(m.start()))) } }
     out
 }
 
@@ -298,7 +311,7 @@ pub fn next_question(d: &Doc) -> Option<Value> {
     let form = d.form.get(&d.video_type);
     t["fields"].as_array()?.iter().find(|f| {
         let k = f["k"].as_str().unwrap_or("");
-        form.and_then(|m| m.get(k)).is_none_or(|v| v.is_empty()) && !d.chat.iter().any(|m| m.key == format!("skip:{k}"))
+        f["when"].as_str().is_none_or(|w| d.checks.get(&d.video_type).is_some_and(|c| c.iter().any(|x| x == w))) && form.and_then(|m| m.get(k)).is_none_or(|v| v.is_empty()) && !d.chat.iter().any(|m| m.key == format!("skip:{k}")) && !(k == "topic" && form.and_then(|m| m.get("script")).is_some_and(|v| !v.trim().is_empty())) // 已经有整篇稿子，就不再问讲什么
     }).map(|f| json!({"key": f["k"], "text": f["q"], "optional": f["opt"] == true, "options": options_for(d, f["k"].as_str().unwrap_or(""))}))
 }
 fn options_for(d: &Doc, k: &str) -> Vec<String> {
@@ -386,5 +399,7 @@ pub mod tests {
     fn everyday_facts() {
         let f = facts("那天雨特别大。我去码头送妹妹，赶到的时候船已经开了。");
         assert!(f.iter().any(|x| x.0 == "人物" && x.1 == "我和妹妹") && f.iter().any(|x| x.0 == "地点" && x.1 == "码头") && f.iter().any(|x| x.0 == "天气" && x.1 == "大雨"));
+        let f = facts("雨夜，林川跑到码头，想把相机还给妹妹"); assert_eq!((f[0].1.as_str(), f.iter().any(|x| x.1 == "下雨"), f.iter().any(|x| x.1 == "晚上")), ("林川和妹妹", true, true));
+        for t in ["马上跑到车站", "高兴地走了", "白天在店里", "江边站着一排树"] { assert!(!facts(t).iter().any(|x| x.0 == "人物"), "{t}") }
     }
 }

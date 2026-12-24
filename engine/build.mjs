@@ -1,14 +1,20 @@
 // Builds the vendored IV Studio for the web: its main process and MCP server for Node, its window for a browser.
-// Nothing under iv-studio/src is edited; what differs is swapped here at build time.
+// iv-studio/src is the vendored source, cut down to what runs through the relay and edited in place.
 import { build } from 'vite'
 import react from '@vitejs/plugin-react'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { restyle } from './embed/restyle.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const iv = path.join(here, 'iv-studio')
 const at = (...p) => path.join(here, ...p)
 
+// The names it gives to new things are saved, so they are Chinese from the start, in the window and in the service
+const NAMES = { film: '影片', edit: '剪辑', project: '项目', commercial: '广告片', sequence: '连续镜头', shot: '镜头' }
+const unnamed = (code) => code.replace(/\bUntitled (film|edit|project|commercial|sequence|shot)\b/g, (_a, k) => `未命名${NAMES[k]}`)
+const names = { name: 'chinese-names', enforce: 'pre', transform: (code, id) => (id.includes('/iv-studio/src/') && /\bUntitled [a-z]/.test(code) ? unnamed(code) : undefined) }
 const main = build({
+  plugins: [names],
   root: iv,
   configFile: false,
   logLevel: 'warn',
@@ -23,24 +29,38 @@ const main = build({
   }
 })
 
-const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.civitai.com; media-src 'self' blob: https://*.civitai.com; font-src 'self' data:; connect-src 'self'"
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self'"
+// The original's red drawings, by name, replaced with the main site's own stills (web/img)
+const ART = {
+  anime: 'style-cel', audio: 'act-cloud', characters: 'actor-linchuan', cloud: 'scene-seacity', create: 'still-1', edit: 'scene-camera', effects: 'type-commerce', framerepair: 'still-4', learn: 'still-4', library: 'scene-bridge', lines: 'type-drama', loras: 'style-ink', music: 'scene-neon',
+  'pc-card': 'look-cyber', 'pc-path': 'scene-station', 'pc-scan': 'look-origin', projects: 'type-film', rebuild: 'medium-3d', replace: 'actor-ahe', sequences: 'still-5', settings: 'scene-dock', shinobi: 'act-punch', shots: 'still-2', sizzle: 'type-product', sounds: 'end-water', voices: 'type-visit', workflows: 'medium-mix',
+  animalcam: 'style-heal', keyframes: 'end-shutter', musicvideo: 'style-hkneon', reel: 'type-visit', videofix: 'actor-ahe'
+}
 const web = {
   name: 'iv-studio-for-web',
   enforce: 'pre',
+  resolveId(source) {
+    const name = /assets\/(?:pages|workflows|audio)\/([\w-]+)\.webp$/.exec(source)?.[1]
+    if (!name) return
+    if (!ART[name]) throw new Error(`IV Studio changed: no picture chosen for ${name}`)
+    return path.join(here, '../web/img/hd', `${ART[name]}.jpg`)
+  },
   transform(code, id) {
     if (!id.includes('/iv-studio/src/')) return
+    // the red eye behind the pages goes
+    if (id.endsWith('.css')) return restyle(code.replace(/url\('\.\/assets\/eye(?:-closed)?\.webp'\)/g, 'none'))
     const out = code.replaceAll('ivfile://', '/studio/proto/ivfile/').replaceAll('ivmedia://', '/studio/proto/ivmedia/')
-    if (id.endsWith('/renderer/src/main.jsx')) return `import ${JSON.stringify(path.join(iv, 'src/preload/index.js'))}\n${out}`
+    if (id.endsWith('/renderer/src/main.jsx')) return `import ${JSON.stringify(path.join(iv, 'src/preload/index.js'))}\n${out.replace("import App from './App'", `import ${JSON.stringify(at('embed/embed.css'))}\nimport ${JSON.stringify(at('embed/zh.js'))}\nimport App from './App'`)}`
     return out === code ? undefined : out
   },
-  transformIndexHtml: (html) => html.replace(/content="default-src[^"]*"/, `content="${CSP}"`).replace('</head>', '<script src="/studio/boot.js"></script></head>')
+  transformIndexHtml: (html) => html.replace(/content="default-src[^"]*"/, `content="${CSP}"`).replace('</head>', '<script src="/studio/boot.js"></script><script type="module" src="/js/pop.js"></script></head>')
 }
 const page = build({
   root: path.join(iv, 'src/renderer'),
   base: '/studio/',
   configFile: false,
   logLevel: 'warn',
-  plugins: [web, react()],
+  plugins: [names, web, react()],
   resolve: { alias: [{ find: /^electron$/, replacement: at('shim/web-electron.js') }], dedupe: ['react', 'react-dom'] },
   build: { outDir: path.join(iv, 'out/renderer'), emptyOutDir: true, chunkSizeWarningLimit: 5000 }
 })

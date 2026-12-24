@@ -1,3 +1,4 @@
+import { ContextMenu, GenDialog } from './Generate'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Inspector from './Inspector'
 import { useSelection } from '../../selection'
@@ -5,20 +6,18 @@ import Preview from './Preview'
 import ProjectBin from './ProjectBin'
 import SourceMonitor from './SourceMonitor'
 import Timeline from './Timeline'
-import { ContextMenu, GenDialog, PickDialog } from './Generate'
 import { SoundDialog } from './SoundHere'
 import { stretchAround } from '../../../../service/soundhere'
 import FrameRepair from './FrameRepair'
-import { ClipFxDialog } from './ClipFx'
 import { ask } from '../Confirm'
 import Help from '../Help'
 import { askAgent, useAgentName } from '../ChatPanel'
-import { FRAME, clipEnd, clipFor, clipLength, describeChange, editLength, editPoints, insert, newId, nextTrackId, overwrite, remove, split, timecode, titleClip, tracksOf, videoLayers } from './model'
-import { editGenProgress, madeFile, soundHereProgress, startRender } from '../../renders'
+import { FRAME, clipEnd, clipFor, clipLength, describeChange, editLength, editPoints, insert, newId, nextTrackId, overwrite, remove, split, timecode, titleClip, tracksOf } from './model'
+import { editGenProgress, soundHereProgress, startRender } from '../../renders'
 
 // Panel sizes, remembered between sessions: bin and effect-controls widths, the source monitor's share
 // of the two monitors, and the timeline's height.
-const LAYOUT = { bin: 280, insp: 270, src: 0.5, tl: 330 }
+const LAYOUT = { bin: 280, insp: 270, src: 0.5, tl: Math.round(Math.max(220, Math.min(330, window.innerHeight * 0.31))) }
 function useLayout() {
   const [layout, setLayout] = useState(() => {
     try {
@@ -38,12 +37,6 @@ function useLayout() {
   return [layout, set]
 }
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
-// the frame shape of each export format, for Reframe
-const SHAPE_OF = { '1080p': '16:9', '4k': '16:9', vertical: '9:16', square: '1:1' }
-const shapeFits = (m, format) => {
-  const [a, b] = (SHAPE_OF[format] || '9:16').split(':').map(Number)
-  return !m?.width || !m?.height || Math.abs(m.width / m.height - a / b) < 0.03
-}
 function dragSplit(e, onMove) {
   e.preventDefault()
   const x0 = e.clientX
@@ -146,7 +139,7 @@ const fitFades = (c) => {
 // The editor, laid out like Premiere: project bin, source and program monitors and effect controls on top,
 // the timeline below, every border draggable. A full-screen workspace hides IV Studio's own sidebar.
 // An agent edits the same file through the MCP server: its changes appear here with a one-click undo.
-export default function EditEditor({ editId, notify, go, focus, setFocus, characters = [], remakeClip }) {
+export default function EditEditor({ named, missing, editId, notify, go, focus, setFocus, characters = [], remakeClip }) {
   // For Premiere / Resolve (interchange.js): busy, then what was written
   const [handing, setHanding] = useState(null)
   const [meta, setMeta] = useState(null)
@@ -155,10 +148,8 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
   const [gens, setGens] = useState([]) // new footage on its way (src/service/editgen.js)
   const [menu, setMenu] = useState(null) // { x, y, items }
   const [repair, setRepair] = useState(null)
-  const [fxFor, setFxFor] = useState(null) // the clip the Effects dialog is open for
   const [genSpec, setGenSpec] = useState(null) // the generate dialog's { kind, clip, next, gap, from, to }
   const [soundSpec, setSoundSpec] = useState(null) // Sound for this stretch: { clip, from, to }
-  const [picking, setPicking] = useState(null) // a bridge waiting for its take to be picked
   const [hist, setHist] = useState({ past: [], future: [] })
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -186,7 +177,7 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
 
   useEffect(() => {
     window.ivstudio.edits.meta().then(setMeta)
-    window.ivstudio.edits.get(editId).then(setEdit)
+    window.ivstudio.edits.get(editId).then(setEdit, () => missing(editId))
     window.ivstudio.edits.gens(editId).then(setGens, () => {})
     const offGens = window.ivstudio.edits.onGens((u) => u.id === editId && setGens(u.gens))
     const offProgress = window.ivstudio.edits.onProgress((p) => p.id === editId && setExp((x) => (x && !x.file ? { progress: p.progress } : x)))
@@ -195,9 +186,22 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
 
   const persist = useCallback((e) => {
     clearTimeout(saveTimer.current)
-    saveTimer.current = setTimeout(() => window.ivstudio.edits.save(e.id, { name: e.name, settings: e.settings, media: e.media, clips: e.clips, tracks: e.tracks, markers: e.markers || [] }).catch((err) => notify(err.message)), 500)
+    saveTimer.current = setTimeout(() => (saveTimer.current = null, window.ivstudio.edits.save(e.id, { name: e.name, settings: e.settings, media: e.media, clips: e.clips, tracks: e.tracks, markers: e.markers || [] }).catch((err) => notify(err.message))), 500)
   }, [])
   useEffect(() => () => editRef.current && window.ivstudio.edits.save(editRef.current.id, editRef.current), [])
+  useEffect(() => named('edit', editId, edit?.name), [edit?.name])
+  // switching tabs or closing the page right after a change: don't wait for the half second
+  useEffect(() => {
+    const now = () => {
+      const e = editRef.current
+      if (!document.hidden || !saveTimer.current || !e) return
+      clearTimeout(saveTimer.current)
+      saveTimer.current = null
+      window.ivstudio.edits.save(e.id, { name: e.name, settings: e.settings, media: e.media, clips: e.clips, tracks: e.tracks, markers: e.markers || [] }).catch(() => {})
+    }
+    document.addEventListener('visibilitychange', now)
+    return () => document.removeEventListener('visibilitychange', now)
+  }, [])
 
   // Every change to the timeline goes through here, so it can be undone. The undo stacks live in a ref
   // (hist is only mirrored into state to enable the buttons).
@@ -433,114 +437,25 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
     if (track.locked) items.push({ label: `${track.id} is locked`, disabled: true, onClick: () => {} })
     else if (clip) {
       const m = edit.media[clip.media]
-      const video = m && ['video', 'image'].includes(m.kind)
       const next = edit.clips.find((x) => x.track === clip.track && x.id !== clip.id && Math.abs(x.start - clipEnd(clip)) < FRAME + 1e-3)
-      items.push({ label: 'Extend…', hint: 'carry it on 5 to 15 s', disabled: !video, onClick: () => setGenSpec({ kind: 'extend', clip: clip.id }) })
-      if (next) items.push({ label: 'Bridge to the next clip…', hint: 'a new shot between them', disabled: !video, onClick: () => setGenSpec({ kind: 'bridge', clip: clip.id, next: next.id }) })
-      items.push({
-        label: 'Retake this stretch…',
-        hint: 'redo part of the clip',
-        disabled: !video || m.kind === 'image',
-        onClick: () => setGenSpec({ kind: 'retake', clip: clip.id, from: +Math.max(clip.start, at - 1).toFixed(2), to: +Math.min(clipEnd(clip), at + 1).toFixed(2) })
-      })
       items.push({ label: 'Repair frames…', hint: 'redraw a small area in up to 9 frames', disabled: m?.kind !== 'video' || !!m.alpha, onClick: () => {
         setPlaying(false)
         setRepair({ clip, file: m.path, time: clip.in + Math.max(0, at - clip.start) })
       } })
-      items.push({ label: 'Sound for this stretch…', hint: 'effects, ambience or both, made on this PC', onClick: () => setSoundSpec({ clip: clip.id, ...stretchAround(clip, at) }) })
-      items.push({ label: 'Cut out…', hint: 'keep only who or what you name', disabled: !video || !!m.alpha, onClick: () => cutOut(clip) })
-      items.push({ label: 'Remake this clip…', hint: 'swap who is in it, or change the scene', disabled: !video || m.kind === 'image' || !!m.alpha || clipLength(clip) > 14.3 || !remakeClip, onClick: () => remakeClip({ path: m.path, section: { start: clip.in || 0, length: clipLength(clip) }, kind: 'swap' }) })
-      items.push({ label: `Reframe to ${SHAPE_OF[edit.settings.format] || '9:16'}…`, hint: 'draw what lies beyond its edges', disabled: !video || !!m.alpha || shapeFits(m, edit.settings.format), onClick: () => reframe(clip) })
-      items.push({ label: 'Effects…', hint: 'new angle, dub, day to night, clean plate, slow motion', disabled: !video || m.kind === 'image' || !!m.alpha, onClick: () => setFxFor(clip) })
-    } else if (gap?.to != null && gap.to - gap.from > FRAME) {
-      items.push({ label: `Fill this gap…`, hint: `${(gap.to - gap.from).toFixed(2)} s`, disabled: gap.to - gap.from > 15, onClick: () => setGenSpec({ kind: 'bridge', gap }) })
-    } else if (gap) {
-      const before = edit.clips.filter((x) => x.track === track.id && clipEnd(x) <= at).sort((a, b) => clipEnd(b) - clipEnd(a))[0]
-      if (before) items.push({ label: 'Extend the clip before…', hint: 'carry it on 5 to 15 s', onClick: () => setGenSpec({ kind: 'extend', clip: before.id }) })
+      if (m?.kind === 'video' && !m.alpha) {
+        const len = clipLength(clip)
+        const where = Math.min(Math.max(at, clip.start), clipEnd(clip))
+        items.push({ label: '改画面…', hint: '换人、换场景、去掉东西、变夜晚', onClick: () => setGenSpec({ kind: 'change', clip: clip.id }) })
+        items.push({ label: '重拍这一段…', hint: '只重做几秒，其余不动', onClick: () => setGenSpec({ kind: 'retake', clip: clip.id, from: +Math.max(clip.start, Math.min(where - 1, clipEnd(clip) - Math.min(2, len))).toFixed(1), to: +Math.min(clipEnd(clip), Math.max(clip.start, where - 1) + Math.min(2, len)).toFixed(1) }) })
+      }
+      if (['video', 'image'].includes(m?.kind)) {
+        items.push({ label: '接着往下拍…', hint: '从最后一帧开始', onClick: () => setGenSpec({ kind: 'extend', clip: clip.id }) })
+        if (next) items.push({ label: '接到下一个片段…', hint: '中间补一个过渡镜头', onClick: () => setGenSpec({ kind: 'bridge', clip: clip.id, next: next.id }) })
+      }
+      items.push({ label: 'Sound for this stretch…', hint: '特效音、环境音或两样都要', onClick: () => setSoundSpec({ clip: clip.id, ...stretchAround(clip, at) }) })
     }
+    else if (gap?.to != null) items.push({ label: '补上这段空隙…', hint: `${(gap.to - gap.from).toFixed(1)} 秒，接上前后两个片段`, disabled: gap.to - gap.from > 15, onClick: () => setGenSpec({ kind: 'bridge', gap: { track: track.id, ...gap } }) })
     if (items.length) setMenu({ x: e.clientX, y: e.clientY, items })
-  }
-  // A clip of another shape redrawn to fill the edit's frame (H3 for video, Qwen's outpaint for pictures): the new
-  // version takes the clip's place, keeping its timing; Undo brings the old one back.
-  async function reframe(clip) {
-    const m = edit.media[clip.media]
-    const shape = SHAPE_OF[edit.settings.format] || '9:16'
-    const ok = await ask({ kicker: 'Reframe', title: `Reframe to ${shape}?`, message: `${m.kind === 'image' ? 'The picture' : 'The shot'} is kept as it is in the middle, and what lies beyond its edges is drawn to fill the ${shape} frame. ${m.kind === 'image' ? 'About half a minute.' : 'A few minutes on this PC for a 5 s shot (up to 15 s of it).'}`, confirm: 'Reframe' })
-    if (!ok) return
-    notify(`Reframing ${m.name} to ${shape}…`, 'info')
-    try {
-      const call = window.ivstudio.reframes.make({ file: m.path, shape, about: m.source?.label || '' })
-      startRender({ kind: 'task', id: `reframe:${clip.id}:${Date.now()}`, promise: call, name: `${m.name} · ${shape}`, open: { page: 'edit', id: edit.id }, what: 'video', media: madeFile })
-      const r = await call
-      const e = editRef.current
-      const len = clipLength(clip)
-      commit({ media: { ...e.media, [r.media.id]: r.media }, clips: e.clips.map((x) => (x.id === clip.id ? { ...x, media: r.media.id, in: m.kind === 'image' ? 0 : Math.min(x.in, Math.max(0, (r.media.duration || len) - len)), out: m.kind === 'image' ? len : Math.min(x.in, Math.max(0, (r.media.duration || len) - len)) + Math.min(len, r.media.duration || len) } : x)) })
-      notify(`Reframed to ${shape}: ${Math.round(r.filled * 100)}% of the frame drawn.`, 'info')
-    } catch (err) {
-      notify(err.message)
-    }
-  }
-  // Effects… (Freefield's apps, freefield.js) on the clip's own stretch. The result takes the clip's place, keeping
-  // its start; one longer than the clip (slow motion) goes on the track above instead, so nothing after it moves.
-  async function runFx(clip, { fx, values, camera = null, size = null, label }) {
-    const m = edit.media[clip.media]
-    notify(`${label}: working on ${m.name}. It takes the clip's place when it's done (a few minutes).`, 'info')
-    try {
-      const call = window.ivstudio.clipfx.run({ fx, file: m.path, start: clip.in || 0, length: clipLength(clip), values, camera, size, name: `${label} · ${m.name}` })
-      startRender({ kind: 'task', id: `clipfx:${clip.id}:${Date.now()}`, promise: call, name: `${label} · ${m.name}`, open: { page: 'edit', id: edit.id }, what: 'effect', media: madeFile })
-      const r = await call
-      if (!r.media) throw new Error(`${label} made no video.`)
-      const e = editRef.current
-      const len = clipLength(clip)
-      const dur = r.media.duration || len
-      if (dur > len * 1.3) {
-        const all = tracksOf(e)
-        const layers = videoLayers(all)
-        const free = (t) => !t.locked && !e.clips.some((x) => x.track === t.id && x.start < clip.start + dur - 1e-3 && clipEnd(x) > clip.start + 1e-3)
-        let target = layers.slice(layers.findIndex((t) => t.id === clip.track) + 1).find(free)
-        let tracks = e.tracks
-        if (!target) {
-          target = { id: nextTrackId(all, 'video'), kind: 'video' }
-          tracks = [...all, { ...target, label: target.id }]
-        }
-        commit({ media: { ...e.media, [r.media.id]: r.media }, clips: [...e.clips, { ...clipFor(r.media, target.id, clip.start), in: 0, out: dur }], tracks })
-        notify(`${label} done: ${dur.toFixed(1)} s on ${target.id}, over the original.`, 'info')
-      } else {
-        commit({ media: { ...e.media, [r.media.id]: r.media }, clips: e.clips.map((x) => (x.id === clip.id ? { ...x, media: r.media.id, in: 0, out: Math.min(len, dur) } : x)) })
-        notify(`${label} done. Undo brings the original back.`, 'info')
-      }
-    } catch (err) {
-      notify(err.message)
-    }
-  }
-  // A cut-out of a clip (SAM 3 on this PC): only who or what the person names stays, the rest is see-through. It
-  // goes on the first video track above the clip that is free over the same stretch (a new one when none is).
-  async function cutOut(clip) {
-    const m = edit.media[clip.media]
-    const what = await ask({ kicker: 'Cut out', title: 'Keep only…', message: 'Who or what stays, in plain words: "person", "dog", "bird", "car". A fancier name ("bluebird") can catch someone else while the thing is off screen. It is found in every frame and the rest turns see-through. The cut-out goes on the track above, over this clip.', input: { value: 'person' }, confirm: 'Cut out' })
-    if (!what) return
-    notify(`Cutting out "${what}": about half a minute for a 5 s clip.`, 'info')
-    try {
-      const call = window.ivstudio.cutouts.make({ file: m.path, what, name: m.name })
-      startRender({ kind: 'task', id: `cutout:${clip.id}:${Date.now()}`, promise: call, name: `${m.name} · ${what}`, open: { page: 'edit', id: edit.id }, what: 'video', media: madeFile })
-      const r = await call
-      const e = editRef.current
-      const all = tracksOf(e)
-      const layers = videoLayers(all)
-      const free = (t) => !t.locked && !e.clips.some((x) => x.track === t.id && x.start < clipEnd(clip) - 1e-3 && clipEnd(x) > clip.start + 1e-3)
-      let target = layers.slice(layers.findIndex((t) => t.id === clip.track) + 1).find(free)
-      let tracks = e.tracks
-      if (!target) {
-        target = { id: nextTrackId(all, 'video'), kind: 'video' }
-        tracks = [...all, { ...target, label: target.id }]
-      }
-      // muted: the clip underneath already plays the same sound
-      const c = { ...clipFor(r.media, target.id, clip.start), in: m.kind === 'image' ? 0 : clip.in, out: m.kind === 'image' ? clipLength(clip) : Math.min(clip.out, r.media.duration || clip.out), muted: true }
-      commit({ media: { ...e.media, [r.media.id]: r.media }, clips: [...e.clips, c], tracks })
-      notify(`"${what}" cut out (${Math.round(r.coverage * 100)}% of the frame) on ${target.id}.`, 'info')
-    } catch (err) {
-      notify(err.message)
-    }
   }
   async function startGen(spec) {
     clearTimeout(saveTimer.current)
@@ -557,7 +472,6 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
     notify(`${s.name}: making it. It lands on the timeline at ${opts.from.toFixed(1)} s when it's done.`, 'info')
   }
   async function genClicked(g) {
-    if (g.status === 'pick') return setPicking(g)
     const ok = await ask(
       g.status === 'error'
         ? { title: 'This generation failed', message: g.error || 'The render stopped with an error.', confirm: 'Remove it' }
@@ -604,7 +518,6 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
     commit({ media: { ...e.media, [m.id]: m }, clips: first ? [...e.clips, clipFor(m, track, editLength(e.clips.filter((c) => c.track === track)))] : e.clips })
     setSourceId(m.id)
   }
-  const monitorsWidth = () => (panels.current?.clientWidth || 1200) - layout.bin - layout.insp - 18
 
   return (
     <div className={`ed ed-v2 ${focus ? 'ed-focus' : ''}`} style={{ gridTemplateRows: `auto minmax(150px, 1fr) 6px auto ${layout.tl}px` }}>
@@ -625,7 +538,7 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
           </span>
           {chatAgent && (
             <button className="btn btn-small ed-ask" onClick={() => (focus && toggleFocus(false), askAgent({ about: `the edit “${edit.name}” (edit ${edit.id})` }))} title={`Tell ${chatAgent} what to change: “tighten the middle”, “add a song”, “put captions on”. Each change can be undone.`}>
-              <Icon name="spark" /> <span className="ed-btn-word">Ask {chatAgent}</span>
+              <Icon name="spark" /> <span className="ed-btn-word">问助手</span>
             </button>
           )}
           <button className="btn btn-small" onClick={() => toggleFocus()} title={focus ? 'Back to IV Studio (Esc)' : 'Full-screen workspace (F11)'}>
@@ -643,7 +556,7 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
           )}
           {exp?.file && (
             <button className="link-btn mono" onClick={() => window.ivstudio.files.reveal(exp.file)}>
-              Exported · show in folder
+              已导出 · 再次下载
             </button>
           )}
           {handing?.folder && (
@@ -742,7 +655,7 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
         <div className="ed-tools">
           <div className="segmented ed-seg ed-toolset" role="radiogroup" aria-label="Tool">
             {TOOLS.map(([id, label, key]) => (
-              <button key={id} role="radio" aria-checked={tool === id} className={tool === id ? 'on' : ''} onClick={() => setTool(id)} title={`${label} (${key})`}>
+              <button key={id} role="radio" aria-checked={tool === id} className={tool === id ? 'on' : ''} onClick={() => setTool(id)} title={`${window.yyZh ? window.yyZh(label) : label}（${key}）`}>
                 {id === 'razor' ? <Katana /> : <ToolIcon id={id} />}
                 <span className="ed-tool-word">{label}</span> <span className="ed-key mono">{key}</span>
               </button>
@@ -868,17 +781,8 @@ export default function EditEditor({ editId, notify, go, focus, setFocus, charac
           setRepair(null)
           notify('Repair applied to this clip. Undo restores the original.', 'info')
         }} />}
-        {fxFor && <ClipFxDialog clipName={edit.media[fxFor.media]?.name || 'Clip'} length={clipLength(fxFor)} clip={{ file: edit.media[fxFor.media]?.path, start: fxFor.in || 0, length: clipLength(fxFor) }} onRun={(spec) => runFx(fxFor, spec)} onClose={() => setFxFor(null)} />}
         {soundSpec && <SoundDialog edit={edit} spec={soundSpec} notify={notify} onStart={startSound} onClose={() => setSoundSpec(null)} go={go} />}
         {genSpec && <GenDialog edit={edit} spec={genSpec} characters={characters} notify={notify} onStart={startGen} onClose={() => setGenSpec(null)} />}
-        {picking && (
-          <PickDialog
-            gen={picking}
-            onPick={(n) => window.ivstudio.edits.pickGen(edit.id, picking.id, n).catch((err) => notify(err.message))}
-            onCancel={() => window.ivstudio.edits.cancelGen(edit.id, picking.id).then(() => setGens((all) => all.filter((x) => x.id !== picking.id)))}
-            onClose={() => setPicking(null)}
-          />
-        )}
       </div>
     </div>
   )

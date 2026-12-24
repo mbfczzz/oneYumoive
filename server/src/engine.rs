@@ -26,12 +26,12 @@ impl Engine {
         let node = self.root.join("node_modules/node/bin/node");
         if !node.exists() || !self.root.join("iv-studio/out/main/index.js").exists() { tracing::warn!("IV Studio 引擎还没有构建，/studio/ 暂不可用。先运行 ./setup.sh"); return }
         let studio = self.data.join("studio");
-        for d in [&studio, &self.uploads()] { let _ = std::fs::create_dir_all(d); }
+        for d in [&studio, &self.uploads()] { let _ = std::fs::create_dir_all(d); } if let Some(h) = std::env::var_os("HOME") { let _ = std::fs::create_dir_all(h); }
         let mut wait = 1;
         loop {
             let began = std::time::Instant::now();
             let mut c = tokio::process::Command::new(&node);
-            c.arg("run.cjs").current_dir(&self.root).env("YY_ENGINE_APP", self.root.join("iv-studio")).env("YY_ENGINE_DATA", &self.data).env("YY_ENGINE_TOKEN", &self.token).env("YY_ENGINE_PORT", self.port.to_string()).env("YY_ENGINE_SECRET", &secret).env("IV_STUDIO_DATA", &studio).env("IV_STUDIO_FAL_QUEUE", self.bridge_url("/queue")).env("IV_STUDIO_FAL_REST", self.bridge_url("/rest")).env("IV_STUDIO_FAL_API", self.bridge_url("/api")).env("NODE_NO_WARNINGS", "1").kill_on_drop(true);
+            c.arg("run.cjs").current_dir(&self.root).env("YY_ENGINE_APP", self.root.join("iv-studio")).env("YY_ENGINE_DATA", &self.data).env("YY_ENGINE_TOKEN", &self.token).env("YY_ENGINE_PORT", self.port.to_string()).env("YY_ENGINE_SECRET", &secret).env("IV_STUDIO_DATA", &studio).env("IV_STUDIO_FAL_QUEUE", self.bridge_url("/queue")).env("IV_STUDIO_FAL_REST", self.bridge_url("/rest")).env("IV_STUDIO_TEXT", self.bridge_url("/text")).env("NODE_NO_WARNINGS", "1").kill_on_drop(true);
             // 本程序被强行结束时，引擎也跟着退出
             unsafe { c.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) }); }
             match c.spawn() {
@@ -61,7 +61,7 @@ pub async fn status(_: User, State(a): State<S>) -> R {
 pub async fn page(State(a): State<S>, path: Option<P<String>>, r: Request) -> Response {
     let user = who(&a, r.headers());
     let p = path.map(|p| p.0).unwrap_or_default();
-    match user { None if p.is_empty() => return Redirect::to("/?next=/studio/").into_response(), None => return StatusCode::UNAUTHORIZED.into_response(), Some(u) if !u.admin => return (StatusCode::FORBIDDEN, "IV Studio 工作室只对管理员开放。").into_response(), _ => {} }
+    match user { None if p.is_empty() => return Redirect::to("/#/studio/home").into_response(), None => return StatusCode::UNAUTHORIZED.into_response(), Some(u) if !u.admin => return (StatusCode::FORBIDDEN, "IV Studio 工作室只对管理员开放。").into_response(), _ => {} }
     if p == "boot.js" { return ([(header::CONTENT_TYPE, "text/javascript"), (header::CACHE_CONTROL, "no-store")], format!("window.__YY_ENGINE__={}", json!({"uploads": a.engine.uploads(), "relay": crate::relay::on(&a)}))).into_response() }
     if p.split('/').any(|x| x == ".." || x.starts_with('.')) { return StatusCode::NOT_FOUND.into_response() }
     let f = a.engine.root.join("iv-studio/out/renderer").join(if p.is_empty() { "index.html" } else { &p });

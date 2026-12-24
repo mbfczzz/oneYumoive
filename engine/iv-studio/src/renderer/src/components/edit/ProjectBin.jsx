@@ -104,7 +104,7 @@ export default function ProjectBin({ media, sourceId, onSource, onAdd, onTitle, 
                 draggable
                 onDragStart={(e) => e.dataTransfer.setData('application/x-iv-media', m.id)}
                 onClick={() => onSource(m.id)}
-                title={`${nameOf(m)}\n${m.path}\nClick: open in the source monitor. Drag: onto a track.`}
+                title={`${nameOf(m)}\n点一下预览，拖到轨道上使用。`}
               >
                 <span className="bin-thumb">
                   <Thumb m={m} />

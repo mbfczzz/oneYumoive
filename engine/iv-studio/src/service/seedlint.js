@@ -15,19 +15,6 @@ export function toSeedanceTags(text) {
     .replace(/<d>\s*(?:\[[^\]]*\])?\s*([^<]*)<\/d>/g, '"$1"')
 }
 
-// IV Studio writes references as @image1, @video1, @audio1 everywhere (this checker, the role lines, the window). When
-// a take goes out, each provider gets them the way its own documents write them:
-//   'at'       @Image1    ByteDance's Seedance 2.5 API sample, fal's schemas, ComfyUI's Seedance templates, Sand AI's
-//                          MAGI-2 guide and ComfyUI's MAGI-2 node
-//   'at-space' @Image 1   Higgsfield's Seedance 2.5 prompt guide
-//   'plain'    Image 1    Alibaba's HappyWan documents (happywan.js wanPrompt)
-export function providerTags(prompt, style = 'at') {
-  return String(prompt || '').replace(/@(image|video|audio)_?(\d+)\b/gi, (_, k, d) => {
-    const word = `${k[0].toUpperCase()}${k.slice(1).toLowerCase()}`
-    return style === 'plain' ? `${word} ${d}` : style === 'at-space' ? `@${word} ${d}` : `@${word}${d}`
-  })
-}
-
 // model: 'seedance' | 'magi2' | 'happywan', for the words (the three read references and quotes the same way)
 // Writers sometimes answer with long dashes; IV Studio's words use commas instead. 6–8 becomes 6-8.
 export function noDashes(text) {

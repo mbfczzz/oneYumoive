@@ -4,21 +4,14 @@
 
 // "Best on this PC" for sketches, places and faces (productions.js pictureModels): editor keeps faces and the place
 // (Flux.2 Klein, else Flux 3 Klein), drawer draws from words. families: images.status().families.
-export const AUTO_EDITORS = ['flux2', 'flux3']
-export const AUTO_DRAWERS = ['flux2', 'zimage', 'flux3', 'krea2', 'qwen21', 'moss']
+export const AUTO_EDITORS = ['fal-nano-banana', 'fal-seedream', 'fal-gpt-image', 'fal-flux3']
+export const AUTO_DRAWERS = ['fal-nano-banana', 'fal-seedream', 'fal-flux3', 'fal-gpt-image', 'fal-ideogram']
 export function autoPictureModels(families = []) {
   const ready = (ids, edit) => ids.map((f) => families.find((x) => x.id === f && x.ready && x.models?.length && (!edit || x.edit))).find(Boolean) || null
   return { editor: ready(AUTO_EDITORS, true), drawer: ready(AUTO_DRAWERS, false) }
 }
-// The families on this PC that keep faces in a sketch (an editing model on ComfyUI, free: not ChatGPT, fal.ai or Nano
-// Banana, which have an engine of their own), most room for pictures first, for the board's hints.
-export const faceKeepers = (families = []) => families.filter((f) => !f.engine && f.ready && f.models?.length && f.edit).sort((a, b) => (b.maxRefs || 0) - (a.maxRefs || 0))
-
-// A sketch's size: 0.5 MP, or more for a family that needs it (images.js sketchMp: Qwen Image 2.1 drew two stacked
-// panels in a 9:16 frame at 0.5 MP, GitHub #114). A family with its own sizes (MiniMax H3 Image, 4 MP and up) and the
-// ones that pick their own size (ChatGPT, fal.ai) are sized by Images.create.
-export const SKETCH_MP = 0.5
-export const sketchMegapixels = (fam) => Math.max(SKETCH_MP, Number(fam?.sketchMp) || 0)
+// The picture models that keep faces in a sketch (they can edit pictures), most room for pictures first.
+export const faceKeepers = (families = []) => families.filter((f) => f.ready && f.models?.length && f.edit).sort((a, b) => (b.maxRefs || 0) - (a.maxRefs || 0))
 
 // The pictures a sketch takes within the model's limit (GitHub #116): the place when there's room for it and a face,
 // the faces of the people who matter most (the speaker first, then the shot's own order), then the things kept exactly
@@ -155,19 +148,6 @@ export function sketchMoment(action, { others = [], keep = [], aka = null } = {}
 }
 // A staging for a still: the opening of each sentence, the people in the shot only.
 export const sketchStaging = (staging, { others = [], keep = [], aka = null } = {}) => withoutOthers(staging, { others, keep, aka, moment: true })
-
-// The framing a still asks for, from the shot's camera ("Close-up, handheld" -> "a close-up"): its shot size, without
-// the camera's movement.
-const SIZE = /(?<![\p{L}])(?:extreme close[- ]?up|medium close[- ]?up|close[- ]?up|medium (?:wide )?shot|medium wide|medium full shot|medium|cowboy shot|full shot|long shot|extreme wide(?: shot)?|wide(?: shot)?|establishing shot|over[- ]the[- ]shoulder(?: shot)?|two[- ]shot|insert(?: shot)?|point[- ]of[- ]view(?: shot)?|pov(?: shot)?|top[- ]down(?: shot)?|bird'?s[- ]eye view|low[- ]angle(?: shot)?|high[- ]angle(?: shot)?)(?![\p{L}])/iu
-const MOVES = /(?<![\p{L}])(?:static|still|locked[- ]off|handheld|hand-held|slow|slowly|fast|push(?:es|ing)? in|pull(?:s|ing)? (?:out|back)|dolly|tracking|track(?:s|ing)?|pan(?:s|ning)?|tilt(?:s|ing)?|zoom(?:s|ing)?|crane|steadicam|gimbal|drift(?:s|ing)?|orbit(?:s|ing)?|arc(?:s|ing)?|follow(?:s|ing)?|moving|moves?|camera)(?![\p{L}])/iu
-export function stillFraming(camera) {
-  const c = String(camera || '').replace(/\s+/g, ' ').trim().replace(/[.\s]+$/, '')
-  if (!c) return ''
-  const parts = c.split(/\s*[,;]\s*|\s+(?:->|→|=>)\s+/).filter(Boolean)
-  const sized = parts.find((x) => SIZE.test(x) && !MOVES.test(x.replace(SIZE, '')))
-  const said = sized || parts.find((x) => !MOVES.test(x)) || c.match(SIZE)?.[0] || ''
-  return said.replace(/^\w/, (x) => x.toLowerCase())
-}
 
 // Animals in a shot are counted apart from people in the sketch's "only people" line.
 const ANIMAL = /(?<![\p{L}])(?:dog|puppy|cat|kitten|horse|pony|bird|parrot|crow|raven|owl|cow|sheep|goat|pig|fox|wolf|bear|deer|rabbit|hare|mouse|rat|hamster|fish|dolphin|whale|lion|tiger|elephant|monkey|ape|chicken|duck|goose|swan|squirrel|hond|kat|paard|vogel)s?(?![\p{L}])/iu

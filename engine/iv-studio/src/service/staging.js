@@ -247,7 +247,6 @@ export function previsFrames(stage, { frames = 124 } = {}) {
 // staging in words): H3 followed a previs's arc round the people and barely arced from words, but for a push, a
 // track and a walk the words did as well or better, and a previs take renders 1.6-3.5x slower. So arcs only.
 export const needsPrevis = (stage) => /^arc/.test(stage?.camera?.move || '')
-export const isPrevis = (file) => /[\\/]previs[\\/][^\\/]+\.mp4$/i.test(String(file || ''))
 
 // What the prompt says about a previs clip used as <Video n>.
 export function previsWords(stage, n = 1) {

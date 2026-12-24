@@ -6,11 +6,10 @@ import { fileUrl } from './edit/model'
 import Loading from './Loading'
 import { media } from '../media'
 import { CoverPicker, StartPicker } from './PosterRails'
-import { FlowCard, Group, StartChips } from './PageKit'
+import { FlowCard, Group } from './PageKit'
 import editBlank from '../assets/pages/edit.webp'
 import editFilm from '../assets/pages/projects.webp'
 import editShots from '../assets/pages/shots.webp'
-import editSite from '../assets/workflows/sizzle.webp'
 
 export { default as EditEditor } from './edit/Editor'
 
@@ -21,8 +20,7 @@ export { default as EditEditor } from './edit/Editor'
 const EDIT_POSTERS = [
   { id: 'blank', name: 'A blank timeline', chip: 'Nothing yet', input: 'Nothing yet', output: 'An empty timeline', runs: 'free', about: 'Drop in shots, songs, lines and titles.', art: editBlank },
   { id: 'film', name: "From a film's cut", chip: "A film's cut", input: 'A project from Projects', output: 'Its cut, ready to fine-tune', runs: 'free', about: 'A film you made in Projects opens on its cut (the editor’s cut, or its rough cut, cut now if it has none).', art: editFilm },
-  { id: 'shots', name: 'From your shots', chip: 'My shots', input: 'Shots you pick', output: 'Them end to end', runs: 'free', about: 'Pick shots; they go end to end on the timeline, in the order you pick them.', art: editShots },
-  { id: 'site', name: 'A promo from your website', chip: 'A website', input: 'A web address', output: 'A promo film of it', runs: 'agent', runsLabel: 'Your agent plans it', about: 'Sizzle captures the site and your agent writes the storyboard. The film lands here as an edit.', art: editSite }
+  { id: 'shots', name: 'From your shots', chip: 'My shots', input: 'Shots you pick', output: 'Them end to end', runs: 'free', about: 'Pick shots; they go end to end on the timeline, in the order you pick them.', art: editShots }
 ]
 const len = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
 const when = (iso) => {
@@ -74,7 +72,7 @@ function EditRow({ e, full, openEdit, notify, onCover, reload }) {
   }
   return (
     <div className={`pk-edit-row ${exported ? 'exported' : ''}`}>
-      <button className="pk-edit-media" onClick={() => openEdit(e.id)} aria-label={`Open ${e.name}`}>
+      <button className="pk-edit-media" onClick={() => openEdit(e.id)} aria-label={`打开“${e.name}”`}>
         {e.cover ? e.cover.kind === 'picture' ? <img src={fileUrl(e.cover.path)} alt="" loading="lazy" /> : <video src={`${fileUrl(e.cover.path)}#t=${(e.cover.at || 0) + 0.3}`} muted preload="metadata" /> : <span className="shelf-empty mono">Empty timeline</span>}
         {e.format && <span className="pk-edit-format mono">{e.format}</span>}
       </button>
@@ -122,7 +120,6 @@ function EditRow({ e, full, openEdit, notify, onCover, reload }) {
 function EditRails({ list, create, openEdit, go, notify, reload, q }) {
   const [covering, setCovering] = useState(null)
   const [picking, setPicking] = useState(null) // { kind: 'film' | 'shots', items }
-  const [startWith, setStartWith] = useState('all')
   const [full, setFull] = useState({}) // id -> the edit itself, read for its strip, contents and last export
   useEffect(() => {
     if (!list?.length) return
@@ -165,7 +162,7 @@ function EditRails({ list, create, openEdit, go, notify, reload, q }) {
       notify(err.message)
     }
   }
-  const start = (k) => (k === 'blank' ? create() : k === 'site' ? go('sizzle') : pick(k))
+  const start = (k) => (k === 'blank' ? create() : pick(k))
   const shown = (list || []).filter((e) => !q.trim() || e.name.toLowerCase().includes(q.trim().toLowerCase()))
   const going = shown.filter((e) => !e.exports)
   const done = shown.filter((e) => e.exports > 0)
@@ -173,9 +170,8 @@ function EditRails({ list, create, openEdit, go, notify, reload, q }) {
   return (
     <>
       <Group id="edit-start" title="Start an edit" sub="Pick what you have. All four open the same timeline." className="pk-edit-start">
-        <StartChips value={startWith} onChange={setStartWith} chips={[['all', 'Anything', EDIT_POSTERS.length], ...EDIT_POSTERS.map((k) => [k.id, k.chip])]} />
-        <div className="wf-cards look-rows">
-          {EDIT_POSTERS.filter((k) => startWith === 'all' || k.id === startWith).map((k) => (
+        <div className="wf-cards look-posters">
+          {EDIT_POSTERS.map((k) => (
             <FlowCard key={k.id} id={`edit-${k.id}`} art={k.art} name={k.name} input={k.input} output={k.output} runs={k.runs} runsLabel={k.runsLabel} about={k.about} onOpen={() => start(k.id)} />
           ))}
         </div>

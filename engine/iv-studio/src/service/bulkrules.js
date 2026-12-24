@@ -22,26 +22,19 @@ export function runFamily(jobs, ids) {
   return [...gone]
 }
 
-// "Fox, Rain and 3 more"
-export function namesOf(list, max = 3) {
-  const names = (list || []).map((x) => `“${x}”`)
-  if (names.length <= max) return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0] || ''
-  return `${names.slice(0, max).join(', ')} and ${names.length - max} more`
-}
-
 // Why some were left out, counted: "2 rendering, 1 waiting in Finals"
 export function whyCounts(skipped) {
   const by = new Map()
   for (const s of skipped || []) by.set(s.why, (by.get(s.why) || 0) + 1)
-  return [...by].map(([why, n]) => `${n} ${why}`).join(', ')
+  return [...by].map(([why, n]) => `${n} 项${why}`).join('，')
 }
 
 // The toast once it's done: what went, what was left out and why, what failed
 export function doneMessage({ removed = [], skipped = [], failed = [], trashed = 0 } = {}) {
   const parts = []
-  parts.push(removed.length ? `Deleted ${removed.length}.` : 'Nothing was deleted.')
-  if (trashed) parts.push(`${plural(trashed, 'file')} went to the Recycle Bin.`)
-  if (skipped.length) parts.push(`Left out ${skipped.length}: ${whyCounts(skipped)}.`)
-  if (failed.length) parts.push(`${failed.length} couldn’t be deleted: ${failed.slice(0, 2).map((f) => `“${f.name}”: ${String(f.error || 'it failed').replace(/\.$/, '')}`).join('; ')}${failed.length > 2 ? `; and ${failed.length - 2} more` : ''}.`)
-  return parts.join(' ')
+  parts.push(removed.length ? `已删除 ${removed.length} 项。` : '没有删除任何东西。')
+  if (trashed) parts.push(`${trashed} 个文件移到了回收站。`)
+  if (skipped.length) parts.push(`跳过 ${skipped.length} 项：${whyCounts(skipped)}。`)
+  if (failed.length) parts.push(`${failed.length} 项没有删掉：${failed.slice(0, 2).map((f) => `“${f.name}” ${String(f.error || '出错了').replace(/[.。]$/, '')}`).join('；')}。`)
+  return parts.join('')
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { fileUrl } from './edit/model'
 import { AspectTiles } from './CreateKit'
-import { Step, Choices, DropZone, Summary, SummaryDock, SummaryFrame, StageDrop, ToolFlow, WorkflowNeeds } from './FlowKit'
+import { Step, Choices, DropZone, Summary, SummaryDock, SummaryFrame, ToolFlow, WorkflowNeeds } from './FlowKit'
 import { RunsDot } from './PageKit'
 import Stage from './Stage'
 
@@ -86,21 +86,6 @@ export default function Reel({ notify, openEdit, go }) {
     <div className="reel-page create-v2 flow-page">
       <Stage compact effect="beat" art="music" title="Reel" kicker="Pictures and a song, cut to the beat" help="reel" back={{ label: 'Workflows', onClick: () => go('workflows') }}>
         <ToolFlow input="Pictures and a song" output="A cut on the beat, as an edit" runs="free" />
-        <StageDrop onFiles={dropped}>
-          <span className="stage-drop-text">{items.length || song ? `${items.length} picture${items.length === 1 ? '' : 's'}${song ? ` · ♪ ${song.name}` : ''}` : 'Drop pictures and a song here'}</span>
-          <button className="btn btn-small" onClick={() => addItems('picture')}>
-            + Pictures
-          </button>
-          <button
-            className="btn btn-small"
-            onClick={async () => {
-              const [f] = await pick('audio')
-              if (f) setSong({ file: f, name: base(f) })
-            }}
-          >
-            + A song
-          </button>
-        </StageDrop>
         <WorkflowNeeds page="reel" />
       </Stage>
 
