@@ -462,3 +462,12 @@ textarea[rows="4"]{min-height:118px}textarea[rows="5"]{min-height:142px}textarea
 .pick.poster.lit>video.yy-live,.pick.film>button.lit>video.yy-live{scale:1.07;translate:calc((.5 - var(--px,.5))*16px) calc((.5 - var(--py,.5))*11px)}
 .show-pic video.yy-live{scale:1.045;translate:calc(var(--vx,0)*-14px) calc(var(--vy,0)*-9px)}
 .kv>select{width:auto;min-width:0;max-width:62%}
+/* 设置 → 活的画面 → 逐张查看：一格一张，有短片的自己放；角上写状态，右下角重做 */
+.lv-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;max-height:min(66vh,640px);overflow:auto;padding:2px}
+.lv-tile{position:relative;border-radius:10px;overflow:hidden;background:#141414}
+.lv-tile>img{display:block;width:100%;aspect-ratio:16/10;object-fit:cover}
+.lv-tile>.tag{position:absolute;left:8px;top:8px;background:#000000b3;border-radius:6px;padding:1px 8px;font-size:12px;font-weight:500}
+.lv-tile>.btn{position:absolute;right:8px;bottom:8px;min-height:32px;padding:0 12px;background:#000000b3;backdrop-filter:blur(8px)}
+.lv-tile>.btn:hover{background:#000000e0}
+@media(max-width:700px){.lv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+

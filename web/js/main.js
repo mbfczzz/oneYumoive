@@ -236,18 +236,25 @@ const USE = /^(配音|改视频|放大)/
 /** 设置页里“活的画面”那张卡：随附图各配一段短片，做不做、做多少由管理员定，先看价格。
  *  它自己取状态、自己刷新，制作过程中不会把页面上别处正在填的东西冲掉 */
 function liveBox() {
-  const box = h('div', { class: 'card' }, h('h2', {}, '活的画面'), h('p', { class: 'dim' }, '正在读取…')); let lv = null, tier = '', timer = 0, was = false
+  const box = h('div', { class: 'card' }, h('h2', {}, '活的画面'), h('p', { class: 'dim' }, '正在读取…')), grid = h('div', { class: 'lv-grid' }); let lv = null, tier = '', timer = 0, was = false
   const load = async () => { try { lv = await get('/live') } catch { return } if (was && !box.isConnected) return; was = true; tier ||= lv.tier || ''; draw(); clearTimeout(timer); const busy = lv.queued + lv.running > 0; if (busy) timer = setTimeout(load, 4000); if (busy || box.dataset.busy) get('/me').then((m) => syncLive(m.live), () => {}); box.dataset.busy = busy ? '1' : '' }
   const send = async (m, path, body) => { lv = await api(m, path, body); load() }
+  const each = () => (lv.tiers.find((t) => t.id === tier) || { each: lv.each }).each
+  // 逐张查看：每张图现在的样子（有短片的会自己放），哪张动得不满意就单独重做
+  const redo = async (it) => { const e = each(); if (await confirm(it.v ? '重做这一张？' : '做这一张？', `${e != null ? `约 ${e} 积分` : '价格以中转站结算为准'}，由中转站扣除。${it.v ? '新的做好以后才会换掉现在这一段。' : ''}`, it.v ? '重做' : '开始做')) await send('POST', '/live', { names: [it.name], tier }) }
+  const fill = () => grid.replaceChildren(...lv.items.map((it) => h('div', { class: 'lv-tile' }, h('img', { src: `/img/md/${it.name}.webp`, alt: '', loading: 'lazy', 'data-live': it.v ? `/live/${it.name}.s.mp4?v=${it.v}` : null, 'data-live-loop': it.v ? '' : null }),
+    (it.st || !it.v) && h('span', { class: 'tag', title: it.error || null }, { running: '正在做', queued: '排队中', failed: '没做成' }[it.st] || '还没做'), !lv.why && !['running', 'queued'].includes(it.st) && btn(it.v ? '重做' : '做这一张', () => redo(it), 's'))))
   const draw = () => {
-    const busy = lv.queued + lv.running > 0, each = () => (lv.tiers.find((t) => t.id === tier) || { each: lv.each }).each, price = h('span', {}), cost = () => price.replaceChildren(each() != null ? `每段约 ${each()} 积分` : '以中转站结算为准')
+    fill()
+    const busy = lv.queued + lv.running > 0, price = h('span', {}), cost = () => price.replaceChildren(each() != null ? `每段约 ${each()} 积分` : '以中转站结算为准')
     const make = (which, n) => async () => { const e = each(); if (await confirm(`做 ${n} 段短片？`, `用 ${lv.model}${tier ? `（${tier}）` : ''}，照着每张图生成一段。${e != null ? `每段约 ${e} 积分，共约 ${Math.round(e * n * 100) / 100} 积分` : '价格以中转站结算为准'}，由中转站扣除。做的时候可以离开这个页面。`, '开始做')) await send('POST', '/live', { which, tier }) }
     box.replaceChildren(h('h2', {}, '活的画面'), h('p', { class: 'dim' }, '首页的画面墙、挑类型和画风的卡片和它们铺满整屏的背景，可以各配一段几秒的短片：由中转站里的视频模型照着原图生成，做好以后这些地方就是会动的画面，所有访客都看得到。'),
       kv('已经做好', `${lv.ready} / ${lv.total} 张`), busy && kv('正在做', [lv.running && `${lv.running} 段在中转站`, lv.queued && `${lv.queued} 段排队`].filter(Boolean).join('，')), lv.model && kv('用的模型', lv.model),
       lv.model && lv.tiers.length > 1 && h('div', { class: 'kv' }, h('span', {}, '清晰度'), select(lv.tiers.map((t) => [t.id, t.id === '720p' ? '720p（铺满整屏也清楚）' : t.id]), tier, (x) => { tier = x; cost() }, '', '短片清晰度')), lv.model && (cost(), kv('价格', price)),
       lv.why && h('p', { class: 'dim small', style: 'margin-top:12px' }, lv.why), lv.failed.length > 0 && h('p', { class: 'oops' }, `${lv.failed.length} 张没做成：${lv.failed[0].error}`),
-      h('div', { class: 'flex', style: 'margin-top:14px' }, !lv.why && lv.todo.wall > 0 && btn(`做首页的 ${lv.todo.wall} 张`, make('wall', lv.todo.wall), 'p'), !lv.why && lv.todo.all > lv.todo.wall && btn(lv.todo.wall ? `全部 ${lv.todo.all} 张` : `做剩下的 ${lv.todo.all} 张`, make('all', lv.todo.all), lv.todo.wall ? '' : 'p'),
+      h('div', { class: 'flex', style: 'margin-top:14px' }, !lv.why && !busy && lv.ready === 0 && lv.todo.wall > 1 && btn('先做一张看看', make('one', 1), 'p'), !lv.why && lv.todo.wall > 0 && btn(`做首页的 ${lv.todo.wall} 张`, make('wall', lv.todo.wall), !busy && lv.ready === 0 && lv.todo.wall > 1 ? '' : 'p'), !lv.why && lv.todo.all > lv.todo.wall && btn(lv.todo.wall ? `全部 ${lv.todo.all} 张` : `做剩下的 ${lv.todo.all} 张`, make('all', lv.todo.all), lv.todo.wall ? '' : 'p'),
         !lv.why && lv.failed.length > 0 && btn('重做没成的', () => send('POST', '/live', { which: 'failed', tier })), lv.queued > 0 && btn('排队的不做了', () => send('DELETE', '/live')),
+        btn('逐张查看', () => modal('逐张查看', h('div', {}, h('p', { class: 'dim small', style: 'margin:0 0 12px' }, '有短片的会自己放。哪一张动得不满意，可以单独重做。'), grid), [['关闭', null]], true)),
         lv.ready > 0 && !busy && btn('全部撤掉', async () => { if (await confirm('撤掉所有短片？', '画面会变回静态图。已经花掉的积分不会退回，以后想要得重新做。', '撤掉')) await send('DELETE', '/live?clips') })))
   }
   load(); return box

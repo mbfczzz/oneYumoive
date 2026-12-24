@@ -113,7 +113,7 @@ export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, 
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, pics); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 8, gl.SRGB8_ALPHA8, W, H, list.length); tune(gl.TEXTURE_2D_ARRAY)
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, cover); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])); tune(gl.TEXTURE_2D)
   let dead = false, fresh = [], mips = 0
-  // 活的画面：有短片的那几张轮流在墙上放（同时最多两段，小屏和吃力的机器一段；要求减少动态或没有硬件加速时不放）。
+  // 活的画面：有短片的那几张轮流在墙上放（同时最多三段，机器吃力时两段，小屏一段；要求减少动态或没有硬件加速时不放）。
   // 每帧把短片的画面画进它那一层，连同下两级缩略层（稍虚的也跟着动）；开头结尾各有不到半秒和原图叠化，放完一遍换回原图，轮到别的。
   // clips：贴图地址 → 短片地址
   const clipAt = list.map((s) => clips[s] || ''), ims = [], shows = [], played = new Map(), h1 = document.createElement('canvas'), h2 = document.createElement('canvas'), x1 = h1.getContext('2d'), x2 = h2.getContext('2d'); h1.width = W >> 1; h1.height = H >> 1; h2.width = W >> 2; h2.height = H >> 2
@@ -123,22 +123,22 @@ export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, 
   const quit = (sh) => { const i = shows.indexOf(sh); if (i >= 0) shows.splice(i, 1); const v = sh.v, im = ims[sh.l]; v.pause(); v.removeAttribute('src'); try { v.load() } catch {} if (!dead && im) { lay(im, im.width, im.height); send(sh.l) } }
   function live(now, yaw, pitch, L) {
     for (const sh of [...shows]) {
-      const v = sh.v; if (sh.bad || v.ended) { played.set(sh.l, now); if (sh.bad) clipAt[sh.l] = ''; quit(sh); rest = now + 900; continue }
+      const v = sh.v; if (sh.bad || v.ended) { played.set(sh.l, now); if (sh.bad) clipAt[sh.l] = ''; quit(sh); rest = now + 350; continue }
       if (v.readyState < 2 || v.currentTime === sh.t) continue
       sh.t = v.currentTime; lay(v, v.videoWidth, v.videoHeight); const d = v.duration || 0, a = Math.max(1 - sh.t / 0.45, d ? 1 - (d - sh.t) / 0.45 : 0), im = ims[sh.l]
       if (a > 0 && im) { cx.globalAlpha = Math.min(1, a); lay(im, im.width, im.height); cx.globalAlpha = 1 } send(sh.l)
     }
-    if (now < rest || shows.length >= (small || low > 1 ? 1 : 2) || queue.length || fresh.length) return
+    if (now < rest || shows.length >= (small || low > 1 ? 1 : low ? 2 : 3) || queue.length || fresh.length) return
     // 挑一张：在画面里、对着镜头、清楚、够大的；刚放过的先歇着
     const cy = Math.cos(yaw), sy2 = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch), focus = dist + L[0]; let best = -1, top = 0.02
     for (let i = 1; i < N; i++) {
-      const o = pos[i], l = o.l; if (l < 0 || !clipAt[l] || !ims[l] || o.al < 0.7 || shows.some((x) => x.l === l) || now - (played.get(l) ?? -1e9) < 14000 || turn(o.q, [0, 0, 1])[2] < 0.5) continue
+      const o = pos[i], l = o.l; if (l < 0 || !clipAt[l] || !ims[l] || o.al < 0.7 || shows.some((x) => x.l === l) || now - (played.get(l) ?? -1e9) < 9000 || turn(o.q, [0, 0, 1])[2] < 0.5) continue
       const x = cy * o.x + sy2 * o.z, z0 = -sy2 * o.x + cy * o.z, y = cp * o.y - sp * z0, far = dist - (sp * o.y + cp * z0); if (far < 1) continue
       const nx = x * fx / far, ny = y * fy / far; if (Math.abs(nx) > 0.86 || Math.abs(ny) > 0.82) continue
       const sc = o.s / far / (1 + 14 * Math.max(0, Math.abs(far - focus) / focus - L[2])) * (1 - 0.35 * Math.hypot(nx, ny)); if (sc > top) { top = sc; best = l }
     }
     if (best < 0) { rest = now + 600; return }
-    const v = document.createElement('video'), sh = { l: best, v, t: -1, bad: false }; v.muted = true; v.playsInline = true; v.preload = 'auto'; v.addEventListener('error', () => { sh.bad = true }); v.src = clipAt[best]; shows.push(sh); rest = now + 1600; v.play().catch(() => { sh.bad = true })
+    const v = document.createElement('video'), sh = { l: best, v, t: -1, bad: false }; v.muted = true; v.playsInline = true; v.preload = 'auto'; v.addEventListener('error', () => { sh.bad = true }); v.src = clipAt[best]; shows.push(sh); rest = now + 700; v.play().catch(() => { sh.bad = true })
   }
   const put = ([im, l]) => { const s = Math.max(W / im.width, H / im.height), w = im.width * s, h = im.height * s; cx.drawImage(im, (W - w) / 2, (H - h) / 2, w, h); gl.activeTexture(gl.TEXTURE0); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, W, H, 1, gl.RGBA, gl.UNSIGNED_BYTE, cv); fresh.push(l) }
   list.forEach((s, l) => { const im = new Image(); im.onload = () => { if (!dead) { ims[l] = im; queue.push([im, l]); wake() } }; im.src = s })
