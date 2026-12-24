@@ -64,15 +64,25 @@ export function FiltersButton({ id, active = [], onClear, shown, total, children
   return (
     <>
       <button className={`btn pk-filters-btn ${active.length ? 'on' : ''}`} aria-expanded={open} aria-controls={`pk-filters-${id}`} onClick={() => setOpen(!open)}>
-        Filters{active.length > 0 && <span className="pk-filters-on"> · {active.join(', ')}</span>}
+        Filters
+        {active.length > 0 && (
+          <span className="pk-filters-on" title={active.join(', ')}>
+            {active.length}
+          </span>
+        )}
         <span className="pk-caret" aria-hidden="true">
           ▾
         </span>
       </button>
       {active.length > 0 && (
-        <button className="btn pk-filters-clear" onClick={onClear} aria-label={`Clear the filters, showing ${shown} of ${total}`}>
-          Clear · {shown} of {total}
-        </button>
+        <>
+          <span className="pk-filters-count small dim" aria-hidden="true">
+            {shown} / {total}
+          </span>
+          <button className="btn pk-filters-clear" onClick={onClear} aria-label={`Clear the filters, showing ${shown} of ${total}`}>
+            Clear
+          </button>
+        </>
       )}
       {open && (
         <div id={`pk-filters-${id}`} className="pk-filters-body" role="group" aria-label="Filters">

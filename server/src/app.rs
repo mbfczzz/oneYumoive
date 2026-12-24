@@ -232,7 +232,7 @@ pub fn purge(a: &App, owner: &str, id: &str) -> R<()> {
         for q in ["DELETE FROM segments WHERE job IN (SELECT id FROM jobs WHERE project=?)", "DELETE FROM jobs WHERE project=?", "DELETE FROM quotes WHERE project=?", "DELETE FROM shares WHERE export IN (SELECT id FROM exports WHERE project=?)", "DELETE FROM exports WHERE project=?", "DELETE FROM versions WHERE project=?", "DELETE FROM snapshots WHERE project=?", "DELETE FROM projects WHERE id=?"] { tx.execute(q, [id])?; }
         tx.commit()?; (files, dirs)
     };
-    for f in files { let _ = std::fs::remove_file(a.dir.join("assets").join(f)); } for d in dirs { let _ = std::fs::remove_dir_all(a.dir.join("exports").join(d)); } Ok(())
+    for f in files { crate::media::drop_thumbs(a, f.split('.').next().unwrap_or("")); let _ = std::fs::remove_file(a.dir.join("assets").join(f)); } for d in dirs { let _ = std::fs::remove_dir_all(a.dir.join("exports").join(d)); } Ok(())
 }
 /// 自己改密码要先输旧的；管理员可以替别人重设。改完后其他设备都要重新登录
 pub async fn password(u: User, State(a): State<S>, h: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>, Json(b): Json<Value>) -> R<Response> {
@@ -250,11 +250,11 @@ pub async fn grant(Admin(me): Admin, State(a): State<S>, axum::extract::Path(id)
     if tx.execute("UPDATE users SET points=points+? WHERE id=? AND points+?>=0", params![n, id, n])? == 0 { return Err(bad("用户不存在，或扣减后点数会小于 0。")) }
     tx.execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,?,?,?,?)", params![id, n, format!("管理员 {} 调整", me.name), format!("grant-{}", token(8)), now()])?; tx.commit()?; Ok(Json(json!({"ok": true})))
 }
-/// 点数记录，一次 100 条；before 接着往前翻
+/// 点数记录，一次 40 条；before 接着往前翻
 pub async fn ledger(u: User, State(a): State<S>, axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> R {
-    let before = q.get("before").and_then(|x| x.parse().ok()).unwrap_or(i64::MAX); let db = a.db(); let mut s = db.prepare("SELECT id,delta,reason,ref,at FROM ledger WHERE user=? AND id<? ORDER BY id DESC LIMIT 101")?;
+    let before = q.get("before").and_then(|x| x.parse().ok()).unwrap_or(i64::MAX); let db = a.db(); let mut s = db.prepare("SELECT id,delta,reason,ref,at FROM ledger WHERE user=? AND id<? ORDER BY id DESC LIMIT 41")?;
     let mut v: Vec<Value> = s.query_map(params![u.id, before], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "delta": r.get::<_, i64>(1)?, "reason": r.get::<_, String>(2)?, "ref": r.get::<_, String>(3)?, "at": r.get::<_, i64>(4)?})))?.collect::<std::result::Result<_, _>>()?;
-    let more = v.len() > 100; v.truncate(100); let (got, used): (i64, i64) = db.query_row("SELECT coalesce(sum(max(delta,0)),0),coalesce(sum(max(-delta,0)),0) FROM ledger WHERE user=?", [&u.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let more = v.len() > 40; v.truncate(40); let (got, used): (i64, i64) = db.query_row("SELECT coalesce(sum(max(delta,0)),0),coalesce(sum(max(-delta,0)),0) FROM ledger WHERE user=?", [&u.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(Json(json!({"points": u.points, "items": v, "more": more, "got": got, "used": used})))
 }
 

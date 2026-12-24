@@ -73,7 +73,9 @@ const AGENT_SIDE = new Set(['agent', 'steps', 'ask', 'undo', 'problem', 'report'
 // Anywhere in the app can hand the chat a question (App.jsx listens for iv:ask and opens the panel): about is what
 // it's about (a run, a failed render, a picture), shown above the message box and sent with the message; send: send
 // it at once (a button that says what it asks, like "Ask Claude Code to fix it"), or leave it typed for the person.
-export const askAgent = ({ text = '', about = null, send = false } = {}) => window.dispatchEvent(new CustomEvent('iv:ask', { detail: { text, about, send } }))
+// show: what the person reads above the message box; about (ids, file paths) is what goes to the agent.
+// say: what the person's own bubble reads when the question is sent for them; text (tool names and all) goes to the agent
+export const askAgent = ({ text = '', about = null, show = null, say = null, send = false } = {}) => window.dispatchEvent(new CustomEvent('iv:ask', { detail: { text, about, show, say, send } }))
 
 // The assistant's name for a button, or null while no text model is set up (the button then doesn't
 // show). One look per window, shared by every button on the page.
@@ -474,6 +476,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
   const [tab, setTab] = useState('chat')
   const [text, setText] = useState('')
   const [about, setAbout] = useState(null)
+  const [aboutShow, setAboutShow] = useState(null)
   const [files, setFiles] = useState([])
   const [dropping, setDropping] = useState(false)
   const [speak, setSpeakState] = useState(readSpeak)
@@ -551,18 +554,20 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
   }
   // with the chat in its own window, the main window's page and selection come from there (App.jsx chat:setContext)
   const contextNow = () => (popped ? null : { ...(context || {}), selection: selectionFor(context?.page) })
-  const sendWords = async (t, aboutNow = about, withFiles = files) => {
+  const sendWords = async (t, aboutNow = about, withFiles = files, shown = null) => {
     stopSpeaking()
     stopVoice()
     setText('')
     setAbout(null)
     setFiles([])
-    await window.ivstudio.chat.send({ text: aboutNow ? `About ${aboutNow}:\n${t}` : t, context: contextNow(), files: withFiles.map((f) => f.path) })
+    // the bubble reads what the person would say; ids and paths stay in what the agent gets
+    const seen = shown || (aboutNow ? `${zh('About')}${zh(aboutShow || aboutNow)}：\n${t}` : null)
+    await window.ivstudio.chat.send({ text: aboutNow ? `About ${aboutNow}:\n${t}` : t, ...(seen ? { shown: seen } : {}), context: contextNow(), files: withFiles.map((f) => f.path) })
   }
-  const send = act(async (words, aboutNow = about) => {
+  const send = act(async (words, aboutNow = about, shown = null) => {
     const t = (words ?? text).trim()
     if ((!t && !files.length) || busy) return
-    await sendWords(t, aboutNow)
+    await sendWords(t, aboutNow, files, shown)
   })
   // Read aloud: when a turn ends, its words are read in the chosen voice (chat:say)
   const wasBusy = useRef(busy)
@@ -607,9 +612,10 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
     if (!ask || !status) return
     clearAsk?.()
     setTab('chat')
-    if (ask.send && pick && !busy && ask.text) send(ask.text, ask.about)
+    if (ask.send && pick && !busy && ask.text) send(ask.text, ask.about, ask.say ? zh(ask.say) : ask.about ? `${zh('About')}${zh(ask.show || ask.about)}：\n${zh(ask.text)}` : zh(ask.text))
     else {
       setAbout(ask.about || null)
+      setAboutShow(ask.show || null)
       if (ask.text) setText(zh(ask.text))
       if (ask.send && busy) notify?.('助手还在回答。你的问题已经放在输入框里，等它说完再发。')
       inputRef.current?.focus()
@@ -843,7 +849,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
               <div className="chat-dock-area">
                 {about && (
                   <div className="chat-about small">
-                    <span className="dim">About</span> <span className="chat-about-what">{about}</span>
+                    <span className="dim">About</span> <span className="chat-about-what">{aboutShow || about}</span>
                     <button className="lora-chip-x" aria-label="Not about this any more" onClick={() => setAbout(null)}>
                       ×
                     </button>

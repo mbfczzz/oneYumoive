@@ -1,12 +1,14 @@
 // 全站通用的下拉列表和悬停提示，主站和工作台共用这一份。
 // 页面里照常写 <select> 和 title，这里只接管“展开后的样子”：选中以后仍由原来的 <select> 发出 input 和 change。
 // 手机和平板保留系统自带的选择器，手指操作更顺手。
+import './depth.js' // 卡片的纵深和光也跟着这一份走，主站和工作台都有
+import './play.js' // 视频、音频的播放条也是
 if (!window.__yyPop) {
   window.__yyPop = true
   const CSS = `
-:host{all:initial;position:fixed;inset:auto;margin:0;padding:0;border:0;background:none;overflow:visible;color:#fff;font:15px/1.5 "Noto Sans SC","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif}
+:host{all:initial;position:fixed;inset:auto;margin:0;padding:0;border:0;background:none;overflow:visible;color:#fff;font:15px/1.5 "YY Sign","Noto Sans SC","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
 *{box-sizing:border-box}
-.p{display:flex;flex-direction:column;max-height:inherit;border-radius:14px;background:linear-gradient(180deg,#232323,#1a1a1a);box-shadow:inset 0 1px 0 #ffffff17,0 0 0 1px #ffffff14,0 2px 6px #00000080,0 24px 60px -12px #000;overflow:hidden;transform-origin:top;animation:in .16s cubic-bezier(.2,.9,.25,1)}
+.p{display:flex;flex-direction:column;max-height:inherit;border-radius:12px;background:#1c1c1c;box-shadow:0 0 0 1px #ffffff14,0 24px 60px -12px #000;overflow:hidden;transform-origin:top;animation:in .16s cubic-bezier(.2,.9,.25,1)}
 .up .p{transform-origin:bottom}
 @keyframes in{from{opacity:0;transform:scale(.97) translateY(-4px)}}
 .up .p{animation-name:inup}@keyframes inup{from{opacity:0;transform:scale(.97) translateY(4px)}}
@@ -14,7 +16,7 @@ if (!window.__yyPop) {
 .q input{all:unset;flex:1;min-width:0;color:#fff;font:inherit}.q input::placeholder{color:#7a7a7a}
 .l{overflow:auto;padding:6px;outline:0;scrollbar-width:thin;scrollbar-color:#444 transparent;overscroll-behavior:contain}
 .g{padding:12px 11px 5px;font-size:13px;color:#8a8a8a}.g:first-child{padding-top:6px}
-.o{display:flex;align-items:center;gap:12px;min-height:38px;padding:7px 11px;border-radius:9px;color:#d6d6d6;cursor:pointer;user-select:none}
+.o{display:flex;align-items:center;gap:12px;min-height:38px;padding:7px 11px;border-radius:8px;color:#d6d6d6;cursor:pointer;user-select:none}
 .o span:first-child{min-width:0;overflow-wrap:anywhere}.o small{margin-left:auto;padding-left:14px;font-size:13px;color:#8a8a8a;white-space:nowrap}
 .o svg{flex:none;margin-left:auto;color:#fff;visibility:hidden}.o small+svg{margin-left:0}
 .o.a{background:#ffffff14;color:#fff}.o.s{color:#fff}.o.s svg{visibility:visible}.o.d{color:#666;cursor:default}
@@ -114,7 +116,7 @@ if (!window.__yyPop) {
   addEventListener('blur', () => now && document.activeElement?.tagName === 'IFRAME' && close(false))
 
   // ---------- 悬停提示 ----------
-  const TIP = `:host{all:initial;position:fixed;inset:auto;margin:0;padding:0;border:0;background:none;pointer-events:none;overflow:visible}div{max-width:280px;padding:7px 11px;border-radius:9px;background:#2c2c2c;box-shadow:0 0 0 1px #ffffff17,0 10px 28px -8px #000;color:#f2f2f2;font:13px/1.5 "Noto Sans SC","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;white-space:pre-line;overflow-wrap:anywhere;animation:in .12s ease-out}@keyframes in{from{opacity:0;transform:translateY(3px)}}@media(prefers-reduced-motion:reduce){div{animation:none}}`
+  const TIP = `:host{all:initial;position:fixed;inset:auto;margin:0;padding:0;border:0;background:none;pointer-events:none;overflow:visible}div{max-width:280px;padding:7px 11px;border-radius:8px;background:#2c2c2c;-webkit-font-smoothing:antialiased;box-shadow:0 0 0 1px #ffffff17,0 10px 28px -8px #000;color:#f2f2f2;font:13px/1.5 "YY Sign","Noto Sans SC","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;white-space:pre-line;overflow-wrap:anywhere;animation:in .12s ease-out}@keyframes in{from{opacity:0;transform:translateY(3px)}}@media(prefers-reduced-motion:reduce){div{animation:none}}`
   let tip = null, held = null, wait = 0, still = false // 刚点过、鼠标还没动：页面在光标底下换了，不弹提示
   function hide() {
     clearTimeout(wait); tip?.remove(); tip = null

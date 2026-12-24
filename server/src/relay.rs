@@ -180,7 +180,7 @@ async fn show(a: &App) -> Value {
     let c = conf(a); let l = catalog(a).await;
     let m: Vec<Value> = l.iter().filter(|m| m["modality"] != "video" || is_video(m)).map(|m| { let mut o = json!({"id": m["id"], "name": m["name"], "kind": m["modality"], "cost": m["credit_cost"], "voice": m["params_schema"]["voice"]}); if is_video(m) { let v = Model::new(m); o["note"] = json!(format!("{}–{} 秒　{}　{}", v.min_ms / 1000, v.max_ms / 1000, v.tiers.join(" / "), match v.mode { "multi" => format!("最多 {} 张参考图", v.refs), "frames" => "首尾帧".into(), _ => "只用文字".into() })) } o }).collect();
     let mut studio: Vec<Value> = STUDIO.iter().map(|(_, n, w)| json!([n, pick(&l, &c, w).map(|m| m["name"].clone())])).collect();
-    let sound = studio_audio(a).await.and_then(|id| l.iter().find(|m| mid(m) == id).map(|m| m["name"].clone())); studio.push(json!(["Seed Audio（配音、音乐、音效）", sound])); studio.push(json!(["改视频（换人、换背景、重拍一段）", editor(&l).map(|m| m["name"].clone())])); studio.push(json!(["放大视频", upscaler(&l).map(|m| m["name"].clone())]));
+    let sound = studio_audio(a).await.and_then(|id| l.iter().find(|m| mid(m) == id).map(|m| m["name"].clone())); studio.push(json!(["配音、音乐、音效", sound])); studio.push(json!(["改视频（换人、换背景、重拍一段）", editor(&l).map(|m| m["name"].clone())])); studio.push(json!(["放大视频", upscaler(&l).map(|m| m["name"].clone())]));
     // 封装层才有余额接口
     let bal = if on(a) { call(a, &c, "/v1/balance", None, "", 6).await.ok().filter(|r| r.0 == 200).map(|r| r.1["balance"].clone()) } else { None };
     json!({"on": on(a), "home": HOME, "balance": bal, "url": c["url"], "has_key": c["key"].is_string(), "public": c["public"], "text": c["text"], "tts": c["tts"], "voices": c["voices"], "videos": c["videos"], "images": c["images"], "models": m, "studio": studio})

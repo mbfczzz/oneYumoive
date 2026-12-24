@@ -192,7 +192,7 @@ export default function SpacePage({ go, setup, notify }) {
 
   return (
     <div className="settings settings-v2 space-page">
-      <Stage compact effect="dial" art="settings" title="Settings" kicker="Infinite Variance" help="space" />
+      <Stage compact effect="dial" art="settings" title="Settings" kicker="助手、隐私、无障碍和存储空间" help="space" />
       <SettingsTabs tab="space" go={go} />
 
       <div className="set-cards">
@@ -233,7 +233,7 @@ export default function SpacePage({ go, setup, notify }) {
           ) : (
             <div className="set-actions">
               {stopped && <span className="small dim">Stopped before it finished.</span>}
-              {r && <span className="small dim">Measured {new Date(r.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</span>}
+              {r && <span className="small dim">{`Measured ${new Date(r.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}</span>}
               <button className="btn btn-small" onClick={() => measure()}>
                 Measure again
               </button>
@@ -306,7 +306,7 @@ export default function SpacePage({ go, setup, notify }) {
 
         {r && (
           <SetCard id="space-data" n={5} title="Data folder" sub="IV Studio’s own folder, part by part. Links (Incognito’s links to the shared tools) count as links, not as what they point at. Settings → Data folder can move it to another drive.">
-            <SetField label="Folder" hint={`${size(r.data.bytes)} in ${files(r.data.files)}.`}>
+            <SetField label="Folder" hint={`${size(r.data.bytes)} · ${files(r.data.files)}`}>
               <div className="set-inline grow">
                 <SetPath path={r.data.dir} />
               </div>

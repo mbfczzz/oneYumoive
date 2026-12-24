@@ -68,23 +68,27 @@ pub async fn page(State(a): State<S>, path: Option<P<String>>, r: Request) -> Re
     if !f.is_file() { return (StatusCode::NOT_FOUND, "工作室页面还没有构建，请先运行 ./setup.sh").into_response() }
     let mut res = ServeFile::new(f).oneshot(r).await.into_response();
     if p.is_empty() { res.headers_mut().insert(header::CACHE_CONTROL, "no-store".parse().unwrap()); }
+    // 构建产物的文件名里带内容指纹，内容变了名字就变，可以让浏览器一直留着
+    else if p.starts_with("assets/") { res.headers_mut().insert(header::CACHE_CONTROL, "private, max-age=31536000, immutable".parse().unwrap()); }
     res
 }
-async fn forward(a: &App, method: reqwest::Method, path: String, h: &HeaderMap, body: Option<Body>) -> R<Response> {
+/// whole：整段收完再发（一问一答的调用用它，长度已知才能压缩）；不然就边收边转（视频、事件流）
+async fn forward(a: &App, method: reqwest::Method, path: String, h: &HeaderMap, body: Option<Body>, whole: bool) -> R<Response> {
     let mut q = a.http.request(method, a.engine.url(&path)).header("x-engine-token", &a.engine.token);
     for k in [header::RANGE, header::CONTENT_TYPE] { if let Some(v) = h.get(&k) { q = q.header(k, v) } }
     if let Some(b) = body { q = q.body(reqwest::Body::wrap_stream(b.into_data_stream())) }
     let r = q.send().await.map_err(|_| err(503, "engine", "IV Studio 引擎正在启动或重启，请稍等几秒再试。", json!({})))?;
+    if whole { let (st, ct) = (r.status(), r.headers().get(header::CONTENT_TYPE).cloned()); let b = r.bytes().await.map_err(|_| err(503, "engine", "IV Studio 引擎正在启动或重启，请稍等几秒再试。", json!({})))?; let mut o = Response::builder().status(st).header("x-content-type-options", "nosniff"); if let Some(v) = ct { o = o.header(header::CONTENT_TYPE, v) } return Ok(o.body(Body::from(b))?) }
     let mut o = Response::builder().status(r.status());
     for k in [header::CONTENT_TYPE, header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES, header::CACHE_CONTROL] { if let Some(v) = r.headers().get(&k) { o = o.header(k, v) } }
     Ok(o.header("x-accel-buffering", "no").header("x-content-type-options", "nosniff").body(Body::from_stream(r.bytes_stream()))?)
 }
-pub async fn call(Admin(_): Admin, State(a): State<S>, r: Request) -> R<Response> { let h = r.headers().clone(); let p = r.uri().path().trim_start_matches("/studio").to_string(); forward(&a, reqwest::Method::POST, p, &h, Some(r.into_body())).await }
+pub async fn call(Admin(_): Admin, State(a): State<S>, r: Request) -> R<Response> { let h = r.headers().clone(); let p = r.uri().path().trim_start_matches("/studio").to_string(); forward(&a, reqwest::Method::POST, p, &h, Some(r.into_body()), true).await }
 pub async fn stream(Admin(_): Admin, State(a): State<S>, r: Request) -> R<Response> {
     let p = r.uri().path_and_query().map(|p| p.as_str().trim_start_matches("/studio").to_string()).unwrap_or_default();
     // 刚拖进来的文件可能还在上传，预览请求等它写完
     if let Some(f) = Query::<std::collections::HashMap<String, String>>::try_from_uri(r.uri()).ok().and_then(|q| q.get("p").map(PathBuf::from)).filter(|f| f.starts_with(a.engine.uploads())) { for _ in 0..240 { if f.exists() { break } tokio::time::sleep(Duration::from_millis(500)).await } }
-    forward(&a, reqwest::Method::GET, p, r.headers(), None).await
+    forward(&a, reqwest::Method::GET, p, r.headers(), None, false).await
 }
 pub async fn upload(Admin(_): Admin, State(a): State<S>, P((id, name)): P<(String, String)>, body: Body) -> R {
     if id.len() != 36 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') || name.contains(['/', '\\', '\0']) || name.starts_with('.') || name.len() > 240 { return Err(bad("文件名不合适。")) }

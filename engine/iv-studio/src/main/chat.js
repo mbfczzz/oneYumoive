@@ -89,7 +89,8 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
     refreshRenders()
     return view()
   })
-  handle('chat:send', async ({ text, context: page, files = [] } = {}) => {
+  // shown: what the person's bubble reads when the page asked for them (the words, without ids, paths or tool names)
+  handle('chat:send', async ({ text, shown, context: page, files = [] } = {}) => {
     const attached = (Array.isArray(files) ? files : []).filter((p) => typeof p === 'string' && fs.existsSync(p)).map(attachmentOf).filter((a) => a.kind).slice(0, MAX_ATTACH)
     const message = String(text || '').trim().slice(0, 8000) || (attached.length ? '这里有一些文件。' : '')
     if (!message) throw new Error('先写一句话。')
@@ -105,8 +106,9 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
       const see = await seesPictures(model)
       if (!chat) chat = fresh()
       current = chat
-      current.entries.push({ kind: 'you', text: message, at: new Date().toISOString(), ...(attached.length ? { files: attached.map((a) => ({ name: a.name, kind: a.kind, path: a.path })) } : {}) })
-      if (!current.title) current.title = message.slice(0, 80)
+      const said = typeof shown === 'string' && shown.trim() ? shown.trim().slice(0, 2000) : message
+      current.entries.push({ kind: 'you', text: said, at: new Date().toISOString(), ...(attached.length ? { files: attached.map((a) => ({ name: a.name, kind: a.kind, path: a.path })) } : {}) })
+      if (!current.title) current.title = said.slice(0, 80)
       saveChat(root, current)
       const s = settings()
       const extraEnv = { IV_STUDIO_AGENT_NAME: ASSISTANT }

@@ -5,7 +5,7 @@ export const NAV = [['projects', '项目'], ['create', '镜头'], ['edits', '剪
 const SUB = {
   create: [['create', '新建镜头'], ['library', '全部镜头']],
   audio: [['audio', '总览'], ['voices', '音色'], ['lines', '台词'], ['music', '音乐'], ['sounds', '音效']],
-  settings: [['#/settings', '中转站与账号'], ['settings', '工作室']],
+  settings: [['#/settings', '中转站与账号'], ['settings', '工作室'], ['space', '存储空间']],
 }
 const UP = { shot: 'create', library: 'create', project: 'projects', edit: 'edits', character: 'characters', voices: 'audio', lines: 'audio', music: 'audio', sounds: 'audio', space: 'settings' }
 const PAGES = new Set([...NAV.map((x) => x[0]), ...Object.values(SUB).flat().map((x) => x[0]), 'home', 'space'])
@@ -15,7 +15,7 @@ const name = (p) => p === 'home' ? '助手' : p === 'settings' ? '设置' : [...
 /** 主导航。at 是当前页；'' 表示首页 */
 export const bar = (at) => h('nav', { class: 'site', 'aria-label': '主导航' }, [['', '首页'], ...NAV].map(([k, n]) => h('a', { href: k ? `#/studio/${k}` : '#/', 'aria-current': (at === '' ? '' : tab(at)) === k ? 'page' : null }, n)))
 /** 同一栏里的分页 */
-export const subs = (page) => { const t = page[0] === '#' ? 'settings' : tab(page), on = ({ shot: 'library', space: 'settings' })[page] || page; return SUB[t] && h('nav', { class: 'subs', 'aria-label': name(t) }, SUB[t].map(([k, n]) => h('a', { href: k[0] === '#' ? k : `#/studio/${k}`, 'aria-current': k === on ? 'page' : null }, n))) }
+export const subs = (page) => { const t = page[0] === '#' ? 'settings' : tab(page), on = ({ shot: 'library' })[page] || page; return SUB[t] && h('nav', { class: 'subs', 'aria-label': name(t) }, SUB[t].map(([k, n]) => h('a', { href: k[0] === '#' ? k : `#/studio/${k}`, 'aria-current': k === on ? 'page' : null }, n))) }
 /** 直接调用工作室的功能 */
 export async function ipc(channel, ...args) { const r = await fetch('/studio/ipc', { method: 'POST', headers: { 'content-type': 'application/json', 'x-yy': '1' }, body: JSON.stringify({ client: 'main', channel, args }) }), v = await r.json().catch(() => ({})); if (r.status === 401) out(); if (!v.ok) throw new Error(v.error || '工作室没有回应。'); return v.value }
 /** 工作室里的图片、视频在主站上的地址 */

@@ -6,6 +6,9 @@ import TileDelete from './TileDelete'
 import ChangeFields, { changeReady } from './ChangeFields'
 import { track } from '../renders'
 import { askFilm, askTool, filmModel, NO_FILM, relayApi, useRelayTools } from '../relayRun'
+
+// 2k, 4k read as 2K, 4K
+const big = (t) => (/^\d+k$/.test(t || '') ? t.toUpperCase() : t)
 import { editPoints, editPrompt, PHOTO_MOVES, VIDEO_EDITS } from '../../../service/videoedits'
 
 // 改视频: a video (or a photo) you have, changed by the relay's models. Four jobs on one page: change what's in it,
@@ -129,7 +132,7 @@ export default function VideoFix({ notify, go, openEdit, openShot, characters = 
         const prompt = photos.length > 1 ? `从第一张画面自然地变化到第二张画面，中间没有剪辑。${words.trim()}` : `${m[2]}人物长相、服装和场景跟照片一致。${words.trim()}`
         call = relayApi().photo({ projectName: `照片动起来 · ${base(photos[0]).replace(/\.[^.]+$/, '').slice(0, 30)}`, prompt, pictures: photos, seconds, aspect, spend })
       } else {
-        const title = job === 'change' ? `${VIDEO_EDITS[kind].label}？` : job === 'upscale' ? `放大到 ${at}？` : way === 'translate' ? '翻译配音？' : '换成新的声音？'
+        const title = job === 'change' ? `${VIDEO_EDITS[kind].label}？` : job === 'upscale' ? `放大到 ${big(at)}？` : way === 'translate' ? '翻译配音？' : '换成新的声音？'
         const spend = await askTool({ title, model: job === 'change' ? e.model : job === 'upscale' ? u.model : 'Seed Audio 1.5', detail: `${base(file)}，${len.toFixed(1)} 秒`, points: job === 'change' ? editPoints(tools, at, len) : job === 'upscale' ? u.about : null })
         if (!spend) return
         const cut = { file, from: Number(from), to: Number(to), spend }
@@ -137,7 +140,7 @@ export default function VideoFix({ notify, go, openEdit, openShot, characters = 
           job === 'change'
             ? relayApi().video({ ...cut, tool: 'edit', label: VIDEO_EDITS[kind].label, prompt: editPrompt(kind, words), pictures: VIDEO_EDITS[kind].picture ? pictures : [], tier: at })
             : job === 'upscale'
-              ? relayApi().video({ ...cut, tool: 'upscale', label: `放大到 ${at}`, tier: at, fps: fps || null })
+              ? relayApi().video({ ...cut, tool: 'upscale', label: `放大到 ${big(at)}`, tier: at, fps: fps || null })
               : relayApi().video({ ...cut, tool: 'dub', label: way === 'translate' ? `翻译成${LANGS.find(([id]) => id === language)[1]}` : '新的声音', ...(way === 'translate' ? { language } : { prompt: voice ? `${words}\n说话人用 @audio_file_1 的音色。` : words, sounds: voice ? [voice] : [] }) })
       }
       await track(call, { open: { page: 'videofix' }, what: 'video' })
@@ -312,7 +315,7 @@ export default function VideoFix({ notify, go, openEdit, openShot, characters = 
                 <div className="segmented">
                   {size.map((t) => (
                     <button key={t} className={at === t ? 'on' : ''} onClick={() => setTier(t)}>
-                      {t}
+                      {big(t)}
                     </button>
                   ))}
                 </div>

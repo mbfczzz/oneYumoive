@@ -53,7 +53,7 @@ function SaveDialog({ kind, hasPrompt, hasMedia, mediaWord, suggest, onSave, onC
           </label>
           <label className={`check ${hasMedia ? '' : 'off'}`}>
             <input type="checkbox" checked={hasMedia && media} disabled={!hasMedia} onChange={(e) => setMedia(e.target.checked)} />
-            <span>Include {mediaWord}</span>
+            <span>{`Include ${mediaWord}`}</span>
           </label>
         </div>
         <div className="modal-foot">

@@ -119,7 +119,8 @@ export function Viewer({ sets, at, setAt, onClose, onDeleted, edits, notify, sen
   const askAbout = () => {
     const ids = [item.projectId && `shot id ${item.projectId}`, item.sequenceId && `sequence id ${item.sequenceId}`, item.jobId && `job ${item.jobId}`].filter(Boolean)
     onClose()
-    askAgent({ about: `the ${KIND_WORD[item.type] || 'item'} “${set.name}”${item.variant ? ` (${item.variant})` : ''}: ${item.file.path}${ids.length ? `; ${ids.join(', ')}` : ''}` })
+    const what = `the ${KIND_WORD[item.type] || 'item'} “${set.name}”${item.variant ? ` (${item.variant})` : ''}`
+    askAgent({ about: `${what}: ${item.file.path}${ids.length ? `; ${ids.join(', ')}` : ''}`, show: what })
   }
   const sound = item.type !== 'video' && item.type !== 'image'
   const meta = [item.detail, secs(item.duration), new Date(item.at).toLocaleString()].filter(Boolean)

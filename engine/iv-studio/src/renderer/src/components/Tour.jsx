@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { TOURS, markTourSeen } from '../tours'
 
-const PAD = 8 // room round the lit part
+const PAD = 10 // room round the lit part
 const GAP = 14 // between the lit part and the card
 const EDGE = 12 // kept clear of the window's edges
 
@@ -253,7 +253,8 @@ export default function TourHost() {
     else if (t - GAP >= ch + EDGE) pos = { top: t - GAP - ch, left: clampX(cx), side: 'above' }
     else if (W - r - GAP >= cw + EDGE) pos = { top: clampY(rect.top), left: r + GAP, side: 'right' }
     else if (l - GAP >= cw + EDGE) pos = { top: clampY(rect.top), left: l - GAP - cw, side: 'left' }
-    else pos = { top: clampY(Math.min(b, H) - ch - 20), left: clampX(cx), side: 'over' }
+    // no room on any side: over the lit part's lower right corner, where it hides the least
+    else pos = { top: clampY(Math.min(b, H) - ch - 16), left: clampX(Math.min(r, W) - cw - 16), side: 'over' }
     pos = { ...pos, top: clampY(pos.top), left: clampX(pos.left) }
     // the notch on the card's edge points at the middle of the lit part (kept off the rounded corners)
     const across = pos.side === 'below' || pos.side === 'above'

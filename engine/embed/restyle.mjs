@@ -36,6 +36,12 @@ const tint = (css) =>
       return v == null ? all : all.replace(/\d+\s*,\s*\d+\s*,\s*\d+/, `${v}, ${v}, ${v}`)
     })
 
+// The main site's type scale: text sizes land on its steps, so both halves read as one product. Big display sizes
+// (44px and up) are set by hand in embed.css.
+const SCALE = [13, 14, 15, 17, 20, 24, 38]
+const snap = (n) => (n < 13 || n >= 44 ? n : SCALE.reduce((a, b) => (Math.abs(b - n) < Math.abs(a - n) ? b : a)))
+const CORNERS = [6, 8, 10, 12, 16]
+const corner = (n) => (n <= 3 || n > 20 ? n : CORNERS.reduce((a, b) => (Math.abs(b - n) < Math.abs(a - n) ? b : a)))
 const ACCENT = /background(?:-color)?\s*:\s*(?:var\(--(?:red|red-hi|pink|accent-pale|cream|paper)\)|rgb\(var\(--(?:accent|pink)-rgb\)\))\s*(?:!important)?\s*(?:;|$)/
 const rule = (body) => {
   const display = /font(?:-family)?\s*:[^;]*(?:var\(--display|Barlow)/.test(body)
@@ -45,7 +51,7 @@ const rule = (body) => {
   const size = (n) => {
     if (n < 4) return n // drawn inside a picture, in the picture's own units
     n = display && n > 20 ? Math.max(18, n * 0.66) : n
-    return Math.round(Math.max(13, n) * 10) / 10
+    return snap(Math.round(Math.max(13, n) * 10) / 10)
   }
   b = b
     .replace(/(font-size\s*:\s*)(\d*\.?\d+)px/g, (_a, k, n) => `${k}${size(+n)}px`)
@@ -54,9 +60,12 @@ const rule = (body) => {
     b = b
       .replace(/(font-size\s*:\s*)clamp\([^;]*?(\d+)px\s*\)/g, (_a, k, n) => `${k}${size(+n)}px`)
       .replace(/(line-height\s*:\s*)(?:0?\.\d+|1(?:\.[01]\d*)?)(?=\s*(?:;|$))/g, '$11.25')
-      .replace(/(font-weight\s*:\s*)[678]00/g, '$1500')
-      .replace(/(font\s*:\s*)[678]00\b/g, '$1500')
   }
+  // two weights only, like the main site: regular and medium
+  b = b
+    .replace(/(font-weight\s*:\s*)(?:[6789]00|bold(?:er)?)\b/g, '$1500')
+    .replace(/(font\s*:\s*)(?:[6789]00|bold)\b/g, '$1500')
+    .replace(/(font-weight\s*:\s*)[123]00\b/g, '$1400')
   // the accent is white now, so what stands on it is black
   if (ACCENT.test(b)) b = b.replace(/(^|[;\s])color\s*:[^;]*;?/g, '$1') + ';color:#000;'
   // no glows: a coloured, blurred layer with no offset is dropped, the other layers stay
@@ -64,6 +73,8 @@ const rule = (body) => {
     const kept = v.split(/,(?![^(]*\))/).filter((x) => !/^\s*0 0 [1-9]\d*px(?: \d+px)?\s+(?!rgba?\(\s*0\s*,)/.test(x))
     return `box-shadow:${kept.join(',').trim() || 'none'}`
   })
+  // corners land on the main site's steps (6, 8, 10, 12, 16); hairline corners (3px and under) and pills stay
+  b = b.replace(/(border(?:-(?:top|bottom)-(?:left|right))?-radius\s*:\s*)([^;{}]+)/g, (_a, k, v) => k + v.replace(/(\d*\.?\d+)px/g, (_p, n) => `${corner(+n)}px`))
   // boxes with a line all round get the main site's round corners
   if (/(?:^|[;\s])border\s*:\s*(?:1|1\.5|2)px/.test(b) && !/border-radius/.test(b)) b += ';border-radius:12px;'
   return b

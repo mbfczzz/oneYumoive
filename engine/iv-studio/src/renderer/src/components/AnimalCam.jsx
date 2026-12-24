@@ -104,7 +104,18 @@ function List({ openOne, notify, go }) {
       <Stage compact effect="film" art="animalcam" title="Animal Cam" kicker="Animal videos that look filmed on a phone" back={go && { label: 'Workflows', onClick: () => go('workflows') }}>
         <ToolFlow {...FLOW} />
       </Stage>
-      <ToolShelf label="Your animal cams" sub="Open one to carry on where you left it." count={shown.length} q={q} setQ={setQ} empty="None yet. Start one below.">
+      <Group id="ac-new" title="New animal cam" sub="Pick a genre. It only picks: nothing is made until you start it." className="ac-new">
+        <StartChips chips={GENRES.map(([k, label]) => [k, label])} value={genre} onChange={setGenre} />
+        <div className="ac-new-go">
+          <p className="small dim">
+            <b className="ac-new-genre">{g[1]}:</b> {g[2]} The genre fills in the place and the sound where they’re empty. Make it look like a stranger filmed it on a phone, not like a movie: one handheld take at real speed, real sounds, and someone nearby who doesn’t care.
+          </p>
+          <button className="btn btn-primary" disabled={making} onClick={create}>
+            {making ? 'Starting…' : 'Start this animal cam'}
+          </button>
+        </div>
+      </Group>
+      <ToolShelf label="Your animal cams" sub="Open one to carry on where you left it." count={shown.length} q={q} setQ={setQ} empty="None yet. Start one above.">
         {shown.map((x) => (
           <ShelfTile
             key={x.id}
@@ -117,17 +128,6 @@ function List({ openOne, notify, go }) {
           />
         ))}
       </ToolShelf>
-      <Group id="ac-new" title="New animal cam" sub="Pick a genre. It only picks: nothing is made until you start it." className="ac-new">
-        <StartChips chips={GENRES.map(([k, label]) => [k, label])} value={genre} onChange={setGenre} />
-        <div className="ac-new-go">
-          <p className="small dim">
-            <b className="ac-new-genre">{g[1]}:</b> {g[2]} The genre fills in the place and the sound where they’re empty. Make it look like a stranger filmed it on a phone, not like a movie: one handheld take at real speed, real sounds, and someone nearby who doesn’t care.
-          </p>
-          <button className="btn btn-primary" disabled={making} onClick={create}>
-            {making ? 'Starting…' : 'Start this animal cam'}
-          </button>
-        </div>
-      </Group>
     </div>
   )
 }

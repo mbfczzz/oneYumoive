@@ -643,7 +643,7 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
         <section className="mv-tab-panel" role="tabpanel" id="mv-panel-cut" aria-labelledby="mv-tab-cut">
           <Step n={1} title="The edit" sub="The finished scenes laid over the song on Edit’s timeline. A scene that isn’t finished yet is a gap.">
             <p className="small">
-              {v.finished} of {n} scene{n === 1 ? '' : 's'} finished.
+              {`${v.finished} of ${n} scene${n === 1 ? '' : 's'} finished.`}
             </p>
             <button className="btn btn-primary" disabled={!!busy || !v.finished} onClick={assemble}>
               {busy === 'assemble' ? 'Making the edit…' : (v.edits?.length ? 'Make the edit again →' : 'Make the edit →')}

@@ -123,7 +123,7 @@ export default function ProjectBin({ media, sourceId, onSource, onAdd, onTitle, 
           {libList.map((item) => (
             <button key={item.key} className={`bin-tile ${item.type === 'video' ? 'video' : 'audio'}`} disabled={!!busy} onClick={() => addOutput(item)} title={`${item.group} · ${item.label}\nClick to add it to this edit`}>
               <span className="bin-thumb">
-                {item.type === 'video' ? <video src={`${libSrc(item.file)}#t=0.4`} muted preload="metadata" /> : <div className="bin-wave mono">{item.type === 'music' ? '♪' : '“ ”'}</div>}
+                {item.type === 'video' ? <video src={`${libSrc(item.file)}#t=0.4`} muted preload="metadata" /> : <div className="bin-wave mono">♪</div>}
                 <span className="bin-dur mono">{busy === item.key ? 'Adding…' : item.duration ? timecode(item.duration) : item.group}</span>
                 <span className="bin-name small">{item.setName || item.label}</span>
               </span>

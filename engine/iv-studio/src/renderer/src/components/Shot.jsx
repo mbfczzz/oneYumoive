@@ -68,7 +68,7 @@ function ReviewCard({ review, title, videoKey, before, onRun }) {
       <div className="review-head">
         <span className="mono small">{title}</span>
         <span className="mono pink small">{VERDICT[review.verdict]}</span>
-        <span className="dim small">by {ENGINE[review.engine] || review.engine}</span>
+        {(ENGINE[review.engine] || review.engine) && <span className="dim small">{`Reviewed by ${ENGINE[review.engine] || review.engine}`}</span>}
       </div>
       {review.engine === 'local' && <p className="dim small">The local writer only reviews roughly. Claude or ChatGPT (Settings → Prompt writer) see far more.</p>}
       {review.works?.length > 0 && <p className="small"><span className="dim">Works: </span>{review.works.join(' · ')}</p>}
@@ -494,7 +494,7 @@ export default function Shot({ named, missing, projectId, jobs: live, setJobs, n
           })()}
           {changes.length > 0 && <span className="run-changes mono small">Changed: {changes.join(' · ')}</span>}
           {agent && (
-            <button className="btn btn-small run-ask" onClick={() => askAgent({ about: `run ${runs.length - i} of this shot (previews job ${run.id})` })} title={`Ask ${agent} about this run in the chat`}>
+            <button className="btn btn-small run-ask" onClick={() => askAgent({ about: `run ${runs.length - i} of this shot (previews job ${run.id})`, show: `run ${runs.length - i} of this shot` })} title={`Ask ${agent} about this run in the chat`}>
               问助手
             </button>
           )}
@@ -539,6 +539,8 @@ export default function Shot({ named, missing, projectId, jobs: live, setJobs, n
                   askAgent({
                     send: true,
                     about: `run ${runs.length - i} of this shot (previews job ${run.id}, ${previews.length} takes)`,
+                    show: `run ${runs.length - i} of this shot`,
+                    say: 'Which of these takes would you finish, and why?',
                     text: 'Which of these takes would you finish, and why? Use rank_takes, then review_take on the two best, and answer in a few short sentences. Don’t finish or render anything until I say so.'
                   })
                 }

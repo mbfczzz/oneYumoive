@@ -277,7 +277,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
             </div>
             <div className="create-field">
               <span className="create-label mono">
-                Pictures <span className="dim">· up to {lim.pictures} for {modelOf(form.engine).name}</span>
+                Pictures <span className="dim">{`· up to ${lim.pictures} for ${modelOf(form.engine).name}`}</span>
               </span>
               <div className="anime-pictures">
                 {form.pictures.map((f) => (
@@ -350,7 +350,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
             <div className="create-grid">
               <div className="create-field">
                 <label className="create-label mono" htmlFor="anime-seconds">
-                  Length · {lim.min} to {lim.max} s
+                  {`Length · ${lim.min} to ${lim.max} s`}
                 </label>
                 <input id="anime-seconds" type="number" min={lim.min} max={lim.max} value={form.seconds} onChange={(e) => set({ seconds: Number(e.target.value) })} onBlur={() => set({ seconds: Math.min(lim.max, Math.max(lim.min, Math.round(form.seconds) || lim.min)) })} />
               </div>

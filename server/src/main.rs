@@ -15,7 +15,18 @@ async fn page(r: Request) -> Response {
         _ => match Web::get("index.html") { Some(f) if p.is_empty() || p == "index.html" => ("index.html", f), Some(f) => return (StatusCode::NOT_FOUND, [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-store")], f.data).into_response(), None => return StatusCode::NOT_FOUND.into_response() } };
     let tag = format!("\"{}\"", f.metadata.sha256_hash()[..12].iter().map(|b| format!("{b:02x}")).collect::<String>());
     if r.headers().get(header::IF_NONE_MATCH).is_some_and(|v| v == tag.as_str()) { return StatusCode::NOT_MODIFIED.into_response() }
-    ([(header::CONTENT_TYPE, mime_guess::from_path(p).first_or_octet_stream().to_string()), (header::ETAG, tag), (header::CACHE_CONTROL, "no-cache".into())], f.data).into_response()
+    // 图片和字体很少变，让浏览器留一天，过期后先用旧的、同时去核对；页面、样式和脚本每次都核对，发了新版立刻生效
+    let keep = if p.starts_with("img/") || p.starts_with("font/") || p == "grain.png" || p.starts_with("icon.") { "public, max-age=86400, stale-while-revalidate=604800" } else { "no-cache" };
+    ([(header::CONTENT_TYPE, mime_guess::from_path(p).first_or_octet_stream().to_string()), (header::ETAG, tag), (header::CACHE_CONTROL, keep.into())], f.data).into_response()
+}
+/// 只压缩文字类、长度已知的响应（页面、样式、脚本、接口数据）；图片、视频和一直开着的事件流原样发
+#[derive(Clone)] struct Squeeze;
+impl tower_http::compression::Predicate for Squeeze {
+    fn should_compress<B: axum::body::HttpBody>(&self, r: &axum::http::Response<B>) -> bool {
+        let h = r.headers(); let t = h.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
+        let n = r.body().size_hint().exact().or_else(|| h.get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()));
+        n.is_some_and(|n| n > 1024) && !t.starts_with("text/event-stream") && ["text/", "application/json", "application/javascript", "image/svg+xml", "application/xml"].iter().any(|k| t.starts_with(k))
+    }
 }
 async fn guard(r: Request, next: Next) -> Response {
     let studio = r.uri().path().starts_with("/studio"); let mut o = next.run(r).await; let h = o.headers_mut();
@@ -31,7 +42,7 @@ async fn main() -> Result<()> {
     if let [_, cmd, name] = &std::env::args().collect::<Vec<_>>()[..] { if cmd != "reset-password" { anyhow::bail!("用法：yiyuchengying reset-password 用户名") }
         let p = app::token(6); if let Err(e) = app::set_password(&a, name, &p) { anyhow::bail!("{}", e.1["error"].as_str().unwrap_or("没有成功")) } println!("{name} 的新密码：{p}\n登录后请在“设置”里改掉。"); return Ok(()) }
     // 随附图优先用高清版，发给模型当参考也更清楚
-    for f in Web::iter().filter(|f| f.starts_with("img/") && !f.starts_with("img/hd/") && !f.starts_with("img/wall/")) { let n = &f[4..]; std::fs::write(a.dir.join("lib").join(n), Web::get(&format!("img/hd/{n}")).or(Web::get(&f)).unwrap().data)?; }
+    for f in Web::iter().filter(|f| f.starts_with("img/") && !f.starts_with("img/hd/") && !f.starts_with("img/wall/") && !f.starts_with("img/md/")) { let n = &f[4..]; std::fs::write(a.dir.join("lib").join(n), Web::get(&format!("img/hd/{n}")).or(Web::get(&f)).unwrap().data)?; }
     { let a = a.clone(); let s = a.secret.iter().map(|b| format!("{b:02x}")).collect::<String>(); tokio::spawn(async move { a.engine.supervise(app::hash(&format!("engine-{s}"))).await }); } tokio::spawn(jobs::worker(a.clone()));
     // 工作室的云端生成经这个只听本机的入口转到中转站；工作室每次重启后重新写一遍设置
     if !a.engine.off { let l = tokio::net::TcpListener::bind(("127.0.0.1", a.engine.bridge)).await?; tokio::spawn(axum::serve(l, bridge::router(a.clone())).into_future()); let a = a.clone(); tokio::spawn(async move { let mut was = false; loop { let up = a.engine.up.load(std::sync::atomic::Ordering::Relaxed); if up && !was { relay::sync(&a).await } was = up; tokio::time::sleep(std::time::Duration::from_secs(2)).await } }); }
@@ -45,7 +56,7 @@ async fn main() -> Result<()> {
     let big = DefaultBodyLimit::disable();
     let r = Router::new().nest("/api", api.layer(DefaultBodyLimit::max(8 << 20)).route_layer(middleware::from_fn(|r: Request, n: Next| async move { let c = r.uri().path().ends_with("/assets") || r.method().is_safe(); let mut o = n.run(r).await; if !c && !o.headers().contains_key(header::CACHE_CONTROL) { o.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store")); } o })))
         .route("/studio/ipc", post(engine::call)).route("/studio/reply", post(engine::call)).route("/studio/events", get(engine::stream)).route("/studio/proto/{*p}", get(engine::stream)).route("/studio/upload/{id}/{name}", put(engine::upload)).route("/studio/download", get(engine::download)).route("/studio/", get(engine::page)).route("/studio", get(|| async { axum::response::Redirect::to("/studio/") })).route("/studio/{*p}", get(engine::page))
-        .route("/ref/{n}", get(relay::serve_ref)).route("/s/{t}", get(extra::watch)).route("/s/{t}/film.mp4", get(extra::watch_file)).fallback(page).layer(big).layer(middleware::from_fn(guard)).with_state(a);
+        .route("/ref/{n}", get(relay::serve_ref)).route("/s/{t}", get(extra::watch)).route("/s/{t}/film.mp4", get(extra::watch_file)).fallback(page).layer(big).layer(middleware::from_fn(guard)).layer(tower_http::compression::CompressionLayer::new().compress_when(Squeeze)).with_state(a);
     let l = tokio::net::TcpListener::bind(&addr).await.with_context(|| format!("端口 {addr} 打不开，可能已被占用"))?; tracing::info!("一语成影已启动：http://{addr}");
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let serve = axum::serve(l, r).with_graceful_shutdown(async move { let mut t = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap(); tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = t.recv() => {} } let _ = tx.send(()); });

@@ -51,6 +51,8 @@ export default function Failure({ job, error, explain, go, notify, onRetry }) {
     askAgent({
       send: true,
       about: `the failed render (job ${job.id})`,
+      show: 'the failed render',
+      say: 'This render failed. Find out what went wrong and fix what you can.',
       text: `This render failed. IV Studio says: ${x.title} ${x.why}\nFind out what went wrong (check_setup, get_job) and fix what you can. Tell me in plain words what it was and what you did.`
     })
 

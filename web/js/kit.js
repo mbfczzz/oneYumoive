@@ -1,10 +1,34 @@
 // 几个页面共用的工具：做完提醒、批量出图、单镜试拍、音色试听、音效配乐、预览、分享
 import { G, h, get, post, api, save, flush, take, render, toast, modal, confirm, btn, link, ib, banner, kv, chips, select, field, img, src, sec, find, uuid, waiting, pull, imageModels, icon } from './core.js'
+import { ambient } from './depth.js'
 const D = () => G.p.doc
 const nap = (ms) => new Promise((r) => setTimeout(r, ms))
 export const mins = (ms) => (ms < 90000 ? `${Math.max(5, Math.round(ms / 5000) * 5)} 秒` : `${Math.round(ms / 60000)} 分钟`)
 let playing
 export const hear = (url) => { playing?.pause(); playing = new Audio(url); return playing.play() }
+
+// ---------- 大银幕 ----------
+let held = null
+/** 大银幕：画面带着自己的光，脚下一层倒影（样式见 app.css 的 .screen）。key 没变时接着用原来那一块：页面重画，视频不会从头放，光也不会闪一下 */
+export function screen(key, make, cls = '', style = '') {
+  const k = `${key}|${cls}|${style}`; if (held?.k === k) { held.el.querySelector('.reel')?.wake?.(); return held.el }
+  const el = ambient(h('div', { class: `screen ${cls}`.trim(), 'data-depth': '', style }, h('canvas', { class: 'glow', 'aria-hidden': 'true' }), make(), h('canvas', { class: 'floor', 'aria-hidden': 'true' })))
+  held = { k, el }; return el
+}
+
+/** 等片子的时候，把分镜图当预告轮着放：每张慢慢推近，隔几秒叠化到下一张，银幕的光跟着换。放在 screen 里用 */
+export function reel(shots) {
+  const pics = shots.map((s, i) => h('img', { src: src(s.still), alt: i ? '' : '分镜图', class: i ? '' : 'on' })), tag = h('span', { class: 'tag' }), box = h('div', { class: 'media reel' }, pics, tag)
+  let i = 0, t = 0, away = 0
+  const n2 = (n) => String(n).padStart(2, '0'), name = () => { tag.textContent = `正在生成，先看分镜　${n2(i + 1)} / ${n2(pics.length)}　${shots[i].title || ''}`.trim() }
+  const next = () => {
+    // 离开页面一阵子就停，回来时 screen 会再叫醒
+    if (!box.isConnected) { if (++away > 12) { clearInterval(t); t = 0 } return } away = 0
+    pics[i].classList.remove('on'); i = (i + 1) % pics.length; pics[i].classList.add('on'); name(); box.closest('.screen')?.light?.(pics[i], true)
+  }
+  box.wake = () => { if (!t && pics.length > 1 && !matchMedia('(prefers-reduced-motion:reduce)').matches) t = setInterval(next, 4600) }
+  name(); box.wake(); return box
+}
 
 // ---------- 做完提醒 ----------
 /** 人在别的窗口时用系统通知；在本站别的页面时用底部提示 */

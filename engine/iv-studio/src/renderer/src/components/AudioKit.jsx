@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { fileUrl } from './edit/model'
 
 // The audio side's shared pieces (Voices, Lines, Music): a track row with a play button and a real waveform you
@@ -195,6 +195,18 @@ export function Track({ file, duration, title, titleClass = '', sub, meta, actio
 export function MoreMenu({ items, label = 'More' }) {
   const [open, setOpen] = useState(false)
   const box = useRef(null)
+  const list = useRef(null)
+  // near the bottom of the window the menu opens upwards, and it never grows past the room there is
+  const [up, setUp] = useState(false)
+  useLayoutEffect(() => {
+    if (!open || !list.current || !box.current) return void setUp(false)
+    const b = box.current.getBoundingClientRect()
+    const below = window.innerHeight - b.bottom - 14
+    const above = b.top - 14
+    const flip = list.current.scrollHeight > below && above > below
+    setUp(flip)
+    list.current.style.maxHeight = `${Math.max(120, Math.min(flip ? above : below, 420))}px`
+  }, [open])
   useEffect(() => {
     if (!open) return
     const close = (e) => !box.current?.contains(e.target) && setOpen(false)
@@ -209,7 +221,7 @@ export function MoreMenu({ items, label = 'More' }) {
         ⋯
       </button>
       {open && (
-        <div className="more-list" role="menu">
+        <div className={`more-list${up ? ' up' : ''}`} role="menu" ref={list}>
           {items.filter(Boolean).map((it, i) =>
             it.divider ? (
               <div key={i} className="more-divider">

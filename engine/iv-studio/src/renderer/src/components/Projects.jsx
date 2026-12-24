@@ -308,7 +308,7 @@ function SaveFileDialog({ film, notify, onClose }) {
         ) : (
           <>
             <p className="mono proj-file-size">
-              About {est.size} · {plural(est.files.length, 'file')}
+              {`About ${est.size} · ${plural(est.files.length, 'file')}`}
             </p>
             <p className="small">
               {[plural(c.scenes, 'scene'), plural(c.shots, 'shot'), c.renders ? plural(c.renders, 'final') : 'no finals yet', c.characters && plural(c.characters, 'character'), c.edit && 'the edit', c.voices && plural(c.voices, 'voice')].filter(Boolean).join(' · ')}
@@ -491,7 +491,7 @@ export function ProjectsList({ notify, openProject, go }) {
         render={(p) => (
           <div key={p.id} className="proj-card" role="button" tabIndex={0} onClick={() => openAny(p)} onKeyDown={(e) => e.key === 'Enter' && openAny(p)}>
             <div className="proj-card-cover">
-              {p.coverSrc ? <img src={p.coverSrc} alt="" loading="lazy" /> : p.cover ? <img src={fileUrl(p.cover)} alt="" loading="lazy" /> : POSTER_ART[p.kind === 'short' || !p.kind ? 'film' : p.kind] ? <img className="proj-card-stock" src={POSTER_ART[p.kind === 'short' || !p.kind ? 'film' : p.kind]} alt="" loading="lazy" /> : ['mv', 'open', 'site'].includes(p.kind) ? <span className="proj-card-icon"><WizIcon name={p.kind === 'mv' ? 'music' : p.kind === 'site' ? 'screen' : 'folder'} size={34} /></span> : <span className="mono small dim">{p.aspect}</span>}
+              {p.coverSrc ? <img src={p.coverSrc} alt="" loading="lazy" /> : p.cover ? <img src={fileUrl(p.cover)} alt="" loading="lazy" /> : POSTER_ART[p.kind === 'short' || !p.kind ? 'film' : p.kind] ? <img className="proj-card-stock" src={POSTER_ART[p.kind === 'short' || !p.kind ? 'film' : p.kind]} alt="" loading="lazy" /> : ['mv', 'open', 'site'].includes(p.kind) ? <span className="proj-card-icon"><WizIcon name={p.kind === 'mv' ? 'music' : p.kind === 'site' ? 'screen' : 'folder'} size={34} /></span> : <span className="proj-card-initial" aria-hidden="true">{[...(p.name || '')][0] || ''}</span>}
               <span className={`proj-card-kind mono proj-kind-${p.kind || 'short'}`}>
                 <i className={`proj-dot proj-dot-${p.kind || 'short'}`} aria-hidden="true" />
                 {KIND_LABEL[p.kind || 'short']}
@@ -503,7 +503,7 @@ export function ProjectsList({ notify, openProject, go }) {
               <i style={{ width: `${Math.round(progressOf(p) * 100)}%` }} />
             </span>
             <span className="proj-card-foot mono small">
-              <span className="proj-step-pill">{p.kind === 'guide' ? p.stepName : p.kind === 'mv' ? `♪ ${clock(p.seconds || 0)}` : p.kind === 'open' ? 'Empty project' : `${STEPS.findIndex(([id]) => id === p.step) + 1} · ${label[p.step] || 'Idea'}`}</span>
+              <span className="proj-step-pill">{p.kind === 'guide' ? p.stepName : p.kind === 'mv' ? `♪ ${clock(p.seconds || 0)}` : p.kind === 'open' ? 'Empty project' : label[p.step] || 'Idea'}</span>
               <span className="dim">{p.kind === 'mv' ? (p.scenes ? plural(p.scenes, 'scene') : 'just started') : p.files ? plural(p.files, 'file') : p.shots ? plural(p.shots, 'shot') : ''}</span>
               <span className="proj-card-more" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                 <MoreMenu

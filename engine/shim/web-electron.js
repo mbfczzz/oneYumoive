@@ -98,7 +98,7 @@ const size = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : b >= 1e6 ? `${(b 
 // The browser opens its file chooser only from a click, so the person presses here, or drops the files in. They go up
 // at once, and the dialog closes by itself when they are there.
 const pick = (m) =>
-  modal(m.title || (m.folder ? '服务器上的文件夹' : '添加文件'), (d, end) => {
+  modal(m.title || (m.folder ? '服务器上的文件夹' : (() => { const k = KINDS.filter(([, re]) => (m.extensions || []).some((x) => re.test(x))).map(([n]) => n); return k.length === 1 ? `添加${k[0]}` : '添加文件' })()), (d, end) => {
     if (m.folder) {
       const input = el('input')
       input.type = 'text'
@@ -119,7 +119,9 @@ const pick = (m) =>
     input.multiple = m.multiple
     input.accept = exts.map((x) => `.${x}`).join(',')
     zone.innerHTML = '<svg viewBox="0 0 32 32" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21V6M10 11.500l6-6 6 6M5 20v4a3 3 0 003 3h16a3 3 0 003-3v-4"/></svg>'
-    zone.append(input, el('b', '', `把${kinds.length === 1 ? kinds[0] : '文件'}拖到这里，或点击选择`), el('span', '', exts.length ? `${kinds.join('、') || '支持'} · ${exts.slice(0, 6).map((x) => x.toUpperCase()).join('  ')}${exts.length > 6 ? ' 等' : ''}` : '不限格式'))
+    // 格式写成一句话：常见的几种用习惯的写法（MP4、WebM），生僻的带上点号（.ivproject）
+    const nice = (x) => ({ webm: 'WebM', webp: 'WebP', jpeg: 'JPEG' })[x.toLowerCase()] || (x.length > 4 ? `.${x.toLowerCase()}` : x.toUpperCase())
+    zone.append(input, el('b', '', `把${kinds.length === 1 ? kinds[0] : '文件'}拖到这里，或点击选择`), el('span', '', exts.length ? `支持 ${exts.slice(0, 6).map(nice).join('、')}${exts.length > 6 ? ' 等格式' : ''}` : '不限格式'))
     const list = el('div', 'yy-files')
     const note = el('p', 'yy-dim')
     note.setAttribute('role', 'status')

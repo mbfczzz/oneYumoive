@@ -199,8 +199,9 @@ export default function StageBoard({ stage, names = [], start = null, before = n
       </div>
 
       <div className="stage-words">
-        <p className="small">{words || <span className="dim">Put someone on the board.</span>}</p>
-        <p className="small dim">{cam}.</p>
+        {/* one sentence to an element: each reads in the person's language (zh.json), the shot keeps the English */}
+        <p className="small">{words ? words.split(/(?<=\.) (?=\S)/).map((w, n) => <span key={n}>{w} </span>) : <span className="dim">Put someone on the board.</span>}</p>
+        <p className="small dim">{`${cam}.`}</p>
         {warnings.map((w) => (
           <p key={w} className="notice small">
             {w}

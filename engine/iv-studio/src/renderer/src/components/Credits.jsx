@@ -39,7 +39,7 @@ export default function Credits({ onClose }) {
               <ul>
                 {g.items.map((i) => (
                   <li key={i.name}>
-                    <div className="credits-name">
+                    <div className="credits-name" data-raw="">
                       {i.url ? (
                         <button className="link-btn" onClick={() => open(i.url)}>
                           {i.name} ↗

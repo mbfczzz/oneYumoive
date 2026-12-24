@@ -14,9 +14,12 @@ const DESIGN_EXAMPLE = 'A woman in her forties from Glasgow. Low, warm and a lit
 const LINE_EXAMPLE = 'Okay, so I found the café. And it’s closed. Of course it’s closed.'
 const secs = (d) => (d ? `${Math.round(d)} s` : null)
 // about how long a line takes to say: 2.6 words a second, a natural pace
+// Chinese, Japanese and Korean have no spaces between words: each character counts, at about 4.5 a second
 const sayTime = (text) => {
-  const words = text.trim() ? text.trim().split(/\s+/).length : 0
-  return { words, seconds: Math.max(1, Math.round(words / 2.6)) }
+  const cjk = (text.match(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g) || []).length
+  const rest = text.replace(/[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/g, ' ').trim()
+  const latin = rest ? rest.split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w)).length : 0
+  return { words: cjk + latin, seconds: Math.max(1, Math.round(cjk / 4.5 + latin / 2.6)) }
 }
 
 // Whether the relay can speak (voices.js status).

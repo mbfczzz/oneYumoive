@@ -4,6 +4,20 @@ import Stage from './Stage'
 import { SetCard, SetField, SetSwitch, Pill, SetFind } from './SettingsKit'
 import Credits from './Credits'
 import IncognitoGuardCard from './IncognitoGuardCard'
+
+// A time of day in half hours, as a list: the browser's own time box looks different everywhere
+const TIMES = Array.from({ length: 48 }, (_, n) => `${String(Math.floor(n / 2)).padStart(2, '0')}:${n % 2 ? '30' : '00'}`)
+function TimePick({ value, onChange, label }) {
+  return (
+    <select className="time-pick" value={value} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+      {(TIMES.includes(value) ? TIMES : [value, ...TIMES]).map((t) => (
+        <option key={t} value={t}>
+          {t}
+        </option>
+      ))}
+    </select>
+  )
+}
 import { IncognitoCard } from './IncognitoData'
 
 const open = (url) => window.ivstudio.links.open(url)
@@ -100,10 +114,10 @@ function AccessCard({ n, settings, setSettings, notify }) {
             {settings.quietHours?.on ? 'On' : 'Off'}
           </SetSwitch>
           <label className="small">
-            From <input type="time" value={quiet.from} onChange={(e) => e.target.value && set({ quietHours: { ...quiet, from: e.target.value } })} aria-label="Quiet from" />
+            From <TimePick value={quiet.from} onChange={(v) => set({ quietHours: { ...quiet, from: v } })} label="Quiet from" />
           </label>
           <label className="small">
-            to <input type="time" value={quiet.to} onChange={(e) => e.target.value && set({ quietHours: { ...quiet, to: e.target.value } })} aria-label="Quiet until" />
+            to <TimePick value={quiet.to} onChange={(v) => set({ quietHours: { ...quiet, to: v } })} label="Quiet until" />
           </label>
           <label className="small quiet-editor">
             <input type="checkbox" checked={quiet.editor} onChange={(e) => set({ quietHours: { ...quiet, editor: e.target.checked } })} /> Also while I edit full screen

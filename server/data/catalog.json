@@ -64,8 +64,8 @@
   {"id":"felt","name":"毛毡定格","img":"medium-stopmo","mediums":["stopmo"],"tag":"定格","words":"毛毡人偶，微缩布景，逐格质感"},
   {"id":"mixpaint","name":"真人走进手绘","img":"medium-mix","mediums":["mix"],"tag":"混合","words":"真人人物，手绘油彩背景，边缘自然融合"}
  ],
- "durations": [{"ms":30000,"name":"30秒"},{"ms":45000,"name":"45秒"},{"ms":60000,"name":"1分钟"},{"ms":180000,"name":"3分钟"}],
- "aspects": [{"id":"16:9","name":"16:9横屏"},{"id":"9:16","name":"9:16竖屏"},{"id":"1:1","name":"1:1方形"}],
+ "durations": [{"ms":30000,"name":"30 秒"},{"ms":45000,"name":"45 秒"},{"ms":60000,"name":"1 分钟"},{"ms":180000,"name":"3 分钟"}],
+ "aspects": [{"id":"16:9","name":"16:9 横屏"},{"id":"9:16","name":"9:16 竖屏"},{"id":"1:1","name":"1:1 方形"}],
  "places": [
   {"name":"雨夜码头","img":"scene-dock","words":"雨夜里的渡轮码头，木栈道与雨棚，远处渡轮亮着灯"},
   {"name":"旧相机店","img":"scene-camera","words":"旧相机店，木架上摆满相机，台灯照着工作台"},

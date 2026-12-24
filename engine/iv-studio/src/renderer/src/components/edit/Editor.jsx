@@ -537,7 +537,7 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
             <Help page="editor" compact />
           </span>
           {chatAgent && (
-            <button className="btn btn-small ed-ask" onClick={() => (focus && toggleFocus(false), askAgent({ about: `the edit “${edit.name}” (edit ${edit.id})` }))} title={`Tell ${chatAgent} what to change: “tighten the middle”, “add a song”. Each change can be undone.`}>
+            <button className="btn btn-small ed-ask" onClick={() => (focus && toggleFocus(false), askAgent({ about: `the edit “${edit.name}” (edit ${edit.id})`, show: `the edit “${edit.name}”` }))} title={`Tell ${chatAgent} what to change: “tighten the middle”, “add a song”. Each change can be undone.`}>
               <Icon name="spark" /> <span className="ed-btn-word">问助手</span>
             </button>
           )}

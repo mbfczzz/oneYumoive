@@ -17,7 +17,19 @@ export function h(tag, props, ...kids) {
   return e
 }
 export const src = (id, dl) => !id ? '' : id[0] === '/' ? id : id.startsWith('lib:') ? `/img/hd/${id.slice(4)}.jpg` : `/api/assets/${id}${dl ? '?download' : ''}`
-export const img = (id, alt = '', cls = '') => id ? h('img', { src: src(id), alt, class: cls, loading: 'lazy' }) : h('div', { class: 'ph ' + cls })
+/** 缩略图地址：随附图有现成的小图，自己的素材让服务端缩到指定宽度（320、640、1280）；视频素材得到的是开头一帧。大画面仍用 src() 的原图 */
+export const thumb = (id, w = 640) => !id ? '' : id[0] === '/' ? id : id.startsWith('lib:') ? `/img/md/${id.slice(4)}.webp` : `/api/assets/${id}?w=${w}`
+/** 一张图。w 给了就用缩略图（列表、卡片、胶片条），不给就是原图（大画面）；带 thumb 样式的小图自动用最小一档。
+ *  640 这一档同时给出 1280 的大一号，高分屏和超宽屏上浏览器会自己挑清楚的那张。
+ *  第一次见到的图先不显示，载好了淡入；这次打开网站以来载入过的直接出现，页面重画时不会闪 */
+const SEEN = new Set()
+export const img = (id, alt = '', cls = '', w = 0) => {
+  if (!id) return h('div', { class: 'ph ' + cls })
+  const t = w || /\bthumb\b/.test(cls) ? w || 320 : 0, url = t ? thumb(id, t) : src(id), big = t === 640 && id[0] !== '/' ? (id.startsWith('lib:') ? `${src(id)} 1600w` : `${thumb(id, 1280)} 1280w`) : ''
+  const e = h('img', { src: url, srcset: big ? `${url} 640w, ${big}` : null, sizes: big ? '(min-width:900px) 30vw, 46vw' : null, alt, class: cls, loading: 'lazy', decoding: 'async' })
+  if (!SEEN.has(url)) { e.classList.add('yet'); e.addEventListener('load', () => { SEEN.add(url); e.classList.remove('yet'); e.classList.add('came') }, { once: true }); e.addEventListener('error', () => e.classList.remove('yet'), { once: true }) }
+  return e
+}
 export const tc = (ms) => `${String(Math.floor(ms / 60000)).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
 export const sec = (ms) => String(Math.round(ms / 100) / 10)
 export const when = (t) => { const m = (Date.now() - t) / 60000; return m < 1 ? '刚刚' : m < 60 ? `${Math.floor(m)} 分钟前` : m < 1440 ? `${Math.floor(m / 60)} 小时前` : new Date(t).toLocaleDateString('zh-CN') }
@@ -29,7 +41,7 @@ export const catName = (list, id) => find(G.cat.catalog[list], id)?.name || ''
 /** 底部提示；undo = [文字, 动作] 时多一个可以点的按钮，停留久一点 */
 export function toast(m, bad, undo) { const e = h('div', { class: bad ? 'bad' : '', 'data-undo': undo ? '' : null }, m, undo && h('button', { type: 'button', class: 'link', onclick: () => { e.remove(); act(undo[1])() } }, undo[0])); $('#toast').append(e); setTimeout(() => e.remove(), bad || undo ? 6000 : 3200) }
 /** 要等一会儿的事：一直挂着提示，做完才收起。say(文字) 可以改提示 */
-export async function waiting(t, job) { const w = h('span', {}, t), e = h('div', { role: 'status' }, h('i', { class: 'pulse' }), ' ', w); $('#toast').append(e); try { return await (typeof job === 'function' ? job((x) => (w.textContent = x)) : job) } finally { e.remove() } }
+export async function waiting(t, job) { const w = h('span', {}, t), n = h('span', { class: 'dim', 'aria-hidden': 'true' }), e = h('div', { role: 'status', class: 'busy' }, h('i', { class: 'pulse' }), ' ', w, n), t0 = Date.now(), tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); if (s >= 4) n.textContent = s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒` }, 1000); $('#toast').append(e); try { return await (typeof job === 'function' ? job((x) => (w.textContent = x)) : job) } finally { clearInterval(tick); e.remove() } }
 /** 登录过期：记下现在的位置去登录，登录后回到原处。后退键不会再撞回登录页 */
 export function out() { if (location.hash.startsWith('#/login')) return; const late = !!G.me; G.me = null; if (location.hash.length > 2) sessionStorage.yy_back = location.hash; if (late) sessionStorage.yy_late = 1; location.replace('/#/login') } // 从框里调用时，相对地址会按框的地址算，所以写全
 window.__yyOut = out // 工作室的框里发现登录过期时也走这里
@@ -96,6 +108,9 @@ addEventListener('visibilitychange', () => { if (document.hidden) flush().catch(
 export async function pull() { if (!G.p || dirty() || document.hidden || $('dialog[open]')) return; const a = document.activeElement; if (a && /INPUT|TEXTAREA|SELECT|YY-POP/.test(a.tagName)) return; const id = G.p.id; try { const v = await get(`/projects/${id}`); if (G.p?.id === id && v.seq > G.p.seq && !dirty()) { take(v); render() } } catch { /* 下次再看 */ } }
 setInterval(pull, 12000)
 
+/** 几句现成的想法：首页输入框里轮着放，对话还空着的时候也拿来当示例 */
+export const LINES = ['雨夜，末班船开走前，他终于把相机还给了她。', '剑客在云海之上，等一个不会来的对手。', '外婆的面馆明天关门，今晚来了最后一位客人。', '一只橘猫走失三天，回家时带着一座城市的秘密。']
+
 // ---------- 对话框 ----------
 export function modal(title, body, acts, wide) {
   return new Promise((ok) => {
@@ -129,6 +144,13 @@ const LEAD = [[/^＋\s*/, 'plus', 1], [/^▶\s*/, 'play', 1], [/^上传(?!或)/,
 const face = (t) => { if (typeof t !== 'string') return t; const m = LEAD.find(([r]) => r.test(t)); return m ? [icon(m[1]), m[2] ? t.replace(m[0], '') : t] : t }
 /** 只有图标的按钮：鼠标停留和读屏都有名字 */
 export const ib = (n, label, f) => h('button', { class: 'link ib', type: 'button', 'aria-label': label, title: label, onclick: act(f) }, icon(n))
+// Ctrl 或 ⌘ 加回车：等于点当前的主按钮（弹窗开着就点弹窗里的）。输入框自己用掉这个键的时候不抢
+export const HOTKEY = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘ + 回车' : 'Ctrl + 回车'
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.defaultPrevented || e.isComposing) return
+  const d = [...document.querySelectorAll('dialog[open]')].pop(), b = d ? [...d.querySelectorAll('.acts .btn.p')].pop() : [...document.querySelectorAll('footer.bar .btn.p')].filter((x) => x.offsetParent).pop()
+  if (b && !b.disabled) { e.preventDefault(); b.click() }
+})
 // 单选组用方向键切换
 addEventListener('keydown', (e) => {
   const g = e.target.closest?.('[role=radiogroup]'), k = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!g || !k || e.target.getAttribute('role') !== 'radio') return
@@ -146,16 +168,16 @@ export const banner = (t, w, ...x) => h('div', { class: 'banner' + (w ? ' w' : '
 export const kv = (k, v, c = '') => h('div', { class: 'kv' }, h('span', {}, k), h('span', { class: c }, v))
 export const chip = (t, on, f, multi, dis) => h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', role: multi ? 'checkbox' : 'radio', 'aria-checked': String(!!on), disabled: dis, onclick: act(f) }, t)
 export const chips = (list, val, f, multi) => h('div', { class: 'chips' + (multi ? '' : ' seg'), role: multi ? 'group' : 'radiogroup' }, list.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; const on = multi ? (val || []).includes(v) : val === v; return chip(t, on, () => f(multi ? (on ? val.filter((x) => x !== v) : [...(val || []), v]) : v), multi) }))
-export const card = (o, on, f, extra) => h('button', { class: 'pick' + (o.img !== undefined ? ' poster' : '') + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(!!on), onclick: act(f) }, o.img !== undefined && img(o.img && !/^(lib:|ast_|\/)/.test(o.img) ? 'lib:' + o.img : o.img, ''), o.tag && h('span', { class: 'tag' }, o.tag), h('div', { class: 'cap' }, h('i', { class: 'dot', 'aria-hidden': 'true' }), o.name), o.sub && h('p', { class: 'sub' }, o.sub), extra)
+export const card = (o, on, f, extra) => h('button', { class: 'pick' + (o.img !== undefined ? ' poster' : '') + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(!!on), onclick: act(f) }, o.img !== undefined && img(o.img && !/^(lib:|ast_|\/)/.test(o.img) ? 'lib:' + o.img : o.img, '', '', 640), o.tag && h('span', { class: 'tag' }, o.tag), h('div', { class: 'cap' }, h('i', { class: 'dot', 'aria-hidden': 'true' }), o.name), o.sub && h('p', { class: 'sub' }, o.sub), extra)
 export const opt = (t, hint, on, f) => h('button', { class: 'row' + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(!!on), onclick: act(f) }, h('i', { class: 'dot', 'aria-hidden': 'true' }), h('span', {}, t), hint && h('span', { class: 'hint' }, hint))
 export const select = (list, val, f, cls = '', label = '') => h('select', { class: cls, 'aria-label': label, onchange: (e) => f(e.target.value) }, list.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v, selected: v === val }, t) }))
 export const check = (t, on, f) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: on, onchange: (e) => f(e.target.checked) }), h('span', {}, t))
 export const field = (label, val, f, o = {}) => { const id = 'f' + Math.random().toString(36).slice(2, 9); const e = h(o.area ? 'textarea' : 'input', { id, ...(o.area ? { rows: o.rows || 3 } : { type: o.type || 'text' }), value: val ?? '', placeholder: o.ph || '', maxlength: o.max, name: o.name, autocomplete: o.auto || (o.type === 'password' ? 'new-password' : null), required: o.req, autofocus: o.focus, oninput: (x) => f(x.target.value) }); const eye = o.type === 'password' && h('button', { class: 'link', type: 'button', 'aria-pressed': 'false', onclick: () => { const on = e.type === 'password'; e.type = on ? 'text' : 'password'; eye.textContent = on ? '隐藏' : '显示'; eye.setAttribute('aria-pressed', String(on)) } }, '显示'); return h('div', { class: 'fld' }, label && h('label', { class: 'f', for: id }, label, o.mic && h('span', { class: 'right', style: 'float:right' }, mic(e))), eye ? h('div', { class: 'secret' }, e, eye) : e) }
 /** 空页面：把片子里现成的画面叠成一小摞，再说一句话 */
-export const hollow = (t) => { const d = G.p?.doc, own = [...new Set([...(d?.shots || []).map((s) => s.still), ...(d?.scenes || []).map((s) => s.place?.asset)].filter(Boolean))]; return h('div', { class: 'hollow' }, h('div', { class: 'fan', 'aria-hidden': 'true' }, [...own, 'lib:scene-station', 'lib:still-1', 'lib:scene-dock'].slice(0, 3).map((x) => img(x))), h('p', {}, t)) }
+export const hollow = (t) => { const d = G.p?.doc, own = [...new Set([...(d?.shots || []).map((s) => s.still), ...(d?.scenes || []).map((s) => s.place?.asset)].filter(Boolean))]; return h('div', { class: 'hollow' }, h('div', { class: 'fan', 'aria-hidden': 'true', 'data-depth': '' }, [...own, 'lib:scene-station', 'lib:still-1', 'lib:scene-dock'].slice(0, 3).map((x) => img(x, '', '', 640))), h('p', {}, t)) }
 /** 胶片条里的一格：宽度按时长 */
-export const frame1 = (s, i, on, f) => h('button', { type: 'button', class: 'fr' + (on ? ' on' : ''), style: `flex-grow:${Math.max(1, (s.end_ms - s.start_ms) / 1000)}`, title: s.title, 'aria-label': `镜头 ${i + 1} ${s.title}`, 'aria-pressed': String(!!on), onclick: act(f) }, ((p) => p && img(p, ''))(s.still || find(G.p.doc.scenes, s.scene_id)?.place.asset), h('span', {}, String(i + 1).padStart(2, '0'), h('i', {}, `${sec(s.end_ms - s.start_ms)}″`)))
-export const loading = (t = '正在载入…') => h('div', { class: 'loading' }, t)
+export const frame1 = (s, i, on, f) => h('button', { type: 'button', class: 'fr' + (on ? ' on' : ''), style: `flex-grow:${Math.max(1, (s.end_ms - s.start_ms) / 1000)}`, title: s.title, 'aria-label': `镜头 ${i + 1} ${s.title}`, 'aria-pressed': String(!!on), onclick: act(f) }, ((p) => p && img(p, '', '', 320))(s.still || find(G.p.doc.scenes, s.scene_id)?.place.asset), h('span', {}, String(i + 1).padStart(2, '0'), h('i', {}, `${sec(s.end_ms - s.start_ms)}″`)))
+export const loading = (t = '正在载入…') => h('div', { class: 'loading ing', role: 'status' }, t)
 
 // ---------- 语音输入 ----------
 /** 只转文字。没有权限或浏览器不支持时照常打字，内容不受影响 */

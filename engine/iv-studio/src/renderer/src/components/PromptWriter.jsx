@@ -4,6 +4,9 @@ import { ask } from './Confirm'
 import { cameraWords, defaultStage, previsWords, stagingWords } from '../../../service/staging'
 import { ideaFromCards } from '../../../service/refcards'
 import StageBoard from './StageBoard'
+
+// a model's id as people write its name: gpt-5 -> GPT 5
+const modelWord = (id) => (/^gpt-/i.test(id) ? id.replace(/^gpt-/i, 'GPT ').replace(/-/g, ' ') : id)
 import { referenceIdea } from '../../../service/imagerefs'
 
 // An idea from somewhere else (Create's banner bar, the Dashboard's "What do you want to make?") for Create's own
@@ -163,7 +166,7 @@ export default function PromptWriter({ context, current, onWritten, notify, go, 
     <div className={`writer ${compact ? 'compact' : ''}`}>
       <div className="writer-head">
         <span className="mono label writer-label">Write it for me</span>
-        {status?.model && <span className="writer-by">{status.model}</span>}
+        {status?.model && <span className="writer-by">{status.name || modelWord(status.model)}</span>}
       </div>
       <div className="writer-row">
         <textarea rows={compact ? 2 : 2} value={idea} placeholder={context.sequence ? 'What happens in this shot, in plain words' : cardIdea ? `Or leave it empty: your cards say “${cardIdea.length > 70 ? `${cardIdea.slice(0, 68)}…` : cardIdea}”` : 'Your idea in plain words, e.g. Tess in a parked car at night admits she kept the letter'} onChange={(e) => setIdea(e.target.value)} />
@@ -371,7 +374,7 @@ export function ImageWriter({ family, familyLabel, model, mode, aspect, refs = [
     <div className="writer image-writer">
       <div className="writer-head">
         <span className="mono label writer-label">Write it for me</span>
-        {status?.model && <span className="writer-by">{status.model}</span>}
+        {status?.model && <span className="writer-by">{status.name || modelWord(status.model)}</span>}
       </div>
       <div className="writer-row">
         <textarea rows={2} value={idea} placeholder={cardIdea ? `Or leave it empty: your cards say “${cardIdea.length > 70 ? `${cardIdea.slice(0, 68)}…` : cardIdea}”` : reference ? 'The new picture in plain words, e.g. she wears the jacket in the café, at night' : edit ? 'What to change, in plain words, e.g. make it night and keep her face' : 'Your idea in plain words, e.g. an old farmer in a golden field at sunset'} onChange={(e) => setIdea(e.target.value)} aria-label="Your idea in plain words" />

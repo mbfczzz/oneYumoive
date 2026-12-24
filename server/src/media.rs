@@ -47,6 +47,23 @@ pub fn file_of(a: &App, asset: &str) -> Option<PathBuf> {
     let ext: String = a.db().query_row("SELECT ext FROM assets WHERE id=?", [asset], |r| r.get(0)).ok()?;
     let f = a.dir.join("assets").join(format!("{asset}.{ext}")); f.exists().then_some(f)
 }
+/// 缩略图：图片按宽度缩小，视频取开头一帧，都存成 JPEG。做过的留在 thumbs/ 里，下次直接用；做不出来返回 None，调用方照旧发原件。
+/// 同时最多做两张，一页里几十张图一起来也不会把机器占满
+pub async fn thumb(a: &App, id: &str, src: &Path, w: u32) -> Option<PathBuf> {
+    static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let dir = a.dir.join("thumbs"); let out = dir.join(format!("{id}_{w}.jpg")); if out.is_file() { return Some(out) }
+    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase(); let video = ["mp4", "mov", "webm", "m4v"].contains(&ext.as_str());
+    if !video && !["png", "jpg", "jpeg", "webp"].contains(&ext.as_str()) { return None }
+    let _turn = GATE.acquire().await.ok()?; if out.is_file() { return Some(out) }
+    std::fs::create_dir_all(&dir).ok()?; let tmp = dir.join(format!(".{id}_{w}_{}.jpg", crate::app::token(4)));
+    let mut args: Vec<String> = if video { vec!["-ss".into(), "0.1".into()] } else { vec![] };
+    args.extend(["-i".into(), src.to_string_lossy().into(), "-frames:v".into(), "1".into(), "-vf".into(), format!("scale='min({w},iw)':-2:flags=lanczos"), "-q:v".into(), "4".into(), tmp.to_string_lossy().into()]);
+    if ffmpeg(args, 20).await.is_err() || std::fs::rename(&tmp, &out).is_err() { let _ = std::fs::remove_file(&tmp); return None }
+    Some(out)
+}
+/// 素材删掉时，它的缩略图一起清掉
+pub fn drop_thumbs(a: &App, id: &str) { for w in THUMBS { let _ = std::fs::remove_file(a.dir.join("thumbs").join(format!("{id}_{w}.jpg"))); } }
+pub const THUMBS: [u32; 3] = [320, 640, 1280];
 pub fn add_asset(a: &App, owner: &str, project: &str, kind: &str, name: &str, ext: &str, size: u64, meta: &Value, id: &str) -> Result<()> { a.db().execute("INSERT INTO assets VALUES(?,?,?,?,?,?,?,?,?)", rusqlite::params![id, owner, project, kind, name, ext, size as i64, meta.to_string(), crate::app::now()])?; Ok(()) }
 struct Tmp(PathBuf);
 impl Tmp { fn new(a: &App) -> Result<Self> { let p = a.dir.join("tmp").join(crate::app::token(8)); std::fs::create_dir_all(&p)?; Ok(Tmp(p)) } fn write(&self, n: &str, s: &str) -> Result<String> { let f = self.0.join(n); std::fs::write(&f, s)?; Ok(f.to_string_lossy().into()) } }

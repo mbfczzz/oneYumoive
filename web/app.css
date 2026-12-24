@@ -1,9 +1,11 @@
 @font-face{font-family:Title;src:url(/font/title.woff2) format("woff2");font-weight:500;font-display:swap}
+/* 界面里的 ▾ ▶ ✓ × → 这类符号各家字体画得不一样：交给自己的一套线条图标（scripts/glyphs.py 生成），排在最前面，只接管这几个字符 */
+@font-face{font-family:"YY Sign";src:url(/font/sign.woff2) format("woff2");font-display:block;unicode-range:U+D7,U+2039,U+203A,U+2190-2193,U+2197,U+2198,U+21B3,U+21BB,U+22EF,U+2304,U+25A3,U+25B2,U+25B4,U+25B6,U+25B8,U+25BA,U+25BC,U+25BE,U+25C0,U+25C2,U+2605,U+266A,U+26A0,U+2713-2716,U+275A,U+2794,U+279C,U+27F3}
 /* 黑、白和几级中性灰；颜色交给画面本身。蓝色只给链接、焦点和进度，琥珀只给提醒，红色只给出错 */
 :root{--bg:#000;--card:#111;--up:#1c1c1c;--up2:#292929;--line:#1f1f1f;--line2:#2b2b2b;--text:#fff;--soft:#ccc;--dim:#999;--blue:#fff;--warn:#dfa967;--red:#ff7161;--r:12px;color-scheme:dark}
 *{box-sizing:border-box}[hidden]{display:none!important}
 html,body{margin:0;height:100%}
-body{background:var(--bg);color:var(--text);font:15px/1.6 "Noto Sans SC","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+body{background:var(--bg);color:var(--text);font:15px/1.6 "YY Sign","Noto Sans SC","PingFang SC","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;-webkit-text-size-adjust:100%}
 #app{min-height:100%;display:flex;flex-direction:column}
 h1{font-size:34px;line-height:1.25;margin:0;font-weight:500;letter-spacing:-.03em;text-wrap:balance}h2{font-size:20px;margin:0 0 10px;line-height:1.4}h3{font-size:17px;margin:18px 0 8px;line-height:1.4}h3:first-child{margin-top:0}
 p{margin:6px 0}a{color:inherit;text-decoration:none}:is(p,.dim,.note,li) a:not([class]){color:var(--text);text-decoration:underline;text-decoration-color:#ffffff59;text-underline-offset:4px}:is(p,.dim,.note,li) a:not([class]):hover{text-decoration-color:#fff}.link{color:var(--soft);background:var(--up);border:0;border-radius:8px;padding:3px 10px;font:inherit;font-size:14px;cursor:pointer;min-height:30px;text-align:left;transition:background .15s,color .15s}.link:hover{background:var(--up2);color:var(--text)}.link:disabled{opacity:.45;cursor:default}
@@ -61,7 +63,7 @@ mark{background:#0099ff40;color:#fff;border-radius:3px;padding:0 1px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
 
-.title{font-family:Title,"Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-weight:500;letter-spacing:-.05em;line-height:1.08}
+.title{font-family:Title,"YY Sign","Noto Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;font-weight:500;letter-spacing:-.05em;line-height:1.08}
 .below .title{font-size:clamp(28px,3.4vw,44px);margin:0 0 22px}.below .head{margin-bottom:22px}.below .head .title{margin:0 auto 0 0}
 
 /* ---------- 材质 ----------
@@ -91,12 +93,12 @@ input[type=checkbox]{appearance:none;width:20px!important;height:20px!important;
 input[type=range]{appearance:none;height:28px;background:none;cursor:pointer}input[type=range]::-webkit-slider-runnable-track{height:5px;border-radius:8px;background:#0a0a0a;box-shadow:var(--well)}input[type=range]::-webkit-slider-thumb{appearance:none;width:20px;height:20px;margin-top:-7.5px;border-radius:50%;background:#fff;box-shadow:none}
 main :is(input[type=text],input[type=number],input[type=search],textarea):not(.card *,.pick *,.say *),main :is(input[type=text],input[type=number],input[type=search],textarea):not(.card *,.pick *,.say *):hover{background-color:#151515}main .seg:not(.card *){background:#131313}
 /* 图片选项：海报。文字压在画面上，选中后其他的退到暗处 */
-.pick{border-radius:16px;transform:perspective(1000px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transition:transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .2s}
+.pick{border-radius:16px;transition:box-shadow .2s}
 .poster{aspect-ratio:16/10;box-shadow:0 0 0 1px #ffffff0f,var(--lift)}.poster>img,.poster>.ph{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;transition:transform .6s cubic-bezier(.2,.8,.2,1),filter .3s}.poster::before{content:"";position:absolute!important;inset:35% 0 0!important;border-radius:0!important;box-shadow:none!important;background:linear-gradient(transparent,#000000d1);z-index:1!important}
 .poster .cap,.poster .sub{position:absolute;left:0;right:0;z-index:2;padding:0 18px}.poster .cap{bottom:15px;font-size:17px;letter-spacing:-.01em;text-shadow:0 1px 8px #0009}.poster:has(.sub) .cap{bottom:38px}.poster .sub{bottom:15px;font-size:13px;color:#c9c9c9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .poster .cap .dot{position:absolute;right:14px;bottom:calc(100% + 0px);display:none}.poster.on .cap .dot{display:inline-grid;position:static;order:9;margin-left:auto;width:22px;height:22px}
 .on.poster{box-shadow:0 0 0 3px #0a0a0a,0 0 0 5px #fff;background:#000}
-@media(hover:hover){.poster:not(:disabled):hover>img{transform:scale(1.045)}}
+@media(hover:hover){}
 :is(.grid,.g4):has(>.poster.on)>.poster:not(.on,:hover)>img{filter:brightness(.82) saturate(.9)}
 .g4 .poster .cap{font-size:15px;bottom:11px;padding:0 13px}.g4 .poster:has(.sub) .cap{bottom:31px}.g4 .poster .sub{bottom:10px;padding:0 13px}.pick .tag,.shot .tag{left:12px;top:12px;background:#000000a6;border-radius:6px;padding:3px 9px;font-weight:500;font-size:12px;font-variant-numeric:tabular-nums}
 .model.pick{background:var(--panel)}.model.on{box-shadow:inset 0 0 0 1.5px #fff,var(--lift)!important}.model.on::before{display:none}
@@ -205,7 +207,7 @@ dialog{padding-bottom:0;scrollbar-width:thin;scrollbar-color:#3a3a3a transparent
 @media(max-width:860px),(pointer:coarse){.link,.chip,.seg .chip,.btn.s,.steps a,select.sm,input.sm{min-height:40px}.steps a{display:flex;align-items:center}.link.ib,.btn.ib{width:40px;height:40px;min-height:40px}label.f .link{min-height:36px}input:not([type=checkbox],[type=range]),textarea,select{font-size:16px!important}.chk{min-height:44px}.film input[type=checkbox]{width:24px!important;height:24px!important}.film .flex{flex-wrap:wrap}}
 
 /* ---------- 三维首页 ---------- */
-.sky{position:fixed;inset:0;width:100%;height:100%;display:block;background:#000000}.sky.off{background:linear-gradient(#00000099,#000000d9),url(/img/cover.jpg) center/cover}
+.sky{position:fixed;inset:0;width:100%;height:100%;display:block;background:#000000}.sky.off{background:linear-gradient(#00000099,#000000d9),url(/img/hd/cover.jpg) center/cover}
 .show{background:none!important}.show>header.top{background:none;border:0;-webkit-backdrop-filter:none;backdrop-filter:none;position:fixed;left:0;right:0}
 .reel{position:relative;max-width:none;padding:0;pointer-events:none}.reel :is(form,button,a){pointer-events:auto}
 .act{min-height:100svh;display:flex;flex-direction:column;justify-content:center;padding:0 clamp(20px,7vw,120px)}
@@ -306,3 +308,152 @@ main>.lost{min-height:calc(100dvh - 200px)}
 @media(max-width:560px){.say-row .when,.say-row .when label.flex{flex-wrap:nowrap;gap:6px}.say-row .when{min-width:0}.say-row .when select{min-width:0;flex:0 1 auto}.say-row .when input{width:46px;min-width:0;padding:0 4px}}
 @media(max-width:520px){header.top:has(.tray:not([hidden])) .state{display:none}}
 @media(max-width:360px){header.top:has(.tray:not([hidden])){gap:8px 6px}header.top .tray{padding:0 8px;font-size:13px}header.top .tray+.btn{padding:0 9px;font-size:13px}}
+/* ───── 纵深和光（js/depth.js）─────
+   画面卡片：指针在上面时朝它微倾，画面在框里错开一点，光落在指针那一侧，离开后缓缓放平。
+   只动画面，不做凸起、描边高光和渐变按钮。触屏和“减少动态效果”时这些都不出现。 */
+:is(.pick.poster,.pick.mine,.pick.blank){transform:perspective(900px) rotateX(calc((.5 - var(--py,.5))*2*var(--tilt,0deg))) rotateY(calc((var(--px,.5) - .5)*2*var(--tilt,0deg)));transition:transform .7s cubic-bezier(.2,.8,.2,1),box-shadow .35s,background .2s}
+:is(.pick.poster,.pick.mine,.pick.blank).lit{transition:box-shadow .35s,background .2s;z-index:2}
+:is(.pick.poster,.pick.mine,.pick.blank).lit:not(.on){box-shadow:0 0 0 1px #ffffff24,0 44px 70px -36px #000}
+.pick.poster>img,.pick.film>button:first-child>img{transition:scale .8s cubic-bezier(.2,.8,.2,1),filter .3s}
+.pick.poster.lit>img,.pick.film>button.lit>img{scale:1.07;translate:calc((.5 - var(--px,.5))*16px) calc((.5 - var(--py,.5))*11px)}
+.pick.poster.lit>:is(.cap,.sub){translate:calc((var(--px,.5) - .5)*7px) calc((var(--py,.5) - .5)*5px)}
+.pick.film>button:first-child{position:relative;overflow:hidden;border-radius:16px 16px 0 0}
+:is(.pick.poster,.pick.mine,.pick.blank,.pick.film>button:first-child)::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;opacity:0;transition:opacity .45s;background:radial-gradient(70% 90% at calc(var(--px,.5)*100%) calc(var(--py,.5)*100%),#ffffff30,#fff0 62%);mix-blend-mode:soft-light}
+:is(.pick.poster,.pick.mine,.pick.blank,.pick.film>button:first-child).lit::after{opacity:1}
+/* 选项页的满屏剧照：画面和片名各自跟着指针错开一点，有了前后景 */
+.scene>main[data-depth]>.show-pic img{scale:1.045;translate:calc(var(--vx,0)*-14px) calc(var(--vy,0)*-9px)}
+.scene>main[data-depth]>.show-name{translate:calc(var(--vx,0)*7px) calc(var(--vy,0)*4px)}
+/* 空页面的三张画面：真的前后错开，跟着指针转一点 */
+.hollow{perspective:1100px}
+.fan{perspective:none;transform-style:preserve-3d;transform:rotateX(calc(var(--vy,0)*-9deg)) rotateY(calc(var(--vx,0)*13deg))}
+.fan>*{backface-visibility:hidden}
+.fan>:nth-child(1){transform:translateZ(48px) rotateZ(2deg) translateY(4px);filter:none}
+.fan>:nth-child(2){transform:translate3d(-60px,2px,-56px) rotateY(17deg) rotateZ(-7deg);filter:brightness(.62)}
+.fan>:nth-child(3){transform:translate3d(62px,0,-104px) rotateY(-17deg) rotateZ(9deg);filter:brightness(.46)}
+/* 大银幕：画面把自己的光洒到四周（glow），脚下一层虚化的倒影（floor）。两块小画布由 depth.js 的 ambient 边放边画 */
+.screen{position:relative;isolation:isolate}
+.screen>.media{transform:perspective(1800px) rotateX(calc(var(--vy,0)*-.7deg)) rotateY(calc(var(--vx,0)*1deg));box-shadow:0 0 0 1px #ffffff14,0 50px 90px -50px #000}
+.screen>.glow{position:absolute;left:50%;top:48%;width:27%;height:28%;z-index:-1;transform:translate(-50%,-50%) scale(4.2);filter:blur(13px) saturate(1.2);opacity:0;transition:opacity 1.4s;pointer-events:none}
+.screen>.glow[data-on]{opacity:.36}
+.screen>.floor{display:block;width:100%;height:clamp(44px,9vh,92px);margin:5px 0 -34px;object-fit:cover;object-position:50% 100%;transform:scaleY(-1);filter:blur(5px);border-radius:14px;opacity:0;transition:opacity 1.4s;pointer-events:none;-webkit-mask-image:linear-gradient(to top,#000,#0000 82%);mask-image:linear-gradient(to top,#000,#0000 82%)}
+.screen>.floor[data-on]{opacity:.3}
+.screen.flat>.media{transform:none}.screen.flat>.floor{display:none}
+/* 生成进度页的银幕：按片子的画幅定宽，最高占半屏 */
+.screen.big{width:min(100%,calc(min(46vh,560px)*var(--ar,1.7778)));margin:4px auto 0}
+.screen.big>.media>:is(video,img,.loading){display:block;width:100%;aspect-ratio:var(--ar,1.7778);max-height:none!important;object-fit:cover;background:#000}
+.screen.big>.media>video{object-fit:contain}
+.segs{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin:0 0 20px;position:relative;z-index:1}
+/* 胶片颗粒：只铺在大面积的底色上，不盖画面和文字 */
+#app:not(.home,.show),.work,.rail{background-image:url(/grain.png)}.insp{background-image:url(/grain.png)!important}
+@media(max-width:860px){.screen>.glow{display:none}.screen>.floor{height:40px;margin-bottom:-14px}}
+@media(prefers-reduced-motion:reduce){.screen>.media,.fan{transform:none}}
+/* 换步骤的转场（main.js 的 turn）：左栏、检查器和操作坞留在原地，画布旧的退后变虚、新的从近处落定 */
+::view-transition{pointer-events:none}
+.vt .rail{view-transition-name:rail}.vt .work>main{view-transition-name:stage}.vt .insp{view-transition-name:insp}.vt .work>footer.bar{view-transition-name:dock}.vt #toast{view-transition-name:toast}
+::view-transition-old(root),::view-transition-new(root){animation:none}
+::view-transition-group(dock),::view-transition-group(insp){animation-duration:.42s;animation-timing-function:cubic-bezier(.2,.8,.2,1)}
+::view-transition-old(stage){animation:vt-out .24s cubic-bezier(.4,0,1,1) both}
+::view-transition-new(stage){animation:vt-in .46s cubic-bezier(.2,.8,.2,1) both}
+@keyframes vt-out{to{opacity:0;transform:scale(.986);filter:blur(5px)}}
+@keyframes vt-in{from{opacity:0;transform:scale(1.014) translateY(10px);filter:blur(8px)}}
+/* 悬在画面上的操作坞用毛玻璃：底下的剧照透上来一点 */
+.work.scene>footer::after{background:#1a1a1ab8;-webkit-backdrop-filter:blur(26px) saturate(1.25);backdrop-filter:blur(26px) saturate(1.25)}
+/* 等待提示：底边一条来回走的细线，过几秒显示已经等了多久 */
+#toast .busy{position:relative;overflow:hidden}#toast .busy .dim{margin-left:10px;color:#a3a3a3;font-variant-numeric:tabular-nums}#toast .busy .dim:empty{display:none}
+#toast .busy::after{content:"";position:absolute;left:0;bottom:0;height:1.5px;width:38%;background:linear-gradient(90deg,#fff0,#ffffffb3,#fff0);animation:sweep 1.6s cubic-bezier(.4,0,.2,1) infinite}
+@keyframes sweep{from{transform:translateX(-100%)}to{transform:translateX(265%)}}
+#toast .link{white-space:nowrap}
+@media(prefers-reduced-motion:reduce){#toast .busy::after{animation:none;width:100%;opacity:.4}}
+
+/* 等片子时银幕上轮放的分镜图（kit.js 的 reel）：每张慢慢推近，叠化到下一张 */
+.screen>.media.reel{background:#000}
+.screen>.media.reel>img{position:absolute!important;inset:0;height:100%!important;object-fit:cover!important;opacity:0;transition:opacity 1.6s ease}
+.screen>.media.reel>img:first-of-type{position:relative!important;inset:auto}
+.screen>.media.reel>img.on{opacity:1;animation:push 9s linear both}
+@keyframes push{from{scale:1}to{scale:1.065}}
+@media(prefers-reduced-motion:reduce){.screen>.media.reel>img.on{animation:none}}
+/* 图片：还没载入的先不显示，载好了淡入；已经在浏览器里的直接出现 */
+img.yet{opacity:0}img.came{animation:came .45s ease both}@keyframes came{from{opacity:0}}
+@media(prefers-reduced-motion:reduce){img.came{animation:none}}
+/* 字：粗体只用 500；几处不在字号规范里的零头收回来 */
+b,strong{font-weight:500}
+.pickrow span{font-size:15px}
+.work .film .ph.ph{font-size:13px}
+@media(max-width:860px){h1{font-size:24px}.show-name b{font-size:24px}.below .head h2.title,.below>h2.title,.head>h2.title{font-size:24px}}
+/* 手机上输入框用 16px，不然 iPhone 一点输入框整页就会放大 */
+@media(hover:none) and (pointer:coarse){input:not([type=checkbox],[type=radio],[type=range]),textarea,select{font-size:16px!important}}
+/* 手机上的点击区域：小的链接按钮、分页、标志都至少有 40px 可点 */
+@media(hover:none) and (pointer:coarse){
+ .link{min-height:38px;padding-top:6px;padding-bottom:6px}.subs a{min-height:40px;display:inline-flex;align-items:center}
+ header.top .logo{position:relative}header.top .logo::after{content:"";position:absolute;inset:-8px}
+ .frames{overflow-x:auto;scrollbar-width:none}.frames::-webkit-scrollbar{display:none}.frames .fr{min-width:44px}
+}
+@media(hover:none) and (pointer:coarse){.secret .link{min-height:40px!important}label.f .link,label.f .right .link{min-height:36px!important;padding:6px 8px!important}.stage button{min-height:40px}.ib{min-width:40px;min-height:40px}}
+@media(hover:none) and (pointer:coarse){.ptitle{min-height:40px}}
+/* 焦点：首页那条输入框和左栏的片名，原来点进去看不出焦点在哪 */
+.say:focus-within{box-shadow:0 0 0 1.5px #ffffffa6}
+.rail .film input:focus-visible{box-shadow:inset 0 0 0 1.5px #ffffff99!important}
+/* 字的渲染和排版细节：深色底上的浅色字在苹果电脑上不开抗锯齿会发胖；中文和英文、数字挨着时自动留一点空；段落最后一行不留孤字 */
+html{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;-webkit-tap-highlight-color:transparent;text-autospace:normal}
+p,li,.sub,.lead,.dim{text-wrap:pretty}
+/* 标题字体只带了首页大标题用的那些字，别的标题用它会一行里混两种字形 */
+h2.title:not(.rise){font-family:inherit}
+/* 滚动：细的深色滚动条；弹窗、检查器和左栏滚到头不会带着后面的页面一起滚 */
+*{scrollbar-width:thin;scrollbar-color:#3a3a3a transparent}
+dialog,.insp,.rail .list,.scroll,.chatlog{overscroll-behavior:contain}
+/* 正在载入：字下面一条来回走的细线（空位说明不带这条线） */
+.loading.ing{position:relative}.loading.ing::after{content:"";display:block;width:56px;height:1.5px;margin:14px auto 0;border-radius:2px;background:linear-gradient(90deg,#fff0,#ffffffb3,#fff0);background-size:200% 100%;animation:ing 1.3s linear infinite}
+@keyframes ing{from{background-position:200% 0}to{background-position:-200% 0}}
+@media(prefers-reduced-motion:reduce){.loading.ing::after{animation:none}}
+/* 很长的列表：屏幕外的卡片先不排版不绘制，滚到了再画 */
+.below .grid>.pick.mine,.bin .grid>.pick{content-visibility:auto;contain-intrinsic-size:auto 280px}
+/* 小号控件一律 36px 高：并排的按钮、下拉框和链接按钮底边对齐 */
+.btn.s{min-height:36px}select.sm{height:36px;min-height:36px}.flex:has(>.btn,>select)>.link:not(.ib){min-height:36px}
+/* 小动效：弹窗从稍远处抬起来落定；提示条从下方浮上来；正在生成时进度条上有一道光来回走 */
+@keyframes dlg{from{opacity:0;transform:perspective(1200px) translateY(16px) rotateX(5deg) scale(.985)}}
+dialog[open]{animation-duration:.3s;transform-origin:50% 100%}
+#toast>div{animation:toastin .28s cubic-bezier(.2,.9,.25,1) both}@keyframes toastin{from{opacity:0;transform:translateY(12px) scale(.98)}}
+.bar2.live{position:relative}.bar2.live::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#fff0,#ffffff59,#fff0);background-size:40% 100%;background-repeat:no-repeat;animation:run 1.8s cubic-bezier(.4,0,.2,1) infinite}
+@keyframes run{from{background-position:-70% 0}to{background-position:170% 0}}
+@media(prefers-reduced-motion:reduce){#toast>div,.bar2.live::after{animation:none}}
+/* 超宽屏：分镜这类卡片网格多排几列，卡片不至于大得像海报；卡片按下去有一点回弹 */
+@media(min-width:1900px){.work>main>.grid:not(.one){grid-template-columns:repeat(4,1fr)}}
+@media(min-width:2400px){.work>main>.grid:not(.one){grid-template-columns:repeat(5,1fr)}}
+:is(.pick.poster,.pick.mine,.pick.blank):active{scale:.985;transition:scale .12s}
+
+/* ============================================================
+   第 11 轮：当最挑的用户逐屏走查之后的修整（工作室那边见 engine/embed/embed.css 末尾）
+   ============================================================ */
+/* 多行输入框不要右下角那个系统拖拽角，跟着内容长高 */
+textarea{resize:none;field-sizing:content;max-height:min(52vh,460px)}
+textarea[rows="4"]{min-height:118px}textarea[rows="5"]{min-height:142px}textarea[rows="6"]{min-height:166px}textarea[rows="8"]{min-height:214px}textarea[rows="10"]{min-height:262px}textarea[rows="12"]{min-height:310px}
+/* 账号菜单盖在工作室页面上时，半透明会把后面的字透出来 */
+.menu>div{background:#1f1f1f}
+/* 首页：没有封面的片子，放片名的第一个字 */
+.pick.mine>.go>.ph.initial{display:grid;place-items:center;width:100%;aspect-ratio:16/8;font-size:34px;font-weight:500;color:#5c5c5c;background:#161616}
+/* 选模型：一行一个，规格在名字下面，价钱靠右 */
+.row.pickm>span:nth-child(2){display:grid;gap:1px;flex:1 1 0;min-width:0;text-align:left}
+.row.pickm>span:nth-child(2)>.small{overflow-wrap:anywhere}
+.row.pickm>.hint{margin-left:auto;padding-left:16px;white-space:nowrap}
+/* 带单位的数字框（调整点数） */
+.fld.unit{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px}
+.fld.unit>label{flex:0 0 100%}.fld.unit>input{width:168px;text-align:left;padding-left:13px}.fld.unit>span{color:var(--dim)}
+/* 选音色：试听是一个和行一样高的圆按钮 */
+.voices .flex.nw{gap:8px}.voices .flex.nw>.ib{width:44px;height:44px;border-radius:50%;background:var(--up);color:var(--text)}
+.voices .flex.nw>.ib:hover{background:var(--up2)}
+/* 要处理的事：几条并成一张卡，一行一件；标题用提醒色，说明是正常的灰 */
+.issues{margin:14px 0;border-radius:12px;background:#151515;box-shadow:inset 0 0 0 1px #ffffff0d;overflow:hidden}
+.issues>.banner{margin:0;border-radius:0;background:none;box-shadow:none;color:var(--soft)}
+.issues>.banner+.banner{border-top:1px solid #ffffff0d}
+.issues>.banner.w b{color:var(--warn)}
+/* 故事页：还没开口时的几句示例 */
+.ideas{display:grid;gap:10px;width:min(560px,100%);margin:auto 0!important;padding:12px 0 28px}
+.ideas>p{margin:0 0 4px}
+.idea{border:0;border-radius:12px;padding:14px 16px;background:#141414;box-shadow:inset 0 0 0 1px #ffffff0d;color:var(--soft);font:inherit;text-align:left;cursor:pointer;transition:background .15s,color .15s,transform .2s}
+.idea:hover{background:#1c1c1c;color:#fff}.idea:active{transform:scale(.99)}
+/* 同一行里的小控件一样高 */
+.sc .flex.nw>input{min-height:36px;padding-top:5px;padding-bottom:5px}
+@media(pointer:fine){.pick.shot>.flex>input.sm{min-height:32px;height:32px;padding-top:2px;padding-bottom:2px}}
+/* 窄屏：示例只放两句，给输入框留地方 */
+@media(max-width:760px){.ideas{gap:8px;padding:4px 0 14px}.ideas>.idea:nth-of-type(n+3){display:none}.idea{padding:11px 14px}}
+
