@@ -679,7 +679,7 @@
 "Takes of a {0} s phone clip, 9:16": "{0} 秒手机短片的备选，9:16",
 "Changed since": "之后有改动",
 "No take yet": "还没有备选",
-"Or film it anyway, with {0} to fix (step 3).": "或者带着 {0} 项待修复直接开拍（第 3 步）。",
+"Or film it anyway, with {0} to fix (step 3).": "或者还差 {0} 项也照样拍（第 3 步）。",
 "Its name": "它的名字",
 "Shadow": "Shadow",
 "Or use a character": "或者用一个现成的角色",
@@ -10197,5 +10197,6 @@
 "Remix of": "改编自",
 "{0}, strength {1}": "{0}，改动幅度 {1}",
 "Pictures used": "用到的图片",
-"Yes, no singing": "是，没有人声"
+"Yes, no singing": "是，没有人声",
+"Film it anyway ({0} to fix)": "还差 {0} 项，也照样拍"
 }

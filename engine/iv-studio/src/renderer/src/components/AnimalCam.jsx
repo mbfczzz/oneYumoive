@@ -208,7 +208,7 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
   const facts = [
     ['时长', `${v.seconds} 秒，竖屏`],
     ['拍', takes > 1 ? `${takes} 条，挑一条` : '1 条'],
-    ['待补', misses.length ? `${misses.length} 处` : '没有']
+    ['还差', misses.length ? `${misses.length} 项` : '没有']
   ]
   const props = { v, id, save, part: part_, run, busy, notify, live, go, characters, openEdit, takes, setTakes, hunt }
   const look = s.clip ? { src: media(s.clip.url), video: true } : v.animal.sheet ? { src: fileUrl(v.animal.sheet) } : v.animal.photo ? { src: fileUrl(v.animal.photo) } : {}
@@ -633,7 +633,7 @@ function Film({ v, id, save, run, busy, notify, live, go, openEdit, takes: count
         </button>
         {misses.length > 0 && (
           <button className="link-btn mono small" disabled={!!busy || s.busy} onClick={() => hunt(true)}>
-            Film it anyway ({misses.length} to fix)
+            {`Film it anyway (${misses.length} to fix)`}
           </button>
         )}
         {s.changed && <span className="small pink">Changed since these takes.</span>}
