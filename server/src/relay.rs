@@ -51,7 +51,9 @@ fn why(code: u16, v: &Value) -> String {
 }
 /// 提交一次生成，返回任务号。失败不重试
 pub async fn submit(a: &App, path: &str, body: &Value, idem: &str) -> Result<String, String> {
-    match call(a, &conf(a), path, Some(body), idem, 660).await {
+    let t = now(); let r = call(a, &conf(a), path, Some(body), idem, 660).await;
+    crate::admin::wire(a, crate::admin::Wire { key: idem, task: r.as_ref().map_or("", |(_, v)| s(v, "id")), path, body: Some(body), at: t, r: r.as_ref().map(|(c, v)| (*c, v)).map_err(|f| f.msg.as_str()), urls: &[] });
+    match r {
         Ok((c, v)) if (200..300).contains(&c) && s(&v, "status") != "failed" => match s(&v, "id") { "" => Err(UNSURE.into()), id => Ok(id.into()) },
         Ok((c, v)) if message(&v).is_empty() && c >= 500 => Err(UNSURE.into()),
         Ok((c, v)) => Err(why(c, &v)),
@@ -61,11 +63,11 @@ pub async fn submit(a: &App, path: &str, body: &Value, idem: &str) -> Result<Str
 pub enum Task { Wait, Done { urls: Vec<String>, cost: Option<f64> }, Bad(String) }
 pub async fn check(a: &App, id: &str) -> Task {
     let c = conf(a); if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)) { return Task::Bad("中转站给的任务号不对。".into()) }
-    let Ok((code, v)) = call(a, &c, &format!("/v1/tasks/{id}"), None, "", 60).await else { return Task::Wait };
+    let path = format!("/v1/tasks/{id}"); let t = now(); let r = call(a, &c, &path, None, "", 60).await; let u = r.as_ref().map(|(_, v)| outputs(&c, v)).unwrap_or_default();
+    crate::admin::wire(a, crate::admin::Wire { key: "", task: id, path: &path, body: None, at: t, r: r.as_ref().map(|(c, v)| (*c, v)).map_err(|f| f.msg.as_str()), urls: &u });
+    let Ok((code, v)) = r else { return Task::Wait };
     match s(&v, "status") {
         "succeeded" | "completed" | "success" => {
-            let mut u = list(&v["output_urls"]); if u.is_empty() { u.extend(v["data"].as_array().into_iter().flatten().filter_map(|d| d["url"].as_str().map(String::from))) } if u.is_empty() && !s(&v, "output_url").is_empty() { u.push(s(&v, "output_url").into()) }
-            u.retain(|x| !x.is_empty()); for x in &mut u { if x.starts_with('/') { *x = format!("{}{x}", origin(s(&c, "url"))) } }
             // 成功了但还没有地址：中转站可能还在转存
             if u.is_empty() { Task::Wait } else { Task::Done { urls: u, cost: v["settled_credits"].as_f64().filter(|c| *c > 0.0) } }
         }
@@ -73,6 +75,11 @@ pub async fn check(a: &App, id: &str) -> Task {
         "" if code == 404 => Task::Bad("中转站找不到这个任务，请到中转站后台核对。".into()),
         _ => Task::Wait,
     }
+}
+/// 任务里的成品地址，补成完整的
+fn outputs(c: &Value, v: &Value) -> Vec<String> {
+    let mut u = list(&v["output_urls"]); if u.is_empty() { u.extend(v["data"].as_array().into_iter().flatten().filter_map(|d| d["url"].as_str().map(String::from))) } if u.is_empty() && !s(v, "output_url").is_empty() { u.push(s(v, "output_url").into()) }
+    u.retain(|x| !x.is_empty()); for x in &mut u { if x.starts_with('/') { *x = format!("{}{x}", origin(s(c, "url"))) } } u
 }
 fn origin(u: &str) -> String { reqwest::Url::parse(u).map(|u| u.origin().ascii_serialization()).unwrap_or_default() }
 /// 取回成品。只认 http(s)，不带密钥，限制大小

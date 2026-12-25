@@ -57,18 +57,21 @@ async fn audio_ready(State(a): State<S>, h: HeaderMap) -> O { if !auth(&a, &h) {
 fn ticket(a: &App, rid: &str) -> Value { let u = a.engine.bridge_url(&format!("/req/{rid}")); json!({"request_id": rid, "status_url": format!("{u}/status"), "response_url": u, "cancel_url": format!("{u}/cancel")}) }
 async fn queue(State(a): State<S>, P(ep): P<String>, h: HeaderMap, Json(i): Json<Value>) -> O {
     if !auth(&a, &h) { return no(401, "口令不对") } if !relay::on(&a) { return no(403, "还没有接入中转站") }
-    if ep == AUDIO { let Some(m) = relay::studio_audio(&a).await else { return no(422, NO_AUDIO) }; return match relay::submit(&a, "/v1/audio/generations", &audio(&m, &i), &token(16)).await { Ok(t) => { let id = format!("a_{t}"); note(&a, &id, "s_audio", &m, &i); yes(ticket(&a, &id)) } Err(e) if e == relay::UNSURE => no(502, e), Err(e) => no(422, e) } }
+    if ep == AUDIO { let Some(m) = relay::studio_audio(&a).await else { return no(422, NO_AUDIO) }; let k = token(16); return match relay::submit(&a, "/v1/audio/generations", &audio(&m, &i), &k).await { Ok(t) => { let id = format!("a_{t}"); note(&a, &id, "s_audio", &m, &i); yes(ticket(&a, &id)) } Err(e) => { lost(&a, &k, "s_audio", &m, &i, &e); no(if e == relay::UNSURE { 502 } else { 422 }, e) } } }
     let m = match ep.as_str() { EDIT => relay::studio_edit(&a).await, UPSCALE => relay::studio_upscale(&a).await, _ => relay::studio_model(&a, &ep).await };
     let Some(m) = m else { return no(403, "你的中转站里没有这个模型，请在工作室换一个，或先在中转站上架") };
     let (path, b, n) = match body(&m, &ep, &i) { Ok(x) => x, Err(e) => return no(422, e) };
+    let (kind, model) = (match ep.as_str() { EDIT => "s_edit", UPSCALE => "s_upscale", _ if m["modality"] == "image" => "s_image", _ => "s_video" }, m["id"].as_str().unwrap_or(""));
     let rid = if m["modality"] == "image" {
         let id = format!("i_{}", token(12)); DRAW.lock().unwrap().insert(id.clone(), None); let (a, k) = (a.clone(), id.clone());
         tokio::spawn(async move { let r = futures_util::future::join_all((0..n).map(|x| { let (a, b, k) = (&a, &b, format!("{k}-{x}")); async move { relay::submit(a, path, b, &k).await } })).await; let ok: Vec<String> = r.iter().filter_map(|x| x.clone().ok()).collect(); let r = if ok.is_empty() { Err(r[0].clone().unwrap_err()) } else { Ok(ok) }; DRAW.lock().unwrap().insert(k, Some(r)); }); id
-    } else { match relay::submit(&a, path, &b, &token(16)).await { Ok(t) => format!("v_{t}"), Err(e) if e == relay::UNSURE => return no(502, e), Err(e) => return no(422, e) } };
-    note(&a, &rid, match ep.as_str() { EDIT => "s_edit", UPSCALE => "s_upscale", _ if m["modality"] == "image" => "s_image", _ => "s_video" }, m["id"].as_str().unwrap_or(""), &i); yes(ticket(&a, &rid))
+    } else { let k = token(16); match relay::submit(&a, path, &b, &k).await { Ok(t) => format!("v_{t}"), Err(e) => { lost(&a, &k, kind, model, &i, &e); return no(if e == relay::UNSURE { 502 } else { 422 }, e) } } };
+    note(&a, &rid, kind, model, &i); yes(ticket(&a, &rid))
 }
 /// 工作室的生成也进后台的生成记录
 fn note(a: &App, id: &str, kind: &str, model: &str, i: &Value) { crate::admin::began(a, crate::admin::Call { id, user: "", project: "", kind, model, title: ["prompt", "text"].iter().find_map(|k| i[*k].as_str()).unwrap_or(""), points: 0 }) }
+/// 中转站没收下的也留一条，失败的原因和发出去的内容都查得到
+fn lost(a: &App, key: &str, kind: &str, model: &str, i: &Value, e: &str) { let id = format!("x_{key}"); note(a, &id, kind, model, i); crate::admin::ended(a, &id, Err(e)) }
 /// None：还在做
 pub async fn state(a: &App, rid: &str) -> Option<Result<Value, String>> { let r = look(a, rid).await?; crate::admin::ended(a, rid, r.as_ref().map(|_| ()).map_err(|e| e.as_str())); Some(r) }
 async fn look(a: &App, rid: &str) -> Option<Result<Value, String>> {

@@ -1,6 +1,7 @@
 // 管理后台：概览、用户、生成记录、点数流水、日志。词库也归在这一栏里，页面本身在 main.js
-import { G, h, api, get, post, toast, modal, confirm, btn, link, badge, kv, chips, select, check, field, act, loading } from './core.js'
-const NAV = [['overview', '概览'], ['users', '用户'], ['records', '生成记录'], ['points', '点数流水'], ['logs', '日志'], ['lexicon', '词库']]
+import { G, h, api, get, post, toast, modal, confirm, btn, link, badge, kv, chips, select, check, field, act, loading, icon } from './core.js'
+import { copy as toClip } from './create.js'
+const NAV = [['overview', '概览'], ['users', '用户'], ['records', '生成记录'], ['models', '模型'], ['points', '点数流水'], ['logs', '日志'], ['lexicon', '词库']]
 /** main.js 给的：外框、菜单、改名和改密码的弹窗、重画本页 */
 let M = {}
 export const setup = (m) => (M = m)
@@ -128,25 +129,70 @@ async function users(ok) {
   draw(); return [head('用户', n, btn('导出表格', save, 's'), btn('添加用户', add, 'p s')), h('div', { class: 'sift' }, h('input', { type: 'search', placeholder: '搜索用户名', 'aria-label': '搜索用户名', value: f.q || '', oninput: (e) => { f.q = e.target.value.trim(); draw() } }), by('role', [['', '所有身份'], ['admin', '管理员'], ['member', '普通成员']], '身份'), by('off', [['', '所有状态'], ['0', '正常'], ['1', '已停用']], '状态'), by('sort', [['new', '最近加入'], ['seen', '最近来过'], ['points', '点数最多'], ['used', '用得最多'], ['bytes', '占用最多']], '排序')), bar, box]
 }
 async function person(id, ok) {
-  const [u, rec, led, log] = await Promise.all([get(`/admin/users/${id}`), get(`/admin/records?user=${id}`), get(`/admin/ledger?user=${id}`), get(`/admin/logs?user=${id}`)]); if (!ok()) return
+  const [u, use, rec, led, log] = await Promise.all([get(`/admin/users/${id}`), get(`/admin/models?user=${id}`), get(`/admin/records?user=${id}`), get(`/admin/ledger?user=${id}`), get(`/admin/logs?user=${id}`)]); if (!ok()) return
   const more = (page) => h('button', { class: 'link', type: 'button', onclick: () => go(page, { user: id }) }, '查看全部'), sec = (t, page, v, cols, none, open) => h('section', { class: 'card' }, h('div', { class: 'head sm' }, h('h2', {}, t), v.total > 5 && more(page)), v.items.length ? table(cols, v.items.slice(0, 5), open) : h('p', { class: 'dim' }, none)), r = u.records
   return [h('a', { class: 'back', href: '#/admin/users' }, '‹ 所有用户'), h('div', { class: 'head' }, h('h1', {}, u.name), h('span', { class: 'tags' }, tags(u)), btn('调整点数', () => grant([u]), 'p s'), M.menu(actions(u).slice(1), u.name)),
     h('div', { class: 'stats' }, [['可用点数', num(u.points), `生成一共用掉 ${num(u.used)}`], ['生成', num(Object.values(r).reduce((a, b) => a + b, 0)), `做成 ${num(r.done)}，失败 ${num(r.failed)}`], ['影片', num(u.films), u.binned ? `回收站里还有 ${num(u.binned)} 部` : `素材占用 ${size(u.bytes)}`], ['登录中的设备', num(u.devices), `上次来：${ago(u.seen)}`]].map(([a, b, c]) => h('div', { class: 'stat' }, h('span', {}, a), h('strong', {}, b), h('small', {}, c)))),
+    h('section', { class: 'card' }, h('div', { class: 'head sm' }, h('h2', {}, '用过的模型')), use.length ? uses(use, { user: id }) : h('p', { class: 'dim' }, '还没有用过模型。')),
     sec('最近生成', 'records', rec, RECORD().filter((c) => c.t !== '用户'), '还没有生成过。', (x) => detail(x.id, M.again)), sec('点数流水', 'points', led, POINTS.filter((c) => c.t !== '用户'), '没有点数记录。'), sec('操作日志', 'logs', log, LOGS().filter((c) => c.t !== '用户'), '还没有操作记录。'),
     h('p', { class: 'dim small' }, `${new Date(u.created).toLocaleDateString('zh-CN')} 加入`)]
 }
 
 // ---------- 生成记录 ----------
-const RECORD = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { href: `#/admin/users/${r.user}` }, r.name) : nobody(r)) }, { t: '类型', c: 'nw', f: (r) => r.kind_name }, { t: '内容', c: 'wide', f: (r) => [h('b', {}, r.title || '没有标题'), h('small', {}, r.status === 'failed' && r.error ? r.error : [r.film && `《${r.film}》`, r.model].filter(Boolean).join('　'))] }, { t: '结果', c: 'nw', f: (r) => state(r.status, STAGE[r.stage] || r.status_name) }, { t: '点数', c: 'n', f: (r) => num(r.points) }]
+const RECORD = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { href: `#/admin/users/${r.user}` }, r.name) : nobody(r)) }, { t: '类型', c: 'nw', f: (r) => r.kind_name }, { t: '内容', c: 'wide', f: (r) => h('div', { class: 'has-thumb' }, thumb(r), h('div', {}, h('b', {}, r.title || '没有标题'), h('small', {}, r.status === 'failed' && r.error ? r.error : [r.film && `《${r.film}》`, r.model].filter(Boolean).join('　')))) }, { t: '结果', c: 'nw', f: (r) => state(r.status, STAGE[r.stage] || r.status_name) }, { t: '点数', c: 'n', f: (r) => num(r.points) }]
+/** 列表里的小图：图片和视频放缩略图，声音放图标，还没有结果的留空 */
+const thumb = (r) => h('span', { class: 'thumb', 'aria-hidden': 'true' }, r.file && !/^(export|voice|music|fx)$/.test(r.kind) ? h('img', { src: `/api/admin/records/${r.id}/file?w=320`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : icon(/^(voice|music|fx|s_audio)$/.test(r.kind) ? 'wave' : 'play'))
+const PARAM = { ratio: '画幅', aspect_ratio: '画幅', size: '尺寸', image_size: '尺寸', resolution: '清晰度', duration: '时长', seconds: '时长', max_duration_seconds: '最长', mode: '生成方式', n: '张数', num_images: '张数', quality: '质量', voice: '音色', speed: '语速', seed: '随机种子', audio: '同时出声音', generate_audio: '同时出声音', with_audio: '同时出声音', response_format: '格式', output_format: '格式', fps: '帧率', target_fps: '帧率', negative_prompt: '不要出现', scale: '放大倍数' }
+const MODES = { text_to_video: '按文字生成', image_to_video: '从首帧图生成', keyframe: '首尾帧', keyframes: '首尾帧', reference_to_video: '参考图生成', omni_ref: '参考图生成', multi_ref: '参考图生成', first_last_frame: '首尾帧', omni_dubbing: '按描述生成声音', video_edit: '改视频', t2v: '按文字生成', i2v: '从首帧图生成' }
+const said = (k, v) => (v === true ? '是' : v === false ? '否' : k === 'mode' ? MODES[v] || v : /^(duration|seconds|max_duration_seconds)$/.test(k) && !isNaN(v) ? `${v} 秒` : String(v))
+const part = (t, n, ...x) => h('section', { class: 'gen' }, h('h3', {}, t, n ? h('small', {}, n) : ''), x)
+const gone = (t) => h('p', { class: 'gen-none' }, t)
+const copy = (t) => link('复制', () => toClip(t))
+/** 看一份素材或成品：图片点开看原图；打不开就说已经失效 */
+function shown(type, src, name) {
+  const lost = (e) => e.target.closest('.gen-it').replaceChildren(gone('文件已失效')), at = { src, onerror: lost }
+  return h('div', { class: `gen-it ${type}` }, type === 'image' ? h('a', { href: src, target: '_blank', rel: 'noreferrer' }, h('img', { ...at, alt: name, loading: 'lazy' })) : type === 'video' ? h('video', { ...at, controls: true, playsinline: true, preload: 'metadata' }) : h('audio', { ...at, controls: true, preload: 'metadata' }))
+}
+const json = (t) => { try { return JSON.stringify(JSON.parse(t), null, 2) } catch { return t } }
+/** 和中转站的一次往来：发出去的参数、收到的返回 */
+function wire(c, open) {
+  const bad = c.error || c.status >= 400, body = (t, x) => h('div', { class: 'wire-b' }, h('div', {}, h('b', {}, t), copy(json(x))), h('pre', {}, json(x)))
+  return h('details', { class: 'wire', open }, h('summary', {}, h('b', {}, c.method === 'POST' ? '提交生成' : '查询结果'), h('span', { class: bad ? 'red' : '' }, c.status || '没有回应'), h('span', {}, c.ms < 1000 ? `${c.ms} 毫秒` : `${(c.ms / 1000).toFixed(1)} 秒`), h('time', {}, clock(c.at, true))),
+    h('code', {}, `${c.method} ${c.path}`), c.error && h('p', { class: 'oops' }, c.error), c.req && body('请求参数', c.req), c.res && body('返回结果', c.res), c.n > 1 && h('p', { class: 'dim small' }, `一共查了 ${num(c.n)} 次，这里是最近一次。`))
+}
 async function detail(id, done) {
-  const r = await get(`/admin/records/${id}`), src = `/api/admin/records/${id}/file`, wait = r.stage === 'queued' && /^(video|image|redo|trial|preview)$/.test(r.kind)
-  const v = await modal(r.title || r.kind_name, h('div', { class: 'rec' }, r.media === 'image' ? h('img', { src, alt: '生成的图片' }) : r.media === 'video' ? h('video', { src, controls: true, playsinline: true, preload: 'metadata' }) : '',
-    r.status === 'failed' && h('p', { class: 'oops' }, r.error || '没有给出原因。'), kv('结果', state(r.status, STAGE[r.stage] || r.stage)), kv('用户', nobody(r)), kv('类型', r.kind_name), r.film && kv('影片', `《${r.film}》`), r.model && kv('模型', r.model), r.ms > 0 && r.kind !== 'image' && kv('时长', `${Math.round(r.ms / 100) / 10} 秒`), (r.ratio || r.tier) && kv('规格', [r.ratio, r.tier].filter(Boolean).join('，')), r.refs > 0 && kv('参考图', `${r.refs} 张`), kv('点数', num(r.points)), kv('开始', clock(r.at, true)), took(r) && kv('用时', took(r)), r.note && kv('备注', r.note), r.task && kv('中转站任务号', h('code', {}, r.task)), r.prompt && h('details', {}, h('summary', {}, '提示词'), h('p', { class: 'pre small' }, r.prompt))), [wait && ['停下，不生成了', 'stop'], ['关闭', null, 'p']].filter(Boolean), !!r.media)
+  const r = await get(`/admin/records/${id}`), src = `/api/admin/records/${id}`, wait = r.stage === 'queued' && /^(video|image|redo|trial|preview)$/.test(r.kind), fail = r.status === 'failed'
+  const cells = [['模型', r.model], ...Object.entries(r.params || {}).filter(([k]) => PARAM[k]).map(([k, v]) => [PARAM[k], said(k, v)]), ['点数', num(r.points)], ['用时', took(r)]].filter(([, v]) => v)
+  const v = await modal('生成记录', h('div', { class: 'rec' },
+    h('div', { class: 'rec-top' }, r.name ? h('a', { href: `#/admin/users/${r.user}` }, r.name) : h('span', {}, nobody(r)), h('span', {}, r.kind_name), r.film && h('span', {}, `《${r.film}》`), h('time', {}, clock(r.at, true)), state(r.status, STAGE[r.stage] || r.stage)),
+    fail && h('p', { class: 'gen-bad' }, r.error || '没有给出原因。'),
+    part('生成结果', r.media.length > 1 && r.media.length, r.media.length ? h('div', { class: 'gen-out' + (r.media.length > 1 ? ' many' : '') }, r.media.map((t, n) => shown(t, `${src}/file?n=${n}`, '生成的结果'))) : gone(fail ? '没有做成，没有结果' : r.status === 'cancelled' ? '已取消，没有结果' : r.status === 'done' ? '文件已失效，或已经被删掉' : '还在生成')),
+    r.kind !== 'export' && part('提示词', '', r.prompt ? [h('p', { class: 'gen-say' }, r.prompt), copy(r.prompt)] : gone(r.title || '没有提示词')),
+    r.kind !== 'export' && part('输入素材', r.inputs.length, r.inputs.length ? h('div', { class: 'gen-in' }, r.inputs.map((x, n) => h('figure', {}, x.type ? shown(x.type, `${src}/input/${n}`, x.name || `素材 ${n + 1}`) : gone('素材已失效'), h('figcaption', {}, x.name || `素材 ${n + 1}`)))) : gone(/^s_/.test(r.kind) && !r.calls.length ? '没有留下素材记录' : '只用了文字，没有上传素材')),
+    part('生成参数', '', h('dl', { class: 'gen-set' }, cells.map(([k, x]) => h('div', {}, h('dt', {}, k), h('dd', {}, x))))),
+    r.model_id && r.model_id !== 'preview' && part('模型调用', '请求和返回', r.calls.length ? r.calls.map((c, i) => wire(c, c.method === 'POST' && i === 0)) : gone(wait ? '还没有提交' : '没有留下调用记录：这条早于这个版本，或已超过 90 天')),
+    part('技术信息', '', kv('记录编号', h('code', {}, r.id)), r.task && kv('中转站任务号', h('code', {}, r.task)), r.model_id && kv('模型编号', h('code', {}, r.model_id)), r.note && kv('备注', r.note)),
+    h('p', { class: 'dim small' }, '密钥已隐藏，太长的内容截短了。')), [wait && ['停下，不生成了', 'stop'], ['关闭', null, 'p']].filter(Boolean), true)
   if (v === 'stop' && (await confirm('停下这一条？', `“${r.title}”还在排队。停下后不会生成，点数会退回给对方。`, '停下'))) { await post(`/admin/records/${id}/stop`); toast('已停下，点数退回了。'); await done?.() }
 }
+
+// ---------- 按模型统计 ----------
+/** 一个模型一行：成功、失败、进行中的比例，次数和点数。点一行看它的生成记录 */
+const uses = (l, f, who) => h('div', { class: 'uses' }, l.map((m) => { const w = (n) => `width:${(n / m.calls) * 100}%`; return h('button', { type: 'button', onclick: () => go('records', { ...f, model: m.id }) }, h('span', { class: 'use-n' }, h('b', {}, m.name), h('small', {}, m.kinds.join('、'))),
+  h('span', { class: 'use-b', role: 'img', 'aria-label': `成功 ${m.done}，失败 ${m.failed}，进行中 ${m.running}` }, h('i', { style: w(m.done) }), h('i', { class: 'x', style: w(m.failed) }), h('i', { class: 'r', style: w(m.running) })),
+  h('span', { class: 'use-s' }, [`成功 ${num(m.done)}`, `失败 ${num(m.failed)}`, m.running && `进行中 ${num(m.running)}`, m.ms && `平均等 ${Math.max(1, Math.round(m.ms / 1000))} 秒`, who && m.users && `${num(m.users)} 人用过`, `最近 ${clock(m.last)}`].filter(Boolean).map((t) => h('span', {}, t))),
+  h('span', { class: 'use-f' }, h('b', {}, `${num(m.calls)} 次`), h('small', {}, `${num(m.points)} 点`))) }))
+async function models(ok) {
+  const f = mind('models'), l = await get(`/admin/models?${query({ days: f.days, user: f.user })}`), us = await people('models'); if (!ok()) return
+  const sum = (k) => l.reduce((a, m) => a + m[k], 0), end = sum('done') + sum('failed'), set = (k) => (v) => { mind('models', { ...f, [k]: v }); M.again() }, stat = (t, n, s) => h('div', { class: 'stat' }, h('span', {}, t), h('strong', {}, n), h('small', {}, s))
+  return [head('模型', badge(`用过 ${num(l.length)} 个`), h('a', { class: 'btn s', href: '#/settings' }, '选用模型')), h('div', { class: 'sift' }, select(us, f.user || '', set('user'), '', '用户'), select(RANGE, f.days || '', set('days'), '', '时间')),
+    l.length ? [h('div', { class: 'stats' }, stat('用过的模型', num(l.length), '点一个看它的记录'), stat('生成', num(sum('calls')), sum('running') ? `${num(sum('running'))} 条正在进行` : '现在没有在生成的'), stat('成功率', end ? `${Math.round((sum('done') / end) * 1000) / 10}%` : '还没有', `失败 ${num(sum('failed'))} 条`), stat('用掉的点数', num(sum('points')), '已扣除退回的')), h('section', { class: 'card' }, uses(l, { user: f.user || '', days: f.days || '' }, !f.user))]
+      : h('div', { class: 'none' }, h('p', {}, f.user || f.days ? '这个范围里还没有用过模型。' : '还没有人用过模型。生成图片、视频或声音后，会按模型统计在这里。'), (f.user || f.days) && btn('清除筛选', () => { mind('models', { user: '', days: '' }); M.again() }, 's'))]
+}
 async function records(ok) {
-  const us = await people('records'); if (!ok()) return
-  return browse('records', '生成记录', '/admin/records', { hint: '搜索内容、影片、用户、原因', filters: (f, set) => [select(us, f.user || '', set('user'), '', '用户'), select([['', '所有类型'], ['video', '视频'], ['redo', '重做片段'], ['trial', '试拍'], ['image', '图片'], ['voice', '配音'], ['music', '配乐'], ['fx', '音效'], ['preview', '分镜预演'], ['export', '导出'], ['s_image', '工作室图片'], ['s_video', '工作室视频'], ['s_edit', '工作室改视频'], ['s_upscale', '工作室放大'], ['s_audio', '工作室声音']], f.kind || '', set('kind'), '', '类型'), select([['', '所有结果'], ['running', '进行中'], ['done', '完成'], ['failed', '失败'], ['cancelled', '已取消']], f.status || '', set('status'), '', '结果'), select(RANGE, f.days || '', set('days'), '', '时间')],
+  const [us, ms] = await Promise.all([people('records'), get('/admin/models').catch((e) => { if (e.status === 401) throw e; return [] })]); if (!ok()) return
+  const at = F.records?.model, all = [['', '所有模型'], ...ms.map((m) => [m.id, m.name]), ...(at && !ms.some((m) => m.id === at) ? [[at, at]] : [])]
+  return browse('records', '生成记录', '/admin/records', { hint: '搜索内容、影片、用户、原因', filters: (f, set) => [select(us, f.user || '', set('user'), '', '用户'), select([['', '所有类型'], ['video', '视频'], ['redo', '重做片段'], ['trial', '试拍'], ['image', '图片'], ['voice', '配音'], ['music', '配乐'], ['fx', '音效'], ['preview', '分镜预演'], ['export', '导出'], ['s_image', '工作室图片'], ['s_video', '工作室视频'], ['s_edit', '工作室改视频'], ['s_upscale', '工作室放大'], ['s_audio', '工作室声音']], f.kind || '', set('kind'), '', '类型'), select(all, f.model || '', set('model'), '', '模型'), select([['', '所有结果'], ['running', '进行中'], ['done', '完成'], ['failed', '失败'], ['cancelled', '已取消']], f.status || '', set('status'), '', '结果'), select(RANGE, f.days || '', set('days'), '', '时间')],
     columns: RECORD(), open: (r, load) => act(() => detail(r.id, load))(), empty: '还没有人生成过。用户生成图片、视频、声音或导出成片后，会出现在这里。', live: (r) => r.status === 'running' })
 }
 
@@ -173,5 +219,5 @@ export async function open(p, ok) {
     let v; try { v = await person(p[2], ok) } catch (e) { if (e.status !== 404) throw e; v = [h('a', { class: 'back', href: '#/admin/users' }, '‹ 所有用户'), h('div', { class: 'none' }, h('p', {}, '没有这位用户，可能已经删除了。'))] }
     return ok() && show('用户', 'users', v)
   }
-  const v = await { overview, users, records, points, logs }[at](ok); if (ok()) show(NAV.find((x) => x[0] === at)[1], at, v)
+  const v = await { overview, users, records, models, points, logs }[at](ok); if (ok()) show(NAV.find((x) => x[0] === at)[1], at, v)
 }

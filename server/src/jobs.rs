@@ -180,6 +180,8 @@ fn usual(a: &App, model: &str, kind: &str) -> Option<i64> { let l: Vec<i64> = a.
 fn called(a: &App, id: &str) -> String { if id == "preview" { return "分镜预演".into() } a.kv("relay_models")["list"].as_array().and_then(|l| l.iter().find(|m| m["id"] == id)?["name"].as_str().map(String::from)).unwrap_or_else(|| id.into()) }
 /// 模型编号换成名字
 pub fn names(a: &App) -> impl Fn(&str) -> String { let l: HashMap<String, String> = a.kv("relay_models")["list"].as_array().map(|l| l.iter().filter_map(|m| Some((m["id"].as_str()?.to_string(), m["name"].as_str()?.to_string()))).collect()).unwrap_or_default(); move |id| if id == "preview" { "分镜预演".into() } else { l.get(id).cloned().unwrap_or_else(|| id.into()) } }
+/// 和这个模型同名的所有编号，加上名字本身：画图的任务单里记的是名字
+pub fn same(a: &App, id: &str) -> Vec<String> { let name = names(a)(id); let mut o: Vec<String> = a.kv("relay_models")["list"].as_array().into_iter().flatten().filter(|m| m["name"] == name.as_str()).filter_map(|m| m["id"].as_str().map(String::from)).collect(); o.extend([id.to_string(), name]); o }
 /// 管理员替人停下还在排队的一段，点数照常退回
 pub fn stop_queued(a: &App, seg: &str) -> R<bool> { let st: Option<String> = a.db().query_row("SELECT status FROM segments WHERE id=?", [seg], |r| r.get(0)).optional()?; Ok(st.as_deref() == Some("queued") && finish(a, seg, "cancelled", "管理员停下了", "", "")?) }
 pub fn view(a: &App, user: &str, id: &str) -> R<Value> {

@@ -14,6 +14,9 @@ use tower::ServiceExt;
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY, at INT NOT NULL, level TEXT NOT NULL, kind TEXT NOT NULL, user TEXT NOT NULL, name TEXT NOT NULL, act TEXT NOT NULL, detail TEXT NOT NULL, ip TEXT NOT NULL, via TEXT NOT NULL, n INT NOT NULL DEFAULT 1, target TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS calls(id TEXT PRIMARY KEY, at INT NOT NULL, updated INT NOT NULL, user TEXT NOT NULL, project TEXT NOT NULL, kind TEXT NOT NULL, model TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL, points INT NOT NULL);
+CREATE TABLE IF NOT EXISTS wire(id INTEGER PRIMARY KEY, at INT NOT NULL, key TEXT NOT NULL, task TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL, status INT NOT NULL, ms INT NOT NULL, req TEXT NOT NULL, res TEXT NOT NULL, error TEXT NOT NULL, urls TEXT NOT NULL, refs TEXT NOT NULL, n INT NOT NULL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS wire_key ON wire(key);
+CREATE INDEX IF NOT EXISTS wire_task ON wire(task);
 CREATE INDEX IF NOT EXISTS logs_at ON logs(at);
 CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
 CREATE INDEX IF NOT EXISTS jobs_at ON jobs(created);
@@ -69,7 +72,8 @@ fn system(a: &App) {
 }
 fn prune(a: &App) -> anyhow::Result<()> {
     let t = now(); let db = a.db(); db.execute("DELETE FROM logs WHERE at<?", [t - KEEP.0])?; for (k, _) in LOG_KINDS { db.execute("DELETE FROM logs WHERE kind=?1 AND id<=(SELECT id FROM logs WHERE kind=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)", params![k, KEEP.1])?; }
-    db.execute("UPDATE calls SET status='failed',error='一直没有等到结果',updated=? WHERE status='running' AND at<?", [t, t - DAY])?; Ok(())
+    db.execute("UPDATE calls SET status='failed',error='一直没有等到结果',updated=? WHERE status='running' AND at<?", [t, t - DAY])?;
+    db.execute("DELETE FROM wire WHERE at<? OR id<=coalesce((SELECT id FROM wire ORDER BY id DESC LIMIT 1 OFFSET 20000),0)", [t - KEEP.0])?; Ok(())
 }
 /// 工作室没再来问的那些（引擎重启、页面关了），自己去中转站问一声，别让它们一直挂着
 async fn settle(a: &App) {
@@ -118,6 +122,62 @@ pub struct Call<'a> { pub id: &'a str, pub user: &'a str, pub project: &'a str, 
 pub fn began(a: &App, c: Call) { let t = now(); if let Err(e) = a.db().execute("INSERT OR IGNORE INTO calls VALUES(?,?,?,?,?,?,?,?,'running','',?)", params![c.id, t, t, c.user, c.project, c.kind, c.model, cut(c.title, 200), c.points]) { eprintln!("生成记录没有存上：{e}") } }
 pub fn ended(a: &App, id: &str, r: Result<(), &str>) { let (s, e) = match r { Ok(()) => ("done", ""), Err(e) => ("failed", e) }; if let Err(e) = a.db().execute("UPDATE calls SET status=?,error=?,updated=?,points=CASE WHEN ?1='failed' THEN 0 ELSE points END WHERE id=? AND status='running'", params![s, clean(e), now(), id]) { eprintln!("生成记录没有存上：{e}") } }
 
+// ---------- 和中转站的每一次往来 ----------
+/// key 是这条生成的编号（提交时的幂等键），task 是中转站给的任务号
+pub struct Wire<'a> { pub key: &'a str, pub task: &'a str, pub path: &'a str, pub body: Option<&'a Value>, pub at: i64, pub r: Result<(u16, &'a Value), &'a str>, pub urls: &'a [String] }
+/// 按字段处理，提示词里的普通字不会被误伤，出来的还是完整的 JSON：密钥抹掉，网址去掉带签名的尾巴，太长的和内嵌的文件截短
+fn brief(v: &Value, max: usize) -> Value {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]{12,}|\bsk-[A-Za-z0-9_-]{16,}").unwrap());
+    let hush = |k: &str| { let k = k.to_lowercase().replace(['-', '_'], ""); ["apikey", "token", "accesstoken", "password", "secret", "authorization"].contains(&&k[..]) };
+    match v {
+        Value::String(s) if s.starts_with("data:") => json!(format!("{}…（内嵌文件，已省略）", s.chars().take(40).collect::<String>())),
+        Value::String(s) if s.starts_with("http") && !s.contains(char::is_whitespace) && s.contains('?') => json!(format!("{}?…", s.split('?').next().unwrap_or(""))),
+        Value::String(s) => json!(RE.replace_all(&cut(s, max), "${1}***")), Value::Array(l) => l.iter().take(200).map(|v| brief(v, max)).collect(),
+        Value::Object(o) => Value::Object(o.iter().map(|(k, v)| (k.clone(), if v.is_string() && hush(k) { json!("***") } else { brief(v, max) })).collect()), v => v.clone(),
+    }
+}
+fn text_of(v: &Value) -> String { let mut t = String::new(); for max in [12_000, 2_000, 200] { t = brief(v, max).to_string(); if t.len() < 120_000 { return t } } cut(&t, 40_000) }
+/// 请求里用到的参考素材：本站 /ref/ 下的文件名
+fn refs_in(v: &Value, out: &mut Vec<String>) {
+    match v { Value::String(s) => if let Some((_, n)) = s.rsplit_once("/ref/") && s.starts_with("http") && n.len() < 60 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.') && !out.iter().any(|x| x == n) { out.push(n.into()) }, Value::Array(l) => l.iter().for_each(|x| refs_in(x, out)), Value::Object(o) => o.values().for_each(|x| refs_in(x, out)), _ => {} }
+}
+pub fn wire(a: &App, w: Wire) {
+    let (status, res, error) = match w.r { Ok((c, v)) => (c, text_of(v), String::new()), Err(e) => (0, String::new(), clean(e)) }; let ms = now() - w.at; let bad = status == 0 || status >= 400; let urls = json!(w.urls).to_string();
+    let r = if let Some(b) = w.body { let mut refs = vec![]; refs_in(b, &mut refs); let (req, refs) = (text_of(b), json!(refs).to_string()); a.db().execute("INSERT INTO wire(at,key,task,method,path,status,ms,req,res,error,urls,refs) VALUES(?,?,?,'POST',?,?,?,?,?,?,?,?)", params![w.at, w.key, w.task, w.path, status, ms, req, res, error, urls, refs]) }
+        // 查进度会查很多次：正常的留最近一次，出错的也留最近一次，各记次数
+        else { let db = a.db(); match db.execute("UPDATE wire SET at=?,status=?,ms=?,res=?,error=?,urls=?,n=n+1 WHERE task=? AND method='GET' AND (status=0 OR status>=400)=?", params![w.at, status, ms, res, error, urls, w.task, bad]) { Ok(0) => db.execute("INSERT INTO wire(at,key,task,method,path,status,ms,req,res,error,urls,refs) VALUES(?1,coalesce((SELECT key FROM wire WHERE task=?2 AND method='POST' LIMIT 1),''),?2,'GET',?3,?4,?5,'',?6,?7,?8,'[]')", params![w.at, w.task, w.path, status, ms, res, error, urls]), r => r } };
+    if let Err(e) = r { eprintln!("模型调用记录没有存上：{e}") }
+}
+/// 一条生成记录对应的往来，按先后排
+fn wires(a: &App, id: &str) -> R<Vec<Value>> {
+    let db = a.db(); let bare = id.strip_prefix("x_").unwrap_or(id); let task = id.strip_prefix("v_").or(id.strip_prefix("a_")).unwrap_or("");
+    let mut s = db.prepare("SELECT at,method,path,status,ms,req,res,error,urls,refs,n FROM wire WHERE key=?1 OR (key>?1||'-' AND key<?1||'.') OR (?2<>'' AND task=?2) OR task IN (SELECT external FROM segments WHERE id=?1 AND external<>'') ORDER BY method DESC,id LIMIT 60")?;
+    Ok(s.query_map([bare, task], |r| { let j = |i: usize| -> rusqlite::Result<Value> { Ok(serde_json::from_str(&r.get::<_, String>(i)?).unwrap_or_default()) }; Ok(json!({"at": r.get::<_, i64>(0)?, "method": r.get::<_, String>(1)?, "path": r.get::<_, String>(2)?, "status": r.get::<_, i64>(3)?, "ms": r.get::<_, i64>(4)?, "req": r.get::<_, String>(5)?, "res": r.get::<_, String>(6)?, "error": r.get::<_, String>(7)?, "urls": j(8)?, "refs": j(9)?, "n": r.get::<_, i64>(10)?})) })?.collect::<Result<_, _>>()?)
+}
+fn urls_of(l: &[Value]) -> Vec<String> { let mut o: Vec<String> = vec![]; for u in l.iter().flat_map(|w| w["urls"].as_array().into_iter().flatten()).filter_map(|u| u.as_str()) { if !o.iter().any(|x| x == u) { o.push(u.into()) } } o }
+/// 参考素材：做镜头和图片的留着原文件，工作室的只有临时链接（三天后清掉）
+fn inputs(a: &App, id: &str, l: &[Value]) -> R<Vec<(String, Option<std::path::PathBuf>)>> {
+    let p: Option<String> = a.db().query_row("SELECT payload FROM segments WHERE id=?", [id], |r| r.get(0)).optional()?;
+    if let Some(p) = p { let p: Value = serde_json::from_str(&p).unwrap_or_default(); return Ok(p["refs"].as_array().into_iter().flatten().map(|r| (r[1].as_str().unwrap_or("参考图").into(), media::file_of(a, r[0].as_str().unwrap_or("")))).collect()) }
+    Ok(l.iter().flat_map(|w| w["refs"].as_array().into_iter().flatten()).filter_map(|x| x.as_str()).fold(vec![], |mut o: Vec<&str>, x| { if !o.contains(&x) { o.push(x) } o }).into_iter().map(|n| (String::new(), Some(a.dir.join("refs").join(n)).filter(|f| f.is_file()))).collect())
+}
+fn sort_of(f: &std::path::Path) -> String { mime_guess::from_path(f).first_raw().map(|m| m.split('/').next().unwrap_or("").to_string()).unwrap_or_default() }
+
+// ---------- 按模型统计 ----------
+/// 画图的任务单里记的是模型名字，别处记的是编号：同一个模型并成一行，编号优先
+fn usage(a: &App, q: &HashMap<String, String>) -> R<Vec<Value>> {
+    #[derive(Default)] struct Use { id: String, kinds: Vec<String>, users: std::collections::HashSet<String>, n: [i64; 5], last: i64, ms: i64, timed: i64 }
+    let mut w = Where::new(); w.eq("user", q.get("user")).since(q); let names = jobs::names(a); let mut m: HashMap<String, Use> = HashMap::new(); let db = a.db();
+    let mut s = db.prepare(&format!("SELECT model,kind,user,count(*),sum(status='done'),sum(status='failed'),sum(status='running'),sum(points),max(at),sum(CASE WHEN status='done' AND updated>at THEN updated-at ELSE 0 END),sum(status='done' AND updated>at) FROM {RECORDS} WHERE model NOT IN ('','preview') AND {} GROUP BY model,kind,user", w.text()))?; let mut l = s.query(rusqlite::params_from_iter(&w.args))?;
+    while let Some(r) = l.next()? {
+        let id: String = r.get(0)?; let name = names(&id); let u = m.entry(name.clone()).or_default(); if u.id.is_empty() || id != name { u.id = id } let k = named(&KINDS, &r.get::<_, String>(1)?); if !u.kinds.contains(&k) { u.kinds.push(k) } let who: String = r.get(2)?; if !who.is_empty() { u.users.insert(who); }
+        for i in 0..5 { u.n[i] += r.get::<_, i64>(3 + i)? } u.last = u.last.max(r.get(8)?); u.ms += r.get::<_, i64>(9)?; u.timed += r.get::<_, i64>(10)?;
+    }
+    let mut o: Vec<(String, Use)> = m.into_iter().collect(); o.sort_by(|a, b| b.1.n[0].cmp(&a.1.n[0]).then(a.0.cmp(&b.0)));
+    Ok(o.into_iter().map(|(name, u)| json!({"name": name, "id": u.id, "kinds": u.kinds, "calls": u.n[0], "done": u.n[1], "failed": u.n[2], "running": u.n[3], "points": u.n[4], "last": u.last, "users": u.users.len(), "ms": if u.timed > 0 { u.ms / u.timed } else { 0 }})).collect())
+}
+pub async fn models(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R { Ok(Json(json!(usage(&a, &q)?))) }
+
 // ---------- 查 ----------
 type Q = Query<HashMap<String, String>>;
 struct Where { sql: Vec<String>, args: Vec<Sql> }
@@ -162,7 +222,7 @@ const RECORDS: &str = "(SELECT x.*,u.name AS name,p.title AS film FROM (
  UNION ALL SELECT id,created,created,user,project,'export','','导出成片',status,CASE WHEN status IN ('done','failed') THEN status ELSE 'running' END,error,0,CASE WHEN status='done' THEN 1 ELSE 0 END FROM exports
  UNION ALL SELECT id,at,updated,user,project,kind,model,title,status,status,error,points,0 FROM calls) x LEFT JOIN users u ON u.id=x.user LEFT JOIN projects p ON p.id=x.project)";
 pub async fn records(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R<Response> {
-    let mut w = Where::new(); w.eq("user", q.get("user")).eq("kind", q.get("kind")).eq("status", q.get("status")).since(&q).find(&["title", "film", "name", "error", "model"], q.get("q"));
+    let mut w = Where::new(); w.eq("user", q.get("user")).eq("kind", q.get("kind")).eq("status", q.get("status")).since(&q).find(&["title", "film", "name", "error", "model"], q.get("q")); if let Some(m) = q.get("model").filter(|m| !m.is_empty()) { let l = jobs::same(&a, m); w.sql.push(format!("model IN ({})", vec!["?"; l.len()].join(","))); w.args.extend(l.into_iter().map(Into::into)) }
     let (mut v, total) = list(&a, &q, RECORDS, w, &["id", "at", "updated", "user", "name", "film", "kind", "model", "title", "stage", "status", "error", "points", "file"], "at DESC,id DESC")?; let m = jobs::names(&a);
     for x in &mut v { let id = x["model"].as_str().unwrap_or("").to_string(); x["model"] = json!(m(&id)); x["kind_name"] = json!(named(&KINDS, x["kind"].as_str().unwrap_or(""))); x["status_name"] = json!(named(&STATES, x["status"].as_str().unwrap_or(""))) }
     if q.contains_key("csv") { for x in &mut v { if x["name"].is_null() { x["name"] = json!(if x["kind"].as_str().is_some_and(|k| k.starts_with("s_")) { "工作室" } else { "已删除的用户" }) } } }
@@ -173,16 +233,36 @@ pub async fn record(Admin(_): Admin, State(a): State<S>, P(id): P<String>) -> R 
     let mut w = Where::new(); w.eq("id", Some(&id)); let (v, _) = list(&a, &HashMap::new(), RECORDS, w, &["id", "at", "updated", "user", "name", "film", "kind", "model", "title", "stage", "status", "error", "points", "file"], "at")?;
     let mut v = v.into_iter().next().ok_or_else(gone)?; let m = v["model"].as_str().unwrap_or("").to_string(); v["model"] = json!(jobs::names(&a)(&m)); v["model_id"] = json!(m); v["kind_name"] = json!(named(&KINDS, v["kind"].as_str().unwrap_or("")));
     let s: Option<(String, String, String, i64, i64)> = a.db().query_row("SELECT s.payload,s.external,s.note,s.start_ms,s.end_ms FROM segments s WHERE s.id=?", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
-    if let Some((p, ext, note, from, to)) = s { let p: Value = serde_json::from_str(&p).unwrap_or_default(); let r = &p["request"]; v["prompt"] = r["prompt"].clone(); v["refs"] = json!(p["refs"].as_array().map_or(0, |l| l.len())); v["task"] = json!(ext); v["note"] = json!(note); v["ms"] = json!(to - from); v["ratio"] = r["ratio"].clone(); v["tier"] = r["resolution"].clone() }
-    v["media"] = json!(result_file(&a, &id)?.and_then(|f| mime_guess::from_path(f).first_raw().map(|m| m.split('/').next().unwrap_or("").to_string()))); Ok(Json(v))
+    if let Some((p, ext, note, from, to)) = s { let p: Value = serde_json::from_str(&p).unwrap_or_default(); let r = &p["request"]; v["prompt"] = r["prompt"].clone(); v["params"] = params_of(r); v["task"] = json!(ext); v["note"] = json!(note); v["ms"] = json!(to - from) }
+    let l = wires(&a, &id)?;
+    if v["prompt"].is_null() && let Some(r) = l.iter().find_map(|w| serde_json::from_str::<Value>(w["req"].as_str()?).ok()) { v["prompt"] = ["prompt", "input", "text"].iter().map(|k| &r[*k]).find(|x| x.is_string()).cloned().unwrap_or_default(); v["params"] = params_of(&r) }
+    v["inputs"] = json!(inputs(&a, &id, &l)?.into_iter().map(|(n, f)| json!({"name": n, "type": f.as_deref().map(sort_of)})).collect::<Vec<_>>());
+    let kind = v["kind"].as_str().unwrap_or("").to_string(); v["media"] = match result_file(&a, &id)? { Some(f) => json!([sort_of(&f)]), None if kind.starts_with("s_") => json!(urls_of(&l).iter().map(|_| match &kind[..] { "s_image" => "image", "s_audio" => "audio", _ => "video" }).collect::<Vec<_>>()), None => json!([]) };
+    v["calls"] = json!(l.into_iter().map(|mut w| { if let Some(o) = w.as_object_mut() { o.remove("urls"); o.remove("refs"); } w }).collect::<Vec<_>>()); Ok(Json(v))
 }
+/// 提示词和素材以外的生成参数
+fn params_of(r: &Value) -> Value { Value::Object(r.as_object().into_iter().flatten().filter(|(k, v)| !["prompt", "input", "text", "model"].contains(&k.as_str()) && !k.contains("url") && (v.is_number() || v.is_boolean() || v.as_str().is_some_and(|s| !s.is_empty() && s.len() < 200))).map(|(k, v)| (k.clone(), v.clone())).collect()) }
 fn result_file(a: &App, id: &str) -> R<Option<std::path::PathBuf>> {
     let s: Option<String> = a.db().query_row("SELECT asset FROM segments WHERE id=? AND asset<>''", [id], |r| r.get(0)).optional()?; if let Some(x) = s { return Ok(media::file_of(a, &x)) }
+    if id.starts_with("ast_") { return Ok(media::file_of(a, id)) }
     let f: Option<String> = a.db().query_row("SELECT files FROM exports WHERE id=? AND status='done'", [id], |r| r.get(0)).optional()?;
     Ok(f.and_then(|f| serde_json::from_str::<Value>(&f).ok()).and_then(|f| f.as_array()?.iter().find(|x| x["kind"] == "video")?["file"].as_str().map(String::from)).map(|n| a.dir.join("exports").join(id).join(n)).filter(|p| p.is_file()))
 }
-/// 一条记录做出来的那张图、那段片子。只给得出生成的结果，给不出用户上传的东西
-pub async fn record_file(Admin(_): Admin, State(a): State<S>, P(id): P<String>, r: Request) -> R<Response> { let f = result_file(&a, &id)?.ok_or_else(gone)?; let mut o = tower_http::services::ServeFile::new(f).oneshot(r).await.into_response(); o.headers_mut().insert(header::CACHE_CONTROL, "private, no-cache".parse().unwrap()); Ok(o) }
+async fn send(a: &App, f: std::path::PathBuf, q: &HashMap<String, String>, r: Request) -> R<Response> {
+    let id = f.file_stem().and_then(|x| x.to_str()).unwrap_or("").to_string(); let f = match q.get("w").and_then(|w| w.parse().ok()).filter(|w| media::THUMBS.contains(w)) { Some(w) if id.starts_with("ast_") => media::thumb(a, &id, &f, w).await.unwrap_or(f), _ => f };
+    let mut o = tower_http::services::ServeFile::new(f).oneshot(r).await.into_response(); o.headers_mut().insert(header::CACHE_CONTROL, "private, no-cache".parse().unwrap()); Ok(o)
+}
+/// 一条记录做出来的图、片子、声音。工作室的成品在中转站，这里代为转发，过期了就没有了
+pub async fn record_file(Admin(_): Admin, State(a): State<S>, P(id): P<String>, Query(q): Q, r: Request) -> R<Response> {
+    if let Some(f) = result_file(&a, &id)? { return send(&a, f, &q, r).await }
+    if !["v_", "a_", "i_"].iter().any(|k| id.starts_with(k)) { return Err(gone()) }
+    let u = urls_of(&wires(&a, &id)?).into_iter().nth(q.get("n").and_then(|n| n.parse().ok()).unwrap_or(0)).filter(|u| u.starts_with("https://") || u.starts_with("http://")).ok_or_else(gone)?;
+    let guess = reqwest::Url::parse(&u).ok().and_then(|u| mime_guess::from_path(u.path()).first_raw()).unwrap_or(""); let mut g = a.http.get(u).timeout(std::time::Duration::from_secs(900)); if let Some(x) = r.headers().get(header::RANGE) { g = g.header(header::RANGE, x) }
+    let x = g.send().await.ok().filter(|x| x.status().is_success()).ok_or_else(gone)?; let mut o = Response::builder().status(x.status()).header(header::CACHE_CONTROL, "private, no-cache").header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
+    let ct = x.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or(""); let media = |t: &&str| !t.contains("svg") && ["image/", "video/", "audio/"].iter().any(|k| t.starts_with(k)); o = o.header(header::CONTENT_TYPE, [ct, guess].into_iter().find(media).unwrap_or("application/octet-stream"));
+    for k in [header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES] { if let Some(v) = x.headers().get(&k) { o = o.header(k, v) } } Ok(o.body(axum::body::Body::from_stream(x.bytes_stream())).map_err(anyhow::Error::from)?)
+}
+pub async fn record_input(Admin(_): Admin, State(a): State<S>, P((id, n)): P<(String, usize)>, Query(q): Q, r: Request) -> R<Response> { let l = wires(&a, &id)?; let f = inputs(&a, &id, &l)?.into_iter().nth(n).and_then(|x| x.1).ok_or_else(gone)?; send(&a, f, &q, r).await }
 /// 替用户停下还在排队的；已经交给中转站的停不了，照实说
 pub async fn stop(Admin(me): Admin, State(a): State<S>, P(id): P<String>) -> R {
     let (uid, who, title): (String, String, String) = a.db().query_row("SELECT j.user,coalesce(u.name,''),s.title FROM segments s JOIN jobs j ON j.id=s.job LEFT JOIN users u ON u.id=j.user WHERE s.id=?", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?.ok_or_else(gone)?;
@@ -234,7 +314,7 @@ pub async fn overview(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R {
 }
 pub fn routes() -> axum::Router<S> {
     use axum::routing::{get, post};
-    axum::Router::new().route("/admin/overview", get(overview)).route("/admin/records", get(records)).route("/admin/records/{id}", get(record)).route("/admin/records/{id}/file", get(record_file)).route("/admin/records/{id}/stop", post(stop)).route("/admin/ledger", get(ledger)).route("/admin/logs", get(logs)).route("/admin/users/{id}", get(user)).route("/admin/users/{id}/logout", post(sign_out))
+    axum::Router::new().route("/admin/overview", get(overview)).route("/admin/records", get(records)).route("/admin/records/{id}", get(record)).route("/admin/records/{id}/file", get(record_file)).route("/admin/records/{id}/input/{n}", get(record_input)).route("/admin/models", get(models)).route("/admin/records/{id}/stop", post(stop)).route("/admin/ledger", get(ledger)).route("/admin/logs", get(logs)).route("/admin/users/{id}", get(user)).route("/admin/users/{id}/logout", post(sign_out))
 }
 
 #[cfg(test)]
@@ -273,5 +353,22 @@ mod tests {
         let l: Value = serde_json::from_str(&body(logs(boss(), State(a.clone()), q(&[("kind", "login"), ("level", "warn")])).await.unwrap()).await).unwrap(); assert_eq!((l["total"].as_i64(), l["items"][0]["n"].as_i64()), (Some(1), Some(9001))); prune(&a).unwrap();
         let u = user(boss(), State(a.clone()), P(id.clone())).await.unwrap().0; assert_eq!((u["films"].as_i64(), u["records"]["done"].as_i64()), (Some(1), Some(1)));
         a.db().execute("INSERT INTO sessions VALUES('x',?,?)", params![id, now() + 9999]).unwrap(); assert_eq!(sign_out(boss(), State(a.clone()), P(id.clone())).await.unwrap().0["devices"], 1); assert!(sign_out(boss(), State(a.clone()), P(me.clone())).await.is_err()); std::fs::remove_dir_all(d).unwrap();
+    }
+    #[tokio::test] async fn every_call_is_kept() {
+        let (a, d) = app(); let me = create_user(&a, "boss", "12345678", true, true).unwrap(); let boss = || Admin(user_of(&a, &me).unwrap()); let id = create_user(&a, "小林", "12345678", false, false).unwrap(); let p = new_project(&a.db(), &id, &crate::doc::Doc::blank()).unwrap();
+        let name = format!("{}.jpg", "a".repeat(48)); std::fs::create_dir_all(d.join("refs")).unwrap(); std::fs::write(d.join("refs").join(&name), b"x").unwrap();
+        let q1 = json!({"model": "m", "prompt": "雨夜", "duration": 5, "image_url": format!("https://x.cn/ref/{name}"), "api_key": "abcdefghijk", "note": "low-key lighting, secret:abcdef\"引号\"", "file": format!("data:image/png;base64,{}", "A".repeat(90_000))});
+        wire(&a, Wire { key: "k1", task: "t1", path: "/v1/videos", body: Some(&q1), at: now(), r: Ok((200, &json!({"id": "t1"}))), urls: &[] }); began(&a, Call { id: "v_t1", user: &id, project: &p.id, kind: "s_video", model: "m", title: "雨夜", points: 0 });
+        fn get<'a>(r: Result<(u16, &'a Value), &'a str>) -> Wire<'a> { Wire { key: "", task: "t1", path: "/v1/tasks/t1", body: None, at: now(), r, urls: &[] } }
+        for _ in 0..5 { wire(&a, get(Ok((200, &json!({"status": "running"}))))) } wire(&a, get(Err("中转站没有回应。"))); let u = ["https://x.cn/a.mp4".to_string()]; wire(&a, Wire { urls: &u, ..get(Ok((200, &json!({"status": "succeeded"})))) }); ended(&a, "v_t1", Ok(()));
+        let r = record(boss(), State(a.clone()), P("v_t1".into())).await.unwrap().0; let c = r["calls"].as_array().unwrap(); assert_eq!(c.len(), 3); assert_eq!((c[0]["method"].as_str(), c[1]["n"].as_i64(), c[2]["error"].as_str()), (Some("POST"), Some(6), Some("中转站没有回应。")));
+        let t = c[0]["req"].as_str().unwrap(); assert!(serde_json::from_str::<Value>(t).unwrap()["note"] == q1["note"]); assert!(!t.contains("abcdefghijk") && t.len() < 1000 && t.contains("雨夜"), "{t}"); assert_eq!((r["prompt"].as_str(), r["params"]["duration"].as_i64(), r["inputs"][0]["type"].as_str(), r["media"][0].as_str()), (Some("雨夜"), Some(5), Some("image"), Some("video"))); assert!(r["params"]["image_url"].is_null() && c[0]["urls"].is_null());
+        // 没收下的也查得到；画多张的几次提交算在同一条里，编号相近的不串
+        wire(&a, Wire { key: "k2", task: "", path: "/v1/videos", body: Some(&q1), at: now(), r: Ok((402, &json!({"error": "没钱"}))), urls: &[] }); began(&a, Call { id: "x_k2", user: "", project: "", kind: "s_video", model: "m", title: "", points: 0 }); ended(&a, "x_k2", Err("没钱")); assert_eq!(wires(&a, "x_k2").unwrap().len(), 1);
+        for k in ["i_9-0", "i_9-1", "i_99-0"] { wire(&a, Wire { key: k, task: k, path: "/v1/images", body: Some(&q1), at: now(), r: Ok((200, &json!({}))), urls: &[] }) } assert_eq!(wires(&a, "i_9").unwrap().len(), 2);
+        let m = models(boss(), State(a.clone()), q(&[])).await.unwrap().0; assert_eq!((m[0]["calls"].as_i64(), m[0]["done"].as_i64(), m[0]["failed"].as_i64(), m[0]["users"].as_i64()), (Some(2), Some(1), Some(1), Some(1))); assert_eq!(models(boss(), State(a.clone()), q(&[("user", &id)])).await.unwrap().0[0]["calls"], 1);
+        // 影片彻底删掉，它的调用记录一起删；工作室的留着
+        began(&a, Call { id: "ast_1", user: &id, project: &p.id, kind: "voice", model: "v", title: "", points: 0 }); wire(&a, Wire { key: "ast_1", ..get(Ok((200, &json!({})))) }); wire(&a, Wire { key: "ast_1", task: "t5", path: "/v1/audio/speech", body: Some(&q1), at: now(), r: Ok((200, &json!({}))), urls: &[] }); assert_eq!(wires(&a, "ast_1").unwrap().len(), 1); ended(&a, "ast_1", Ok(()));
+        crate::app::purge(&a, &id, &p.id).unwrap(); assert!(wires(&a, "ast_1").unwrap().is_empty()); assert_eq!(wires(&a, "x_k2").unwrap().len(), 1); std::fs::remove_dir_all(d).unwrap();
     }
 }

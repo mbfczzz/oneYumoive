@@ -18,7 +18,7 @@ fn oops(e: impl std::fmt::Display) -> E { err(422, "voice", format!("没有成�
 // ---------------------------------------------------------------- 声音
 /// 交一单声音任务，等它做完，存成文件
 pub async fn sound_file(a: &App, path: &str, body: &Value, dir: &Path, name: &str) -> Result<(PathBuf, Value), String> {
-    let id = relay::submit(a, path, body, &token(16)).await?; let t0 = now();
+    let id = relay::submit(a, path, body, &if name.starts_with("ast_") { name.to_string() } else { token(16) }).await?; let t0 = now();
     let url = loop { match relay::check(a, &id).await { relay::Task::Done { urls, .. } => break urls[0].clone(), relay::Task::Bad(e) => return Err(e), _ if now() - t0 > 300_000 => return Err(format!("中转站超过 5 分钟还没做完，任务号 {id}。")), _ => tokio::time::sleep(std::time::Duration::from_secs(2)).await } };
     let f = relay::fetch(a, &url, dir, name, "audio").await.map_err(|e| format!("{e}任务号 {id}。"))?;
     match media::probe(&f).await { Ok(i) if i["audio"] == true => Ok((f, i)), _ => { let _ = std::fs::remove_file(&f); Err("中转站给的不是声音文件。".into()) } }
