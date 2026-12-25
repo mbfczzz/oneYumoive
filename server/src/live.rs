@@ -86,7 +86,7 @@ pub fn clips(a: &App) -> Value { let v = state(a); json!(v["clips"].as_object().
 async fn model(a: &App) -> Result<(relay::Model, i64, &'static str), String> {
     if !relay::on(a) { return Err("还没有接入中转站。先在上面填好中转站地址和密钥。".into()) }
     if relay::public(a).is_none() { return Err("还没有填“本站公网地址”。中转站要从公网取到原图才能照着做，请先在上面填写。".into()) }
-    let m = relay::videos(a).await.into_iter().find(|m| m.id != "preview" && m.mode != "text" && (m.has("i2v") || m.has("keyframe"))).ok_or("勾选的视频模型里没有能照着一张图生成的。请在上面“做片子用的视频模型”里勾一个支持图生视频的。")?;
+    let m = relay::videos(a).await.into_iter().find(|m| m.id != "preview" && m.mode != "text" && (m.has("i2v") || m.has("keyframe"))).ok_or("勾选的视频模型里没有能照着一张图生成的。请在“选用的模型”的“视频”一行里勾一个支持图生视频的。")?;
     let want = state(a)["tier"].as_str().unwrap_or("720p").to_string();
     let tier = m.tiers.iter().find(|x| x.eq_ignore_ascii_case(&want)).or(m.tiers.iter().find(|x| x.eq_ignore_ascii_case("720p"))).or(m.tiers.first()).cloned().unwrap_or_default();
     let m = m.at(&tier); let secs = m.secs.iter().copied().find(|s| *s >= 5).or(m.secs.last().copied()).ok_or("这个模型没有可用的时长。")?;

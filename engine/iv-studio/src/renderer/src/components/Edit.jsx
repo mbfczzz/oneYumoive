@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useAgentDone } from '../agentFollow'
 import Stage from './Stage'
 import QuickBar from './AudioQuick'
 import TileDelete from './TileDelete'
@@ -18,7 +19,7 @@ export { default as EditEditor } from './edit/Editor'
 // progress and Exported, each row with its length, what's on it, a strip of its timeline and one button. An edit's
 // cover is the first picture or frame on its timeline unless the person picked one.
 const EDIT_POSTERS = [
-  { id: 'blank', name: 'A blank timeline', chip: 'Nothing yet', input: 'Nothing yet', output: 'An empty timeline', runs: 'free', about: 'Drop in shots, songs, lines and titles.', art: editBlank },
+  { id: 'blank', name: 'A blank timeline', chip: '从零开始', input: '什么都不用准备', output: 'An empty timeline', runs: 'free', about: 'Drop in shots, songs, lines and titles.', art: editBlank },
   { id: 'film', name: "From a film's cut", chip: "A film's cut", input: 'A project from Projects', output: 'Its cut, ready to fine-tune', runs: 'free', about: 'A film you made in Projects opens on its cut (the editor’s cut, or its rough cut, cut now if it has none).', art: editFilm },
   { id: 'shots', name: 'From your shots', chip: 'My shots', input: 'Shots you pick', output: 'Them end to end', runs: 'free', about: 'Pick shots; they go end to end on the timeline, in the order you pick them.', art: editShots }
 ]
@@ -71,7 +72,7 @@ function EditRow({ e, full, openEdit, notify, onCover, reload }) {
     }
   }
   return (
-    <div className={`pk-edit-row ${exported ? 'exported' : ''}`}>
+    <div className={`pk-edit-row ${exported ? 'exported' : ''}`} data-thing={`edit:${e.id}`}>
       <button className="pk-edit-media" onClick={() => openEdit(e.id)} aria-label={`打开“${e.name}”`}>
         {e.cover ? e.cover.kind === 'picture' ? <img src={fileUrl(e.cover.path)} alt="" loading="lazy" /> : <video src={`${fileUrl(e.cover.path)}#t=${(e.cover.at || 0) + 0.3}`} muted preload="metadata" /> : <span className="shelf-empty mono">Empty timeline</span>}
         {e.format && <span className="pk-edit-format mono">{e.format}</span>}
@@ -224,6 +225,8 @@ export function EditList({ openEdit, notify, go }) {
   useEffect(() => {
     reload()
   }, [])
+  // the assistant made, changed or removed an edit: the list is read again
+  useAgentDone(reload)
   async function create() {
     try {
       openEdit((await window.ivstudio.edits.create('Untitled edit')).id)

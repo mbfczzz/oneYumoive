@@ -3,12 +3,12 @@
 // beside them, and the folder zipped to send. The writers are pure (edit in, text out); exportInterchange does the
 // files. What carries over: every video and sound track with its clips' timing and trims, pictures, clip volume,
 // hidden, muted and locked tracks, markers, and titles (as text in FCPXML, as markers everywhere). Fades and the
-// titles' look don't carry over; README.txt in the folder says so.
+// titles' look don't carry over; 说明.txt in the folder says so.
 import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { pathToFileURL } from 'node:url'
-import { clipEnd, clipLength, tracksOf, videoLayers } from './timeline.js'
+import { clipEnd, clipLength, localStamp, tracksOf, videoLayers } from './timeline.js'
 
 const FORMATS = { '1080p': [1920, 1080], '4k': [3840, 2160], vertical: [1080, 1920], square: [1080, 1080] }
 export const sizeOf = (e) => FORMATS[e.settings?.format] || FORMATS['1080p']
@@ -39,7 +39,7 @@ export function timecode(frames, fps) {
 // ---------- CMX3600 EDL: V1 only (the format carries one picture track) ----------
 export function cmx3600(e, { mediaPath = (m) => m.path } = {}) {
   const fps = fpsOf(e)
-  const lines = [`TITLE: ${String(e.name || 'IV Studio edit').replace(/[^\x20-\x7e]/g, '').slice(0, 60)}`, 'FCM: NON-DROP FRAME', '']
+  const lines = [`TITLE: ${String(e.name || 'IV Studio edit').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 60) || 'IV STUDIO EDIT'}`, 'FCM: NON-DROP FRAME', '']
   let n = 0
   for (const c of usable(e).filter((x) => x.track === 'V1')) {
     const m = e.media[c.media]
@@ -222,6 +222,10 @@ export function writeZip(zipFile, entries) {
   // entries: [{ name, file }] (paths in the zip use forward slashes)
   const fd = fs.openSync(zipFile, 'w')
   const central = []
+  // when it was packed, on this computer's clock, the way zip writes it
+  const d = new Date()
+  const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)
+  const dosDate = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()
   let offset = 0
   const write = (b) => (fs.writeSync(fd, b), (offset += b.length))
   const CHUNK = 8 * 1024 * 1024
@@ -249,6 +253,8 @@ export function writeZip(zipFile, entries) {
       head.writeUInt16LE(20, 4)
       head.writeUInt16LE(0x0800, 6) // UTF-8 names
       head.writeUInt16LE(text ? 8 : 0, 8)
+      head.writeUInt16LE(dosTime, 10)
+      head.writeUInt16LE(dosDate, 12)
       head.writeUInt32LE(crc >>> 0, 14)
       head.writeUInt32LE(comp, 18)
       head.writeUInt32LE(size, 22)
@@ -290,9 +296,10 @@ export function writeZip(zipFile, entries) {
   }
 }
 
-const safe = (s) => String(s || 'edit').replace(/\s*·\s*/g, ' - ').replace(/[^\p{L}\p{N}_ -]+/gu, '').replace(/\s+/g, ' ').trim() || 'edit'
-// Writes "<edit> - for Premiere and Resolve" into outDir: Media\ (copies of every file the timeline uses), the
-// three timeline files and README.txt; zip: also "<that>.zip" beside it. Returns what was written.
+const safe = (s, none = '剪辑') => String(s || none).replace(/\s*·\s*/g, ' - ').replace(/[^\p{L}\p{N}_ -]+/gu, '').replace(/\s+/g, ' ').trim() || none
+// Writes "<edit> - 给剪辑软件 <when>" into outDir: Media\ (copies of every file the timeline uses), the three timeline
+// files and 说明.txt; zip: also "<that>.zip" beside it. Returns what was written. The names and the note are Chinese
+// because on the website the zip is what the person downloads and opens on their own computer.
 // clean: async (file) => strips each copy's prompt and settings (cleanexport.js; Incognito's clean exports)
 export async function exportInterchange(e, outDir, { zip = true, stamp = new Date(), clean = null } = {}) {
   const clips = usable(e)
@@ -300,7 +307,7 @@ export async function exportInterchange(e, outDir, { zip = true, stamp = new Dat
   const used = [...new Set(clips.filter((c) => c.track !== 'T1').map((c) => c.media))].map((id) => e.media[id])
   const missing = used.filter((m) => !fs.existsSync(m.path))
   if (missing.length) throw new Error(`Missing files: ${missing.map((m) => m.name).join(', ')}`)
-  const base = `${safe(e.name)} - for Premiere and Resolve ${stamp.toISOString().slice(0, 16).replace(/[:T]/g, '-')}`
+  const base = `${safe(e.name)} - 给剪辑软件 ${localStamp(stamp).slice(0, 16)}`
   const dir = path.join(outDir, base)
   const mediaDir = path.join(dir, 'Media')
   fs.mkdirSync(mediaDir, { recursive: true })
@@ -309,8 +316,9 @@ export async function exportInterchange(e, outDir, { zip = true, stamp = new Dat
   const taken = new Set()
   for (const m of used) {
     const ext = path.extname(m.path)
-    let name = `${safe(path.basename(m.path, ext))}${ext}`
-    for (let k = 2; taken.has(name.toLowerCase()); k++) name = `${safe(path.basename(m.path, ext))} ${k}${ext}`
+    const stem = safe(path.basename(m.path, ext), '素材')
+    let name = `${stem}${ext}`
+    for (let k = 2; taken.has(name.toLowerCase()); k++) name = `${stem} ${k}${ext}`
     taken.add(name.toLowerCase())
     const to = path.join(mediaDir, name)
     await fs.promises.copyFile(m.path, to)
@@ -323,7 +331,7 @@ export async function exportInterchange(e, outDir, { zip = true, stamp = new Dat
     xml: path.join(dir, `${name} (Premiere, Resolve).xml`),
     fcpxml: path.join(dir, `${name} (Resolve, Final Cut).fcpxml`),
     edl: path.join(dir, `${name} V1.edl`),
-    readme: path.join(dir, 'README.txt')
+    readme: path.join(dir, '说明.txt')
   }
   fs.writeFileSync(files.xml, fcp7Xml(e, { mediaPath }))
   fs.writeFileSync(files.fcpxml, fcpxml(e, { mediaPath }))
@@ -332,18 +340,24 @@ export async function exportInterchange(e, outDir, { zip = true, stamp = new Dat
   const [W, H] = sizeOf(e)
   fs.writeFileSync(
     files.readme,
+    // the mark at the front makes Notepad and TextEdit read it as UTF-8 instead of guessing
+    '\uFEFF' +
     [
-      `${e.name || 'IV Studio edit'}, from IV Studio`,
-      `${W}x${H}, ${fps} fps, ${(editFrames(e) / fps).toFixed(2)} s, ${clips.length} clips, ${used.length} files in Media.`,
+      `《${e.name || '未命名剪辑'}》的时间线和素材，来自一语成影`,
+      `${W}×${H}，每秒 ${fps} 帧，长 ${(editFrames(e) / fps).toFixed(2)} 秒，${clips.length} 个片段，Media 文件夹里有 ${used.length} 个素材。`,
       '',
-      'Premiere Pro: File > Import, pick the .xml. DaVinci Resolve: File > Import > Timeline, pick the .xml or the .fcpxml.',
-      'Final Cut Pro: File > Import > XML, pick the .fcpxml. The .edl holds V1 only, for any editor that reads CMX3600.',
-      'The timeline points at the files in Media. If you move this folder or open it on another computer, relink to Media when asked.',
+      '怎么打开',
+      'Premiere Pro：“文件 > 导入”，选 .xml。',
+      '达芬奇（DaVinci Resolve）：“文件 > 导入 > 时间线”，选 .xml 或 .fcpxml。',
+      'Final Cut Pro：“文件 > 导入 > XML”，选 .fcpxml。',
+      '.edl 里只有主视频轨（V1），给只认 CMX3600 的软件用。',
       '',
-      'Carried over: every video and sound track, clip timing and trims, pictures, clip volume, hidden, muted and locked tracks, markers.',
-      'Titles come over as markers with their words (and as text in the .fcpxml); set their look in your editor.',
-      'Not carried over: fades, title styling, and the export loudness setting.',
-      used.some((m) => m.alpha) ? 'Cut-outs are WebM files with a see-through background; Premiere may need a WebM plug-in to read them.' : ''
+      '第一次打开时，剪辑软件会问素材在哪里：时间线里记的是打包时的位置，不是你电脑上的位置。让它到这个文件夹里的 Media 去找就行。',
+      '',
+      '带过去的：所有视频轨和声音轨、每个片段的位置和裁切、图片、片段音量、轨道的隐藏、静音和锁定、标记点。',
+      '标题变成带文字的标记点（在 .fcpxml 里是文字），样子要在剪辑软件里重新设。',
+      '带不过去的：淡入淡出、标题样式、导出时的响度设置。',
+      used.some((m) => m.alpha) ? '抠出来的素材是背景透明的 WebM；Premiere 可能要装 WebM 插件才能读。' : null
     ]
       .filter((l) => l != null)
       .join('\r\n')

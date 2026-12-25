@@ -8,6 +8,7 @@ import SourceMonitor from './SourceMonitor'
 import Timeline from './Timeline'
 import { SoundDialog } from './SoundHere'
 import { stretchAround } from '../../../../service/soundhere'
+import { trimSilences } from '../../../../service/silence'
 import FrameRepair from './FrameRepair'
 import { ask } from '../Confirm'
 import Help from '../Help'
@@ -52,6 +53,7 @@ function dragSplit(e, onMove) {
   window.addEventListener('pointerup', up)
 }
 // the razor's mark on its button: the same red katana as its cursor
+const zh = (t) => window.yyZh?.(t) ?? t
 const Katana = () => (
   <svg className="ed-razor-icon" viewBox="0 0 32 32" aria-hidden="true">
     <path d="M2.5 29.5C8 22.6 13.2 16.9 19.2 11.2L21 13C15.2 18.6 9.3 24.2 2.5 29.5Z" fill="var(--red)" />
@@ -169,11 +171,34 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
   const [layout, setLayout] = useLayout()
   const [tlWidth, setTlWidth] = useState(800)
   const saveTimer = useRef(null)
+  const listening = useRef(false) // a clip's sound is being read for its pauses
+  const gensRef = useRef([])
+  gensRef.current = gens
+  const alive = useRef(true)
+  useEffect(() => ((alive.current = true), () => (alive.current = false)), [])
   const editRef = useRef(null)
   const source = useRef(null)
   const panels = useRef(null)
   const keyRef = useRef(null)
   editRef.current = edit
+  // a mouse button is down (a clip being dragged or trimmed): an assistant's change that lands then doesn't slide
+  // anything under the person's hand
+  const dragging = useRef(false)
+  const slide = useRef(null)
+  useEffect(() => {
+    const down = () => (dragging.current = true)
+    const up = () => (dragging.current = false)
+    window.addEventListener('pointerdown', down, true)
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', up, true)
+    return () => {
+      window.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', up, true)
+      clearTimeout(slide.current)
+      document.documentElement.classList.remove('agent-moving')
+    }
+  }, [])
 
   useEffect(() => {
     window.ivstudio.edits.meta().then(setMeta)
@@ -188,7 +213,19 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
     clearTimeout(saveTimer.current)
     saveTimer.current = setTimeout(() => (saveTimer.current = null, window.ivstudio.edits.save(e.id, { name: e.name, settings: e.settings, media: e.media, clips: e.clips, tracks: e.tracks, markers: e.markers || [] }).catch((err) => notify(err.message))), 500)
   }, [])
-  useEffect(() => () => editRef.current && window.ivstudio.edits.save(editRef.current.id, editRef.current), [])
+  // Leaving the editor: what the person changed here in the last half second is written now. Only that: an edit the
+  // assistant has just changed (this window hears of it a moment later) must not be written back as it was, and what
+  // only the app writes (finished exports, new footage on its way) is not this window's to save.
+  useEffect(
+    () => () => {
+      const e = editRef.current
+      if (!e || !saveTimer.current) return
+      clearTimeout(saveTimer.current)
+      saveTimer.current = null
+      window.ivstudio.edits.save(e.id, { name: e.name, settings: e.settings, media: e.media, clips: e.clips, tracks: e.tracks, markers: e.markers || [] }).catch(() => {})
+    },
+    []
+  )
   useEffect(() => named('edit', editId, edit?.name), [edit?.name])
   // switching tabs or closing the page right after a change: don't wait for the half second
   useEffect(() => {
@@ -246,14 +283,27 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
         const same = (k) => JSON.stringify(fresh[k] ?? null) === JSON.stringify(e?.[k] ?? null)
         if (!e || ['clips', 'media', 'name', 'settings', 'tracks', 'markers'].every(same)) return
         clearTimeout(saveTimer.current)
+        saveTimer.current = null
         histRef.current = { past: [...histRef.current.past.slice(-99), snapshot(e)], future: [] }
         setHist(histRef.current)
-        editRef.current = fresh
-        setEdit(fresh)
         // new footage the person asked for (Extend, Fill, Retake) landing is not an agent's doing
         const landed = (fresh.gens || []).filter((g) => g.placedClip && fresh.clips.some((c) => c.id === g.placedClip) && !e.clips.some((c) => c.id === g.placedClip))
         // and a sound made for a stretch (Sound for this stretch…, its clip id starts snd)
         const sounds = fresh.clips.filter((c) => c.id.startsWith('snd') && !e.clips.some((x) => x.id === c.id))
+        // An agent's change, for a window following the assistant (AgentPresence.jsx): the clips that are new or sit
+        // somewhere else now slide into place and are ringed. Not while the person is dragging something themselves.
+        if (!landed.length && !sounds.length) {
+          const was = new Map(e.clips.map((c) => [c.id, c]))
+          const touched = fresh.clips.filter((c) => { const o = was.get(c.id); return !o || o.start !== c.start || o.in !== c.in || o.out !== c.out || o.track !== c.track || JSON.stringify(o.text || null) !== JSON.stringify(c.text || null) }).map((c) => `clip:${c.id}`)
+          if (!dragging.current) {
+            clearTimeout(slide.current)
+            document.documentElement.classList.add('agent-moving')
+            slide.current = setTimeout(() => document.documentElement.classList.remove('agent-moving'), 520)
+          }
+          if (touched.length) setTimeout(() => window.dispatchEvent(new CustomEvent('iv:agent-touched', { detail: { things: touched } })), 60)
+        }
+        editRef.current = fresh
+        setEdit(fresh)
         const text = landed.length ? `${landed.map((g) => g.name).join(', ')}: landed on the timeline` : sounds.length ? `${sounds.map((c) => `${fresh.media[c.media]?.name || 'A sound'} on ${c.track}`).join(', ')}: landed on the timeline` : describeChange(e, fresh)
         const who = landed.length ? 'New footage' : sounds.length ? 'New sound' : 'Agent'
         const at = new Date()
@@ -429,9 +479,51 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
   }
   keyRef.current = onKey
 
+  // Trim silences (silence.js): the pauses in this clip's sound are cut out and what follows closes up. It says what
+  // would go first, and it is one change, so one Undo puts it back.
+  async function trimQuiet(clip) {
+    if (listening.current) return notify('正在听这一段的声音，请稍等。', 'info')
+    setPlaying(false)
+    const m = editRef.current.media[clip.media]
+    if (!m?.path) return notify('这一段的素材找不到了，听不了它的声音。')
+    listening.current = true
+    // a long clip takes a while to listen to: say so, instead of a click that seems to do nothing
+    const slow = setTimeout(() => notify('正在听这一段的声音，找停顿…', 'info'), 700)
+    try {
+      const quiet = await window.ivstudio.edits.silences(m.path).finally(() => clearTimeout(slow))
+      if (!alive.current) return
+      // listening took a moment, and the question waits for an answer: both times the edit may have changed (the
+      // person went on working, the assistant cut something), so the cut is worked out on the edit as it is now
+      const plan = () => {
+        const e = editRef.current
+        return e?.id === edit.id && e.clips.some((c) => c.id === clip.id) ? trimSilences({ ...e, gens: gensRef.current }, [clip.id], (x) => (x.path === m.path ? quiet : { error: 'replaced' })) : null
+      }
+      let r = plan()
+      if (!r) return notify('这一段已经不在时间线上了。', 'info')
+      if (!r.done.length) {
+        const why = r.skipped[0]?.why
+        return notify(why === 'quiet throughout' ? '这一段几乎从头到尾都很安静，没有动它。' : why === 'pauses held by other clips' ? '这一段的停顿里都放着别的片段（字幕、音效），没有动它。把那些片段挪开再试。' : why === 'locked' ? '这条轨道锁着，先解锁再剪。' : why === 'making' ? '这一段正在做新画面，等它落到时间线上再剪。' : why === 'unreadable' ? '这一段的素材刚换过，请再点一次。' : '这一段里没有超过半秒的停顿。', 'info')
+      }
+      const d = r.done[0]
+      const held = `${r.shortened ? `有 ${r.shortened} 处停顿里正好有别的片段（标题、音效）开头或结尾，只剪到它为止。` : ''}${r.kept ? `另有 ${r.kept} 处停顿里放着别的片段，保留不动。` : ''}`
+      if (!(await ask({ title: `剪掉这一段里的 ${d.cuts} 处停顿？`, message: `一共 ${d.seconds.toFixed(1)} 秒。后面的内容会跟着往前接上，跨过停顿的配乐和标题会相应缩短，锁住的轨道不动。${held}按 Ctrl+Z 可以撤销。`, confirm: '剪掉' }))) return
+      r = plan()
+      if (!r?.done.length) return notify('时间线刚才变了，这一段现在没有可剪的停顿。', 'info')
+      commit({ clips: r.clips, markers: r.markers })
+      notify(`剪掉了 ${r.done[0].cuts} 处停顿，短了 ${r.done[0].seconds.toFixed(1)} 秒。`, 'info')
+    } catch (err) {
+      notify(err.message)
+    } finally {
+      listening.current = false
+    }
+  }
+  const quietItem = (clip) => ({ label: '剪掉停顿…', hint: '把这一段里超过半秒的安静处剪掉', onClick: () => trimQuiet(clip) })
+
   // ---------- new footage from inside the edit ----------
   // Right-click on a clip or on empty track space: what can be made there.
   function openMenu(e, { track, at, clip, gap }) {
+    // a sound clip: the one thing to do there is take its pauses out
+    if (track.kind === 'audio') return void (clip && !track.locked && setMenu({ x: e.clientX, y: e.clientY, items: [quietItem(clip)] }))
     if (track.kind !== 'video') return
     const items = []
     if (track.locked) items.push({ label: `${track.id} is locked`, disabled: true, onClick: () => {} })
@@ -453,12 +545,14 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
         if (next) items.push({ label: '接到下一个片段…', hint: '中间补一个过渡镜头', onClick: () => setGenSpec({ kind: 'bridge', clip: clip.id, next: next.id }) })
       }
       items.push({ label: 'Sound for this stretch…', hint: '特效音、环境音或两样都要', onClick: () => setSoundSpec({ clip: clip.id, ...stretchAround(clip, at) }) })
+      if (m?.kind === 'video' && m.hasAudio !== false) items.push(quietItem(clip))
     }
     else if (gap?.to != null) items.push({ label: '补上这段空隙…', hint: `${(gap.to - gap.from).toFixed(1)} 秒，接上前后两个片段`, disabled: gap.to - gap.from > 15, onClick: () => setGenSpec({ kind: 'bridge', gap: { track: track.id, ...gap } }) })
     if (items.length) setMenu({ x: e.clientX, y: e.clientY, items })
   }
   async function startGen(spec) {
     clearTimeout(saveTimer.current)
+    saveTimer.current = null
     await window.ivstudio.edits.save(edit.id, { name: edit.name, settings: edit.settings, media: edit.media, clips: edit.clips, tracks: edit.tracks, markers: edit.markers || [] })
     const g = await window.ivstudio.edits.generate(edit.id, spec)
     setGens((all) => [...all.filter((x) => x.id !== g.id), g])
@@ -483,11 +577,14 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
   async function exportEdit() {
     setPlaying(false)
     clearTimeout(saveTimer.current)
+    saveTimer.current = null
     await window.ivstudio.edits.save(edit.id, edit)
     setExp({ progress: 0 })
     try {
       const file = await window.ivstudio.edits.export(edit.id)
       setExp({ file })
+      // the film is made on the server: it comes down to the person's computer by itself, as the editors' package does
+      Promise.resolve(window.ivstudio.files.reveal(file)).then(() => notify('成片导好了，正在下载。', 'info'), (err) => notify(`成片导好了，但没能开始下载：${zh(err.message)}。点“再次下载”再试一次。`))
     } catch (err) {
       setExp(null)
       notify(err.message)
@@ -498,12 +595,15 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
   async function exportForEditors() {
     setPlaying(false)
     clearTimeout(saveTimer.current)
+    saveTimer.current = null
     await window.ivstudio.edits.save(edit.id, edit)
     setHanding({ busy: true })
     try {
       const r = await window.ivstudio.edits.interchange(edit.id, { zip: true })
       setHanding(r)
-      notify(`Ready for Premiere and Resolve: ${r.media.length} file${r.media.length === 1 ? '' : 's'} copied, plus a .zip to send.`, 'info')
+      // the package is made on the server; the zip is what the person takes away, so it starts downloading right away
+      if (r.zip) Promise.resolve(window.ivstudio.files.reveal(r.zip)).catch((err) => notify(`压缩包打好了，但没能开始下载：${zh(err.message)}`))
+      notify(`打包好了：${r.media.length} 个素材和时间线文件在一个压缩包里，正在下载。解压后看里面的“说明.txt”。`, 'info')
     } catch (err) {
       setHanding(null)
       notify(err.message)
@@ -560,19 +660,20 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
             </button>
           )}
           {handing?.folder && (
-            <button className="link-btn mono" onClick={() => window.ivstudio.files.reveal(handing.xml)}>
-              Show hand-off
+            <button className="link-btn mono" onClick={() => window.ivstudio.files.reveal(handing.zip || handing.xml)}>
+              已打包 · 再次下载
             </button>
           )}
           <button
             className="btn btn-small ed-handoff"
+            data-thing="handoff"
             disabled={!edit.clips.length || !!handing?.busy}
             onClick={exportForEditors}
             title="The timeline as files Premiere Pro, DaVinci Resolve and Final Cut Pro open (XML, FCPXML and an EDL), with every clip copied beside them and zipped to send. Fades and title styling stay behind."
           >
             <Icon name="out" /> <span className="ed-btn-word">{handing?.busy ? 'Packing…' : 'Premiere / Resolve'}</span>
           </button>
-          <button className="btn btn-primary ed-export-btn" disabled={!edit.clips.length || exp?.progress != null} onClick={exportEdit}>
+          <button className="btn btn-primary ed-export-btn" data-thing="export" disabled={!edit.clips.length || exp?.progress != null} onClick={exportEdit}>
             <Icon name="down" /> {exp?.progress != null ? `Exporting ${Math.round(exp.progress * 100)}%` : 'Export MP4'}
           </button>
         </div>
@@ -715,7 +816,7 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
           <div className={`ed-agent ${agent.undone ? 'undone' : ''}`} role="status">
             <span className="ed-agent-dot" />
             <span className="mono label">{agent.who || 'Agent'}</span>
-            <span className="ed-agent-text">{agent.undone ? `Undone: ${agent.text.toLowerCase()}` : agent.text}</span>
+            <span className="ed-agent-text">{agent.undone ? `已撤销：${agent.text}` : agent.text}</span>
             <span className="mono dim small">{agent.at.toLocaleTimeString()}</span>
             {agent.log.length > 1 && (
               <button className="link-btn mono" onClick={() => setShowLog(!showLog)}>

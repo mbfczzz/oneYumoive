@@ -35,6 +35,12 @@ re!(NICK, r"(?:^|[，。、；！？\n的和跟与给对让把])((?:小|老|阿)
 re!(WHO, r"((?:橘|黑|白|花|流浪|小)?(?:猫|狗)|剑客|侠客|刺客|将军|外卖员|快递员|出租车司机|司机|医生|护士|警察|消防员|宇航员|程序员|厨师|画家|歌手|舞者|店主|摊主|船长|渔夫|撑船人|守塔人|木匠|铁匠|机器人|公主|国王|书生|少年|少女|女孩|男孩|小女孩|小男孩|老人|老奶奶|老爷爷|客人|陌生人)");
 re!(AT, r"(?:在|去|到|来到|回到|走进|离开|穿过)([\p{Han}]{0,5}?(?:书店|花店|酒吧|咖啡馆|咖啡店|图书馆|博物馆|旅馆|酒店|超市|菜市场|市场|剧院|戏院|电影院|地铁站|火车站|加油站|灯塔|灯下|地铁|公寓|出租屋|客厅|卧室|浴室|阳台|屋顶|楼顶|工地|工厂|仓库|汽修厂|厂里|厂房|厂|操场|球场|体育馆|寺庙|庙里|竹林|森林|树林|草原|沙漠|雪山|山顶|山洞|悬崖|云海|湖边|河边|江边|岛上|桥上|街头|街角|路口|隧道|太空|月球|火星|飞船|船上|车上|家里|院子|田里|果园))");
 re!(HANDS, r"(结印|掐诀|双手托|双手推|合掌)");
+// 一句话的谓语：“是个修相机的”“当了三年的”，后面跟着的称呼是在说前面那个人
+re!(IS_A, r"(?:是|当了?|做了?|成了)(?:一?[个位名])?[^，。！？\n]{0,8}$");
+// 引号前面那半句的主语：“老周说：”“林小满对他喊：”。只取紧挨着“说/喊”的一个短名字
+re!(SAYER, r"(?:^|[，。；！？\n”])\s*([\p{Han}--[对向跟和朝冲给把被让的地得着了过在是有没不就又还才便只也都很]]{1,4}?)(?:(?:对着?|向|跟|朝着?|冲着?)[\p{Han}]{1,4}?)?(?:低声|小声|大声|轻声|高声|笑着|哭着|喘着|冷冷地?|淡淡地?|轻轻地?|慢慢地?|忽然|突然|终于|开口|回头)?(?:喊|说|道|叫|问|答|吼|念)[^，。；“”\n]{0,4}$");
+const NOT_WHO: &[&str] = &["他", "她", "它", "我", "你", "您", "他们", "她们", "它们", "我们", "你们", "大家", "有人", "对方", "两人", "众人", "谁", "那人", "这人", "自己", "旁白"];
+fn sayer(before: &str) -> Option<String> { SAYER.captures(before).map(|c| c[1].to_string()).filter(|n| !NOT_WHO.contains(&n.as_str())) }
 
 /// 引号内替换成等长占位，避免把台词当操作命令
 fn mask(t: &str) -> String {
@@ -114,6 +120,17 @@ pub fn parse(text: &str, raw_id: &str) -> Parsed {
             break;
         }
     }
+    // 上面那几个词没点到时，再按首页一句话认画风的那张表找一遍（赛博、治愈、胶片、好莱坞……）
+    if !c.out.iter().any(|i| i.key == "style") && let Some((p, w, id)) = crate::story::style_word(&m) {
+        let it = crate::lexicon::item("styles", id); let medium = it["mediums"][0].as_str().unwrap_or("").to_string();
+        if !medium.is_empty() {
+            let s = m[..p].rfind(['，', '。', '\n']).map(|i| i + if m[i..].starts_with('\n') { 1 } else { 3 }).unwrap_or(0); let e = m[p..].find(['，', '。', '\n']).map(|i| p + i).unwrap_or(m.len());
+            let i = c.push(s..e, "画面", "style", "画面参考", it["name"].as_str().unwrap_or(w));
+            i.suggest = format!("{medium}/{id}"); i.question = "先按这个画法处理，可以吗？".into(); i.options = vec!["可以".into(), "我自己选画风".into()];
+        }
+    }
+    // ---- 画幅：竖屏、横屏、方形 ----
+    if let Some((r, a)) = crate::story::aspect_word(&m) { let i = c.push(r, "交付", "aspect", "画幅", format!("{} {a}", match a { "9:16" => "竖屏", "1:1" => "方形", _ => "横屏" })); i.suggest = a.into(); }
 
     // ---- 角色、武器、站位 ----
     let mut roles: BTreeMap<String, std::ops::Range<usize>> = BTreeMap::new();
@@ -153,7 +170,8 @@ pub fn parse(text: &str, raw_id: &str) -> Parsed {
         if !SAY.is_match(&m[..g.start()]) { continue }
         let who = speaker(&m, g.start(), "");
         let i = c.push(g.range(), "台词", "line", &if who.is_empty() { "台词".into() } else { format!("{who} 的台词") }, &q[1]);
-        if who.is_empty() { i.question = "这句是谁说的？".into(); i.options = roles.keys().cloned().chain(["旁白".into()]).collect() }
+        // 没写“角色 X”时：引号前写了名字就把名字放在第一个，由用户点一下确认；台词本身不动
+        if who.is_empty() { i.question = "这句是谁说的？".into(); i.options = sayer(&m[..g.start()]).into_iter().chain(roles.keys().cloned()).chain(["旁白".into()]).collect() }
         i.actor = who;
     }
 
@@ -238,13 +256,18 @@ fn split_steps(t: &str, r: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>
 pub fn decide(d: &mut Doc, item_id: &str, status: &str, value: Option<String>) -> Result<(), String> {
     let i = d.parse.iter().position(|x| x.id == item_id).ok_or("找不到这条解析结果")?;
     if !["confirmed", "rejected", "suggested"].contains(&status) { return Err("状态只能是 confirmed、rejected 或 suggested".into()) }
-    if let Some(v) = value { d.parse[i].value = v }
+    // 台词上的疑问问的是“这句是谁说的”：答的是人，台词本身一个字不动。别的疑问答的就是这一项的内容
+    let asks_who = d.parse[i].key == "line" && !d.parse[i].question.is_empty();
+    if let Some(v) = value { if asks_who { let it = &mut d.parse[i]; it.actor = if v == "旁白" { String::new() } else { v }; it.label = if it.actor.is_empty() { "旁白".into() } else { format!("{} 的台词", it.actor) } } else { d.parse[i].value = v } }
     d.parse[i].status = status.into();
     let it = d.parse[i].clone();
+    // 确认过又改成不采用的台词，从台词表里拿掉（它是这一条带进来的）
+    if status == "rejected" && it.key == "line" { let from = format!("paste:{}", it.id); d.lines.retain(|l| l.from != from) }
     if status != "confirmed" { return Ok(()) }
     if it.value == "稍后确认" { d.parse[i].status = "suggested".into(); return Ok(()) }
     fn actor<'a>(d: &'a mut Doc, k: &str) -> &'a mut Actor {
-        let name = format!("角色{k}");
+        // “角色 A”这种代号记成“角色A”；原文里写了名字的就用名字
+        let name = if k.len() == 1 && k.chars().all(|c| c.is_ascii_alphabetic()) { format!("角色{k}") } else { k.to_string() };
         if let Some(p) = d.actors.iter().position(|a| a.name == name || a.name == k) { return &mut d.actors[p] }
         let id = next_id(d.actors.iter().map(|a| a.id.as_str()), "C");
         d.actors.push(Actor { id, name, weapon_follows: true, origin: "ai".into(), ..Default::default() });
@@ -253,6 +276,7 @@ pub fn decide(d: &mut Doc, item_id: &str, status: &str, value: Option<String>) -
     match it.key.as_str() {
         "duration" => d.duration_ms = it.ms,
         "platform" => d.platform = it.value,
+        "aspect" => if ["16:9", "9:16", "1:1"].contains(&it.suggest.as_str()) { d.aspect = it.suggest },
         "output" => d.output = "text".into(),
         "style" => if it.value != "我自己选画风" { if let Some((m, s)) = it.suggest.split_once('/') { d.medium = m.into(); d.style_id = s.into() } },
         "actor" => { actor(d, &it.actor); }
@@ -262,8 +286,10 @@ pub fn decide(d: &mut Doc, item_id: &str, status: &str, value: Option<String>) -
         "effect" => if !it.actor.is_empty() { let a = actor(d, &it.actor); a.fx_source = a.id.clone(); if !a.fx_note.contains(&it.value) { if !a.fx_note.is_empty() { a.fx_note.push('、') } a.fx_note.push_str(&it.value) } },
         "line" => {
             let aid = if it.actor.is_empty() { "narrator".into() } else { actor(d, &it.actor).id.clone() };
-            let id = next_id(d.lines.iter().map(|l| l.id.as_str()), "D");
-            if !d.lines.iter().any(|l| l.actor_id == aid && l.text == it.value) { d.lines.push(Line { id, actor_id: aid, text: it.value, locked: true, end_ms: 2000, speed: "natural".into(), ..Default::default() }) }
+            let id = next_id(d.lines.iter().map(|l| l.id.as_str()), "D"); let from = format!("paste:{}", it.id);
+            // 这一条以前确认过（现在是改了“谁说的”）：换人，不多记一句；台词在“台词”一步改过的话保持改后的样子
+            if let Some(l) = d.lines.iter_mut().find(|l| l.from == from) { l.actor_id = aid }
+            else if !d.lines.iter().any(|l| l.actor_id == aid && l.text == it.value) { d.lines.push(Line { id, actor_id: aid, text: it.value, locked: true, end_ms: 2000, speed: "natural".into(), from, ..Default::default() }) }
         }
         "weapon_conflict" => {
             let (keep, w) = (it.value == "不换武器", actor(d, &it.actor).weapon.clone());
@@ -289,6 +315,10 @@ pub fn facts(text: &str) -> Vec<(String, String, String)> {
     let mut names: Vec<(usize, String)> = people.iter().map(|x| (x.1, x.0.to_string())).collect();
     for r in [&*NAMED, &*NICK, &*WHO] { for c in r.captures_iter(text) { let m = c.get(1).unwrap(); let n = m.as_str().to_string(); if !names.iter().any(|x| x.1.contains(&n) || n.contains(&x.1) || (x.0 < m.end() && m.start() < x.0 + x.1.len())) { names.push((m.start(), n)) } } }
     for c in FULL.captures_iter(text) { let m = c.get(1).unwrap(); let n = m.as_str().to_string(); if !NOT_NAME.iter().any(|x| n.starts_with(x)) && !names.iter().any(|x| x.1.contains(&n) || n.contains(&x.1) || (x.0 < m.end() && m.start() < x.0 + x.1.len())) { names.push((m.start(), n)) } }
+    // “他叫老周，是个修相机的师傅”：这里的“师傅”说的是老周这个人，不是另一个人。同一句里已经有名字时，“是个……的某某”里的称呼不另算一个人
+    let said_of = |p: usize| { let s = text[..p].rfind(['。', '！', '？', '\n']).map(|i| i + text[i..].chars().next().unwrap().len_utf8()).unwrap_or(0); let e = text[p..].find(['。', '！', '？', '\n']).map(|i| p + i).unwrap_or(text.len()); (s, e) };
+    let roles: Vec<(usize, String)> = names.iter().filter(|(p, n)| { let (s, e) = said_of(*p); IS_A.is_match(&text[s..*p]) && names.iter().any(|(q, m)| m != n && *q >= s && *q < e && !IS_A.is_match(&text[s..*q])) }).cloned().collect();
+    names.retain(|x| !roles.contains(x));
     names.sort(); names.truncate(6);
     if !names.is_empty() {
         let at = names[0].0; let mut names: Vec<String> = names.into_iter().map(|x| x.1).collect();
@@ -396,10 +426,43 @@ pub mod tests {
         assert_eq!(p.items.iter().filter(|i| i.key == "line").count(), 1);
     }
     #[test]
+    fn who_said_it_is_a_person_not_the_line() {
+        let t = "林小满在霓虹天桥上等老周。老周说：“把相机给我，别回头。”她没有回头，雨一直下。她低声说：“好。”";
+        let mut d = Doc::blank(); let p = parse(t, "R1"); d.raw.push(Raw { id: "R1".into(), text: t.into() }); d.parse = p.items;
+        let lines: Vec<ParseItem> = d.parse.iter().filter(|i| i.key == "line").cloned().collect(); assert_eq!(lines.len(), 2);
+        // 引号前写了名字：名字排在第一个，旁白在后；只写了“她”的那句只给旁白
+        assert_eq!(lines[0].options, ["老周", "旁白"]); assert_eq!(lines[1].options, ["旁白"]);
+        // 答“旁白”：台词还是原句，记成旁白说的
+        decide(&mut d, &lines[0].id, "confirmed", Some("旁白".into())).unwrap();
+        let it = d.parse.iter().find(|i| i.id == lines[0].id).unwrap(); assert_eq!((it.value.as_str(), it.actor.as_str(), it.label.as_str()), ("把相机给我，别回头。", "", "旁白"));
+        assert_eq!(d.lines.iter().map(|l| (l.actor_id.as_str(), l.text.as_str())).collect::<Vec<_>>(), [("narrator", "把相机给我，别回头。")]);
+        // 改主意，换成老周：还是这一句，换了人，建出来的角色就叫“老周”
+        decide(&mut d, &lines[0].id, "confirmed", Some("老周".into())).unwrap();
+        assert_eq!(d.lines.len(), 1); let who = d.actors.iter().find(|a| a.name == "老周").expect("角色用原文里的名字"); assert_eq!(d.lines[0].actor_id, who.id); assert_eq!(d.lines[0].text, "把相机给我，别回头。");
+        assert_eq!(d.parse.iter().find(|i| i.id == lines[0].id).unwrap().label, "老周 的台词");
+        // 不采用：这一句从台词表里拿掉
+        decide(&mut d, &lines[0].id, "rejected", None).unwrap(); assert!(d.lines.is_empty());
+        // 代号角色照旧：角色 A 喊的话归 A，建出来叫“角色A”
+        let mut d = load("角色A喊“起”。"); accept_all(&mut d); assert_eq!(d.actors.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["角色A"]); assert_eq!(d.lines[0].text, "起");
+        // 这段话里的“竖屏”“赛博朋克风格”也认得出来，确认后写进影片设置
+        let mut d = Doc::blank(); let p = parse("拍一个 30 秒的竖屏短片，赛博朋克风格。林小满在霓虹天桥上等老周。", "R1"); d.parse = p.items;
+        let got: Vec<(String, String)> = d.parse.iter().map(|i| (i.key.clone(), i.value.clone())).collect();
+        assert!(got.contains(&("aspect".into(), "竖屏 9:16".into())) && got.iter().any(|x| x.0 == "style") && got.iter().any(|x| x.0 == "duration"), "{got:?}");
+        for i in d.parse.clone() { let v = if i.question.is_empty() { None } else { i.options.first().cloned() }; decide(&mut d, &i.id, "confirmed", v).unwrap() }
+        assert_eq!((d.aspect.as_str(), d.duration_ms, d.style_id.as_str()), ("9:16", 30000, "future"));
+        let cs: Vec<char> = "拍一个 30 秒的竖屏短片，赛博朋克风格。林小满在霓虹天桥上等老周。".chars().collect(); for i in &d.parse { assert_eq!(cs[i.start..i.end].iter().collect::<String>().trim(), i.quote, "{}", i.label) }
+        for (t, want) in [("老周对她说：", Some("老周")), ("林小满低声说：", Some("林小满")), ("她说：", None), ("他没有回头，说：", None), ("雨一直下。阿青喊道：", Some("阿青")), ("然后就说：", None)] { assert_eq!(sayer(t).as_deref(), want, "{t}") }
+    }
+    #[test]
     fn everyday_facts() {
         let f = facts("那天雨特别大。我去码头送妹妹，赶到的时候船已经开了。");
         assert!(f.iter().any(|x| x.0 == "人物" && x.1 == "我和妹妹") && f.iter().any(|x| x.0 == "地点" && x.1 == "码头") && f.iter().any(|x| x.0 == "天气" && x.1 == "大雨"));
         let f = facts("雨夜，林川跑到码头，想把相机还给妹妹"); assert_eq!((f[0].1.as_str(), f.iter().any(|x| x.1 == "下雨"), f.iter().any(|x| x.1 == "晚上")), ("林川和妹妹", true, true));
         for t in ["马上跑到车站", "高兴地走了", "白天在店里", "江边站着一排树"] { assert!(!facts(t).iter().any(|x| x.0 == "人物"), "{t}") }
+        // “是个……的师傅”说的是老周，不是第三个人；没有别的名字时，称呼就是这个人
+        let who = |t: &str| facts(t).into_iter().find(|x| x.0 == "人物").map(|x| x.1).unwrap_or_default();
+        assert_eq!(who("他叫老周，是个修相机的师傅，她叫林小满。"), "老周和林小满");
+        assert_eq!(who("她是个护士，每天夜里骑车回家。"), "护士");
+        assert_eq!(who("老周是医生。妹妹在码头等他。"), "老周和妹妹");
     }
 }

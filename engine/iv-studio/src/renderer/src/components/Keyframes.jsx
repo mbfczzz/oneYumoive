@@ -1,3 +1,4 @@
+import { useAgentDone } from '../agentFollow'
 import { useEffect, useState } from 'react'
 import { media } from '../media'
 import { Progress } from './Shot'
@@ -34,6 +35,7 @@ function List({ openOne, notify, go }) {
   const [q, setQ] = useState('')
   const [making, setMaking] = useState(false)
   const load = () => api().list().then(setList, (err) => notify(err.message))
+  useAgentDone(load)
   useEffect(() => {
     load()
   }, [])

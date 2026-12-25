@@ -1,6 +1,7 @@
 // A character's bible on its own page (bible.js): who they are and their look in words, their pictures with roles,
 // and the shots they're in. Opened from a card on Characters.
 import { useEffect, useState } from 'react'
+import { useTyped } from '../agentFollow'
 import { ask } from './Confirm'
 import Help from './Help'
 import { fileUrl } from './edit/model'
@@ -19,20 +20,33 @@ export default function CharacterProfile({ c, face, voices, newShot, openShot, r
   // text fields keep their own copy while typed and save when they lose focus
   const [draft, setDraft] = useState({})
   useEffect(() => setDraft({}), [c.id])
-  const val = (k) => (k in draft ? draft[k] : c[k] ?? '')
+  // what the assistant has just written here arrives as if typed (agentFollow.js useTyped); the person's own typing
+  // is the draft and is shown as it is
+  const typed = { name: useTyped(c.name ?? '', 'field:name'), about: useTyped(c.about ?? '', 'field:about'), look: useTyped(c.look ?? '', 'field:look'), manner: useTyped(c.manner ?? '', 'field:manner') }
+  const val = (k) => (k in draft ? draft[k] : k in typed ? typed[k] : c[k] ?? '')
   const type = (k) => (e) => setDraft((d) => ({ ...d, [k]: e.target.value }))
   async function save(patch) {
     try {
       await C.saveOne({ id: c.id, ...patch })
       await refresh()
+      return true
     } catch (err) {
       notify(err.message)
+      return false
     }
   }
-  const commit = (k) => () => {
-    if (!(k in draft) || draft[k] === (c[k] ?? '')) return
-    if (k === 'name' && !String(draft.name).trim()) return setDraft((d) => (({ name, ...rest }) => rest)(d))
-    save({ [k]: draft[k] })
+  // A field's own copy is only for while it is being typed in. Once it is saved (or left as it was), the field shows
+  // the character's text again: otherwise what the assistant writes there later would never show, and the next time
+  // the field lost focus the old words would be saved over the assistant's.
+  const drop = (k, only) => setDraft((d) => (k in d && (only === undefined || d[k] === only) ? (({ [k]: _gone, ...rest }) => rest)(d) : d))
+  const commit = (k) => async () => {
+    if (!(k in draft)) return
+    const text = draft[k]
+    if (text === (c[k] ?? '') || (k === 'name' && !String(text).trim())) return drop(k)
+    // two people with one name are allowed (a twin, a second look), but not by accident
+    if (k === 'name' && (await C.list().catch(() => [])).some((x) => x.id !== c.id && x.name.trim() === String(text).trim())) notify(`演员表里已经有一个“${String(text).trim()}”了，现在有两个同名的角色。`, 'info')
+    // saved: unless more was typed meanwhile, the field is the character's again (a failed save keeps what was typed)
+    if (await save({ [k]: text })) drop(k, text)
   }
   useEffect(() => {
     const esc = (e) => e.key === 'Escape' && !e.defaultPrevented && !document.querySelector('.modal-backdrop') && onBack()
@@ -49,11 +63,11 @@ export default function CharacterProfile({ c, face, voices, newShot, openShot, r
         </button>
         <Help page="character-profile" compact />
       </div>
-      <header className="bible-head">
+      <header className="bible-head" data-thing={`character:${c.id}`}>
         <div className="bible-face">{face ? <img src={fileUrl(face)} alt="" /> : <span className="portrait-initial">{c.name.slice(0, 1)}</span>}</div>
         <div className="bible-head-body">
-          <input className="bible-name" value={val('name')} aria-label="Name" onChange={type('name')} onBlur={commit('name')} />
-          <input className="bible-about" value={val('about')} placeholder="Who they are, e.g. a jazz singer in her thirties" aria-label="Who they are" onChange={type('about')} onBlur={commit('about')} />
+          <input className="bible-name" data-thing="field:name" value={val('name')} aria-label="Name" onChange={type('name')} onBlur={commit('name')} />
+          <input className="bible-about" data-thing="field:about" value={val('about')} placeholder="Who they are, e.g. a jazz singer in her thirties" aria-label="Who they are" onChange={type('about')} onBlur={commit('about')} />
         </div>
         <div className="bible-head-actions">
           {newShot && (
@@ -77,17 +91,17 @@ export default function CharacterProfile({ c, face, voices, newShot, openShot, r
         <section className="bible-panel bible-look">
           <label className="bible-field">
             <span className="mono label">Their look, in words</span>
-            <textarea rows={4} value={val('look')} placeholder="Face, hair, skin, build, marks. e.g. shoulder-length black hair, a small scar over the left eyebrow, slim build." onChange={type('look')} onBlur={commit('look')} />
+            <textarea rows={4} data-thing="field:look" value={val('look')} placeholder="Face, hair, skin, build, marks. e.g. shoulder-length black hair, a small scar over the left eyebrow, slim build." onChange={type('look')} onBlur={commit('look')} />
             <span className="small dim">拍镜头时，这段话会和参考图一起发给模型。写陌生人一眼能看到的东西。</span>
           </label>
           <label className="bible-field">
             <span className="mono label">How they move and talk</span>
-            <textarea rows={2} value={val('manner')} placeholder="e.g. quick, restless hands; speaks softly and smiles before she answers." onChange={type('manner')} onBlur={commit('manner')} />
+            <textarea rows={2} data-thing="field:manner" value={val('manner')} placeholder="e.g. quick, restless hands; speaks softly and smiles before she answers." onChange={type('manner')} onBlur={commit('manner')} />
           </label>
           <div className="bible-row">
             <label className="bible-field">
               <span className="mono label">Voice</span>
-              <select value={c.voiceId || ''} onChange={(e) => save({ voiceId: e.target.value || null, voiceDeclined: !e.target.value })}>
+              <select data-thing="field:voice" value={c.voiceId || ''} onChange={(e) => save({ voiceId: e.target.value || null, voiceDeclined: !e.target.value })}>
                 <option value="">No voice</option>
                 {voices.map((v) => (
                   <option key={v.id} value={v.id}>

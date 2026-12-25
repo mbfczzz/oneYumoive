@@ -153,10 +153,18 @@ class Window extends EventEmitter {
 // ---------- IPC ----------
 const handlers = new Map()
 const ipcMain = Object.assign(new EventEmitter(), { handle: (c, fn) => handlers.set(c, fn), removeHandler: (c) => handlers.delete(c) })
-async function invoke(client, channel, args) {
+// who makes the call being answered (the Rust server says so, after its own login check)
+ipcMain.person = () => caller.getStore()?.user || null
+// to that person's own tabs, and nobody else's
+ipcMain.sendTo = (user, channel, payload) => { for (const [id, res] of tabs) if (res.person === user) push({ channel, payload }, id) }
+// The members' assistant (iv-studio/src/main/mate.js) is heard on a line of its own: nothing that is said to the studio's
+// tabs is ever written to it, and each member gets only what is told to them.
+const mates = new Set() // SSE responses, each with its .person
+ipcMain.tellMate = (user, msg) => { for (const res of mates) if (res.person === user) res.write(`data: ${JSON.stringify(msg)}\n\n`) }
+async function invoke(client, channel, args, user = null) {
   const fn = handlers.get(channel)
   if (!fn) return { ok: false, error: `No handler for ${channel}` }
-  const ctx = { client, saves: [] }
+  const ctx = { client, user, saves: [] }
   return caller.run(ctx, async () => {
     const r = await fn({ sender: null }, ...args)
     // a file saved through a Save dialog in this call goes to the person's own computer as a download
@@ -281,19 +289,33 @@ const server = http.createServer(async (req, res) => {
       res.write(`data: ${JSON.stringify({ ui: 'boot', id: BOOT })}\n\n`)
       tabs.get(id)?.end()
       tabs.set(id, res)
+      res.person = req.headers['x-yy-user'] || null
       const beat = setInterval(() => res.write(': beat\n\n'), 20000)
       req.on('close', () => {
         clearInterval(beat)
         if (tabs.get(id) !== res) return
         tabs.delete(id)
+        // whoever waits for this tab to do something need not (chat.js); a dropped line that comes back says so itself
+        setTimeout(() => { if (!tabs.has(id)) ipcMain.gone?.(id) }, 2500)
         // a closed tab answers its open dialogs with Cancel (a reconnect within 5 s keeps them)
         setTimeout(() => { if (!tabs.has(id)) for (const [k, w] of waiting) if (w.client === id) (waiting.delete(k), w.resolve(null)) }, 5000)
       })
       return
     }
+    if (u.pathname === '/mate/events') {
+      res.person = req.headers['x-yy-user']
+      if (!res.person) return json(res, 403, '{"error":"forbidden"}')
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' })
+      res.write('retry: 1000\ndata: {"type":"hello"}\n\n')
+      mates.add(res)
+      const beat = setInterval(() => res.write(': beat\n\n'), 20000)
+      // the browser opens it again by itself, and the login is looked at again
+      const renew = setTimeout(() => res.end(), 10 * 60 * 1000)
+      return void req.on('close', () => { clearInterval(beat); clearTimeout(renew); mates.delete(res) })
+    }
     if (req.method === 'POST' && u.pathname === '/ipc') {
       const { client, channel, args } = decode(await body(req))
-      return json(res, 200, encode(await invoke(client, channel, args || [])) ?? 'null')
+      return json(res, 200, encode(await invoke(client, channel, args || [], req.headers['x-yy-user'] || null)) ?? 'null')
     }
     if (req.method === 'POST' && u.pathname === '/reply') {
       const { id, value } = decode(await body(req))

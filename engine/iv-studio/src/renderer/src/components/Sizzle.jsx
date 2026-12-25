@@ -1,3 +1,4 @@
+import { useAgentDone } from '../agentFollow'
 import { useEffect, useState } from 'react'
 import { fileUrl } from './edit/model'
 import { ask } from './Confirm'
@@ -40,6 +41,7 @@ function List({ openOne, notify, go }) {
   const [busy, setBusy] = useState('')
   const [q, setQ] = useState('')
   const load = () => api().list().then(setList, (err) => notify(err.message))
+  useAgentDone(load)
   useEffect(() => {
     load()
     return api().onLog((line) => setBusy((b) => b && zh(line)))

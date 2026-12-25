@@ -11,8 +11,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { probe } from './media.js'
-import { applyOps, audible, clipEnd, clipLength, gradeFilter, shown, titleLines, tracksOf, videoLayers } from './timeline.js'
+import { applyOps, audible, clipEnd, clipLength, gradeFilter, localStamp, shown, titleLines, tracksOf, videoLayers } from './timeline.js'
 import { checkCover, frameOf, isPicture, pickedCover } from './covers.js'
+import { SILENCE, parseSilences } from './silence.js'
 
 export const FORMATS = {
   '1080p': { width: 1920, height: 1080, label: '1080p 16:9' },
@@ -295,7 +296,7 @@ export class Edits {
     const missing = Object.values(e.media).filter((m) => e.clips.some((c) => c.media === m.id) && !fs.existsSync(m.path))
     if (missing.length) throw new Error(`Missing files: ${missing.map((m) => m.name).join(', ')}`)
     fs.mkdirSync(outDir, { recursive: true })
-    const base = `${e.name.replace(/\s*·\s*/g, ' - ').replace(/[^\p{L}\p{N}_ -]+/gu, '').replace(/\s+/g, ' ').trim() || 'edit'}_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`
+    const base = `${e.name.replace(/\s*·\s*/g, ' - ').replace(/[^\p{L}\p{N}_ -]+/gu, '').replace(/\s+/g, ' ').trim() || 'edit'}_${localStamp()}`
     const outFile = path.join(outDir, `${base}.mp4`)
     const work = path.join(this.dir, 'work', id)
     fs.rmSync(work, { recursive: true, force: true })
@@ -315,7 +316,11 @@ export class Edits {
       p.on('close', (code, signal) => {
         this.exports.delete(id)
         if (code === 0) resolve()
-        else reject(new Error(signal || code === null ? 'Export cancelled.' : `Export failed: ${err.trim().split('\n').slice(-3).join(' ')}`))
+        else {
+          fs.rmSync(outFile, { force: true }) // half a film is not an export
+          fs.rmSync(work, { recursive: true, force: true })
+          reject(new Error(signal || code === null ? 'Export cancelled.' : `Export failed: ${err.trim().split('\n').slice(-3).join(' ')}`))
+        }
       })
     })
     fs.rmSync(work, { recursive: true, force: true })
@@ -409,6 +414,27 @@ export class Edits {
       fs.renameSync(`${jpg}.tmp.jpg`, jpg)
     }
     return { file: jpg, every, count, w: W, h: H }
+  }
+  // Where a file's sound stays quiet: [[from, to], ...] in its own seconds (silence.js cuts them out of a clip).
+  // noise: how quiet counts, in dB; min: for how long. A file without sound has none. Kept beside the other caches.
+  async silences(file, { noise = SILENCE.noise, min = SILENCE.min } = {}) {
+    if (!file || !fs.existsSync(file)) throw new Error('That file is gone.')
+    const db = Math.min(-10, Math.max(-70, Number(noise) || SILENCE.noise))
+    const secs = Math.min(5, Math.max(0.2, Number(min) || SILENCE.min))
+    const cached = this.cachePath(file, `quiet${db}_${Math.round(secs * 100)}.json`)
+    try {
+      const kept = JSON.parse(fs.readFileSync(cached, 'utf8'))
+      if (Array.isArray(kept)) return kept
+    } catch {
+      /* not listened to yet, or a file that was cut short: listen again */
+    }
+    const info = await probe(this.ffprobe, file).catch(() => null)
+    if (info && info.hasAudio === false) return []
+    const log = await this.runErr(['-hide_banner', '-nostats', '-i', file, '-vn', '-af', `silencedetect=noise=${db}dB:d=${secs}`, '-f', 'null', '-'])
+    const out = parseSilences(log, info?.duration)
+    fs.writeFileSync(`${cached}.${process.pid}.tmp`, JSON.stringify(out))
+    fs.renameSync(`${cached}.${process.pid}.tmp`, cached)
+    return out
   }
   // Waveform peaks: the loudest sample in every 10 ms, 0..255.
   async peaks(file) {

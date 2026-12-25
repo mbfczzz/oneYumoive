@@ -31,6 +31,13 @@ fn length(t: &str) -> i64 {
     LEN.captures_iter(t).filter(|c| { let g = c.get(0).unwrap(); !t[..g.start()].trim_end().ends_with('第') && !["后", "之后", "内", "前"].iter().any(|x| t[g.end()..].trim_start().starts_with(x)) }).map(|c| { let n = num(&c[1]); let min = c[2].starts_with('分'); let more = c.get(3).map(|x| num(x.as_str())).unwrap_or(0.0); ((if min { n * 60.0 + if more == 0.5 { 30.0 } else { more } } else { n }) * 1000.0) as i64 }).find(|m| (3000..=3_600_000).contains(m)).unwrap_or(0)
 }
 fn first<'a>(t: &str, l: &[(&str, &'a str)]) -> Option<&'a str> { l.iter().find(|(w, _)| t.contains(w)).map(|x| x.1) }
+/// 一段话里最先点到的画风词：(在原文里的位置, 词, 画风编号)。粘贴长文时也用这一张表，和首页一句话认的一样
+pub fn style_word(t: &str) -> Option<(usize, &'static str, &'static str)> { STYLE.iter().filter_map(|(w, id)| t.find(w).map(|p| (p, *w, *id))).min_by_key(|x| x.0) }
+/// 一段话里点到的画幅：(位置, 写法, 画幅)
+pub fn aspect_word(t: &str) -> Option<(std::ops::Range<usize>, &'static str)> {
+    for (re, a) in [(r"竖屏|竖版|9\s*[:：比]\s*16", "9:16"), (r"横屏|横版|16\s*[:：比]\s*9", "16:9"), (r"方形画面|正方形|方形|1\s*[:：比]\s*1", "1:1")] { if let Some(m) = Regex::new(re).unwrap().find(t) { return Some((m.range(), a)) } }
+    None
+}
 /// 只在“说要求”的分句里找要求：故事里的“等了三分钟”“她说英语”不会改掉影片设置
 pub fn read(text: &str) -> Want {
     let mut w = Want::default(); let mut rest: Vec<(String, char)> = vec![]; let mut cur = String::new(); let mut parts: Vec<(String, char)> = vec![];

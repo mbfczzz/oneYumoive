@@ -386,7 +386,7 @@ export function Tile({ set, onOpen, onPick, picked = false, ms = null }) {
       ) : (
         <div className="lib-wave mono">{c.type === 'music' ? '♪' : '“'}</div>
       )}
-      {count > 1 && <span className="lib-count mono">{count} {c.type === 'image' ? 'pictures' : 'versions'}</span>}
+      {count > 1 && <span className="lib-count mono">{c.type === 'image' ? `${count} 张` : `${count} 个版本`}</span>}
       {c.model && <span className={`lib-model mono ${c.model}`}>{RELAY_NAMES[c.model] || c.model}</span>}
       <span className="tile-body">
         <span className="tile-name" title={set.name}>

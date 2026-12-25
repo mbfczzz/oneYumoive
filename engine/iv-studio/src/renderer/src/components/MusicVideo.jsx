@@ -1,3 +1,4 @@
+import { useAgentDone } from '../agentFollow'
 import { useEffect, useRef, useState } from 'react'
 import { media } from '../media'
 import { Progress } from './Shot'
@@ -44,6 +45,7 @@ function List({ openOne, notify, go, characters = [] }) {
   const [name, setName] = useState('')
   const [making, setMaking] = useState(false)
   const [q, setQ] = useState('')
+  useAgentDone(() => api().list().then(setList, () => {}))
   useEffect(() => {
     api().list().then(setList)
     window.ivstudio.music
@@ -411,6 +413,7 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
       .then((x) => ((had.current = true), setV(x)))
       .catch((err) => (had.current ? notify(err.message) : itemGone(id, err, notify)))
   useItemName('musicvideo', id, v?.name)
+  useAgentDone(load)
   useEffect(() => {
     load()
     window.ivstudio.characters

@@ -123,7 +123,7 @@ export function titleLines(content, size, W, H) {
 // a line's length in half ems: 1 for a Latin letter, 2 for a Chinese one
 export const widthOf = (text) => [...String(text)].reduce((n, c) => n + (/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(c) ? 2 : 1), 0)
 
-export function titleClip(start, content = 'Title') {
+export function titleClip(start, content = '标题') {
   return { id: newId(), track: 'T1', media: null, start: Math.max(0, start), in: 0, out: 3, fadeIn: 0.3, fadeOut: 0.3, text: { content, size: 8, position: 'bottom', color: '#f4ecdc', box: false } }
 }
 
@@ -216,7 +216,7 @@ export function applyOps(edit, ops) {
           break
         }
         case 'add_title': {
-          const base = titleClip(op.start ?? 0, op.content || 'Title')
+          const base = titleClip(op.start ?? 0, op.content || '标题')
           const c = check({ ...base, out: op.duration ?? 3, fadeIn: op.fadeIn ?? 0.3, fadeOut: op.fadeOut ?? 0.3, text: { ...base.text, ...pick(op, TEXT_FIELDS) } }, media, tracks)
           clips.push(c)
           results.push({ op: op.op, clip: c.id, start: c.start, end: round(clipEnd(c)) })
@@ -328,3 +328,9 @@ export function applyOps(edit, ops) {
 }
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]))
+
+// The date and time in a file's name, on this computer's clock: 2026-12-25-09-30-12
+export function localStamp(d = new Date()) {
+  const two = (n) => String(n).padStart(2, '0')
+  return [d.getFullYear(), two(d.getMonth() + 1), two(d.getDate()), two(d.getHours()), two(d.getMinutes()), two(d.getSeconds())].join('-')
+}

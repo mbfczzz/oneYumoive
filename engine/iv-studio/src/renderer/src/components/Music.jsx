@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useAgentDone } from '../agentFollow'
 import { takeWords } from '../audio'
 import Stage from './Stage'
 import { ChoiceCard, Group, InOut, usePages } from './PageKit'
@@ -197,6 +198,7 @@ function SongRow({ song, edits, notify, sendToCreate, openEdit, reuse, remixThis
   ]
   return (
     <Track
+      thing={`song:${song.id}`}
       file={done ? song.file : null}
       duration={song.duration}
       clamp={false}
@@ -230,7 +232,7 @@ function SongRow({ song, edits, notify, sendToCreate, openEdit, reuse, remixThis
               Stop
             </button>
           )}
-          <MoreMenu items={menu} label={`More for ${song.name}`} />
+          <MoreMenu items={menu} label={`${song.name}的更多操作`} />
         </>
       }
     />
@@ -253,6 +255,7 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
 
   const check = () => M().status().then(setStatus, (err) => setStatus({ error: err.message, engines: [] }))
   const reload = () => M().list().then(setSongs, (err) => notify(err.message))
+  useAgentDone(reload)
   useEffect(() => {
     M().meta().then(setMeta)
     check()

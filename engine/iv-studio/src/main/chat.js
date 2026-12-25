@@ -4,13 +4,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { applyChatEvent, attachmentOf, listChats, loadChat, MAX_ATTACH, newChat, pruneChats, saveChat, spokenText, startChatTurn, undoEditChange, withAttachments } from '../service/agentchat'
-import { ASSISTANT } from '../service/chatsteps'
+import { ASSISTANT, openChoice } from '../service/chatsteps'
+import { answerWords } from '../service/sitechat'
 import { jobInFlight } from '../service/studio'
 import { NO_WRITER, textModels } from '../service/writer'
 
 const RUNNING = ['queued', 'running']
 
-export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, studio, voices, edits, pending, context }) {
+export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, studio, voices, edits, pending, context, onGone = null, person = () => null, sendTo = null }) {
   const root = path.join(dataDir, 'chats')
   let chat = null
   let turnNow = null
@@ -61,6 +62,60 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
   }
   const fresh = () => newChat({ id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}` })
 
+  // Following the assistant (follow.js, App.jsx): a window that is watching says so, and each step that shows
+  // somewhere waits for that window to get there before it runs. Nobody watching: no wait at all. A window that
+  // doesn't answer in time (closed without saying, or a tab gone to sleep) costs one wait, then counts as not
+  // watching until it answers again; one that was only slow (a page that took long to open) answers late, and is
+  // followed again from the next step.
+  // The wait is longer than the window's own longest way there (AgentPresence.jsx: the last step's moment in view,
+  // the page opening, the part scrolling into view, the pointer's move: about 3.5 s).
+  const FOLLOW_WAIT_MS = 4500
+  // Each window (a tab) speaks for itself: a step waits for every window that follows, and an answer from one that
+  // doesn't follow (the same chat open in another tab) says nothing about the ones that do.
+  const followers = new Set()
+  const late = new Set() // windows that let a wait run out, in case they are only slow
+  let turnNo = 0 // a step's id is only unique in its turn ("step-1"): the wait is keyed by turn and step
+  const arrivals = new Map() // "turn:step" -> { waiting: the windows still on their way, done }
+  const release = () => {
+    for (const a of [...arrivals.values()]) a.done()
+  }
+  const arrived = (a, win) => a.waiting.delete(win) && !a.waiting.size && a.done()
+  const watch = (id) => {
+    if (!followers.size) return null
+    const key = `${turnNo}:${id}`
+    return new Promise((resolve) => {
+      const waiting = new Set(followers)
+      const done = () => (clearTimeout(timer), arrivals.delete(key), resolve())
+      const timer = setTimeout(() => {
+        for (const win of waiting) (followers.delete(win), late.add(win))
+        done()
+      }, FOLLOW_WAIT_MS)
+      arrivals.set(key, { waiting, done })
+    })
+  }
+  handle('chat:follow', (on, win = 'window') => {
+    late.delete(win)
+    if (on) followers.add(win)
+    else {
+      followers.delete(win)
+      for (const a of [...arrivals.values()]) arrived(a, win)
+    }
+    return !!on
+  })
+  // a tab that was closed without a word: nothing waits for it any more
+  onGone?.((win) => {
+    if (!followers.delete(win)) return
+    late.add(win)
+    for (const a of [...arrivals.values()]) arrived(a, win)
+  })
+  handle('chat:seen', (key, win = 'window') => {
+    const a = arrivals.get(String(key || ''))
+    if (a) arrived(a, win)
+    // a late answer: the window is there after all
+    if (late.delete(win)) followers.add(win)
+    return true
+  })
+
   handle('chat:status', () => {
     const s = settings()
     return { ready: !!modelNow(), model: modelNow(), chat: view(), chats: listChats(root), agentName: s.agentName || '', userName: s.userName || '' }
@@ -90,15 +145,21 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
     return view()
   })
   // shown: what the person's bubble reads when the page asked for them (the words, without ids, paths or tool names)
-  handle('chat:send', async ({ text, shown, context: page, files = [] } = {}) => {
+  // picked: the options clicked on the assistant's question (sitechat.js ask_person)
+  handle('chat:send', async ({ text, shown, picked = null, context: page, files = [] } = {}) => {
     const attached = (Array.isArray(files) ? files : []).filter((p) => typeof p === 'string' && fs.existsSync(p)).map(attachmentOf).filter((a) => a.kind).slice(0, MAX_ATTACH)
     const message = String(text || '').trim().slice(0, 8000) || (attached.length ? '这里有一些文件。' : '')
     if (!message) throw new Error('先写一句话。')
     answering()
+    const asked = openChoice(chat?.entries)
+    const clicked = Array.isArray(picked) && picked.length ? picked.map(String) : null
+    // clicked in a window that was behind: the question was answered in another one
+    if (clicked && !(asked && clicked.every((l) => asked.options.some((o) => o.label === l)))) throw new Error('这个问题已经回答过了。')
     const model = modelNow()
     if (!model) throw new Error(NO_WRITER)
     // no waiting from here to the turn's start, so two messages at once can't both begin
-    const claim = { jobs: () => [] }
+    const by = person()
+    const claim = { jobs: () => [], by }
     turnNow = claim
     let turn
     let current
@@ -107,35 +168,43 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
       if (!chat) chat = fresh()
       current = chat
       const said = typeof shown === 'string' && shown.trim() ? shown.trim().slice(0, 2000) : message
-      current.entries.push({ kind: 'you', text: said, at: new Date().toISOString(), ...(attached.length ? { files: attached.map((a) => ({ name: a.name, kind: a.kind, path: a.path })) } : {}) })
+      current.entries.push({ kind: 'you', text: said, at: new Date().toISOString(), ...(clicked ? { picked: clicked } : {}), ...(attached.length ? { files: attached.map((a) => ({ name: a.name, kind: a.kind, path: a.path })) } : {}) })
       if (!current.title) current.title = said.slice(0, 80)
       saveChat(root, current)
       const s = settings()
-      const extraEnv = { IV_STUDIO_AGENT_NAME: ASSISTANT }
-      for (const k of ['IV_STUDIO_DATA', 'IV_STUDIO_USER_DATA']) if (process.env[k]) extraEnv[k] = process.env[k]
+      // who is talking: what the assistant does on the website, it does as them
+      const extraEnv = { IV_STUDIO_AGENT_NAME: ASSISTANT, YY_ACT_USER: by || '' }
+      for (const k of ['IV_STUDIO_DATA', 'IV_STUDIO_USER_DATA', 'IV_STUDIO_VIDEOS']) if (process.env[k]) extraEnv[k] = process.env[k]
       // what the assistant should know without asking: the page and what's picked on it, what's being made, and the
       // newest failure
       const about = { ...((page && typeof page === 'object' ? page : context()) || {}), renders: openJobs().slice(0, 6) }
       try {
         about.problem = studio().recentProblem()
       } catch {}
+      turnNo++
       turn = startChatTurn({
         dir: path.join(root, current.id),
-        message: withAttachments(message, attached),
+        message: withAttachments(asked ? answerWords(asked, message, clicked) : message, attached),
+        answer: !!asked,
         context: about,
         mcp: mcp(),
         model,
         see,
         names: { agentName: s.agentName, userName: s.userName },
         extraEnv,
+        watch,
         onEvent: (e) => {
           // show_in_app: the window goes there and lights it up (App.jsx)
-          if (e.type === 'show') send('chat:show', e.show)
+          // (in their own windows only: another administrator's stay where they are, and stay logged in)
+          if (e.type === 'show') by && sendTo ? sendTo(by, 'chat:show', e.show) : send('chat:show', e.show)
+          // where a step happens: for a window following the assistant, not part of the conversation
+          if (e.type === 'act') return void send('chat:act', { ...e, id: `${turnNo}:${e.id}` })
           applyChatEvent(current, e)
           if (chat === current) push()
           if (turn?.jobs().length) watchRenders()
         }
       })
+      turn.by = by
       turnNow = turn
     } catch (err) {
       if (turnNow === claim) turnNow = null
@@ -148,6 +217,8 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
       if (!r.ok && r.error && !(last?.kind === 'problem' && last.text === r.error)) current.entries.push({ kind: 'problem', text: r.error })
       current.updatedAt = new Date().toISOString()
       if (turnNow === turn) turnNow = null
+      release()
+      send('chat:act', { type: 'act', phase: 'end' })
       try {
         saveChat(root, current)
         pruneChats(root)
@@ -170,11 +241,18 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
     push()
     return r
   })
-  handle('chat:answer', ({ id, allow } = {}) => !!turnNow?.answer?.(String(id || ''), !!allow))
+  handle('chat:answer', ({ id, allow, values = null } = {}) => {
+    // it is done in the name of whoever asked for it, so the yes is theirs too
+    if (turnNow?.by && person() && turnNow.by !== person()) throw new Error('这一步是另一位管理员让助手做的，要由对方来确认。')
+    const taken = !!turnNow?.answer?.(String(id || ''), !!allow, values && typeof values === 'object' ? Object.fromEntries(Object.entries(values).map(([k, v]) => [k, String(v)])) : null)
+    if (!taken && allow) throw new Error('这张卡片已经过期了，没有执行。需要的话再让助手做一次。')
+    return taken
+  })
   handle('chat:stop', async () => {
     const turn = turnNow
     if (!turn?.stop) return view()
     turn.stop()
+    release()
     // wait (briefly) for the turn to end, so a message sent next isn't refused as still answering
     await Promise.race([turn.promise.catch(() => {}), new Promise((r) => setTimeout(r, 8000))])
     return view()

@@ -95,13 +95,35 @@ async fn text_chat(State(a): State<S>, h: HeaderMap, Json(mut b): Json<Value>) -
     if let Some(o) = b.as_object_mut() { o.insert("stream".into(), json!(false)); } match relay::complete(&a, &b).await { Ok(v) => yes(v), Err((c, m)) => oops(c, m) }
 }
 
+/// 助手在网站上办事：口令对得上，才认它报的是谁；那个人必须还能用。之后就按这个人自己的权限来：成员只碰得到自己的东西
+async fn acting(State(a): State<S>, mut r: Request, next: axum::middleware::Next) -> axum::response::Response {
+    use axum::response::IntoResponse; let h = r.headers();
+    if h.get("x-engine-token").and_then(|v| v.to_str().ok()) != Some(a.engine.token.as_str()) { return err(401, "login", "口令不对。", json!({})).into_response() }
+    let u = h.get("x-yy-user").and_then(|v| v.to_str().ok()).and_then(|id| user_of(&a, id)); let Some(u) = u else { return err(403, "off", "这个账号已经不能用了。", json!({})).into_response() };
+    if ["/setup", "/login", "/logout"].iter().any(|x| r.uri().path().ends_with(x)) || r.uri().path().contains("/assistant") { return gone().into_response() }
+    r.headers_mut().remove(axum::http::header::COOKIE); r.extensions_mut().insert(Acting(u)); next.run(r).await
+}
 pub fn router(a: S) -> axum::Router {
-    axum::Router::new().route("/text/models", get(text_models)).route("/text/chat/completions", post(text_chat)).route("/queue/yy/audio", get(audio_ready).post(async |s: State<S>, h: HeaderMap, j: Json<Value>| queue(s, P(AUDIO.into()), h, j).await)).route("/tools", get(tools)).route("/queue/{*ep}", post(queue)).route("/req/{r}/status", get(status)).route("/req/{r}", get(result)).route("/req/{r}/cancel", put(async || no(400, "中转站不支持中途取消"))).route("/rest/storage/upload/initiate", post(initiate)).route("/put/{n}", put(upload)).layer(axum::extract::DefaultBodyLimit::disable()).with_state(a)
+    axum::Router::new().nest("/site", crate::api().layer(axum::middleware::from_fn_with_state(a.clone(), acting))).route("/text/models", get(text_models)).route("/text/chat/completions", post(text_chat)).route("/queue/yy/audio", get(audio_ready).post(async |s: State<S>, h: HeaderMap, j: Json<Value>| queue(s, P(AUDIO.into()), h, j).await)).route("/tools", get(tools)).route("/queue/{*ep}", post(queue)).route("/req/{r}/status", get(status)).route("/req/{r}", get(result)).route("/req/{r}/cancel", put(async || no(400, "中转站不支持中途取消"))).route("/rest/storage/upload/initiate", post(initiate)).route("/put/{n}", put(upload)).layer(axum::extract::DefaultBodyLimit::disable()).with_state(a)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 助手在网站上办事：没有口令、已停用的都进不来；进来后就是那个人，管理员的事普通成员做不了，登录登出不归它管
+    #[tokio::test] async fn assistant_acts_as_the_person() {
+        use tower::ServiceExt; let (a, d) = crate::app::tests::app(); let boss = create_user(&a, "boss", "12345678", true, true).unwrap(); let other = create_user(&a, "other", "12345678", false, false).unwrap(); let r = router(a.clone());
+        let go = async |m: &str, p: &str, t: &str, u: &str, b: &str| { let q = axum::http::Request::builder().method(m).uri(format!("/site{p}")).header("x-engine-token", t).header("x-yy-user", u).header("x-yy", "1").header("content-type", "application/json").body(axum::body::Body::from(b.to_string())).unwrap(); let o = r.clone().oneshot(q).await.unwrap(); let c = o.status().as_u16(); (c, String::from_utf8(axum::body::to_bytes(o.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap()) };
+        let t = a.engine.token.clone(); assert_eq!(go("GET", "/users", "wrong", &boss, "").await.0, 401); assert_eq!(go("GET", "/users", &t, &other, "").await.0, 403); assert_eq!(go("GET", "/users", &t, "nobody", "").await.0, 403);
+        assert!(go("GET", "/me", &t, &boss, "").await.1.contains("\"name\":\"boss\"")); assert_eq!(go("POST", "/logout", &t, &boss, "").await.0, 404);
+        assert_eq!(go("PATCH", &format!("/users/{boss}"), &t, &boss, "{\"name\":\"老板\"}").await.0, 200); assert_eq!(go("PATCH", &format!("/users/{other}"), &t, &boss, "{\"name\":\"老板\"}").await.0, 400); assert_eq!(go("PATCH", &format!("/users/{boss}"), &t, &boss, "{\"off\":true}").await.0, 400);
+        // 普通成员：自己的影片、点数、名字可以；别人的影片、成员、点数、中转站、词库都不行
+        assert_eq!(go("GET", "/projects", &t, &other, "").await.0, 200); assert_eq!(go("GET", "/ledger", &t, &other, "").await.0, 200); assert_eq!(go("PATCH", &format!("/users/{other}"), &t, &other, "{\"name\":\"小林\"}").await.0, 200);
+        let film = crate::app::new_project(&a.db(), &boss, &crate::doc::Doc::blank()).unwrap().id; assert_eq!(go("GET", &format!("/projects/{film}"), &t, &boss, "").await.0, 200);
+        for (m, p, b) in [("GET", format!("/projects/{film}"), ""), ("DELETE", format!("/projects/{film}"), "{}"), ("GET", format!("/projects/{film}/exports"), ""), ("PATCH", format!("/users/{boss}"), "{\"name\":\"x\"}"), ("PATCH", format!("/users/{other}"), "{\"admin\":true}"), ("POST", format!("/users/{other}/points"), "{\"points\":9}"), ("POST", format!("/users/{boss}/password"), "{\"password\":\"123456789\"}"), ("DELETE", format!("/users/{boss}"), "{}"), ("PUT", "/relay".into(), "{}"), ("GET", "/terms".into(), ""), ("PUT", "/styles".into(), "{}"), ("POST", "/live".into(), "{}"), ("POST", format!("/projects/{film}/studio-edit"), "{}")] { let (c, x) = go(m, &p, &t, &other, b).await; assert!((400..500).contains(&c), "{m} {p}: {c} {x}") }
+        assert_eq!(go("GET", "/assistant", &t, &other, "").await.0, 404); a.db().execute("UPDATE users SET off=1 WHERE id=?", [&other]).unwrap(); assert_eq!(go("GET", "/projects", &t, &other, "").await.0, 403);
+        assert!(go("GET", "/me", &t, &boss, "").await.1.contains("老板")); std::fs::remove_dir_all(d).unwrap();
+    }
     #[test] fn audio_names_its_references() { assert_eq!(audio("m", &json!({"prompt": "p", "max_duration_seconds": 999, "audio_urls": ["a"]})), json!({"model": "m", "mode": "omni_dubbing", "prompt": "p", "max_duration_seconds": 360, "audio_file_1": "a"})) }
     #[test] fn edits_upscales_and_splits() {
         let m = json!({"id": "happywan-edit", "modality": "video"}); assert_eq!(body(&m, EDIT, &json!({"video_url": "v", "prompt": "p", "image_urls": ["a"], "resolution": "720P"})).unwrap(), ("/openapi/v1/generations", json!({"model": "happywan-edit", "prompt": "p", "mode": "video_edit", "video_urls": ["v"], "image_urls": ["a"], "resolution": "720p"}), 1)); assert!(body(&m, EDIT, &json!({"prompt": "p"})).is_err());

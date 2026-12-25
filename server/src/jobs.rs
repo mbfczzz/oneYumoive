@@ -25,7 +25,7 @@ pub async fn models(u: User, State(a): State<S>, P(id): P<String>) -> R {
         json!({"id": m.id, "name": m.name, "mode": m.mode, "fit": fit, "desc": desc, "tags": [tag, if m.mode == "stills" { "服务器合成".into() } else { format!("单次 {}–{max} 秒", m.min_ms / 1000) }], "tiers": m.tiers, "max_ms": m.max_ms, "points_per_second": m.pps, "fits": fits, "limit": limit, "usable": ratio && (fits || !d.one_take), "recommended": best.as_ref() == Some(&m.id)})
     }).collect();
     v.sort_by_key(|m| (m["recommended"] != true, m["usable"] != true));
-    Ok(Json(json!({"models": v, "relay": relay::on(&a), "public": relay::public(&a).is_some(), "reason": if multi { "本片有多张定妆图、场景图和分镜图，先推荐能同时参考多图的模型。" } else { "参考图较少，可用首尾帧方案，或先补齐分镜图。" }})))
+    Ok(Json(json!({"models": v, "relay": relay::on(&a), "public": relay::public(&a).is_some(), "reason": if multi { "本片有多张定妆图、场景图和分镜图，先推荐能同时参考多图的模型。" } else if stills < d.shots.len() { "参考图较少，可用首尾帧方案，或先补齐分镜图。" } else { "参考图不多，可以用首尾帧方案，或直接按文字生成。" }})))
 }
 
 /// 切成可单独生成的段：能一次生成就一段；否则按场次，场次太长再按镜头边界

@@ -1,3 +1,4 @@
+import { useAgentDone } from '../agentFollow'
 import { askTool, useRelayTools } from '../relayRun'
 import { SIZES } from '../../../service/videoedits'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -403,6 +404,7 @@ export default function Shot({ named, missing, projectId, jobs: live, setJobs, n
   useEffect(() => {
     load().catch(() => missing(projectId))
   }, [load])
+  useAgentDone(() => load().catch(() => missing(projectId)))
   useEffect(() => named('shot', projectId, project?.name), [project?.name])
 
   const jobs = useMemo(() => jobIds.map((id) => live[id]).filter(Boolean), [jobIds, live])
@@ -463,8 +465,9 @@ export default function Shot({ named, missing, projectId, jobs: live, setJobs, n
             </button>
           )}
           <span className="run-badge">
-            <span className="mono">Run</span>
+            <span className="mono">第</span>
             <span className="run-n">{String(runs.length - i).padStart(2, '0')}</span>
+            <span className="mono">次</span>
           </span>
           {i > 0 && openRuns.includes(run.id) && (
             <button className="btn btn-small run-fold" onClick={() => setOpenRuns((o) => o.filter((x) => x !== run.id))}>
@@ -662,7 +665,7 @@ export default function Shot({ named, missing, projectId, jobs: live, setJobs, n
   return (
     <div className="shot shot-v2">
       <Hero art="shots" help="shot" back={{ label: 'All shots', onClick: () => go('library') }} kicker={`Shot · ${runs.length} run${runs.length === 1 ? '' : 's'}`}>
-        <input className="shot-name" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name !== project.name && window.ivstudio.projects.rename(projectId, name)} />
+        <input className="shot-name" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => (!name.trim() ? setName(project.name) : name !== project.name && window.ivstudio.projects.rename(projectId, name).then(() => setProject((p) => (p?.id === projectId ? { ...p, name } : p)), (err) => notify(err.message)))} />
       </Hero>
       {runs[0] &&
         (() => {

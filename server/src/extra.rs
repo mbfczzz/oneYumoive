@@ -31,8 +31,11 @@ pub async fn sample(_: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     Ok(Json(json!({"url": format!("/api/voices/sample/{key}")})))
 }
 pub async fn sample_file(_: User, State(a): State<S>, P(k): P<String>, r: Request) -> R<Response> { if k.len() != 20 || !k.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(gone()) } let f = a.dir.join("voices").read_dir().map_err(|_| gone())?.flatten().find(|f| f.file_name().to_string_lossy().starts_with(&k)).ok_or_else(gone)?.path(); Ok(tower_http::services::ServeFile::new(f).oneshot(r).await.into_response()) }
+/// 已经扣了点或交给了中转站的事要做到底：人关掉网页、按了停止，也照常存下或退点
+pub async fn through(f: impl std::future::Future<Output = R> + Send + 'static) -> R { match tokio::spawn(f).await { Ok(r) => r, Err(e) => Err(anyhow::anyhow!("{e}").into()) } }
 /// 生成一段音效或配乐，1 点；没做成就退回
-pub async fn sound(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json<Value>) -> R {
+pub async fn sound(u: User, a: State<S>, id: P<String>, b: Json<Value>) -> R { through(sound_all(u, a, id, b)).await }
+async fn sound_all(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json<Value>) -> R {
     let p = a.project(&u, &id)?; let (kind, text) = (st(&b, "kind"), st(&b, "text")); if b["confirmed"] != true { return Err(err(422, "confirm", "请先确认费用。", json!({}))) } if text.is_empty() || text.chars().count() > 400 { return Err(bad("写一句想要什么声音，400 字以内。")) }
     let m = relay::studio_audio(&a).await.ok_or_else(|| err(422, "audio", bridge::NO_AUDIO, json!({})))?; let music = kind == "music"; let secs = b["seconds"].as_i64().unwrap_or(if music { 60 } else { 5 }).clamp(1, 360);
     let q = bridge::audio(&m, &json!({"prompt": if music { format!("纯音乐配乐，没有人声和歌词。{text}。整段约 {secs} 秒，情绪连贯，结尾自然收住。") } else { format!("只有音效，没有音乐，没有人说话：{text}。约 {secs} 秒。") }, "max_duration_seconds": secs})); let key = token(8);

@@ -1,3 +1,4 @@
+import { useAgentDone } from '../agentFollow'
 import { useEffect, useRef, useState } from 'react'
 import { fileUrl } from './edit/model'
 import './toolitem.css'
@@ -56,6 +57,8 @@ export function useItem({ get, isIt, busyOf, notify, id, every = 5000 }) {
   const had = useRef(false)
   const load = () => get(id).then((x) => ((had.current = true), setV(x)), (err) => (had.current ? notify(err.message) : itemGone(id, err, notify)))
   useItemName(document.documentElement.dataset.page, id, v?.name)
+  // changed by the assistant, or deleted by it: then the list
+  useAgentDone(() => get(id).then(setV, (err) => /^No |not found|没有/i.test(err.message) && window.dispatchEvent(new CustomEvent('iv:item-gone', { detail: id }))))
   useEffect(() => {
     load()
   }, [id])

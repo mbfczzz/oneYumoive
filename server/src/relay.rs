@@ -34,7 +34,21 @@ async fn call(a: &App, c: &Value, path: &str, body: Option<&Value>, idem: &str, 
     let code = r.status().as_u16(); let t = r.text().await.map_err(|_| Fail { msg: "中转站的回应中断了。".into(), unsure: true })?;
     match serde_json::from_str(&t) { Ok(v) => Ok((code, v)), Err(_) => Err(Fail { msg: format!("中转站返回了无法识别的内容（{code}）。"), unsure: !(400..500).contains(&code) }) }
 }
-fn why(code: u16, v: &Value) -> String { let m = message(v); match code { 401 => format!("中转站不认这个密钥，请管理员检查。{m}"), 402 => format!("中转站余额不足：{m}"), _ if m.is_empty() => format!("中转站返回 {code}。"), _ => format!("中转站：{m}") } }
+/// 中转站回了错：先用一句人话说清是哪一类、该怎么办，原话放在后面的括号里（给管理员排查用）
+fn why(code: u16, v: &Value) -> String {
+    let m = message(v); let tail = if m.is_empty() { String::new() } else { format!("（{m}）") };
+    match code {
+        401 => format!("中转站不认这个密钥，请管理员检查。{tail}"),
+        402 => format!("中转站余额不足，充值后再试。{tail}"),
+        403 => format!("中转站拒绝了这次请求，请管理员看看这个密钥有没有权限用这个模型。{tail}"),
+        404 => format!("中转站上没有这个模型或接口，请管理员在设置里重新选一下模型。{tail}"),
+        408 | 504 => format!("中转站等上游模型等超时了，稍后再试。{tail}"),
+        429 => format!("中转站说请求太频繁，稍等一会儿再试。{tail}"),
+        500..=599 => format!("中转站那边出了问题（{code}），稍后再试；一直这样的话请管理员看看中转站。{tail}"),
+        _ if m.is_empty() => format!("中转站返回 {code}。"),
+        _ => format!("中转站：{m}"),
+    }
+}
 /// 提交一次生成，返回任务号。失败不重试
 pub async fn submit(a: &App, path: &str, body: &Value, idem: &str) -> Result<String, String> {
     match call(a, &conf(a), path, Some(body), idem, 660).await {
@@ -147,7 +161,9 @@ pub fn points(m: &Value, mode: &str, tier: &str, secs: i64) -> Option<f64> {
 fn mid(m: &Value) -> String { let i = s(m, "id"); if i.is_empty() { s(m, "key").into() } else { i.into() } }
 fn is_video(m: &Value) -> bool { let modes = list(&m["params_schema"]["modes"]); m["modality"] == "video" && !mid(m).to_lowercase().ends_with("-edit") && (modes.is_empty() || modes.iter().any(|x| ["t2v", "i2v", "keyframe", "omni_ref"].contains(&x.as_str()))) }
 async fn load(a: &App, c: &Value, secs: u64) -> Result<Vec<Value>, String> {
-    let (code, v) = call(a, c, "/v1/models", None, "", secs).await.map_err(|f| f.msg)?; if code >= 300 { return Err(why(code, &v)) }
+    let (code, v) = call(a, c, "/v1/models", None, "", secs).await.map_err(|f| f.msg)?;
+    // 取模型目录是在核对“地址和密钥对不对”，所以这两种错直接说该查哪一项
+    if code >= 300 { return Err(match code { 401 | 403 => "中转站不认这个密钥，请检查密钥有没有填对。".into(), 404 => "这个地址上找不到中转站的接口，请检查地址有没有填对。".into(), _ => why(code, &v) }) }
     let l = v.as_array().or(v["data"].as_array()).ok_or("中转站没有返回模型列表，请检查地址。")?; if !l.iter().any(|m| m["modality"].is_string()) { return Err("这个地址返回的模型没有写明用途（视频、图片、文本），和你的中转站接口对不上，请检查地址。".into()) }
     Ok(l.iter().filter(|m| !mid(m).is_empty()).map(|m| json!({"id": mid(m), "name": m["name"], "modality": m["modality"], "credit_cost": m["credit_cost"], "resolution_options": m["resolution_options"], "params_schema": narrow(m), "managed_config": m["managed_config"], "managed_constraints": m["managed_constraints"], "managed_pricing": {"base_points": m["managed_pricing"]["base_points"], "per_second_points": m["managed_pricing"]["per_second_points"], "rules": m["managed_pricing"]["rules"]}})).map(|mut m| { if m["managed_pricing"]["base_points"].is_null() { m["managed_pricing"] = Value::Null } m }).collect())
 }
@@ -293,6 +309,15 @@ mod tests {
             json!({"id": "wavespeed-ai/video-upscaler", "name": "W", "modality": "upscale"}), json!({"id": "rh-upscale", "name": "R", "modality": "upscale", "credit_cost": 5}), json!({"id": "seed-audio-1.5", "modality": "audio", "params_schema": {"modes": ["tts", "audio_separation"]}})];
         let t = tools(&l, &Value::Null); assert_eq!((&t["film"]["seedance"]["model"], &t["film"]["happywan"]), (&json!("S"), &Value::Null)); assert_eq!((&t["edit"]["model"], &t["edit"]["max"], &t["edit"]["tiers"]), (&json!("H"), &json!(45), &json!(["720p", "1080p"]))); assert_eq!(t["edit"]["points"]["720p"][0], json!(8.0)); assert_eq!((&t["upscale"]["model"], &t["upscale"]["fps"], &t["upscale"]["about"]), (&json!("R"), &json!(true), &json!(5.0))); assert_eq!((&t["split"], &t["translate"]), (&json!(true), &json!(false)));
         assert_eq!(edit_secs(&l[0]), (4, 30)); assert!(!is_video(&l[1]) && is_video(&l[0]));
+    }
+    #[test] fn errors_say_what_to_do() {
+        let e = json!({"error": {"message": "Rate limit exceeded"}});
+        assert_eq!(why(429, &e), "中转站说请求太频繁，稍等一会儿再试。（Rate limit exceeded）");
+        assert_eq!(why(500, &json!({"error": "upstream exploded"})), "中转站那边出了问题（500），稍后再试；一直这样的话请管理员看看中转站。（upstream exploded）");
+        assert_eq!(why(401, &json!({})), "中转站不认这个密钥，请管理员检查。");
+        assert_eq!(why(402, &json!({"error": {"user_message": "点数不够"}})), "中转站余额不足，充值后再试。（点数不够）");
+        assert_eq!(why(418, &json!({})), "中转站返回 418。");
+        assert_eq!(why(400, &json!({"error": "bad prompt"})), "中转站：bad prompt");
     }
     #[test] fn errors_from_both_layers() { assert_eq!(message(&json!({"error": "bad", "code": 1})), "bad"); assert_eq!(message(&json!({"error": {"message": "m", "user_message": "u"}})), "u"); assert_eq!(message(&json!({"status": "failed", "error_message": "e"})), "e"); }
 }

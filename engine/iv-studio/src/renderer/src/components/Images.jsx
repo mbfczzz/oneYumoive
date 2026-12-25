@@ -1,3 +1,4 @@
+import { useAgentDone } from '../agentFollow'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { renderPopupOn, startRender } from '../renders'
 import Stage from './Stage'
@@ -116,6 +117,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
   }, [])
 
   const loadStatus = () => I().status().then(setStatus, (err) => setStatus({ error: err.message, families: [] }))
+  useAgentDone(() => I().list().then(setSets, () => {}))
   useEffect(() => {
     loadStatus()
     I().list().then(setSets, () => {})
@@ -499,7 +501,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
             <SelectButton ms={ms} />
           </div>
           <div className="image-sets">
-            {setsShown.map((s) => (<div key={s.id} id={`image-set-${s.id}`} className={`image-set ${lit === s.id ? 'lit' : ''} ${ms.has(`image:${s.id}`) ? 'ms-on' : ''}`}>
+            {setsShown.map((s) => (<div key={s.id} id={`image-set-${s.id}`} data-thing={`image:${s.id}`} className={`image-set ${lit === s.id ? 'lit' : ''} ${ms.has(`image:${s.id}`) ? 'ms-on' : ''}`}>
                 <div className="image-set-head">
                   {ms.on && (<button className="ms-row-tick" {...selectProps(ms, `image:${s.id}`, s.name)}>
                       <Tick ms={ms} on={ms.has(`image:${s.id}`)} />

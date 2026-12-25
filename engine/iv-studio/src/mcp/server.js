@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import { INSTRUCTIONS, readGuide } from '../service/agent'
-import { chatAsk, READ_ONLY_TOOLS, startedJobId } from '../service/chatsteps'
+import { chatAsk, chatDescription, READ_ONLY_TOOLS, startedJobId } from '../service/chatsteps'
 import { TOUR_PAGES, TOURS, placesToShow } from '../renderer/src/tours'
 import { exportInterchange } from '../service/interchange'
 import { estimatePack } from '../service/projectfile'
@@ -29,10 +29,13 @@ import { contentDir, dataLocation, readSettings, resourcesDir, videosFolderOf } 
 import { MCP_LOCKED, mcpLockedOut } from '../service/incognitoguard'
 import { processAlive } from '../service/incognitopin'
 import { ASPECTS } from '../service/plan'
+import { actionLabel, AREAS, doAction, listArea } from '../service/siteactions'
+import { askCard, siteApi, studioIpc } from '../service/sitecall'
 import { keepUndo, readActivity, record as activityRecord, whoOf } from '../service/activity'
 import { Studio } from '../service/studio'
 import { listRecipes, removeRecipe, saveRecipe } from '../service/recipes'
 import { applyOps, clipEnd, TRACK_ID, tracksOf, videoLayers } from '../service/timeline'
+import { listensTo, SILENCE, trimSilences } from '../service/silence'
 import { Shinobi } from '../service/shinobi'
 import { SCENE_KINDS, SIZZLE_FORMATS, Sizzles } from '../service/sizzle'
 import { Batches, batchReport, batchState, MAX_BATCH } from '../service/batches'
@@ -69,8 +72,9 @@ const registerTool = server.registerTool.bind(server)
 const unlessLocked = (cb) => (...a) => (mcpLockedOut(readSettings(BASE), { incognito: INCOGNITO, alive: processAlive }) ? { isError: true, content: [{ type: 'text', text: MCP_LOCKED }] } : cb(...a))
 server.registerTool = (name, config, cb) =>
   registerTool(name, READ_ONLY_TOOLS.test(name) ? { ...config, annotations: { readOnlyHint: true, ...config.annotations } } : config, unlessLocked(cb))
-// Where downloads and exports go.
-const VIDEOS = () => videosFolderOf(readSettings(BASE), { incognito: INCOGNITO, dataDir: DATA, videos: path.join(process.env.USERPROFILE || os.homedir(), 'Videos') })
+// Where downloads and exports go: the same folder the app uses. The app names its Videos folder in IV_STUDIO_VIDEOS
+// (on the website that is inside the data folder, the only place a file can be downloaded from and the only one kept).
+const VIDEOS = () => videosFolderOf(readSettings(BASE), { incognito: INCOGNITO, dataDir: DATA, videos: process.env.IV_STUDIO_VIDEOS || path.join(process.env.USERPROFILE || os.homedir(), 'Videos') })
 // Packaged, the ffmpeg binaries sit outside the asar archive.
 const unpacked = (p) => p.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`)
 // Clean exports (Settings → Incognito, cleanexport.js): no prompt or settings in files leaving Incognito
@@ -80,7 +84,7 @@ const cleanExport = cleanerFor({ settings: () => readSettings(BASE), incognito: 
 const ok = (value) => {
   if (value?.image) return { content: [{ type: 'image', data: value.image, mimeType: 'image/png' }, { type: 'text', text: value.caption }] }
   const structured = value && typeof value === 'object' && !Array.isArray(value) ? value : { items: value }
-  return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }], structuredContent: structured }
+  return { content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }], structuredContent: structured }
 }
 const fail = (err) => ({ isError: true, content: [{ type: 'text', text: err.message }] })
 // The website's chat (IV_STUDIO_AGENT_RUN=chat, agentchat.js): anything that deletes, installs or costs points waits for
@@ -90,34 +94,18 @@ const AGENT_JOBS = process.env.IV_STUDIO_AGENT_JOBS || null
 const AGENT_ASK = process.env.IV_STUDIO_AGENT_ASK || null
 const ASK_WAIT_MS = Number(process.env.IV_STUDIO_AGENT_ASK_MS) || 10 * 60 * 1000
 const agentStarted = new Set()
-const shortArgs = (args) => Object.fromEntries(Object.entries(args || {}).map(([k, v]) => [k, typeof v === 'string' && v.length > 300 ? `${v.slice(0, 300)}…` : v]))
-async function askPerson(name, args, why) {
+// Everything here is done in the name of the administrator who is chatting. Before each step, and again when a card was
+// allowed: they may have been switched off, or made an ordinary member, since this turn began.
+const WHO = { token: process.env.YY_ENGINE_TOKEN || '', user: process.env.YY_ACT_USER || '' }
+const siteDo = siteApi(process.env.YY_SITE || '', WHO)
+async function stillAdmin() {
+  if (!AGENT_CHAT || !process.env.YY_SITE || !WHO.user) return
+  const { user } = await siteDo('GET', '/me')
+  if (!user?.admin) throw new Error('This person is no longer an administrator, so nothing was done.')
+}
+async function askPerson(name, args, why, { fields = null, label = null } = {}) {
   if (!AGENT_ASK) throw new Error(`${why} There's no one to ask here, so it didn't run.`)
-  fs.mkdirSync(AGENT_ASK, { recursive: true })
-  const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
-  const askFile = path.join(AGENT_ASK, `${id}.ask.json`)
-  const answerFile = path.join(AGENT_ASK, `${id}.answer.json`)
-  fs.writeFileSync(`${askFile}.tmp`, JSON.stringify({ id, tool: name, why, args: shortArgs(args), at: new Date().toISOString() }))
-  fs.renameSync(`${askFile}.tmp`, askFile)
-  const until = Date.now() + ASK_WAIT_MS
-  try {
-    while (Date.now() < until) {
-      let answer = null
-      try {
-        answer = JSON.parse(fs.readFileSync(answerFile, 'utf8'))
-      } catch {
-        /* not answered yet */
-      }
-      if (answer) {
-        if (answer.allow) return
-        throw new Error(`The person chose Don't allow for ${name}, so it didn't run. Don't try it again unless they ask; tell them what you'd do instead.`)
-      }
-      await new Promise((r) => setTimeout(r, 400))
-    }
-    throw new Error(`The person didn't answer the Allow card for ${name}, so it didn't run.`)
-  } finally {
-    for (const f of [askFile, answerFile]) fs.rmSync(f, { force: true })
-  }
+  return askCard({ dir: AGENT_ASK, name, args, why, fields, label, waitMs: ASK_WAIT_MS, still: stillAdmin })
 }
 // What a delete is about to remove, by the name the person knows it by ('' when it has none)
 async function nameToDelete(tool, a) {
@@ -140,7 +128,7 @@ async function nameToDelete(tool, a) {
     return ''
   }
 }
-const EDIT_CHANGERS = new Set(['edit_timeline', 'add_media', 'set_edit_settings'])
+const EDIT_CHANGERS = new Set(['edit_timeline', 'add_media', 'set_edit_settings', 'trim_silences'])
 const EDIT_FIELDS = ['name', 'settings', 'media', 'clips', 'tracks', 'markers']
 function editSnapshot(editId) {
   try {
@@ -163,6 +151,8 @@ function writeUndo(tool, before) {
     /* an undo point is a help, not a reason to fail the change */
   }
 }
+// trim_silences listens for a while before it changes the edit: what it was before is taken again right before the change
+const lateSnapshots = new Map() // edit id -> snapshot
 // Every step an agent takes that changes, spends or fails goes into the activity log (activity.js), with who took it:
 // the chat, or the outside agent that connected (its MCP client name).
 const who = () => whoOf({ env: process.env, client: server.server.getClientVersion?.() || null })
@@ -174,13 +164,14 @@ function logStep(name, args, { value = null, error = null, t0, undo = null }) {
   }
 }
 const tool = (name, description, shape, fn, price = null) =>
-  server.registerTool(name, { description, inputSchema: shape }, async (args) => {
+  server.registerTool(name, { description: AGENT_CHAT ? chatDescription(name, description) : description, inputSchema: shape }, async (args) => {
     const t0 = Date.now()
     let undoId = null
     try {
       // the app switched Incognito on or off after this server started: its data is somewhere else now
       const s = readSettings(BASE)
       if (!!s.incognito !== INCOGNITO) throw new Error(`IV Studio switched Incognito ${INCOGNITO ? 'off' : 'on'} since this MCP server started. Restart the server (reconnect the iv-studio MCP) to work in the ${INCOGNITO ? 'normal' : 'Incognito'} space.`)
+      await stillAdmin()
       let spend = null
       if (price) {
         const why = await price(args)
@@ -193,8 +184,12 @@ const tool = (name, description, shape, fn, price = null) =>
       }
       // an edit the chat's agent changes: what it was before, so the chat can offer "Undo this change" even when
       // the edit isn't open (an open one also puts it on the editor's own Ctrl+Z)
-      const before = EDIT_CHANGERS.has(name) && args.editId ? editSnapshot(args.editId) : null
+      let before = EDIT_CHANGERS.has(name) && args.editId && !args.dryRun ? editSnapshot(args.editId) : null
       const value = await fn(args, spend)
+      if (before && name === 'trim_silences') {
+        before = lateSnapshots.get(args.editId) || null
+        lateSnapshots.delete(args.editId)
+      }
       if (before && AGENT_CHAT && AGENT_ASK) writeUndo(name, before)
       // the activity log's own undo point, for any agent's change to an edit
       if (before) {
@@ -215,7 +210,7 @@ const tool = (name, description, shape, fn, price = null) =>
   })
 // A tool that costs points: price(args) says on the Allow card what it makes and about what it costs.
 const paid = (name, description, shape, price, fn) => tool(name, `${description} Costs points on the person's relay: an Allow card shows them the price first.`, shape, fn, price)
-const cost = (what, n) => `${what}，${pointsWords(n)}，由中转站扣除。`
+const cost = (what, n) => (Number.isFinite(n) && n > 0 ? `${what}，${pointsWords(n)}，由中转站扣除。` : `${what}，${pointsWords(n)}。`)
 
 // ---------- the parts the tools work with ----------
 const edits = new Edits({ dataDir: DATA, ffmpeg: unpacked(ffmpegStatic.ffmpegPath), ffprobe: unpacked(ffmpegStatic.ffprobePath), fontFile: path.join(resourcesDir(), 'fonts', 'BarlowCondensed-SemiBold.ttf') })
@@ -224,7 +219,7 @@ const voices = new Voices({ dataDir: DATA, ffmpeg: edits.ffmpeg })
 const music = new Music({ dataDir: DATA, ffmpeg: edits.ffmpeg, probe: (f) => edits.probe(f), decode: monoDecoder((a) => edits.run(a)) })
 const sounds = new Sounds({ dataDir: DATA, probe: (f) => edits.probe(f) })
 const catalog = new CharacterCatalog({ studio, voices, resourcesDir: resourcesDir() })
-const shinobi = new Shinobi({ dataDir: DATA, ffmpegDir: path.dirname(edits.ffmpeg) })
+const shinobi = new Shinobi({ dataDir: DATA, ffmpegDir: path.dirname(edits.ffmpeg), fontFile: edits.fontFile })
 const reels = new Reels({ dataDir: DATA, edits })
 const previs = new Previs({ resourcesDir: resourcesDir(), dataDir: DATA, browser: () => shinobi.browser(), ffmpeg: edits.ffmpeg })
 const reviewer = new Reviewer({ studio: () => studio, ffmpeg: edits.ffmpeg })
@@ -279,6 +274,37 @@ tool('get_outputs', 'Playable outputs (paths and URLs) with the settings that ma
   throw new Error('Give jobId or projectId.')
 })
 tool('rename_project', 'Rename a project in the library.', { projectId: z.string(), name: z.string().min(1) }, ({ projectId, name }) => studio.renameProject(projectId, name))
+// ---------- the rest of the website (siteactions.js) ----------
+// The chat's own tools for everything else a person can do here. An action goes the way the page's button goes: to the
+// website (as the person whose message this is: the Rust server takes the engine's word for who that is, and only for an
+// administrator), or to the studio's running app.
+if (AGENT_CHAT) {
+  const ipc = studioIpc(process.env.YY_ENGINE_PORT, WHO)
+  // files the assistant may put somewhere: what is in the studio's own data folder (attachments, things made there)
+  const mayRead = (f) => {
+    try {
+      const root = fs.realpathSync(process.env.YY_ENGINE_DATA || DATA)
+      const at = fs.realpathSync(String(f))
+      return at.startsWith(root + path.sep) && !['user', 'mates'].some((d) => at.startsWith(path.join(root, d) + path.sep)) && fs.statSync(at).isFile()
+    } catch {
+      return false
+    }
+  }
+  tool('site_actions', `Everything else a person can do on this website, beyond your other tools, as named actions for site_do. Areas: ${Object.entries(AREAS).map(([k, a]) => `${k}: ${a.about}`).join('; ')}. Returns the area's actions with their arguments. Look here before you say something can't be done.`, { area: z.enum(Object.keys(AREAS)) }, ({ area }) => listArea(area))
+  tool('site_do', 'Do one action from site_actions (list its area first, unless you did in this chat). Those that delete, cost points or touch accounts show the person a card by themselves: just call them.', { action: z.string(), args: z.record(z.string(), z.any()).optional() }, ({ action, args }) =>
+    doAction(action, args, {
+      api: siteDo,
+      ipc,
+      mayRead,
+      show: (site) => {
+        const file = path.join(AGENT_ASK, `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}.show.json`)
+        fs.writeFileSync(`${file}.tmp`, JSON.stringify({ site }))
+        fs.renameSync(`${file}.tmp`, file)
+      },
+      ok: (why, show = {}) => askPerson('site_do', show, why, { label: actionLabel(action) }),
+      secret: (why, fields, show = {}) => askPerson('site_do', show, why, { fields, label: actionLabel(action) })
+    }))
+}
 tool('delete_project', "Delete a shot (project) and its run history. Its videos stay in the data folder. Ask the person first.", { projectId: z.string() }, ({ projectId }) => studio.deleteProject(projectId))
 tool('list_renders', 'Every IV Studio render (shot finals and previews, sequence versions and finals), newest first. Pass a key to add_media to put one on a timeline.', { limit: z.number().int().min(1).max(500).default(50) }, ({ limit }) =>
   studio.library().slice(0, limit).map(({ key, label, group, at, file }) => ({ key, label, group, at, path: file.path || null, url: file.url || null }))
@@ -379,6 +405,40 @@ tool('edit_timeline', `Change an edit's timeline with a list of operations, appl
   const { clips, media, tracks, markers, results } = applyOps(e, ops)
   return { results, edit: describe(edits.save(editId, { clips, media, tracks, markers })) }
 })
+tool('trim_silences', `Cut the pauses out of clips: wherever a clip's sound stays quiet for a while, that stretch is taken out and the whole timeline closes up over it, with a little air left on each side of a cut. Found by loudness on this machine; nothing is transcribed and nothing costs points. clipIds: which clips; without it, every video clip whose sound is heard. Other tracks stay in step: what follows a cut moves with it, a clip that runs right across a pause (music, a long title) ends that much sooner, a pause with another clip sitting inside it is kept (pausesKept), and locked tracks are not touched. dryRun true only reports what would go. A clip that is quiet nearly all the way through (b-roll, a held pause) is left alone. ${LIVE}`, {
+  editId: z.string(),
+  clipIds: z.array(z.string()).optional().describe('Clip ids from get_edit; default: every video clip whose sound is heard'),
+  quieterThan: z.number().min(-70).max(-10).default(SILENCE.noise).describe('dB. -35 suits speech in a room; -45 a quiet studio; -28 a noisy place'),
+  longerThan: z.number().min(0.2).max(5).default(SILENCE.min).describe('Seconds of quiet before it counts as a pause'),
+  keep: z.number().min(0).max(1).default(SILENCE.keep).describe('Seconds of air left on each side of a cut'),
+  dryRun: z.boolean().default(false).describe('Report what would be cut without changing the edit')
+}, async ({ editId, clipIds, quieterThan, longerThan, keep, dryRun }) => {
+  const first = edits.get(editId)
+  const missing = (clipIds || []).filter((id) => !first.clips.some((c) => c.id === id))
+  if (missing.length) throw new Error(`No clip ${missing.join(', ')} in this edit. get_edit lists the clips.`)
+  // listening comes first and takes a while: the edit is read again after it, so a change the person made meanwhile
+  // is trimmed, not overwritten
+  const quiet = new Map()
+  const listen = async (edit, ids) => {
+    for (const m of listensTo(edit, ids)) if (!quiet.has(m.path)) quiet.set(m.path, await edits.silences(m.path, { noise: quieterThan, min: longerThan }).catch((err) => ({ error: err.message })))
+  }
+  await listen(first, clipIds)
+  let e = edits.get(editId)
+  // a clip that came in meanwhile has a say too: its sound is read before anything is cut
+  for (let i = 0; i < 3 && listensTo(e, clipIds?.filter((id) => e.clips.some((c) => c.id === id))).some((m) => !quiet.has(m.path)); i++) {
+    await listen(e, clipIds)
+    e = edits.get(editId)
+  }
+  const ids = clipIds?.length ? clipIds.filter((id) => e.clips.some((c) => c.id === id)) : null
+  if (ids && !ids.length) throw new Error('Those clips are no longer in this edit: it changed while their sound was being read. get_edit lists the clips.')
+  const media = Object.fromEntries(Object.entries(e.media).map(([id, m]) => [id, { ...m, id }]))
+  const r = trimSilences({ ...e, media }, ids, (m) => quiet.get(m.path) || { error: 'its sound has not been read yet' }, { keep })
+  if (!dryRun && r.done.length) {
+    lateSnapshots.set(editId, editSnapshot(editId))
+    edits.save(editId, { clips: r.clips, markers: r.markers })
+  }
+  return { removedSeconds: r.seconds, cut: r.done, leftAlone: r.skipped.map((x) => (x.why === 'making' ? { ...x, why: 'new footage is being made for it; trim it once that has landed' } : x)), pausesKept: r.kept, lengthBefore: +editLength(e).toFixed(2), lengthAfter: r.length, ...(dryRun ? { dryRun: true, note: 'Nothing was changed.' } : {}) }
+})
 tool('grab_frame', 'A picture of one moment, to check an edit or a render by eye: either an edit at a timeline time (the top visible video clip, without titles), any video file at a time, or a picture file (at 0) to see it.', {
   editId: z.string().optional(),
   file: z.string().optional().describe('Instead of editId: an absolute video or picture path'),
@@ -405,27 +465,44 @@ tool('grab_frame', 'A picture of one moment, to check an edit or a render by eye
   })
   return { image: png.toString('base64'), caption: `${path.basename(src)} at ${t.toFixed(2)} s` }
 })
-tool('export_edit', `Render the whole edit to one MP4 (H.264 + AAC) in Videos\\IV Studio\\Edits, or outDir. Returns at once; follow with get_edit_export. The export runs inside this MCP server, so it stops if the server stops.`, {
+// In the website's chat the tools process lives for one message: an export left running when the assistant has answered
+// would be stopped with it. So there it answers when the file is ready (or after EXPORT_WAIT with it still running, for
+// get_edit_export to wait on), and the files always go where the site can hand them over.
+const EXPORT_WAIT = 12 * 60 * 1000
+const exportsDir = (outDir) => (!AGENT_CHAT && outDir) || path.join(VIDEOS(), 'Edits')
+tool('export_edit', AGENT_CHAT ? 'Render the whole edit to one MP4 (H.264 + AAC). It answers when the file is ready (state done, with the file), which takes about as long as the edit plays; a very long one answers after twelve minutes still running, and get_edit_export then waits for the rest. Stay in this turn until it is done: an export left running when you answer is stopped.' : `Render the whole edit to one MP4 (H.264 + AAC) in Videos\\IV Studio\\Edits, or outDir. Returns at once; follow with get_edit_export. The export runs inside this MCP server, so it stops if the server stops.`, {
   editId: z.string(),
   outDir: z.string().optional()
-}, ({ editId, outDir }) => {
+}, async ({ editId, outDir }) => {
   if (exporting.get(editId)?.state === 'running') throw new Error('This edit is already exporting.')
   const e = edits.get(editId)
   if (!e.clips.length) throw new Error('The timeline is empty.')
   const st = { state: 'running', progress: 0, file: null, error: null, startedAt: new Date().toISOString(), seconds: +editLength(e).toFixed(2) }
   exporting.set(editId, st)
-  edits
-    .export(editId, outDir || path.join(VIDEOS(), 'Edits'), (p) => (st.progress = +p.toFixed(3)))
+  const run = edits
+    .export(editId, exportsDir(outDir), (p) => (st.progress = +p.toFixed(3)))
     .then(async (f) => (await cleanExport(f), Object.assign(st, { state: 'done', progress: 1, file: f })))
     .catch((err) => Object.assign(st, { state: /cancel/i.test(err.message) ? 'cancelled' : 'failed', error: err.message }))
+  if (AGENT_CHAT) {
+    let timer
+    await Promise.race([run, new Promise((r) => (timer = setTimeout(r, EXPORT_WAIT)))])
+    clearTimeout(timer)
+  }
   return st
 })
-tool('export_edit_for_editors', "Hand an edit to a real editor: writes the timeline as FCP 7 XML (Premiere Pro and DaVinci Resolve import it), FCPXML 1.10 (Resolve, Final Cut Pro) and a CMX3600 EDL of V1, with every file it uses copied into a Media folder beside them and the folder zipped to send (zip false to skip). Carries every track, clip timing and trims, pictures, clip volume, hidden, muted and locked tracks, markers, and titles (as markers, and as text in the FCPXML). Fades and title styling don't carry over. Into Videos\IV Studio\Edits, or outDir.", { editId: z.string(), outDir: z.string().optional(), zip: z.boolean().optional() }, ({ editId, outDir, zip }) =>
-  exportInterchange(edits.get(editId), outDir || path.join(VIDEOS(), 'Edits'), { zip: zip !== false, clean: cleanExport })
+tool('export_edit_for_editors', "Hand an edit to a real editor: writes the timeline as FCP 7 XML (Premiere Pro and DaVinci Resolve import it), FCPXML 1.10 (Resolve, Final Cut Pro) and a CMX3600 EDL of V1, with every file it uses copied into a Media folder beside them and the folder zipped to send (zip false to skip). Carries every track, clip timing and trims, pictures, clip volume, hidden, muted and locked tracks, markers, and titles (as markers, and as text in the FCPXML). Fades and title styling don't carry over. Into Videos\\IV Studio\\Edits, or outDir.", { editId: z.string(), outDir: z.string().optional(), zip: z.boolean().optional() }, ({ editId, outDir, zip }) =>
+  exportInterchange(edits.get(editId), exportsDir(outDir), { zip: zip !== false, clean: cleanExport })
 )
-tool('get_edit_export', 'Progress of an export started with export_edit (state running, done, failed or cancelled; file when done).', { editId: z.string() }, ({ editId }) => {
+tool('get_edit_export', AGENT_CHAT ? 'How an export started with export_edit is doing (state running, done, failed or cancelled; the file when done). While it is still running this waits up to 25 seconds before answering, so call it again until it is done. With none started, state none, and the last finished export of the edit with the time it was made (it may be older than the latest changes).' : 'Progress of an export started with export_edit (state running, done, failed or cancelled; file when done).', { editId: z.string() }, async ({ editId }) => {
   const st = exporting.get(editId)
-  if (!st) throw new Error('No export started for this edit from this MCP server. Past exports are in get_edit.')
+  if (!st) {
+    // nothing running here: what the edit itself remembers (the editor's own exports, or one from an earlier message)
+    const last = AGENT_CHAT ? (edits.get(editId).exports || []).filter((x) => x.file && fs.existsSync(x.file)).at(-1) : null
+    if (last) return { state: 'none', note: 'No export is running. This is the last one that finished; changes made after it are not in it.', lastFinished: { file: last.file, finishedAt: last.at } }
+    throw new Error(AGENT_CHAT ? 'This edit has no export running and none finished. export_edit makes one.' : 'No export started for this edit from this MCP server. Past exports are in get_edit.')
+  }
+  const until = Date.now() + (AGENT_CHAT ? 25000 : 0)
+  while (st.state === 'running' && Date.now() < until) await new Promise((r) => setTimeout(r, 1000))
   return st
 })
 tool('cancel_edit_export', 'Stop an export started with export_edit.', { editId: z.string() }, ({ editId }) => ({ cancelled: edits.cancelExport(editId) }))
@@ -439,7 +516,7 @@ const stageSchema = z
     camera: z.object({ x: z.number(), y: z.number(), facing: z.number(), lens: z.enum(['wide', 'normal', 'long']).default('normal'), move: z.enum(Object.keys(CAMERA_MOVES)).default('static'), height: z.enum(['eye', 'low', 'high']).default('eye') })
   })
   .describe('A staging board plan in metres on an 8 x 8 m floor centred on 0,0 (x to the right, y into the room; the camera usually at y -3 facing 0). Its words fill staging and camera unless those are given too.')
-const shotPatch = { stage: stageSchema.optional(), action: z.string().optional(), staging: z.string().optional().describe('Who stands where by screen side at the start, facing, eyelines, distance, movement'), camera: z.string().optional(), ends: z.string().optional().describe('How the shot leaves things: positions, facing, hands and props, gaze, direction of travel; the next shot opens on it'), characters: z.array(z.string()).optional(), speaker: z.string().optional(), line: z.string().optional(), seconds: z.number().min(1).max(15).optional(), prompt: z.string().optional(), character: z.string().optional().describe('Character id or none'), continues: z.boolean().optional().describe("Film on from the end of the previous shot's take as one unbroken take (Continue mode); film and pick the previous shot first"), seed: z.number().int().min(0).nullable().optional().describe('The shot keeps this seed: filming it again gives the same takes. null: a new one each time'), lineMode: z.enum(['locked', 'sample']).nullable().optional().describe("How the shot's line is used: locked (its recording is locked into the sound, the default), sample (the speaker's voice sample goes in as <Audio 1>, the line stays in the prompt and nothing is locked), null for the film's choice (settings.lineMode)"), sketchLoras: z.array(z.object({ name: z.string(), strength: z.number().default(1) })).nullable().optional().describe("This shot's own picture LoRAs for its sketch, instead of the film's settings.pictureLoras: [] draws it with none, null goes back to the film's. A change marks its sketch to redraw") }
+const shotPatch = { stage: stageSchema.optional(), action: z.string().optional(), staging: z.string().optional().describe('Who stands where by screen side at the start, facing, eyelines, distance, movement'), camera: z.string().optional(), ends: z.string().optional().describe('How the shot leaves things: positions, facing, hands and props, gaze, direction of travel; the next shot opens on it'), characters: z.array(z.string()).optional(), speaker: z.string().optional(), line: z.string().optional(), seconds: z.number().min(1).max(15).optional(), prompt: z.string().optional(), character: z.string().optional().describe('Character id or none'), continues: z.boolean().optional().describe("Film on from the end of the previous shot's take as one unbroken take (Continue mode); film and pick the previous shot first"), lineMode: z.enum(['locked', 'sample']).nullable().optional().describe("How the shot's line is used: locked (its recording is locked into the sound, the default), sample (the speaker's voice sample goes in as <Audio 1>, the line stays in the prompt and nothing is locked), null for the film's choice (settings.lineMode)"), sketchLoras: z.array(z.object({ name: z.string(), strength: z.number().default(1) })).nullable().optional().describe("This shot's own picture LoRAs for its sketch, instead of the film's settings.pictureLoras: [] draws it with none, null goes back to the film's. A change marks its sketch to redraw") }
 tool('list_films', 'Film, commercial and empty projects (the app\'s Projects page): kind (short, ad or open), name, logline, aspect, scenes, shots and how many files each holds.', {}, () => ({ items: films.list() }))
 tool('list_project_files', "A project's own files (the Files tab): pictures, videos and sounds added as files or from the Library, each with id, path, kind (picture, video, sound), source (pc, library, render), label, missing (moved or deleted) and uses (cover, face with role, place or prop with id and name, product, music, cut).", { filmId: z.string() }, ({ filmId }) => ({ files: films.files(filmId) }))
 tool('add_project_files', "Add files to a project's Files tab: absolute file paths (a picture, video or sound each, for example from list_renders or the Library). Only the path is kept; nothing is copied or moved. A file already in the project is skipped. To start a project that is only a folder of files, create_film with kind open.", { filmId: z.string(), files: z.array(z.object({ path: z.string(), label: z.string().optional(), source: z.enum(['pc', 'library', 'render']).optional() })).min(1).max(50) }, ({ filmId, files }) => films.addFiles(filmId, files))
@@ -469,8 +546,8 @@ tool('update_film', `Change a film's brief or assets: name, logline, aspect, tar
   settings: z.object({ picture: z.string().optional().describe("The picture model that draws this film's sketches, places and faces (a list_image_models id), or auto"), video: z.enum(['seedance', 'happywan']).optional().describe('The video model that films every shot') }).optional().describe("The film's own models"),
 }, ({ filmId, ...patch }) => films.update(filmId, patch))
 tool('set_film_script', `Replace a film's script (screenplay text, see create_film). Scenes are read from it; scenes that didn't change keep their shots, changed ones are marked stale. Speakers who share a first name with a saved character join the cast, and the scene headings add locations. ${LIVE_FILM}`, { filmId: z.string(), script: z.string().min(1) }, ({ filmId, script }) => films.setScript(filmId, script))
-tool('write_film_script', `Draft a film's script with the writer chosen in Settings → Prompt writer from its idea (idea, else the film's logline), its cast and its target length. It replaces the script, so ask before writing over one the person wrote. Takes a minute or two. ${LIVE_FILM}`, { filmId: z.string(), idea: z.string().optional() }, ({ filmId, idea }) => films.writeScript(filmId, { idea }))
-tool('break_down_film', 'Break the script into shots (scenes with a coverage plan get exactly its shots): each scene becomes 3-10 s shots (what we see, camera, who is on screen, at most one speaker and their exact words), then each shot gets its prompt. Runs in the background (minutes); get_film shows breakdown progress. By default only scenes without shots, or stale ones; redo does every scene. Then sketch_film_shots draws the storyboard. Show the person the board and get their OK before filming.', {
+tool('write_film_script', `Draft a film's script with the writer chosen in Settings → Prompt writer from its idea (idea, else the film's logline), its cast and its target length. It replaces the script, so it is only for an empty script or one the person agreed to replace. Ask the person before writing over one they wrote. Takes a minute or two. ${LIVE_FILM}`, { filmId: z.string(), idea: z.string().optional() }, ({ filmId, idea }) => films.writeScript(filmId, { idea }))
+tool('break_down_film', 'Break the script into shots (scenes with a coverage plan get exactly its shots): each scene becomes 3-10 s shots (what we see, camera, who is on screen, at most one speaker and their exact words), then each shot gets its prompt. Runs in the background (minutes); get_film shows breakdown progress. By default only scenes without shots, or stale ones; redo does every scene. Then sketch_film_shots draws the storyboard. Show the person the board. Ask the person for their OK before filming.', {
   filmId: z.string(),
   redo: z.boolean().default(false),
   sceneIds: z.array(z.string()).optional()
@@ -569,23 +646,26 @@ tool('write_prompt', 'Write a shot prompt from a plain-words idea, without makin
 }, async ({ idea, ...request }) => {
   return { prompt: await studio.writePrompt({ ...request, idea, mode: 'text', engine: await studio.filmEngine(), payer: 'fal' }) }
 })
-paid('make_shot', "A video shot from a plain-words idea: the text model turns it into a full prompt, then the relay films it. pictures: up to 4 (the first is the opening frame when there is only one and no character). Returns the job (follow with get_job) and the prompt.", {
+paid('make_shot', "A video shot from a plain-words idea: the text model turns it into a full prompt, then the relay films it. pictures: up to 4 (the first is the opening frame when there is only one and no character). lastFrame: a picture the shot must end on, with pictures holding only the opening frame (first-and-last-frame filming: the model films the move between the two). Returns the job (follow with get_job) and the prompt.", {
   idea: z.string().describe('What happens, in plain words, with any spoken line in quotes'),
   character: z.string().default('none').describe('A character id from list_characters, or "none"'),
   seconds: z.number().min(4).max(30).default(5),
   aspect: z.enum(Object.keys(ASPECTS)).default('16:9'),
   pictures: z.array(z.string()).max(4).default([]).describe('Absolute picture paths'),
+  lastFrame: z.string().optional().describe('Absolute path of the picture the shot ends on; needs exactly one picture in pictures (the opening frame) and no character'),
   name: z.string().optional().describe("The shot's name; leave it out to name it from the prompt")
-}, async ({ seconds }) => {
+}, async ({ seconds, pictures, lastFrame, character }) => {
+  if (lastFrame && (pictures.length !== 1 || character !== 'none')) throw new Error('First-and-last-frame filming takes exactly one opening picture in pictures, the closing one in lastFrame, and no character.')
   const tools = await relayTools({ fresh: true })
   if (!filmModel(tools)) throw new Error(NO_FILM)
-  return cost(`用 ${filmModel(tools).model} 生成一个 ${Math.ceil(seconds)} 秒的镜头`, filmPoints(tools, [seconds]))
-}, async ({ idea, character, seconds, aspect, pictures, name }, spend) => {
+  return cost(`用 ${filmModel(tools).model} 生成一个 ${Math.ceil(seconds)} 秒的镜头${lastFrame ? '（从第一张图拍到最后一张图）' : ''}`, filmPoints(tools, [seconds]))
+}, async ({ idea, character, seconds, aspect, pictures, lastFrame, name }, spend) => {
   if (character !== 'none' && !studio.characters().some((c) => c.id === character)) throw new Error(`There's no character "${character}". Use an id from list_characters, or "none".`)
-  const gone = pictures.find((p) => !fs.existsSync(p))
+  const frames = lastFrame ? [...pictures, lastFrame] : pictures
+  const gone = frames.find((p) => !fs.existsSync(p))
   if (gone) throw new Error(`Picture not found: ${gone}`)
-  const mode = !pictures.length ? 'text' : pictures.length === 1 && character === 'none' ? 'frames' : 'reference'
-  const shot = { mode, seconds, aspect, character, media: pictures.map((file) => ({ kind: 'picture', file })), engine: await studio.filmEngine(), payer: 'fal' }
+  const mode = !frames.length ? 'text' : lastFrame || (frames.length === 1 && character === 'none') ? 'frames' : 'reference'
+  const shot = { mode, seconds, aspect, character, media: frames.map((file) => ({ kind: 'picture', file })), engine: await studio.filmEngine(), payer: 'fal' }
   const prompt = await studio.writePrompt({ ...shot, idea })
   const job = await studio.generatePreviews({ ...shot, prompt, tier: '720p', previews: 1, ...(name ? { projectName: name } : {}), spend })
   return { ...job, prompt }
@@ -684,7 +764,10 @@ paid('speak_line', 'Say a line in a saved voice (list_voices). control: how it i
   voiceId: z.string(),
   text: z.string().max(600),
   control: z.string().optional()
-}, ({ text }) => cost(`念一句 ${words(text).length} 个字的台词`, null), (a) => voices.speak(a))
+}, ({ text }) => cost(`念一句 ${words(text).length} 个字的台词`, null), async (a) => {
+  const { seed, engine, ...line } = await voices.speak(a)
+  return line
+})
 paid('sketch_film_shots', `Draw a storyboard still for each shot of a film without one (or shotIds, or every shot with redo). A shot's faces and its place's picture are kept when the picture model can edit. ${LIVE_FILM}`, { filmId: z.string(), shotIds: z.array(z.string()).optional(), redo: z.boolean().default(false) }, ({ filmId, shotIds, redo }) => {
   const shots = films.get(filmId).scenes.flatMap((s) => s.shots).filter((s) => (shotIds ? shotIds.includes(s.id) : redo || !s.sketch))
   if (!shots.length) throw new Error('Every shot has a sketch already.')
@@ -703,6 +786,60 @@ tool('add_character_pictures', "Add pictures of a character to their bible (copi
   files: z.array(z.string()).min(1).max(30).describe('Image file paths (PNG, JPEG, WebP)'),
   role: z.enum(ROLES).optional()
 }, ({ id, files, role }) => studio.addCharacterPictures(id, files, role || null))
+tool('save_character', "A new character, or changes to one (pass its id). Who they are goes in words: about (who they are in the story), look (face, hair, build, clothes) and manner (how they move and talk). pictures: image file paths added to their bible; the first becomes their face when they have none, and every shot of them uses the pictures as references, so a character without a picture is only described. voiceId gives them a saved voice (list_voices, keep_voice); an empty voiceId takes it away. Only invented characters, or real people who agreed to it.", {
+  id: z.string().optional().describe('From list_characters, to change that character; left out, a new one is made'),
+  name: z.string().min(1).max(60).optional(),
+  about: z.string().max(600).optional(),
+  look: z.string().max(600).optional(),
+  manner: z.string().max(600).optional(),
+  voiceId: z.string().optional(),
+  pictures: z.array(z.string()).max(12).optional().describe('Image file paths (PNG, JPEG, WebP)')
+}, ({ id, pictures = [], voiceId, ...words }) => {
+  const patch = Object.fromEntries(Object.entries(words).filter(([, v]) => v !== undefined).map(([k, v]) => [k, String(v).trim()]))
+  if (voiceId !== undefined) patch.voiceId = voiceId ? voices.get(voiceId).id : null
+  const all = studio.characters()
+  if (id && !all.some((c) => c.id === id)) throw new Error(`No character ${id}. list_characters shows them.`)
+  if (!id && !patch.name) throw new Error('Give the character a name.')
+  const twin = !id && all.find((c) => c.name.trim().toLowerCase() === patch.name.toLowerCase())
+  if (twin) throw new Error(`There is already a character called ${twin.name} (id ${twin.id}). Pass that id to change them, or pick another name.`)
+  if (id && !Object.keys(patch).length && !pictures.length) throw new Error('Say what to change: name, about, look, manner, voiceId or pictures.')
+  const gone = pictures.find((f) => !fs.existsSync(f))
+  if (gone) throw new Error(`That picture isn't there: ${gone}`)
+  // before anything is saved: a character made and then refused for its picture would be left behind, half made
+  const odd = pictures.find((f) => !/\.(png|jpe?g|webp|bmp)$/i.test(f))
+  if (odd) throw new Error(`${path.basename(odd)} isn't a picture that can be used here (PNG, JPEG or WebP). Leave it out, or use another.`)
+  let c = studio.saveCharacter({ ...(id ? { id } : {}), ...patch })
+  if (pictures.length) c = studio.addCharacterPictures(c.id, pictures)
+  return { ...c, shownBy: showFor(c) }
+})
+// A voice from words: the candidates wait in voices/_drafts, each with a note of what made it, until one is kept
+const DRAFTS = () => path.join(DATA, 'voices', '_drafts')
+const draftNote = (file) => file.replace(/\.wav$/i, '.json')
+paid('design_voice', "Three candidate voices from a description of how someone sounds (age, accent, pitch, pace, manner), each saying the same sample line. Nothing is saved yet: the candidates play in the chat, numbered. Ask the person which one to keep, then keep_voice with that candidate's file. again true makes three new ones for the same description.", {
+  description: z.string().min(4).max(400).describe('How they sound, in plain words'),
+  text: z.string().max(200).optional().describe('The sample line; left out, a neutral line in Chinese'),
+  again: z.boolean().default(false)
+}, () => cost('按描述设计三版音色，每版念一句试听', null), async ({ description, text, again }) => {
+  const takes = await voices.design({ description, text, seed: again ? 1 + Math.floor(Math.random() * 100000) : 1, count: 3 })
+  for (const t of takes) fs.writeFileSync(draftNote(t.file), JSON.stringify({ description: t.description, text: t.text }))
+  return { candidates: takes.map((t, i) => ({ number: i + 1, file: t.file, seconds: t.duration })), sampleLine: takes[0]?.text || '' }
+})
+tool('keep_voice', "Keep one of design_voice's candidates as a saved voice, with a name. characterId gives it to that character straight away: their shots and spoken lines then use it. Cloning a real recording isn't done here: that is on the Voices page, where the person confirms they may use the voice.", {
+  file: z.string().describe("The candidate's file, from design_voice"),
+  name: z.string().min(1).max(60),
+  characterId: z.string().optional().describe('From list_characters')
+}, async ({ file, name, characterId }) => {
+  const f = path.resolve(file)
+  if (path.dirname(f) !== path.resolve(DRAFTS()) || !fs.existsSync(f)) throw new Error("That isn't one of design_voice's candidates. Design the voice first, then pass a candidate's file.")
+  const who = characterId ? studio.characters().find((c) => c.id === characterId) : null
+  if (characterId && !who) throw new Error(`No character ${characterId}. list_characters shows them.`)
+  let note = {}
+  try { note = JSON.parse(fs.readFileSync(draftNote(f), 'utf8')) } catch {}
+  const v = await voices.create({ name, file: f, text: note.text || '', description: note.description || '', kind: 'designed' })
+  if (who) studio.saveCharacter({ id: who.id, voiceId: v.id })
+  const { seed, engine, ...kept } = v
+  return { ...kept, givenTo: who ? who.name : null }
+})
 tool('remove_character_picture', "Take a picture out of a character's bible (picture id from get_character). Ask the person first.", { id: z.string(), pictureId: z.string() }, ({ id, pictureId }) => studio.removeCharacterPicture(id, pictureId))
 tool('list_ready_characters', "IV Studio's ready-made characters (Tess, Theo…): who they are, their face picture's path, and whether they're added.", {}, () => catalog.list())
 tool('install_ready_character', 'Add a ready-made character to the characters.', { id: z.string() }, async ({ id }) => (await catalog.install(id)).find((c) => c.id === id))
@@ -711,12 +848,12 @@ tool('delete_character', 'Remove a character. Ask the person first.', { id: z.st
   if (!list.some((c) => c.id === id)) throw new Error(`No character ${id}.`)
   return studio.saveCharacters(list.filter((c) => c.id !== id))
 })
-tool('list_voices', 'Every saved voice: id, name, kind (designed, clone, ready), engine, seed, reference recording and its words, and which characters use it.', {}, async () => {
+tool('list_voices', 'Every saved voice: id, name, kind (designed, clone, ready), its description, reference recording and the words in it, and which characters use it.', {}, async () => {
   await catalog.attachVoices().catch(() => {})
   const chars = studio.characters()
-  return { items: voices.list().map((v) => ({ ...v, characters: chars.filter((c) => c.voiceId === v.id).map((c) => c.id) })) }
+  return { items: voices.list().map(({ seed, engine, ...v }) => ({ ...v, characters: chars.filter((c) => c.voiceId === v.id).map((c) => c.id) })) }
 })
-tool('list_lines', 'Lines spoken so far, newest first (optionally for one voice): text, file, duration, seed.', { voiceId: z.string().optional() }, ({ voiceId }) => ({ items: voices.lines(voiceId) }))
+tool('list_lines', 'Lines spoken so far, newest first (optionally for one voice): text, how it was said, file and duration.', { voiceId: z.string().optional() }, ({ voiceId }) => ({ items: voices.lines(voiceId).map(({ seed, engine, ...l }) => l) }))
 tool('delete_line', 'Delete a spoken line and its file.', { id: z.string() }, ({ id }) => voices.deleteLine(id))
 tool('list_music', 'Every song made in IV Studio, newest first, with status, file (once finished), length, engine, style, lyrics, and remix (the song and strength it came from) for remixes.', {}, () => music.list())
 tool('get_music', 'One song, brought up to date: status (queued, running, success, error), progress, and its file once finished.', { songId: z.string() }, ({ songId }) => music.get(songId))
@@ -727,7 +864,7 @@ tool('list_sounds', 'Every sound made in IV Studio, newest first: status, kind, 
 tool('get_sound', 'One sound, brought up to date: status, progress, and its takes (files) once finished. A sound made for part of an edit lands on its audio track here once finished (place.landed is the clip id, place.track its track).', { soundId: z.string() }, async ({ soundId }) => (await landPlaced({ sounds, edits }, soundId)).sound)
 tool('delete_sound', 'Delete a sound and its files (a sound still being made is stopped).', { soundId: z.string() }, ({ soundId }) => sounds.delete(soundId))
 tool('last_frame', "Save the exact last frame of a video (a finished version's file from get_job, or any local video) as a picture in IV Studio's Library (Images). Returns the picture set; files[0] is the PNG. Use it as the opening frame of a new shot (make_shot with it as the only picture) or change it with make_image.", { file: z.string().describe('Absolute path to the video'), name: z.string().optional() }, ({ file, name }) => images.lastFrame({ file, name }))
-tool('list_images', 'Every picture set made in IV Studio, newest first, with status, files (once finished), model, prompt and seed.', {}, () => images.list())
+tool('list_images', 'Every picture set made in IV Studio, newest first, with status, files (once finished), model and prompt.', {}, () => images.list())
 tool('get_image', 'One picture set, brought up to date: status (queued, running, success, error), progress, and its files once finished.', { imageId: z.string() }, ({ imageId }) => images.get(imageId))
 tool('cancel_image', 'Stop a picture set that is still being made.', { imageId: z.string() }, ({ imageId }) => images.cancel(imageId))
 tool('delete_image', "Delete a picture set and its files in IV Studio's images folder. Ask the person first.", { imageId: z.string() }, ({ imageId }) => images.delete(imageId))
@@ -793,11 +930,17 @@ tool('shinobi_status', "Is Shinobi (IV Studio's agent-driven editor) set up here
 tool('shinobi_setup', "Install Shinobi's engine into IV Studio's folder (about 440 MB, under a minute). Ask the person first.", {}, () => shinobi.install())
 tool('shinobi_tools', 'Every Shinobi tool with its parameters: media inspection, timeline authoring, beat analysis, captions, effects, 3D, rendering and review. Call them with the shinobi tool. Start with read_guide (agent, timeline, effects).', {}, () => shinobi.tools())
 server.registerTool('shinobi', {
-  description: "Call one Shinobi tool (see shinobi_tools) with its arguments. Projects live in IV Studio's Shinobi workspace and show on the Shinobi page. Typical flow: create_project, import_media (any IV Studio render path or file), preview_source, save_timeline (with the revision from get_project), preview_timeline, start_render, get_render. Preview pictures come back as images. Never call paid or hosted model tools without the person's OK.",
+  description: "Call one Shinobi tool (see shinobi_tools) with its arguments. get_render waits up to 25 seconds while a render is still running, so call it again until it is done. Projects live in IV Studio's Shinobi workspace and show on the Shinobi page. Typical flow: create_project, import_media (any IV Studio render path or file), preview_source, save_timeline (with the revision from get_project), preview_timeline, start_render, get_render. Preview pictures come back as images. Never call paid or hosted model tools without the person's OK.",
   inputSchema: { tool: z.string(), arguments: z.record(z.any()).default({}) }
 }, async ({ tool: name, arguments: args }) => {
   try {
-    const result = await shinobi.call(name, args)
+    let result = await shinobi.call(name, args)
+    // in the chat a render that is still running is waited for (up to 25 s a call), like get_job: asking again at
+    // once would only use up the assistant's steps
+    for (const until = Date.now() + 25000; AGENT_CHAT && name === 'get_render' && result?.state === 'running' && Date.now() < until; ) {
+      await new Promise((r) => setTimeout(r, 2500))
+      result = await shinobi.call(name, args)
+    }
     return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }, ...(await picturesOf(result))] }
   } catch (err) {
     return fail(err)
@@ -818,6 +961,20 @@ tool('save_recipe', "Save something that worked as a recipe: a button on IV Stud
 tool('list_recipes', 'The recipes on the Dashboard: name, instruction, note.', {}, () => ({ items: listRecipes(BASE) }))
 tool('delete_recipe', 'Remove a recipe from the Dashboard. Ask the person first.', { id: z.string() }, ({ id }) => removeRecipe(BASE, id))
 tool('list_activity', "What agents have done in IV Studio: every step that changed something, spent money or failed, newest first, from the chat inside IV Studio, Dashboard ideas and outside agents (Claude Desktop, Codex, Claude Code, Hermes). Each has who did it, the step, what it was about, the ids it touched (jobId, projectId, editId…), whether it worked and any spend. Looking things up isn't logged. Use it to answer \"what did you do\" or \"what changed\".", { days: z.number().int().min(1).max(30).default(2), who: z.enum(['chat', 'idea', 'outside']).optional().describe('Only the chat, Dashboard ideas, or outside agents'), problems: z.boolean().default(false).describe('Only failed steps'), limit: z.number().int().min(1).max(300).default(60) }, ({ days, who: kind, problems, limit }) => ({ items: readActivity(DATA, { days, who: kind || null, problems, limit }) }))
+
+// Whoever started this server is gone: an export that is still encoding goes with it, not on by itself with nobody to
+// hand the file to (the half-made file is removed, edits.js export).
+const stopExports = () => {
+  for (const p of edits.exports.values()) p.kill('SIGKILL') // at once: ffmpeg takes its time over a polite request
+}
+process.stdin.on('end', stopExports)
+process.stdin.on('close', stopExports)
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'])
+  process.on(sig, () => {
+    const busy = edits.exports.size > 0
+    stopExports()
+    setTimeout(() => process.exit(0), busy ? 400 : 0)
+  })
 
 server.connect(new StdioServerTransport()).catch((err) => {
   console.error('IV Studio MCP server failed to start:', err)

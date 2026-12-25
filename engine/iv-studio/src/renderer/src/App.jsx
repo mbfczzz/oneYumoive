@@ -1,7 +1,10 @@
+import { openChoice } from '../../service/chatsteps'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { selectionFor } from './selection'
 import { applyA11y } from './a11y'
 import ChatPanel, { ChatButton, useChat, askAgent } from './components/ChatPanel'
+import AgentPresence from './components/AgentPresence'
+import { useAgentDone, useFollow } from './agentFollow'
 import { sendIdea } from './components/PromptWriter'
 import { spotTour } from './tours'
 import { CharacterList, openCharacterProfile } from './components/Characters'
@@ -176,6 +179,9 @@ export default function App() {
     window.addEventListener('iv:ask', onAsk)
     // "show me where" from the chat (show_in_app): a one-step tour that goes to the page and lights the part up
     const offShow = window.ivstudio.chat.onShow((show) => {
+      // one of the website's own pages (siteactions-main.js open_page)
+      if (show?.site === 'logout') return void fetch('/api/logout', { method: 'POST', headers: { 'x-yy': '1' } }).finally(() => window.top.location.reload())
+      if (typeof show?.site === 'string' && show.site.startsWith('#/')) return void (window.top.location.hash = show.site)
       const tour = spotTour(show || {})
       if (tour) window.dispatchEvent(new CustomEvent('iv:tour', { detail: tour }))
     })
@@ -210,8 +216,9 @@ export default function App() {
     }
   }, [page])
 
-  const notify = useCallback((text, kind = 'error') => {
-    setToast({ text, kind })
+  // go: what a click on the notice opens (without it, a click just puts the notice away)
+  const notify = useCallback((text, kind = 'error', go = null) => {
+    setToast({ text, kind, go: typeof go === 'function' ? go : null })
     clearTimeout(toastTimer.current)
     toastTimer.current = setTimeout(() => setToast(null), 7000)
   }, [])
@@ -227,6 +234,7 @@ export default function App() {
 
   // what's open on a page with a list (a character, a keyframe piece, a music video...): part of the address
   const [item, setItem] = useState(null)
+  const followNext = useRef(null) // { page, swap, at } the assistant is taking this window there (agentFollow.js)
   const swapNext = useRef(false) // the open item turned out not to exist: the list takes its place in the history
   useEffect(() => {
     const on = (e) => setItem((x) => (x?.page === e.detail.page || e.detail.id ? e.detail : x))
@@ -482,20 +490,62 @@ export default function App() {
 
   // what the chat is told about the page (agentchat.js contextLine); with the chat in its own window, this page and
   // the selection on it (selection.js) go to the main process as they change, for messages sent from there
-  const chatContext = { page, section, projectId: page === 'shot' ? projectId : null, productionId: page === 'project' ? productionId : null, editId: page === 'edit' ? editId : null, shinobiId: page === 'shinobi-film' ? shinobiId : null }
+  const chatContext = { page, section, projectId: page === 'shot' ? projectId : null, productionId: page === 'project' ? productionId : null, editId: page === 'edit' ? editId : null, shinobiId: page === 'shinobi-film' ? shinobiId : null, characterId: page === 'characters' && item?.page === 'characters' ? item.id || null : null }
   const ctxKey = JSON.stringify(chatContext)
   document.documentElement.dataset.page = page
+  // the assistant waits for the person: a question with options, or an Allow card. With the chat closed they are told,
+  // and the chat's button (here and in the site's header) keeps a dot until it is answered
+  const entries = chatStatus?.chat?.entries
+  const choice = openChoice(entries)
+  const asksYou = choice || (chatStatus?.chat?.busy && entries?.some((x) => x.kind === 'ask' && !x.answer)) ? `${chatStatus.chat.id}:${choice ? entries.indexOf(choice) : entries.findLastIndex((x) => x.kind === 'ask' && !x.answer)}` : ''
+  const askedBefore = useRef(null) // null until the chat is known: a question from before is not news
+  useEffect(() => {
+    if (!chatStatus) return
+    const news = askedBefore.current !== null && asksYou && asksYou !== askedBefore.current
+    askedBefore.current = asksYou
+    window.__yyAsks = !!asksYou
+    window.dispatchEvent(new CustomEvent('yy:asks'))
+    if (news && !chatOpen && !chatPopped && page !== 'home') notify(choice ? `助手有个问题等你选：${choice.question}` : '助手有一步要你同意才能做。', 'info', () => toggleChat(true))
+  }, [asksYou, !chatStatus])
   // the assistant's page is the chat itself; it closes again on the way out, unless it is working
   const chatPage = useRef(false)
   useEffect(() => {
     if (page === 'home') return (chatPage.current = true), toggleChat(true)
-    if (chatPage.current && !chatStatus?.chat?.busy) toggleChat(false)
+    // (on a phone the panel would cover the page they went to: a question waits behind the button's dot there)
+    if (chatPage.current && !chatStatus?.chat?.busy && !(asksYou && window.innerWidth > 900)) toggleChat(false)
     chatPage.current = false
   }, [page])
   const firstPage = useRef(true)
   const itemId = (item?.page === page && item.id) || null
+  // Following the assistant (agentFollow.js): while it works, this window goes where its steps happen
+  const follow = useFollow({
+    open: chatOpen && !chatPopped,
+    busy: !!chatStatus?.chat?.busy,
+    where: () => ({ page: page === 'characters' && itemId ? 'character' : page, id: { shot: projectId, project: productionId, edit: editId, 'shinobi-film': shinobiId }[page] || itemId }),
+    // n: how many places the assistant has taken this window to in this turn so far. After the first, a new place
+    // takes the last one's entry in the browser's history instead of adding one, so Back goes to where the person was.
+    go: (place, n, still = () => true) => {
+      const open = () => {
+        if (!still()) return // the person took over while the list was read
+        followNext.current = { page: place.page, swap: n > 0, at: Date.now() }
+        if (place.page === 'character') openCharacter(place.id)
+        else if (place.page === 'shinobi-film') openShinobi(place.id)
+        else openTarget({ page: place.page, id: place.id })
+      }
+      // a character made a moment ago: the list is read first, so their page opens instead of "not found"
+      if (place.page === 'character' && !characters.some((c) => c.id === place.id)) return void window.ivstudio.characters.list().then(setCharacters, () => {}).finally(open)
+      open()
+    }
+  })
+  // a character the assistant made or changed: the list in this window is read again
+  useAgentDone(() => window.ivstudio.characters.list().then(setCharacters, () => {}))
+  // a link in the chat (a shot, an edit, a page): the person went there themselves, so the assistant doesn't pull
+  // them away again in this turn
+  const byHand = (fn) => (...a) => (follow.took(), fn(...a))
   window.__yyIncognito = switchIncognito
   window.__yyOpen = (to) => {
+    // the person went somewhere from the site's own menu while the assistant works: the window stops following it
+    if (to.page !== 'chat') (follow.took(), (followNext.current = null))
     if (to.page === 'character') return openCharacter(to.id)
     if (to.page === 'shinobi-film') return openShinobi(to.id)
     if (to.page === 'home') return (switchSection('video'), setPage('home'))
@@ -507,7 +557,13 @@ export default function App() {
   useEffect(() => {
     const id = Object.entries(chatContext).find(([k, v]) => k.endsWith('Id') && v)?.[1] || itemId
     // kept as well as announced, like the name: the site may start listening after the first page was reported
-    window.dispatchEvent(new CustomEvent('yy:page', { detail: (window.__yyPage = { page: page === 'characters' && id ? 'character' : page, id, create: createKind, first: firstPage.current, swap: swapNext.current }) }))
+    const shown = page === 'characters' && id ? 'character' : page
+    // the assistant's doing, if this is the place it was going to (a picture opens on the create page); the site keeps
+    // its menu and the history in step
+    const led = followNext.current
+    const follows = led && Date.now() - led.at < 4000 && [shown, page, page === 'create' ? 'image' : ''].includes(led.page) ? (led.swap ? 'swap' : 'push') : null
+    if (follows) followNext.current = null
+    window.dispatchEvent(new CustomEvent('yy:page', { detail: (window.__yyPage = { page: shown, id, create: createKind, first: firstPage.current, swap: swapNext.current, follow: follows }) }))
     firstPage.current = swapNext.current = false
   }, [ctxKey, createKind, itemId])
   useEffect(() => {
@@ -589,7 +645,7 @@ export default function App() {
             <span className="incognito-state">{incognito ? 'On' : 'Off'}</span>
           </button>
         )}
-        {(bar('chat') || (chatOpen && !chatPopped)) && <ChatButton open={chatOpen && !chatPopped} popped={chatPopped} busy={!!chatStatus?.chat?.busy} onClick={() => toggleChat(!chatOpen)} />}
+        {(bar('chat') || (chatOpen && !chatPopped)) && <ChatButton open={chatOpen && !chatPopped} popped={chatPopped} busy={!!chatStatus?.chat?.busy} waiting={!!asksYou && !chatOpen} onClick={() => toggleChat(!chatOpen)} />}
       </header>
       <nav className="nav">
         {SECTIONS[section].map(([id, label], i) => (
@@ -661,18 +717,19 @@ export default function App() {
         {page === 'space' && <SpacePage {...ctx} />}
         {page === 'settings' && <Settings {...ctx} />}
       </main>
+      <AgentPresence name={chatStatus?.agentName || '助手'} />
       {chatOpen && !chatPopped && (
         <ChatPanel
           status={chatStatus}
           reload={reloadChat}
           onClose={() => toggleChat(false)}
           context={chatContext}
-          go={setPage}
+          go={byHand(setPage)}
           notify={notify}
           ask={chatAsk}
           clearAsk={() => setChatAsk(null)}
-          openShot={openShot}
-          openRef={openRef}
+          openShot={byHand(openShot)}
+          openRef={byHand(openRef)}
         />
       )}
       <ConfirmHost />
@@ -684,7 +741,7 @@ export default function App() {
       <TourHost />
       <RenderHub hideTray={page === 'home'} openShot={openShot} openImage={openImage} openTarget={openTarget} notify={notify} />
       {toast && (
-        <div className={`toast ${toast.kind}`} onClick={() => setToast(null)}>
+        <div className={`toast ${toast.kind}`} role={toast.go ? 'button' : undefined} onClick={() => (toast.go?.(), setToast(null))}>
           {toast.text}
         </div>
       )}

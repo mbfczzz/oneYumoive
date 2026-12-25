@@ -31,7 +31,7 @@ impl Engine {
         loop {
             let began = std::time::Instant::now();
             let mut c = tokio::process::Command::new(&node);
-            c.arg("run.cjs").current_dir(&self.root).env("YY_ENGINE_APP", self.root.join("iv-studio")).env("YY_ENGINE_DATA", &self.data).env("YY_ENGINE_TOKEN", &self.token).env("YY_ENGINE_PORT", self.port.to_string()).env("YY_ENGINE_SECRET", &secret).env("IV_STUDIO_DATA", &studio).env("IV_STUDIO_FAL_QUEUE", self.bridge_url("/queue")).env("IV_STUDIO_FAL_REST", self.bridge_url("/rest")).env("IV_STUDIO_TEXT", self.bridge_url("/text")).env("NODE_NO_WARNINGS", "1").kill_on_drop(true);
+            c.arg("run.cjs").current_dir(&self.root).env("YY_ENGINE_APP", self.root.join("iv-studio")).env("YY_ENGINE_DATA", &self.data).env("YY_ENGINE_TOKEN", &self.token).env("YY_ENGINE_PORT", self.port.to_string()).env("YY_ENGINE_SECRET", &secret).env("IV_STUDIO_DATA", &studio).env("IV_STUDIO_FAL_QUEUE", self.bridge_url("/queue")).env("IV_STUDIO_FAL_REST", self.bridge_url("/rest")).env("IV_STUDIO_TEXT", self.bridge_url("/text")).env("YY_SITE", self.bridge_url("/site")).env("NODE_NO_WARNINGS", "1").kill_on_drop(true);
             // 本程序被强行结束时，引擎也跟着退出
             unsafe { c.pre_exec(|| { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM); Ok(()) }); }
             match c.spawn() {
@@ -48,9 +48,11 @@ impl Engine {
     }
     async fn get(&self, p: &str) -> anyhow::Result<Value> { Ok(reqwest::Client::new().get(self.url(p)).header("x-engine-token", &self.token).timeout(Duration::from_secs(2)).send().await?.error_for_status()?.json().await?) }
     /// 直接调用 IV Studio 的一个接口（与它自己的窗口用的是同一个）
-    pub async fn ipc(&self, http: &reqwest::Client, channel: &str, args: Value, secs: u64) -> Result<Value, String> {
+    pub async fn ipc(&self, http: &reqwest::Client, channel: &str, args: Value, secs: u64) -> Result<Value, String> { self.ipc_as(http, "", channel, args, secs).await }
+    /// 同上，并说明是谁在用
+    pub async fn ipc_as(&self, http: &reqwest::Client, user: &str, channel: &str, args: Value, secs: u64) -> Result<Value, String> {
         if !self.up.load(Ordering::Relaxed) { return Err("IV Studio 引擎还没有就绪。".into()) }
-        let v: Value = http.post(self.url("/ipc")).header("x-engine-token", &self.token).timeout(Duration::from_secs(secs)).json(&json!({"client": "server", "channel": channel, "args": args})).send().await.map_err(|e| format!("引擎没有回应：{e}"))?.json().await.map_err(|e| format!("引擎回应无法识别：{e}"))?;
+        let v: Value = http.post(self.url("/ipc")).header("x-engine-token", &self.token).header("x-yy-user", user).timeout(Duration::from_secs(secs)).json(&json!({"client": "server", "channel": channel, "args": args})).send().await.map_err(|e| { tracing::warn!("引擎没有回应：{e}"); "IV Studio 引擎正在启动或重启，请稍等几秒再试。" })?.json().await.map_err(|e| { tracing::warn!("引擎回应无法识别：{e}"); "IV Studio 引擎没有回应，请稍后再试。" })?;
         if v["ok"] == true { Ok(v["value"].clone()) } else { Err(v["error"].as_str().unwrap_or("引擎报错").into()) }
     }
 }
@@ -73,8 +75,8 @@ pub async fn page(State(a): State<S>, path: Option<P<String>>, r: Request) -> Re
     res
 }
 /// whole：整段收完再发（一问一答的调用用它，长度已知才能压缩）；不然就边收边转（视频、事件流）
-async fn forward(a: &App, method: reqwest::Method, path: String, h: &HeaderMap, body: Option<Body>, whole: bool) -> R<Response> {
-    let mut q = a.http.request(method, a.engine.url(&path)).header("x-engine-token", &a.engine.token);
+async fn forward(a: &App, user: &User, method: reqwest::Method, path: String, h: &HeaderMap, body: Option<Body>, whole: bool) -> R<Response> {
+    let mut q = a.http.request(method, a.engine.url(&path)).header("x-engine-token", &a.engine.token).header("x-yy-user", &user.id);
     for k in [header::RANGE, header::CONTENT_TYPE] { if let Some(v) = h.get(&k) { q = q.header(k, v) } }
     if let Some(b) = body { q = q.body(reqwest::Body::wrap_stream(b.into_data_stream())) }
     let r = q.send().await.map_err(|_| err(503, "engine", "IV Studio 引擎正在启动或重启，请稍等几秒再试。", json!({})))?;
@@ -83,12 +85,12 @@ async fn forward(a: &App, method: reqwest::Method, path: String, h: &HeaderMap, 
     for k in [header::CONTENT_TYPE, header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES, header::CACHE_CONTROL] { if let Some(v) = r.headers().get(&k) { o = o.header(k, v) } }
     Ok(o.header("x-accel-buffering", "no").header("x-content-type-options", "nosniff").body(Body::from_stream(r.bytes_stream()))?)
 }
-pub async fn call(Admin(_): Admin, State(a): State<S>, r: Request) -> R<Response> { let h = r.headers().clone(); let p = r.uri().path().trim_start_matches("/studio").to_string(); forward(&a, reqwest::Method::POST, p, &h, Some(r.into_body()), true).await }
-pub async fn stream(Admin(_): Admin, State(a): State<S>, r: Request) -> R<Response> {
+pub async fn call(Admin(u): Admin, State(a): State<S>, r: Request) -> R<Response> { let h = r.headers().clone(); let p = r.uri().path().trim_start_matches("/studio").to_string(); forward(&a, &u, reqwest::Method::POST, p, &h, Some(r.into_body()), true).await }
+pub async fn stream(Admin(u): Admin, State(a): State<S>, r: Request) -> R<Response> {
     let p = r.uri().path_and_query().map(|p| p.as_str().trim_start_matches("/studio").to_string()).unwrap_or_default();
     // 刚拖进来的文件可能还在上传，预览请求等它写完
     if let Some(f) = Query::<std::collections::HashMap<String, String>>::try_from_uri(r.uri()).ok().and_then(|q| q.get("p").map(PathBuf::from)).filter(|f| f.starts_with(a.engine.uploads())) { for _ in 0..240 { if f.exists() { break } tokio::time::sleep(Duration::from_millis(500)).await } }
-    forward(&a, reqwest::Method::GET, p, r.headers(), None, false).await
+    forward(&a, &u, reqwest::Method::GET, p, r.headers(), None, false).await
 }
 pub async fn upload(Admin(_): Admin, State(a): State<S>, P((id, name)): P<(String, String)>, body: Body) -> R {
     if id.len() != 36 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') || name.contains(['/', '\\', '\0']) || name.starts_with('.') || name.len() > 240 { return Err(bad("文件名不合适。")) }
@@ -107,11 +109,42 @@ pub async fn save_body(body: Body, to: &Path, max: u64) -> R<u64> {
     }
     f.flush().await?; drop(f); tokio::fs::rename(&tmp, to).await?; Ok(n)
 }
+// ---------------------------------------------------------------- 成员的助手
+/// 每个人只碰得到自己的那一份：说话的人由登录状态决定，能用的只有下面这几件事，工作室的其他接口一概到不了
+const MATE: &[&str] = &["new", "open", "remove", "send", "answer", "stop"];
+pub async fn mate(u: User, State(a): State<S>) -> R {
+    if !a.engine.up.load(Ordering::Relaxed) { return Ok(axum::Json(json!({"ready": false, "off": true, "chat": null, "chats": []}))) }
+    a.engine.ipc_as(&a.http, &u.id, "mate:status", json!([]), 20).await.map(axum::Json).map_err(|e| bad(e.replace("IV Studio 引擎", "助手")))
+}
+pub async fn mate_do(u: User, State(a): State<S>, P(what): P<String>, axum::Json(b): axum::Json<Value>) -> R {
+    if !MATE.contains(&what.as_str()) { return Err(gone()) }
+    a.engine.ipc_as(&a.http, &u.id, &format!("mate:{what}"), json!([if b.is_object() { b } else { json!({}) }]), 60).await.map(axum::Json).map_err(|e| bad(e.replace("IV Studio 引擎", "助手")))
+}
+pub async fn mate_events(u: User, State(a): State<S>, h: HeaderMap) -> R<Response> { forward(&a, &u, reqwest::Method::GET, "/mate/events".into(), &h, None, false).await }
+const MATE_FILES: &[&str] = &["png", "jpg", "jpeg", "webp", "mp4", "mov", "webm", "wav", "mp3", "m4a", "flac", "ogg", "aac", "txt", "md", "srt", "csv"];
+pub async fn mate_file(u: User, State(a): State<S>, Query(q): Query<std::collections::HashMap<String, String>>, body: Body) -> R {
+    let name: String = q.get("name").map(String::as_str).unwrap_or("").chars().filter(|c| !c.is_control() && !['/', '\\'].contains(c)).collect(); let (stem, ext) = name.rsplit_once('.').unwrap_or(("", "")); let ext = ext.to_lowercase();
+    if stem.is_empty() || stem.starts_with('.') || !MATE_FILES.contains(&ext.as_str()) { return Err(bad("这种文件助手用不了。可以给它图片、视频、声音或文字文件。")) }
+    // 文件系统按字节限制名字长度：名字太长就截短，扩展名留着
+    let mut n = stem.len().min(150); while !stem.is_char_boundary(n) { n -= 1 } let name = format!("{}.{ext}", &stem[..n]);
+    let id = hash(&token(16))[..16].to_string(); let all = a.engine.data.join("mates").join(&u.id).join("files"); let d = all.join(&id); tokio::fs::create_dir_all(&d).await?; let words = ["txt", "md", "srt", "csv"].contains(&ext.as_str());
+    if let Err(e) = save_body(body, &d.join(&name), if words { 1 << 20 } else { 100 << 20 }).await { let _ = tokio::fs::remove_dir_all(&d).await; return Err(e) }
+    mate_room(&all).await; Ok(axum::Json(json!({"file": format!("{id}/{name}"), "name": name})))
+}
+/// 附件只是中转：每人最多留 30 份、共 400 MB，超出就从最早的删起。放进影片的已经另存过，不受影响
+async fn mate_room(dir: &Path) {
+    let dir = dir.to_path_buf(); let _ = tokio::task::spawn_blocking(move || {
+        let mut l: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(&dir).ok()?.flatten().filter_map(|e| { let size = std::fs::read_dir(e.path()).ok()?.flatten().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum(); Some((e.metadata().ok()?.modified().ok()?, size, e.path())) }).collect();
+        l.sort_by(|a, b| b.0.cmp(&a.0)); let mut sum = 0; for (i, (_, n, p)) in l.into_iter().enumerate() { sum += n; if i >= 30 || (i > 0 && sum > 400 << 20) { let _ = std::fs::remove_dir_all(p); } } Some(())
+    }).await;
+}
+/// 成员被删除：先让引擎停下这个人的助手，再把对话和附件删掉
+pub async fn mate_forget(a: S, user: String) { let user = user.as_str(); if a.engine.up.load(Ordering::Relaxed) { let _ = a.engine.ipc_as(&a.http, user, "mate:forget", json!([]), 20).await; } let _ = tokio::fs::remove_dir_all(a.engine.data.join("mates").join(user)).await; }
 #[derive(serde::Deserialize)] pub struct Dl { p: PathBuf }
 pub async fn download(Admin(_): Admin, State(a): State<S>, Query(q): Query<Dl>, r: Request) -> R<Response> {
     // 只给引擎数据目录和它随附资源里的文件
     let f = tokio::fs::canonicalize(&q.p).await.map_err(|_| gone())?; let ok = [&a.engine.data, &a.engine.root].iter().filter_map(|d| d.canonicalize().ok()).any(|d| f.starts_with(d));
-    if !ok || !f.is_file() || f.starts_with(a.engine.data.join("user")) { return Err(err(403, "outside", "这个文件不在工作室的数据目录里，请在服务器上取。", json!({}))) }
+    if !ok || !f.is_file() || ["user", "mates"].iter().any(|d| f.starts_with(a.engine.data.join(d))) { return Err(err(403, "outside", "这个文件不在工作室的数据目录里，请在服务器上取。", json!({}))) }
     Ok(attach(ServeFile::new(&f).oneshot(r).await.into_response(), &f.file_name().unwrap_or_default().to_string_lossy()))
 }
 pub fn attach(mut r: Response, name: &str) -> Response { let enc: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b".-_".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect(); r.headers_mut().insert(header::CONTENT_DISPOSITION, format!("attachment; filename*=UTF-8''{enc}").parse().unwrap()); r }

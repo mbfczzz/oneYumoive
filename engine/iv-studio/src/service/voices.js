@@ -106,7 +106,8 @@ export class Voices {
   // They wait in voices/_drafts until one is kept with create().
   async design({ description, text, seed = 1, count = 3 }) {
     if (!String(description || '').trim()) throw new Error('Describe the voice first: age, accent, pitch, manner.')
-    const say = String(text || '').trim() || "Hi. So this is what I sound like when I'm just talking, nothing rehearsed. Give it a listen and tell me what you think."
+    // the site is Chinese, and its field shows this line as the example of what they will say
+    const say = String(text || '').trim() || '嗨。我平时说话就是这个声音，没有特意准备。你听听看，觉得怎么样？'
     const dir = path.join(this.dir, '_drafts')
     fs.mkdirSync(dir, { recursive: true })
     const out = []

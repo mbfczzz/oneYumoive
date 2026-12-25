@@ -1,3 +1,4 @@
+import { useAgentDone } from '../agentFollow'
 import { useEffect, useState } from 'react'
 import { media } from '../media'
 import { Progress } from './Shot'
@@ -83,6 +84,7 @@ function List({ openOne, notify, go }) {
         // the ones not filmed yet: read each one's state for its status
         Promise.all(l.filter((x) => !x.finished).map((x) => api().get(x.id).then((v) => [x.id, v], () => [x.id, null]))).then((pairs) => setViews(Object.fromEntries(pairs)))
       })
+  useAgentDone(refresh)
   useEffect(() => {
     refresh()
   }, [])

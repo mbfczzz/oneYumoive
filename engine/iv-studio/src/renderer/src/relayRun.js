@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ask } from './components/Confirm'
 import { takesOf } from '../../service/queuemath'
+import { autoPictureModels } from '../../service/sketchplan'
 import { enginePoints, filmModel, filmPoints, NO_FILM, pointsWords } from '../../service/videoedits'
 export { filmModel, filmPoints, NO_FILM }
 // What shots of these lengths ([{ engine, seconds }]) cost, one take each, in the relay's points
@@ -48,4 +49,19 @@ export async function askFilm({ seconds, tier = '720p', what = '镜头' }) {
 export async function askTool({ title, model, points = null, detail = '' }) {
   const ok = await ask({ title, message: `${[model, detail].filter(Boolean).join('，')}。${pointsWords(points)}，由中转站扣除。`, confirm: '开始' })
   return ok ? { approved: true, approvedUsd: 1e9 } : null
+}
+
+// Asks before a film's pictures are drawn (sketches, faces, places, props), with the model the film draws with. count: about
+// how many, 0 when only the work itself will tell. Resolves to the spend to pass on, or null on no
+// (false for the cancel button when it has words of its own: then it is a second way to go on). With no picture
+// model there is nothing to price: the step itself then says what is missing.
+export async function askDrawing({ picture = 'auto', title, count = 0, detail = '', confirm = '开始画', cancel }) {
+  const { families = [] } = await window.ivstudio.images.status()
+  const auto = autoPictureModels(families)
+  const f = (picture && picture !== 'auto' && families.find((x) => x.id === picture)) || auto.drawer || auto.editor
+  if (!f) return {}
+  const priced = Number.isFinite(f.points)
+  const price = priced ? `每张${pointsWords(f.points)}${count > 1 ? `，共约 ${count} 张、${pointsWords(f.points * count)}` : ''}` : `${count > 1 ? `约 ${count} 张，` : ''}${pointsWords(null)}`
+  const ok = await ask({ title, message: `${detail}用 ${f.label}，${price}，由中转站扣除。`, confirm, ...(cancel ? { cancel, dismiss: true } : {}) })
+  return ok ? { approved: true, approvedUsd: 1e9 } : ok === false && cancel ? false : null
 }

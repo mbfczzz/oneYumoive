@@ -1,0 +1,447 @@
+// The website's own pages as actions for the assistant (siteactions.js explains what an action is): members and points,
+// the settings page, the word lists, and the films made from the front page (影片: from one line through script,
+// characters, shots, sound and cut to the finished video). Each calls the interface the page's own button calls.
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+
+const q = encodeURIComponent
+const clip = (t, n = 160) => (String(t ?? '').length > n ? `${String(t).slice(0, n)}…` : String(t ?? ''))
+const num = (n) => Number(n || 0).toLocaleString('zh-CN')
+const sec = (ms) => `${Math.round(ms / 100) / 10} 秒`
+const nothing = (note) => ({ nothingToDo: true, note })
+const whole = (v, name) => {
+  const n = Number(v)
+  if (!Number.isInteger(n)) throw new Error(`${name} must be a whole number.`)
+  return n
+}
+
+// ---------- members ----------
+async function member(c, who) {
+  const list = await c.api('GET', '/users')
+  const w = String(who).trim()
+  const u = list.find((x) => x.id === w) || list.find((x) => x.name === w) || list.find((x) => x.name.toLowerCase() === w.toLowerCase())
+  if (!u) throw new Error(`There's no member called "${w}". Members: ${list.map((x) => x.name).join(', ')}.`)
+  return u
+}
+const self = async (c) => (await c.api('GET', '/me')).user
+const account = {
+  about: 'the person’s own account and the site’s members: names, passwords, roles, points',
+  note: 'Never ask for a password in the chat, and never pass one on: the actions that need one show a card where they type it, and you do not see it. member is a name or an id.',
+  actions: [
+    { id: 'my_account', label: '看了你的账号', does: 'Who they are: name, role, points.', args: {}, reads: true, run: (_a, c) => self(c) },
+    { id: 'my_points_history', label: '看了点数记录', does: 'Their points: balance, total got and used, and the newest records (before: the id of the last one you saw, for older ones).', args: { 'before?': 'record id' }, reads: true, run: (a, c) => c.api('GET', `/ledger${a.before ? `?before=${q(a.before)}` : ''}`) },
+    {
+      id: 'rename_me', label: '改你的用户名', does: 'Change their own user name. They log in with the new one from then on.', args: { name: 'the new name, 1 to 40 characters' }, asks: 'account',
+      run: async (a, c) => {
+        const me = await self(c)
+        if (String(a.name).trim() === me.name) return nothing('That is already their name.')
+        await c.ok(`把你的用户名从“${me.name}”改成“${a.name}”。以后要用新名字登录。`, { 新用户名: a.name })
+        return c.api('PATCH', `/users/${me.id}`, { name: a.name })
+      }
+    },
+    {
+      id: 'change_my_password', label: '修改你的密码', does: 'Change their own password, typed on the card. They have to log in again afterwards.', args: {}, asks: 'account',
+      run: async (_a, c) => {
+        const me = await self(c)
+        const v = await c.secret('修改你自己的登录密码。改完以后所有设备都要重新登录，包括这一台。', [{ name: 'old', label: '现在的密码' }, { name: 'password', label: '新密码（至少 8 位）' }])
+        await c.api('POST', `/users/${me.id}/password`, v)
+        return { ok: true, note: 'Changed. They will be asked to log in again with the new password.' }
+      }
+    },
+    { id: 'list_members', label: '看了成员', does: 'Everyone on the site: name, role, points, how many films, whether switched off.', args: {}, reads: true, run: (_a, c) => c.api('GET', '/users') },
+    {
+      id: 'add_member', label: '添加成员', does: 'A new member; the first password is typed on the card. Everyone starts with 1000 points.', args: { name: 'user name, 1 to 40 characters', 'admin?': 'true for an administrator (can enter the studio, change the relay and manage members)' }, asks: 'account',
+      run: async (a, c) => {
+        const v = await c.secret(`添加${a.admin === true ? '管理员' : '成员'}“${a.name}”。${a.admin === true ? '管理员能进工作室、改中转站设置、管理其他成员。' : ''}请定一个初始密码，之后把用户名和密码告诉对方。`, [{ name: 'password', label: '初始密码（至少 8 位）' }], { 用户名: a.name })
+        return c.api('POST', '/users', { name: a.name, password: v.password, admin: a.admin === true })
+      }
+    },
+    {
+      id: 'rename_member', label: '改成员的用户名', does: 'Change a member’s user name.', args: { member: 'who', name: 'the new name' }, asks: 'account',
+      run: async (a, c) => {
+        const u = await member(c, a.member)
+        await c.ok(`把“${u.name}”的用户名改成“${a.name}”。对方以后要用新名字登录。`)
+        return c.api('PATCH', `/users/${u.id}`, { name: a.name })
+      }
+    },
+    {
+      id: 'reset_member_password', label: '重设成员的密码', does: 'Give another member a new password, typed on the card.', args: { member: 'who' }, asks: 'account',
+      run: async (a, c) => {
+        const u = await member(c, a.member)
+        if (u.id === (await self(c)).id) throw new Error('That is the person themselves: use change_my_password.')
+        const v = await c.secret(`重设“${u.name}”的登录密码。对方已登录的设备会退出，请把新密码告诉对方。`, [{ name: 'password', label: '新密码（至少 8 位）' }])
+        return c.api('POST', `/users/${u.id}/password`, v)
+      }
+    },
+    {
+      id: 'set_member_role', label: '改成员的身份', does: 'Make a member an administrator, or an ordinary member again.', args: { member: 'who', admin: 'true or false' }, asks: 'account',
+      run: async (a, c) => {
+        const u = await member(c, a.member)
+        if (typeof a.admin !== 'boolean') throw new Error('admin must be true or false.')
+        if (u.admin === a.admin) return nothing(`They already are ${a.admin ? 'an administrator' : 'an ordinary member'}.`)
+        await c.ok(a.admin ? `把“${u.name}”设为管理员。管理员能进工作室、改中转站设置、管理其他成员。` : `把“${u.name}”改为普通成员，不能再进工作室和管理成员。`)
+        return c.api('PATCH', `/users/${u.id}`, { admin: a.admin })
+      }
+    },
+    {
+      id: 'switch_member', label: '停用或恢复成员', does: 'Switch a member off (they are logged out and cannot log in; everything is kept) or on again.', args: { member: 'who', on: 'true to let them in again, false to switch them off' }, asks: 'account',
+      run: async (a, c) => {
+        const u = await member(c, a.member)
+        if (typeof a.on !== 'boolean') throw new Error('on must be true or false.')
+        if (u.off !== a.on) return nothing(`They are already ${a.on ? 'on' : 'off'}.`)
+        await c.ok(a.on ? `恢复“${u.name}”，对方可以重新登录。` : `停用“${u.name}”。对方会立刻退出、不能登录，影片和点数都留着，可以随时恢复。`)
+        return c.api('PATCH', `/users/${u.id}`, { off: !a.on })
+      }
+    },
+    {
+      id: 'change_member_points', label: '调整点数', does: 'Add points to a member (or to themselves), or take some off with a negative number.', args: { member: 'who', points: 'whole number, negative to take off' }, asks: 'account',
+      run: async (a, c) => {
+        const u = await member(c, a.member)
+        const n = whole(a.points, 'points')
+        await c.ok(`${n > 0 ? `给“${u.name}”增加 ${num(n)} 点` : `从“${u.name}”扣减 ${num(-n)} 点`}。现在有 ${num(u.points)} 点，调整后 ${num(u.points + n)} 点。`)
+        return c.api('POST', `/users/${u.id}/points`, { points: n })
+      }
+    },
+    {
+      id: 'delete_member', label: '删除成员', does: 'Delete a member with all their films, pictures and videos, for good. To only keep someone out, use switch_member.', args: { member: 'who' }, asks: 'delete',
+      run: async (a, c) => {
+        const u = await member(c, a.member)
+        await c.ok(`删除“${u.name}”。${u.films ? `对方的 ${u.films} 部影片，连同素材和成片，` : '这个账号和它的记录'}都会从服务器删掉，不能恢复。只是不想让对方登录，可以改用“停用”。`)
+        return c.api('DELETE', `/users/${u.id}`)
+      }
+    }
+  ]
+}
+
+// ---------- settings ----------
+const relayView = (r) => ({ on: r.on, address: r.url, keySaved: r.has_key, publicAddress: r.public, balance: r.balance, picked: { video: r.videos, picture: r.images, text: r.text, speech: r.tts, voices: r.voices }, available: (r.models || []).map((m) => ({ id: m.id, name: m.name, kind: m.kind, ...(m.note ? { note: m.note } : {}) })), studioUses: r.studio })
+const settings = {
+  about: 'the site’s settings page: the relay (中转站), which models are used, the live pictures (活的画面)',
+  actions: [
+    { id: 'get_relay', label: '看了中转站设置', does: 'The relay: connected or not, balance, the models picked and those available.', args: {}, reads: true, run: async (_a, c) => relayView(await c.api('GET', '/relay')) },
+    {
+      id: 'connect_relay', label: '接入中转站', does: 'Connect the relay, or change its address or key. They type the key on the card.', args: { 'address?': 'https://… (the saved one, when left out)', 'publicAddress?': 'the site’s own public https address, needed for reference pictures' }, asks: 'account',
+      run: async (a, c) => {
+        const r = await c.api('GET', '/relay')
+        const url = a.address || r.url || r.home
+        const same = r.has_key && (url === r.url || `${url}/managed` === r.url)
+        const v = await c.secret(`把本站接到中转站 ${url}。视频、图片、配音和文本都会走这里，按它的价格扣费。`, [{ name: 'key', label: same ? '密钥（已保存，不换就留空）' : '密钥', optional: same }], { 中转站地址: url, ...(a.publicAddress ? { 本站公网地址: a.publicAddress } : {}) })
+        return relayView(await c.api('PUT', '/relay', { url, key: v.key || '', public: a.publicAddress ?? r.public ?? '', ...(same ? { videos: r.videos, images: r.images, text: r.text || '', tts: r.tts || '' } : {}), voices: r.voices || [] }))
+      }
+    },
+    {
+      id: 'pick_models', label: '更换选用的模型', does: 'Which of the relay’s models the site uses. Only what you name changes; ids come from get_relay (available). An empty text for text or speech means none.', args: { 'video?': 'list of ids, in order of preference', 'picture?': 'list of ids', 'text?': 'one id', 'speech?': 'one id', 'voices?': 'list of extra voice names' }, asks: 'change',
+      run: async (a, c) => {
+        const r = await c.api('GET', '/relay')
+        if (!r.on) throw new Error('No relay is connected yet: connect_relay first.')
+        const kinds = { video: 'video', picture: 'image', text: 'text', speech: 'audio' }
+        const name = (id) => r.models.find((m) => m.id === id)?.name || id
+        const show = {}
+        for (const [k, kind] of Object.entries(kinds)) {
+          if (a[k] === undefined) continue
+          const ids = Array.isArray(a[k]) ? a[k] : a[k] ? [a[k]] : []
+          const bad = ids.filter((id) => !r.models.some((m) => m.id === id && m.kind === kind))
+          if (bad.length) throw new Error(`Not a ${k} model on this relay: ${bad.join(', ')}. There are: ${r.models.filter((m) => m.kind === kind).map((m) => m.id).join(', ')}.`)
+          show[{ video: '视频', picture: '生图', text: '文本', speech: '配音' }[k]] = ids.map(name).join('、') || '不用'
+        }
+        if (a.voices !== undefined) show['另外的音色'] = [].concat(a.voices).join('、') || '无'
+        if (!Object.keys(show).length) throw new Error('Say what to change: video, picture, text, speech or voices.')
+        const list = (v, old) => (v === undefined ? old || [] : [].concat(v).filter(Boolean))
+        await c.ok('更换本站选用的模型，之后生成都用新选的，价格以中转站为准。', show)
+        return relayView(await c.api('PUT', '/relay', { url: r.url, key: '', public: r.public || '', videos: list(a.video, r.videos), images: list(a.picture, r.images), text: String(a.text ?? r.text ?? ''), tts: String(a.speech ?? r.tts ?? ''), voices: list(a.voices, r.voices) }))
+      }
+    },
+    {
+      id: 'disconnect_relay', label: '断开中转站', does: 'Disconnect the relay and forget its key. You stop working too, until it is connected again.', args: {}, asks: 'account',
+      run: async (_a, c) => {
+        await c.ok('断开中转站，并删除保存的密钥。正在生成的任务会查不到结果，助手自己也会停下来，直到在设置里重新接入。已完成的作品不受影响。')
+        await c.api('PUT', '/relay', { url: '' })
+        return { ok: true }
+      }
+    },
+    { id: 'get_live_pictures', label: '看了活的画面', does: 'The live pictures (short clips behind the site’s own pictures): how many are done, being made or failed, model, price each.', args: {}, reads: true, run: async (_a, c) => { const { items, ...r } = await c.api('GET', '/live'); return { ...r, names: items.map((i) => `${i.name}${i.v ? ' ✓' : i.st ? ` (${i.st})` : ''}`) } } },
+    {
+      id: 'make_live_pictures', label: '制作活的画面', does: 'Make clips for the site’s pictures: which = one (try one), wall (the front page), all, failed; or names (from get_live_pictures) to make or remake those.', args: { 'which?': 'one | wall | all | failed', 'names?': 'list of picture names', 'tier?': 'resolution, e.g. 720p' }, asks: 'paid',
+      run: async (a, c) => {
+        const l = await c.api('GET', '/live')
+        if (l.why) throw new Error(l.why)
+        if (a.tier && !l.tiers.some((t) => t.id === a.tier)) throw new Error(`tier is one of: ${l.tiers.map((t) => t.id).join(', ') || 'none for this model'}.`)
+        // the same ones the site will take: not those in line or being made already
+        const names = Array.isArray(a.names) ? l.items.filter((i) => a.names.includes(i.name) && !['queued', 'running'].includes(i.st)).map((i) => i.name) : null
+        const n = names ? names.length : { one: Math.min(1, l.todo.wall), wall: l.todo.wall, all: l.todo.all, failed: l.items.filter((i) => i.st === 'failed' && !i.v).length }[a.which]
+        if (n === undefined) throw new Error('which must be one, wall, all or failed (or give names).')
+        if (!n) return nothing('There is nothing left to make with that.')
+        const each = (a.tier ? l.tiers.find((t) => t.id === a.tier) : l)?.each
+        await c.ok(`用 ${l.model} 做 ${n} 段短片，${each != null ? `每段约 ${each} 积分，共约 ${Math.round(each * n * 100) / 100} 积分` : '价格以中转站结算为准'}，由中转站扣除。`)
+        const { items, ...r } = await c.api('POST', '/live', { ...(names ? { names } : { which: a.which }), ...(a.tier ? { tier: a.tier } : {}) })
+        return r
+      }
+    },
+    { id: 'stop_live_pictures', label: '停掉排队的活画面', does: 'Drop the live pictures still waiting in line; those being made go on.', args: {}, run: async (_a, c) => { const { items, ...r } = await c.api('DELETE', '/live'); return r } },
+    { id: 'remove_live_pictures', label: '撤掉活的画面', does: 'Remove every live picture; the site shows still pictures again.', args: {}, asks: 'delete', run: async (_a, c) => { await c.ok('撤掉所有活的画面，变回静态图。已经花掉的积分不会退回，以后想要得重新做。'); const { items, ...r } = await c.api('DELETE', '/live?clips'); return r } }
+  ]
+}
+
+// ---------- word lists ----------
+const wordlists = {
+  about: 'the word lists (词库管理) everyone picks from when making a film: action and camera words, and looks (画风)',
+  actions: [
+    { id: 'find_words', label: '查了词库', does: 'Entries of the action and camera list whose name, alias or category matches; without find, the categories.', args: { 'find?': 'a word' }, reads: true, run: async (a, c) => { const { terms, drafts } = await c.api('GET', '/terms'); if (!a.find) return { categories: [...new Set(terms.map((t) => `${t.group}.${t.cat} ${t.cat_name}`))], drafts: Object.keys(drafts) }; const f = String(a.find); return terms.filter((t) => t.name.includes(f) || t.cat_name.includes(f) || t.aliases.some((x) => x.includes(f)) || t.id === f).slice(0, 30).map((t) => ({ ...(drafts[t.id] || t), hasDraft: !!drafts[t.id] })) } },
+    {
+      id: 'save_word', label: '保存词条', does: 'Add an entry, or change one (id). It is a draft nobody sees until publish_word, unless publish is true. Show or hide one with shown.', args: { 'id?': 'to change one', 'group?': 'for a new one, from find_words (group.cat)', 'cat?': 'for a new one', 'name?': 'up to 20 characters', 'text?': 'what goes into the shot, up to 200', 'aliases?': 'list', 'conflicts?': 'names it cannot go with, list', 'scope?': 'where it applies', 'stackable?': 'true or false', 'shown?': 'true or false', 'publish?': 'true to publish at once' }, asks: 'change',
+      run: async (a, c) => {
+        const { terms, drafts } = await c.api('GET', '/terms')
+        const old = a.id ? drafts[a.id] || terms.find((t) => t.id === a.id) : { id: '', v: 0, group: a.group || '', cat: a.cat || '', cat_name: '', name: '', text: '', aliases: [], scope: '当前角色，当前镜头', conflicts: [], stackable: true, status: 'on', custom: true }
+        if (!old) throw new Error(`There's no entry ${a.id}.`)
+        const t = { ...old }
+        for (const k of ['group', 'cat', 'name', 'text', 'scope', 'stackable']) if (a[k] !== undefined) t[k] = a[k]
+        for (const k of ['aliases', 'conflicts']) if (a[k] !== undefined) t[k] = [].concat(a[k]).map(String)
+        if (a.shown !== undefined) t.status = a.shown ? 'on' : 'off'
+        await c.ok(a.publish === true ? `发布词条“${t.name}”，所有人新做影片时都用这个描述。旧影片保留选词时的原文。` : `把词条“${t.name}”存成草稿，发布以前别人看不到。`, { 名称: t.name, 写入镜头: t.text })
+        const v = await c.api('PUT', '/terms', t)
+        return a.publish === true ? c.api('POST', `/terms/${q(v.id)}/publish`) : v
+      }
+    },
+    { id: 'publish_word', label: '发布词条', does: 'Publish an entry’s draft for everyone.', args: { id: 'entry id' }, asks: 'change', run: async (a, c) => { const d = (await c.api('GET', '/terms')).drafts[a.id]; if (!d) throw new Error('That entry has no draft.'); await c.ok(`发布词条“${d.name}”，所有人新做影片时都用这个描述。`, { 写入镜头: d.text }); return c.api('POST', `/terms/${q(a.id)}/publish`) } },
+    { id: 'list_looks', label: '看了画风', does: 'The looks a film can have, and the ways of showing (mediums).', args: {}, reads: true, run: async (_a, c) => { const k = (await c.api('GET', '/catalog')).catalog; return { looks: k.styles.map((s) => ({ id: s.id, name: s.name, words: s.words, mediums: s.mediums, off: !!s.off, own: !!s.custom })), mediums: k.mediums.map((m) => ({ id: m.id, name: m.name })) } } },
+    {
+      id: 'save_look', label: '保存画风', does: 'Add a look, or change one (id): name, the words that go into every shot, which mediums it suits, whether it can be picked.', args: { 'id?': 'to change one', 'name?': 'up to 12 characters', 'words?': 'up to 120', 'mediums?': 'list of medium ids', 'shown?': 'true or false' }, asks: 'change',
+      run: async (a, c) => {
+        const old = a.id ? (await c.api('GET', '/catalog')).catalog.styles.find((s) => s.id === a.id) : { id: '', name: '', words: '', mediums: [], custom: true }
+        if (!old) throw new Error(`There's no look ${a.id}.`)
+        const t = { ...old, name: a.name ?? old.name, words: a.words ?? old.words, mediums: a.mediums ? [].concat(a.mediums) : old.mediums, off: a.shown === undefined ? !!old.off : !a.shown }
+        await c.ok(`保存画风“${t.name}”，所有人创作时马上能选到。旧影片里选过它的，也会用新的描述。`, { 画面描述: t.words })
+        return c.api('PUT', '/styles', t)
+      }
+    }
+  ]
+}
+
+// ---------- films ----------
+// A film's document is one tree: lists hold things with ids. A path walks it: 'title', 'shots/SH03/action',
+// 'actors/C01/looks/L1/desc', 'form/film/goal'.
+const LOCKED = new Set(['parent', 'raw', 'brief', 'prompts', 'last_step', 'last_device'])
+const step = (at, k) => (Array.isArray(at) ? at.find((x) => x?.id === k) ?? (/^\d+$/.test(k) ? at[Number(k)] : undefined) : at && typeof at === 'object' && Object.hasOwn(at, k) ? at[k] : undefined)
+export function applyChanges(doc, changes) {
+  const d = structuredClone(doc)
+  const tops = new Set()
+  for (const ch of changes) {
+    const path = String(ch?.path || '').split('/').filter(Boolean)
+    const top = path[0]
+    if (!top || !Object.hasOwn(d, top)) throw new Error(`There's no "${ch?.path}" in the film. The first part is one of: ${Object.keys(d).filter((k) => !LOCKED.has(k)).join(', ')}.`)
+    if (LOCKED.has(top)) throw new Error(`"${top}" is kept by the site itself and can't be set.`)
+    if (path.some((k) => k === '__proto__' || k === 'constructor' || k === 'id')) throw new Error(`"${ch.path}" can't be set.`)
+    let at = d
+    const trail = []
+    for (const k of path.slice(0, -1)) {
+      let next = step(at, k)
+      // the answers of a film type that has none yet
+      if (next === undefined && ['form', 'checks', 'sheets'].includes(top) && !Array.isArray(at)) next = at[k] = {}
+      if (next === undefined || next === null || typeof next !== 'object') throw new Error(`"${k}" in "${ch.path}" isn't there.${Array.isArray(at) ? ` Ids: ${at.map((x) => x?.id).join(', ')}.` : ''}`)
+      at = next
+      trail.push(at)
+    }
+    const last = path.at(-1)
+    if (ch.remove === true) {
+      const i = Array.isArray(at) ? at.findIndex((x) => x?.id === last) : -1
+      if (i < 0) throw new Error(`Nothing with the id "${last}" to remove in "${ch.path}".${Array.isArray(at) ? ` Ids: ${at.map((x) => x?.id).join(', ')}.` : ''}`)
+      const gone = at.splice(i, 1)[0]
+      for (const k of path.length === 2 ? leave(d, top, gone) : []) tops.add(k)
+    } else if (ch.add !== undefined) {
+      const list = step(at, last)
+      if (!Array.isArray(list)) throw new Error(`"${ch.path}" isn't a list to add to.`)
+      if (ch.add && typeof ch.add === 'object' && !Array.isArray(ch.add)) list.push({ ...ch.add, id: `${top[0].toUpperCase()}${crypto.randomBytes(3).toString('hex')}` })
+      else list.push(ch.add)
+    } else if (ch.value !== undefined) {
+      if (Array.isArray(at)) {
+        const i = at.findIndex((x) => x?.id === last)
+        if (i < 0) throw new Error(`"${last}" in "${ch.path}" isn't there. Ids: ${at.map((x) => x?.id).join(', ')}.`)
+        at[i] = { ...at[i], ...ch.value, id: at[i].id, ...('edited' in at[i] ? { edited: true } : {}) }
+      } else {
+        if (!Object.hasOwn(at, last) && !['form', 'checks', 'sheets'].includes(top)) throw new Error(`"${ch.path}" isn't there. Here: ${Object.keys(at).join(', ')}.`)
+        at[last] = ch.value
+      }
+    } else throw new Error('Each change needs value, add or remove: true.')
+    // changed by hand: a new plan of the shots leaves it as it is, as it does with the person's own changes
+    const item = trail.find((x) => x && typeof x === 'object' && !Array.isArray(x) && 'edited' in x)
+    if (item && (top === 'shots' || top === 'scenes')) item.edited = true
+    tops.add(top)
+  }
+  return Object.fromEntries([...tops].map((k) => [k, d[k]]))
+}
+// What goes with a thing taken out of the film, the way the page's own delete does it: a person leaves the shots, lines
+// and props; a scene takes its shots and lines along and the later ones move up; a shot's time closes.
+function leave(d, top, x) {
+  const by = (len, from) => (y) => { if (y.start_ms >= from) (y.start_ms -= len), (y.end_ms -= len) }
+  if (top === 'actors') {
+    d.props = (d.props || []).filter((p) => p.owner !== x.id)
+    d.lines = d.lines.filter((l) => l.actor_id !== x.id)
+    for (const s of d.shots) (s.actors = (s.actors || []).filter((a) => a !== x.id)), (s.acting = (s.acting || []).filter((a) => a.actor_id !== x.id))
+    for (const s of d.scenes) (s.changes = (s.changes || []).filter((a) => a.actor_id !== x.id)), (s.knows = (s.knows || []).filter((a) => a.who !== x.id))
+    return ['props', 'lines', 'shots', 'scenes']
+  }
+  if (top === 'scenes') {
+    const move = by(x.end_ms - x.start_ms, x.end_ms)
+    d.shots = d.shots.filter((s) => s.scene_id !== x.id)
+    d.lines = d.lines.filter((l) => !(l.start_ms >= x.start_ms && l.start_ms < x.end_ms))
+    for (const y of [...d.scenes, ...d.shots, ...d.lines]) move(y)
+    return ['shots', 'lines']
+  }
+  if (top === 'shots') {
+    if (!d.shots.length) throw new Error('A film keeps at least one shot.')
+    const len = x.end_ms - x.start_ms
+    for (const y of [...d.shots, ...d.lines]) by(len, x.end_ms)(y)
+    for (const s of d.scenes) {
+      if (s.id === x.scene_id) s.end_ms -= len
+      else by(len, x.end_ms)(s)
+    }
+    return ['scenes', 'lines']
+  }
+  return []
+}
+// What the person must agree to in a change of the film, in their words: things that go, a face they must have the right
+// to use, a new length for shots already planned.
+const PARTS = { actors: ['人物', (x) => x.name], scenes: ['场次', (x) => x.title], shots: ['镜头', (x) => x.title], lines: ['台词', (x) => clip(x.text, 24)], props: ['道具', (x) => x.name], timeline: ['时间轴片段', (x) => x.title] }
+export function mustAgree(doc, patch) {
+  const lost = {}
+  for (const [k, [name, of]] of Object.entries(PARTS)) {
+    if (patch[k] === undefined) continue
+    const left = new Set([].concat(patch[k] || []).map((x) => x?.id))
+    const gone = (doc[k] || []).filter((x) => !left.has(x.id))
+    if (gone.length) lost[name] = `${gone.slice(0, 6).map((x) => of(x) || '未命名').join('、')}${gone.length > 6 ? ` 等 ${gone.length} 个` : ''}`
+  }
+  // and what hangs on something that stays: a costume, a scene's extra pictures
+  for (const [k, list, name] of [['actors', (x) => x.looks, '造型'], ['scenes', (x) => x.place?.more, '局部图']])
+    for (const old of patch[k] === undefined ? [] : doc[k] || []) {
+      const now = [].concat(patch[k] || []).find((x) => x?.id === old.id)
+      const left = new Set((now && list(now) ? list(now) : []).map((x) => x?.id))
+      const gone = now ? (list(old) || []).filter((x) => !left.has(x.id)) : []
+      if (gone.length) lost[`${old.name || old.title || ''}的${name}`] = gone.map((x) => x.name || x.note || '未命名').join('、')
+    }
+  const why = []
+  if (Object.keys(lost).length) why.push('这次修改会从影片里删掉下面这些。')
+  const faces = [].concat(patch.actors || []).filter((x) => x?.consent && !(doc.actors || []).find((y) => y.id === x.id && y.consent && y.photo === x.photo))
+  if (faces.length) why.push(`${faces.map((x) => x.name || '未命名').join('、')}的照片会作为长相参考，生成时发给所选的模型服务。点允许，表示照片里是你本人，或你已获得使用许可。`)
+  if (patch.duration_ms !== undefined && patch.duration_ms !== doc.duration_ms && doc.shots?.length && !patch.shots) why.push(`片长从 ${sec(doc.duration_ms)} 改成 ${sec(patch.duration_ms)}，现有的 ${doc.shots.length} 个镜头要重新对齐时间。`)
+  return why.length ? { why: why.join(''), show: lost } : null
+}
+const film = (c, id) => c.api('GET', `/projects/${q(id)}`)
+const change = async (c, id, changes) => {
+  if (!Array.isArray(changes) || !changes.length) throw new Error('changes must be a list of { path, value } (or add, or remove: true).')
+  const p = await film(c, id)
+  const patch = applyChanges(p.doc, changes)
+  const ask = mustAgree(p.doc, patch)
+  if (ask) await c.ok(ask.why, { 影片: p.doc.title, ...ask.show })
+  const r = await c.api('PATCH', `/projects/${q(id)}`, { base: p.seq, patch })
+  return { ok: true, changed: Object.keys(patch), seq: r.seq }
+}
+const brief = (p) => {
+  const d = p.doc
+  return {
+    movieId: p.id, title: d.title, type: d.video_type, medium: d.medium, look: d.style_id, seconds: d.duration_ms / 1000, aspect: d.aspect, version: p.version, answers: d.form?.[d.video_type] || {},
+    actors: d.actors.map((x) => ({ id: x.id, name: x.name, hasPicture: !!(x.photo || x.looks.some((l) => l.asset)), voice: x.voice })),
+    scenes: d.scenes.map((s) => ({ id: s.id, title: s.title, place: s.place?.name })),
+    shots: d.shots.map((s) => ({ id: s.id, title: s.title, from: s.start_ms / 1000, to: s.end_ms / 1000, action: clip(s.action, 60), picture: !!s.still, pictureOk: s.still_ok })),
+    lines: d.lines.map((l) => ({ id: l.id, actor: l.actor_id, text: clip(l.text, 60), dubbed: !!l.audio })), cut: d.timeline.map((x) => ({ id: x.id, title: x.title, ready: !!x.asset })),
+    lastQuestion: d.chat.filter((m) => m.role === 'ai').at(-1)?.text
+  }
+}
+const jobView = (j) => ({ jobId: j.id, kind: j.kind, model: j.model, status: j.status, done: j.done, failed: j.failed, running: j.active, segments: j.segments.map((s) => ({ n: s.idx, title: s.title, status: s.status, error: s.error || undefined, asset: s.asset, newVersion: s.candidate || undefined, older: s.takes })) })
+// price first (free), then the card, then the job: what runs is exactly what was priced
+async function order(c, body, words) {
+  const quotes = await Promise.all([].concat(body).map((b) => c.api('POST', '/quotes', b)))
+  if (quotes.some((x) => x.segments && !x.segments.length)) throw new Error('There is nothing to make with that, so nothing was ordered. Check the shot or the part.')
+  const sum = quotes.reduce((n, x) => n + x.points, 0)
+  await c.ok(`${words(quotes)}消耗 ${num(sum)} 点（还有 ${num(quotes[0].balance)} 点），${[...new Set(quotes.map((x) => x.provider))].join('；')}。没做成的会退回点数。`, { 模型: [...new Set(quotes.map((x) => `${x.model}${x.tier ? ` ${x.tier}` : ''}`))].join('、') })
+  const jobs = []
+  for (const x of quotes) jobs.push((await c.api('POST', '/jobs', { quote_id: x.id, request_id: crypto.randomUUID(), confirmed: true })).id)
+  return { jobIds: jobs, note: 'Started. movie_jobs shows how it goes.' }
+}
+const M = { movie: 'movie id, from list_movies' }
+const movies = {
+  about: 'the films (影片) made from the site’s front page, step by step: type, story, characters, script, shots, pictures, video, sound, cut, export, share. Not the studio’s films (list_films), which are another thing',
+  note: 'The usual way: start_movie, answer_movie_question until it has what it needs, plan_movie_shots, draw_movie_pictures, make_movie_video, movie_rough_cut, export_movie. movie_issues says what is missing. change_movie edits anything in it.',
+  actions: [
+    { id: 'list_movies', label: '看了你的影片', does: 'Their films, or with bin true those in the recycle bin.', args: { 'bin?': 'true for the recycle bin' }, reads: true, run: async (a, c) => (await c.api('GET', `/projects${a.bin === true ? '?deleted' : ''}`)).map((p) => ({ movieId: p.id, title: p.title, type: p.type, seconds: p.duration_ms / 1000, shots: p.shots, pictures: p.stills, cut: p.cut, step: p.last_step, making: p.active, updated: new Date(p.updated).toISOString() })) },
+    { id: 'start_movie', label: '新建了一部影片', does: 'A new film from what they want to make, in their words; it picks type, length and shape and asks the first question. Without idea: an empty one.', args: { 'idea?': 'their words' }, run: async (a, c) => brief(a.idea ? await c.api('POST', '/start', { text: a.idea }) : await c.api('POST', '/projects', {})) },
+    { id: 'get_movie', label: '看了一部影片', does: 'A film in short; or one part of it in full (part: a path such as actors, shots/SH03, scenes, lines, story, form, audio, timeline, language), for its fields before change_movie.', args: { ...M, 'part?': 'path' }, reads: true, run: async (a, c) => { const p = await film(c, a.movie); if (!a.part) return brief(p); let at = p.doc; for (const k of String(a.part).split('/').filter(Boolean)) at = step(at, k); if (at === undefined) throw new Error(`There's no "${a.part}". Parts: ${Object.keys(p.doc).join(', ')}.`); return { [a.part]: at } } },
+    { id: 'change_movie', label: '改了影片内容', does: 'Change anything in a film: changes is a list of { path, value }, { path, add } (to a list) or { path, remove: true }. Paths: title, aspect (16:9, 9:16, 1:1), duration_ms, medium, style_id, one_take, form/<type>/<key>, story/ending, actors/<id>/name, shots/<id>/action, lines/<id>/text, audio/music_volume ... Look with get_movie part first. Taking a person, scene or shot out also tidies what belongs to it, and asks them first. The film’s versions (save_movie_version) are the way back.', args: { ...M, changes: 'list' }, run: (a, c) => change(c, a.movie, a.changes) },
+    { id: 'delete_movie', label: '把影片移到回收站', does: 'Move a film to the recycle bin; restore_movie brings it back.', args: M, asks: 'delete', run: async (a, c) => { const p = await film(c, a.movie); await c.ok(`把影片“${p.doc.title}”移到回收站，随时可以恢复。`); return c.api('DELETE', `/projects/${q(a.movie)}`) } },
+    { id: 'restore_movie', label: '恢复了影片', does: 'Bring a film back from the recycle bin.', args: M, run: (a, c) => c.api('DELETE', `/projects/${q(a.movie)}?restore`) },
+    { id: 'purge_movie', label: '彻底删除影片', does: 'Delete a film in the recycle bin for good, with its pictures, clips and exports.', args: M, asks: 'delete', run: async (a, c) => { const p = (await c.api('GET', '/projects?deleted')).find((x) => x.id === a.movie); if (!p) throw new Error('That film is not in the recycle bin: delete_movie first.'); await c.ok(`彻底删除“${p.title}”，连同素材、版本和成片，不能恢复。`); return c.api('DELETE', `/projects/${q(a.movie)}?purge`) } },
+    { id: 'empty_movie_bin', label: '清空回收站', does: 'Delete every film in the recycle bin for good.', args: {}, asks: 'delete', run: async (_a, c) => { const l = await c.api('GET', '/projects?deleted'); if (!l.length) return nothing('The recycle bin is empty.'); await c.ok(`彻底删除回收站里的 ${l.length} 部影片，连同素材、版本和成片，不能恢复。`, { 影片: l.slice(0, 12).map((p) => p.title).join('、') }); const failed = []; for (const p of l) await c.api('DELETE', `/projects/${q(p.id)}?purge`).catch((e) => failed.push(`${p.title}: ${e.message}`)); return { deleted: l.length - failed.length, failed } } },
+    { id: 'copy_movie', label: '另存了一份影片', does: 'Save a film as a new one, as it is or with another length or shape; the original stays.', args: { ...M, 'title?': 'name', 'seconds?': 'new length', 'aspect?': '16:9 | 9:16 | 1:1' }, run: async (a, c) => brief(await c.api('POST', `/projects/${q(a.movie)}/fork`, { ...(a.title ? { title: a.title } : {}), ...(a.seconds ? { duration_ms: Math.round(a.seconds * 1000) } : {}), ...(a.aspect ? { aspect: a.aspect } : {}) })) },
+    { id: 'follow_movie', label: '接上了上一集', does: 'Make a drama episode go on from another film: its people, looks, props, last place and ending.', args: { ...M, previous: 'the earlier film’s id', 'actors?': 'false to leave the people', 'places?': 'false to leave the place' }, run: async (a, c) => brief(await c.api('POST', `/projects/${q(a.movie)}/follow`, { prev: a.previous, ...(a.actors === false ? { actors: false } : {}), ...(a.places === false ? { places: false } : {}) })) },
+    { id: 'list_movie_versions', label: '看了影片的版本', does: 'A film’s saved versions.', args: M, reads: true, run: (a, c) => c.api('GET', `/projects/${q(a.movie)}/versions`) },
+    { id: 'save_movie_version', label: '存了一个版本', does: 'Save the film as it is now as a version. confirm_script true also marks its script as agreed.', args: { ...M, 'note?': 'what this version is', 'confirm_script?': 'true' }, run: async (a, c) => ({ saved: (await c.api('POST', `/projects/${q(a.movie)}/versions`, { note: a.note || '', confirm_brief: a.confirm_script === true })).saved }) },
+    { id: 'restore_movie_version', label: '恢复影片的旧版本', does: 'Put a saved version back; the film as it is now is saved as a version first.', args: { ...M, version: 'number' }, asks: 'change', run: async (a, c) => { const p = await film(c, a.movie); await c.ok(`把“${p.doc.title}”恢复到第 ${a.version} 版。现在的内容会先自动存成一个版本。`); return brief(await c.api('POST', `/projects/${q(a.movie)}/versions/${whole(a.version, 'version')}/restore`)) } },
+    { id: 'movie_issues', label: '检查了影片', does: 'What is missing or doesn’t fit, the next question, and the script as it stands.', args: M, reads: true, run: async (a, c) => { const d = await c.api('GET', `/projects/${q(a.movie)}/derived`); return { issues: d.issues, nextQuestion: d.question, script: clip(d.brief, 2500), sheet: clip(d.sheet, 1200), scriptOutOfDate: d.brief_stale, promptsOutOfDate: d.prompts_stale, tooLongLines: d.lines.filter((l) => l.est && l.est.ok === false).map((l) => l.id) } } },
+    { id: 'answer_movie_question', label: '回答了影片的问题', does: 'Answer the film’s own question (or tell it more) in their words, or skip it. It returns the next question. key names another field.', args: { ...M, 'text?': 'the answer', 'skip?': 'true', 'key?': 'field' }, run: async (a, c) => { if (!a.text && a.skip !== true) throw new Error('Give text, or skip: true.'); const p = await c.api('POST', '/chat', { project_id: a.movie, ...(a.text ? { text: a.text } : { skip: true }), ...(a.key ? { key: a.key } : {}) }); const m = p.doc.chat.filter((x) => x.role === 'ai').at(-1); return { reply: m?.text, options: m?.options, title: p.doc.title } } },
+    { id: 'read_script_into_movie', label: '读进了一篇原文', does: 'Give a film a long text (script, storyboard, story): it is taken apart into people, events, times and open questions. get_movie part parse shows them; decide_movie_items accepts or rejects.', args: { ...M, text: 'up to 20,000 characters' }, run: async (a, c) => { const d = (await c.api('POST', '/briefs/parse', { project_id: a.movie, text: a.text })).doc; return { found: d.parse.slice(0, 60).map((x) => ({ item: x.id, label: x.label, value: clip(x.value, 80), status: x.status, question: x.question || undefined })), events: d.events.length } } },
+    { id: 'decide_movie_items', label: '核对了原文里的内容', does: 'Accept or reject what was found in the text.', args: { ...M, items: 'list of { item_id, status: confirmed | rejected, value? }' }, run: async (a, c) => { await c.api('PATCH', `/briefs/${q(a.movie)}`, { items: a.items }); return { ok: true } } },
+    { id: 'suggest_movie_endings', label: '想了三个结局', does: 'Three different endings; set one with change_movie story/ending and story/ending_title.', args: { ...M, 'round?': 'another three: 1, 2, 3 ...' }, reads: true, run: async (a, c) => (await c.api('GET', `/projects/${q(a.movie)}/endings?round=${Number(a.round) || 0}&ai`)).map((e) => ({ title: e.title, text: e.text })) },
+    { id: 'write_movie_text', label: '写好了一篇稿子', does: 'Have a talk’s script (what script) or the film type’s own sheet (what sheet) written. It is returned, not saved: change_movie form/talk/script or sheets/<type> saves it.', args: { ...M, what: 'script | sheet', 'note?': 'wishes' }, reads: true, run: (a, c) => c.api('POST', `/projects/${q(a.movie)}/write`, { what: a.what, note: a.note || '' }) },
+    { id: 'plan_movie_shots', label: '排好了分镜', does: 'Plan the film’s scenes and shots from its story (a version is kept first). scenes: only these; fresh true also rewrites those changed by hand.', args: { ...M, 'scenes?': 'list of scene ids', 'fresh?': 'true' }, run: async (a, c) => { if (a.fresh === true) await c.ok('重新排分镜，连你亲手改过的镜头也一起重写。现在这一版会先存进历史版本，可以换回来。'); const p = await c.api('POST', '/plans', { project_id: a.movie, ...(a.scenes ? { scenes: a.scenes } : {}), ...(a.fresh === true ? { fresh: true } : {}) }); return { ...brief(p), note: p.note } } },
+    { id: 'split_movie_shots', label: '拆开了太长的镜头', does: 'Split shots longer than this many seconds, when a model can’t make them in one go.', args: { ...M, seconds: 'longest shot' }, run: async (a, c) => brief(await c.api('POST', '/plans/split', { project_id: a.movie, max_ms: Math.round(Number(a.seconds) * 1000) })) },
+    { id: 'write_movie_prompts', label: '写好了镜头稿', does: 'Write out every shot’s prompt from the plan and mark them agreed.', args: M, run: async (a, c) => { const r = await c.api('POST', '/prompts', { project_id: a.movie }); return { shots: r.shots.length, prompts: clip(r.full, 4000) } } },
+    { id: 'set_movie_actor', label: '改了影片里的角色', does: 'Change one of a film’s people, or put a look (costume) on them: without scope it says which shots that touches.', args: { ...M, actor: 'actor id', 'fields?': 'object, fields as in get_movie part actors', 'look?': 'look id', 'scope?': 'all | only | from', 'scene?': 'scene id for only or from' }, run: async (a, c) => { if (a.fields && ['consent', 'photo', 'looks'].some((k) => k in a.fields)) throw new Error('Set photo, consent and looks with change_movie, which asks them when it has to.'); const r = await c.api('PUT', `/actors/${q(a.actor)}`, { project_id: a.movie, actor: a.fields || {}, ...(a.look ? { look_id: a.look, scope: a.scope || '', scene_id: a.scene || '' } : {}) }); return r.need_scope ? r : { ok: true, actor: r.doc.actors.find((x) => x.id === a.actor) } } },
+    { id: 'list_movie_files', label: '看了影片的素材', does: 'The pictures, sounds and clips of a film.', args: M, reads: true, run: async (a, c) => (await c.api('GET', `/projects/${q(a.movie)}/assets`)).slice(0, 80).map((x) => ({ asset: x.id, kind: x.kind, name: x.name })) },
+    {
+      id: 'add_movie_file', label: '往影片里加了素材', does: 'Put a file they attached to the chat into a film; then set it with change_movie (shots/<id>/still, actors/<id>/photo, scenes/<id>/place/asset, audio/music, lines/<id>/audio). A real person’s photo also needs actors/<id>/consent, and only they can say they have it.', args: { ...M, file: 'the file’s path from the message', kind: 'image | audio | clip' },
+      run: async (a, c) => { if (!c.mayRead(a.file)) throw new Error('Only a file they attached here, or one made in the studio, can be used.'); return c.api('POST', `/projects/${q(a.movie)}/assets?kind=${q(a.kind)}&name=${q(String(a.file).split(/[\\/]/).pop())}`, fs.createReadStream(c.fileAt ? c.fileAt(a.file) : a.file)) },
+      member: { args: { ...M, file: 'the file’s name as the message gives it', kind: 'image | audio | clip' } }
+    },
+    { id: 'delete_movie_file', label: '删除影片素材', does: 'Delete a picture, sound or clip for good; wherever it is used it is taken out.', args: { asset: 'asset id' }, asks: 'delete', run: async (a, c) => { const u = await c.api('DELETE', `/assets/${q(a.asset)}`); await c.ok(`删除这个素材，不能恢复。${u.used.length ? `用到它的地方会空出来：${u.used.map((x) => `《${x.title}》${x.where.join('、')}`).join('；')}。` : '没有地方在用它。'}`); return c.api('DELETE', `/assets/${q(a.asset)}?confirm`) } },
+    { id: 'list_movie_models', label: '看了能用的模型', does: 'The video models for a film, which fit it and their price; and the picture models and voices.', args: M, reads: true, run: async (a, c) => { const [v, i, s] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/models`), c.api('GET', '/image-models'), c.api('GET', '/voices')]); return { video: v.models.map((m) => ({ id: m.id, name: m.name, usable: m.usable, limit: m.limit || undefined, tiers: m.tiers, pointsPerSecond: m.points_per_second, recommended: m.recommended })), why: v.reason, picture: i, voices: s.voices.map((x) => x.id), speechReady: s.ready } } },
+    {
+      id: 'draw_movie_pictures', label: '画影片的图', does: 'Draw pictures for a film. targets: list of { type: still, shot_id } | { type: look, actor_id } | { type: scene, scene_id, part? } | { type: style, style_id }; or all true for every shot without a picture. What is drawn for a shot is put there by itself.', args: { ...M, 'targets?': 'list', 'all?': 'true', 'wish?': 'what every picture should mind', 'model?': 'picture model id', 'words_only?': 'true to send no reference pictures' }, asks: 'paid',
+      run: async (a, c) => {
+        const t = a.all === true ? (await film(c, a.movie)).doc.shots.filter((s) => !s.still).map((s) => ({ type: 'still', shot_id: s.id })) : a.targets
+        if (!Array.isArray(t) || !t.length) return a.all === true ? nothing('Every shot has a picture already.') : Promise.reject(new Error('Give targets, or all: true.'))
+        return order(c, { kind: 'image', project_id: a.movie, targets: t, prompt: a.wish || '', ...(a.model ? { model: a.model } : {}), ...(a.words_only === true ? { no_refs: true } : {}) }, (x) => `画 ${x[0].count} 张图，`)
+      }
+    },
+    {
+      id: 'make_movie_video', label: '生成影片视频', does: 'Make the film’s video with a model from list_movie_models (id preview is free: the pictures as a slideshow). shot: only try one shot; redo { job, part }: only remake one part of a job (jobId and its n, from movie_jobs).', args: { ...M, model: 'model id', 'tier?': 'resolution', 'shot?': 'shot id', 'redo?': '{ job, part }', 'words_only?': 'true to send no pictures' }, asks: 'paid',
+      run: async (a, c) => { const redo = a.redo ? { job_id: String(a.redo.job || a.redo.job_id || ''), idx: whole(a.redo.part ?? a.redo.idx, 'redo.part') } : null; if (redo && !redo.job_id) throw new Error('redo needs job and part, from movie_jobs.'); return order(c, { project_id: a.movie, model: a.model, ...(a.tier ? { tier: a.tier } : {}), ...(a.shot ? { only: a.shot } : {}), ...(redo ? { redo } : {}), ...(a.words_only === true ? { no_refs: true } : {}) }, (x) => `${a.shot ? '试拍一个镜头' : a.redo ? '重做一段' : '生成全片视频'}，${sec(x[0].ms)}${x[0].segments.length > 1 ? `，分 ${x[0].segments.length} 段` : ''}，`) }
+    },
+    { id: 'movie_jobs', label: '看了影片的生成进度', does: 'What is being or was made for a film, with each part; without movie, everything being made now.', args: { 'movie?': 'movie id' }, reads: true, run: async (a, c) => (await c.api('GET', a.movie ? `/projects/${q(a.movie)}/jobs` : '/jobs')).slice(0, 8).map(jobView) },
+    { id: 'cancel_movie_job', label: '取消生成', does: 'Cancel the parts of a job that haven’t started (their points come back); those with the relay go on.', args: { job: 'job id' }, asks: 'change', run: async (a, c) => { await c.ok('取消还没开始的片段，并退回点数。已经交给中转站的不能取消，会继续做完并照常扣费。'); return c.api('POST', `/jobs/${q(a.job)}/cancel`) } },
+    { id: 'choose_movie_take', label: '选用了一个版本', does: 'After a part was remade: use the new version (or an older one), or keep the old and drop the new.', args: { job: 'job id', part: 'its number n', 'asset?': 'the version to use', 'keep_old?': 'true' }, run: async (a, c) => { if (!a.asset && a.keep_old !== true) throw new Error('Give asset, or keep_old: true.'); await c.api('POST', `/jobs/${q(a.job)}/segments/${whole(a.part, 'part')}/adopt`, a.asset ? { asset: a.asset } : { discard: true }); return { ok: true } } },
+    { id: 'dub_movie_lines', label: '给台词配音', does: 'Speak a film’s lines with the speech model, each in its person’s voice (set with change_movie actors/<id>/voice, or voice here). lines: only these; without it, every line not spoken yet.', args: { ...M, 'lines?': 'list of line ids', 'voice?': 'voice name' }, asks: 'paid', run: async (a, c) => {
+      const d = (await film(c, a.movie)).doc
+      const list = d.lines.filter((l) => (a.lines ? a.lines.includes(l.id) : !l.audio && !(l.actor_id === 'narrator' && d.language.narrator === 'off')) && l.text.trim())
+      if (!list.length) return nothing('There is no line to speak.')
+      await c.ok(`给 ${list.length} 句台词配音，由中转站按配音模型的价格扣除。`, { 台词: list.slice(0, 5).map((l) => clip(l.text, 30)).join('\n') })
+      const out = []
+      const until = Date.now() + 11 * 60 * 1000
+      for (const l of list) out.push(Date.now() > until ? { line: l.id, notYet: true } : await c.api('POST', `/lines/${q(l.id)}/speak`, { project_id: a.movie, ...(a.voice ? { voice_id: a.voice } : {}) }).then(() => ({ line: l.id, ok: true }), (e) => ({ line: l.id, error: e.message })))
+      if (out.every((x) => x.error)) throw new Error(out[0].error)
+      return out
+    } },
+    { id: 'make_movie_sound', label: '生成影片的声音', does: 'Make background music or a sound effect for a film. It is returned as an asset: music goes to audio/music with change_movie, an effect into audio/fx (add { shot_id, text, asset, at_ms, volume: 80 }).', args: { ...M, kind: 'music | fx', text: 'what it should sound like', 'seconds?': 'length' }, asks: 'paid', run: async (a, c) => { await c.ok(`生成一段${a.kind === 'music' ? '配乐' : '音效'}，消耗 1 点，中转站按音频模型的价格扣除。没做成会退回点数。`, { 声音: a.text }); const r = await c.api('POST', `/projects/${q(a.movie)}/sound`, { kind: a.kind, text: a.text, ...(a.seconds ? { seconds: Math.round(a.seconds) } : {}), confirmed: true }); return { asset: r.id, seconds: r.meta?.ms / 1000 } } },
+    { id: 'movie_rough_cut', label: '拼好了影片粗剪', does: 'Put a finished job’s clips on the film’s timeline (what was there is replaced); fill true only fills the empty places.', args: { ...M, job: 'job id', 'fill?': 'true' }, asks: 'change', run: async (a, c) => { const p = await film(c, a.movie); if (p.doc.timeline.length && a.fill !== true) await c.ok('用这次生成的片段重新粗剪，现在时间轴上的剪辑会被替换。'); else await c.ok('把生成好的片段拼进时间轴。'); return brief(await c.api('POST', `/projects/${q(a.movie)}/cut`, { job_id: a.job, ...(a.fill === true ? { fill: true } : {}) })) } },
+    { id: 'check_movie_cut', label: '检查了影片的剪辑', does: 'Whether subtitles cover faces, and joins where the movement repeats (trim_ms: how much to take off that clip’s in_ms with change_movie).', args: M, reads: true, run: async (a, c) => { const [s, j] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/cover`), c.api('GET', `/projects/${q(a.movie)}/joins`)]); return { subtitlesOverFaces: s, repeatedJoins: j } } },
+    { id: 'movie_to_studio', label: '把影片送进了剪辑台', does: 'Open the film’s cut as an edit in the studio’s editor, to go on there with edit_timeline. again true makes a new one.', args: { ...M, 'again?': 'true' }, run: (a, c) => c.api('POST', `/projects/${q(a.movie)}/studio-edit`, a.again === true ? { again: true } : {}) },
+    { id: 'movie_actor_to_studio', label: '把角色存到了角色库', does: 'Save one of a film’s people as a studio character, with their pictures.', args: { ...M, actor: 'actor id' }, run: (a, c) => c.api('POST', `/projects/${q(a.movie)}/actors/${q(a.actor)}/studio-cast`, {}) },
+    { id: 'export_movie', label: '开始导出影片', does: 'Export a film on the server (free): the video, subtitles file, pictures and prompts, as asked. movie_exports shows when it is ready.', args: { ...M, 'video?': 'true (the default)', 'subtitles_file?': 'true', 'pictures?': 'true', 'prompts?': 'true', 'burn_subtitles?': 'true', 'resolution?': '480p | 720p | 1080p' }, run: (a, c) => c.api('POST', '/exports', { project_id: a.movie, video: a.video !== false, srt: a.subtitles_file === true, stills: a.pictures === true, prompts: a.prompts === true, burn: a.burn_subtitles === true, res: a.resolution || '720p' }) },
+    { id: 'movie_exports', label: '看了影片的导出', does: 'A film’s exports; the finished files of the newest show in the chat to download.', args: M, reads: true, run: async (a, c) => { const l = await c.api('GET', `/projects/${q(a.movie)}/exports`); const top = l.find((e) => e.status === 'done'); return { exports: l.slice(0, 10).map((e) => ({ export: e.id, status: e.status, error: e.error || undefined, resolution: e.res, shared: e.share || undefined, files: e.files.map((f) => f.name) })), ...(top ? { handOver: top.files.map((f, i) => ({ url: `/api/exports/${top.id}/files/${i}`, name: f.name, kind: f.kind === 'video' ? 'video' : 'file' })).slice(0, 6) } : {}) } } },
+    { id: 'retry_movie_export', label: '重新导出', does: 'Try a failed export again.', args: { export: 'export id' }, run: (a, c) => c.api('POST', `/exports/${q(a.export)}/retry`) },
+    { id: 'share_movie', label: '打开影片的分享链接', does: 'A link to an exported video that anyone can watch without logging in.', args: { export: 'export id' }, asks: 'change', run: async (a, c) => { await c.ok('打开这次导出的分享链接。拿到链接的人不用登录就能看，随时可以关掉。'); const r = await c.api('POST', `/exports/${q(a.export)}/share`); return { ...r, handOver: [{ url: r.path, name: '分享链接', kind: 'link' }] } } },
+    { id: 'unshare_movie', label: '关掉了分享链接', does: 'Close an export’s share link.', args: { export: 'export id' }, run: (a, c) => c.api('DELETE', `/exports/${q(a.export)}/share`) }
+  ]
+}
+
+const PAGES = { home: '#/', points: '#/points', bin: '#/bin', settings: '#/settings', members: '#/members', wordlists: '#/lexicon', projects: '#/studio/projects', create: '#/studio/create', library: '#/studio/library', edits: '#/studio/edits', characters: '#/studio/characters', audio: '#/studio/audio', tools: '#/studio/workflows', media: '#/studio/media', 'studio-settings': '#/studio/settings', storage: '#/studio/space' }
+// the pages an ordinary member has
+const OWN_PAGES = ['home', 'points', 'bin', 'settings']
+const site = {
+  about: 'opening a page of the website for the person, or logging them out',
+  actions: [
+    { id: 'open_page', label: '打开了一个页面', does: 'Open a page for them. Outside the studio the chat is not beside the page: say what you are doing first, and do it last.', args: { 'page?': Object.keys(PAGES).join(' | '), 'movie?': 'or a film (影片): its id', 'step?': 'with movie: type, story, shots, models, cut, export' }, run: (a, c) => { const to = a.movie ? `#/p/${q(a.movie)}${a.step ? `/${q(a.step)}` : ''}` : (c.member ? OWN_PAGES : Object.keys(PAGES)).includes(String(a.page)) ? PAGES[a.page] : null; if (!to) throw new Error(`page is one of: ${(c.member ? OWN_PAGES : Object.keys(PAGES)).join(', ')}.`); c.show(to); return { opened: a.page || a.movie } },
+      member: { does: 'Open a page beside the chat for them; the chat stays.', args: { 'page?': OWN_PAGES.join(' | '), 'movie?': 'or a film (影片): its id', 'step?': 'with movie: type, story, shots, models, cut, export' } } },
+    { id: 'log_out', label: '退出登录', does: 'Log the person out on this device.', args: {}, asks: 'account', run: async (_a, c) => { await c.ok('退出登录。之后要重新输入用户名和密码。'); c.show('logout'); return { ok: true } } }
+  ]
+}
+
+export const MAIN_AREAS = { site, account, settings, wordlists, movies }

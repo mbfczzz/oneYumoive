@@ -7,6 +7,7 @@ import { chatLines } from '../chatText'
 import Help from './Help'
 import ChatModelPicker from './ChatModelPicker'
 import { Recipes } from './Dashboard'
+import { setFollowPref, useFollowPref } from '../agentFollow'
 
 const fileUrl = (p) => `ivfile://local/?p=${encodeURIComponent(p)}`
 const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n || 0))
@@ -22,7 +23,11 @@ const zh = (t) => window.yyZh?.(t) ?? t
 const IDEAS = ['Make a 5 second shot of a fox crossing a frozen lake at dawn', 'Which of my shots aren’t finished yet?', 'What can you do in IV Studio?']
 // what to suggest on a page that's about one thing
 const PAGE_IDEAS = {
-  edit: ['Tighten the middle', 'Add a calm song under it', 'Export it as an MP4'],
+  edit: ['Tighten the middle', 'Cut out the pauses', 'Add a calm song under it', 'Export it as an MP4'],
+  characters: ['Make a new character with me', 'Design a voice for a character', 'Which characters have no voice yet?'],
+  character: ['Design a voice for this character', 'Draw a face for this character', 'Make a shot with this character'],
+  voices: ['Design a voice from a description', 'Which characters have no voice yet?', 'Say a line in one of my voices'],
+  'shinobi-film': ['Cut this film to the beat of its song', 'Put a title on screen at the start', 'What styles can you cut it in?'],
   projects: ['Let’s make a short film together, one step at a time', 'Which of my films aren’t finished?', 'Start a music video from a song', 'What can you do in IV Studio?'],
   project: ['Take this film to a rough cut, one step at a time', 'Write the script for this film', 'Sketch the shots for this film', 'What’s left to do on this film?'],
   home: ['Make a 5 second shot of a fox crossing a frozen lake at dawn', 'Which of my shots aren’t finished yet?', 'What can you do in IV Studio?']
@@ -32,6 +37,8 @@ export const ideasFor = (page) => PAGE_IDEAS[page] || IDEAS
 const IDEA_ICONS = [
   [/overnight|variations|takes of/i, 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'],
   [/finished|left to do|which of/i, 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01'],
+  [/voice|say a line|pauses/i, 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5 11a7 7 0 0 0 14 0M12 18v3'],
+  [/character|face/i, 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c0-3.3 3.6-6 8-6s8 2.7 8 6'],
   [/song|music/i, 'M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'],
   [/caption|script|write/i, 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4'],
   [/shot|film|cut|sketch|export|tighten/i, 'M3 5h18v14H3zM7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4'],
@@ -40,12 +47,12 @@ const IDEA_ICONS = [
 const ideaIcon = (t) => IDEA_ICONS.find(([re]) => re.test(t))[1]
 // What an Allow card is about to use, in words: [name, value] pairs. Ids and switches say nothing to a person, so they
 // stay out (the card's own sentence names the thing); a list of shots is numbered, a file is its name.
-const ARG_NAMES = { name: '名称', idea: '想法', prompt: '画面', description: '声音', caption: '曲风', lyrics: '歌词', text: '台词', control: '语气', words: '要求', shots: '镜头', takes: '每个做几条', count: '张数', seconds: '时长', aspect: '画幅', tier: '清晰度', file: '视频', pictures: '参考图', role: '人物', again: '重画' }
+const ARG_NAMES = { name: '名称', idea: '想法', prompt: '画面', description: '声音', caption: '曲风', lyrics: '歌词', text: '台词', control: '语气', words: '要求', shots: '镜头', takes: '每个做几条', count: '张数', seconds: '时长', aspect: '画幅', tier: '清晰度', file: '视频', pictures: '参考图', role: '人物', again: '重做', lastFrame: '结尾画面', about: '是谁', look: '长相', manner: '举止' }
 const fileName = (f) => String(f).split(/[\\/]/).pop()
 const ASPECT_WORDS = { '16:9': '横屏 16:9', '9:16': '竖屏 9:16', '1:1': '方形 1:1' }
 function argWords(k, v) {
   if (k === 'shots') return v.map((s, i) => `${i + 1}. ${[s.label, s.prompt].filter(Boolean).join('：')}`).join('\n')
-  if (k === 'file') return fileName(v)
+  if (k === 'file' || k === 'lastFrame') return fileName(v)
   if (k === 'pictures') return `${v.length} 张`
   if (k === 'takes') return `${v} 条`
   if (k === 'count') return `${v} 张`
@@ -56,8 +63,8 @@ function argWords(k, v) {
 }
 const askArgs = (args) =>
   Object.entries(args || {})
-    .filter(([k, v]) => ARG_NAMES[k] && v !== undefined && v !== null && v !== '' && v !== false && v !== 'none' && v !== 'auto' && !(Array.isArray(v) && !v.length))
-    .map(([k, v]) => [ARG_NAMES[k], argWords(k, v)])
+    .filter(([k, v]) => (ARG_NAMES[k] || /[\u4e00-\u9fff]/.test(k)) && v !== undefined && v !== null && v !== '' && v !== false && v !== 'none' && v !== 'auto' && !(Array.isArray(v) && !v.length))
+    .map(([k, v]) => [ARG_NAMES[k] || k, argWords(k, v)])
 // Steps in a row fold into one line (StepsLine)
 function foldSteps(entries) {
   const out = []
@@ -68,20 +75,22 @@ function foldSteps(entries) {
   })
   return out
 }
-const AGENT_SIDE = new Set(['agent', 'steps', 'ask', 'undo', 'problem', 'report'])
+const AGENT_SIDE = new Set(['agent', 'steps', 'ask', 'choice', 'undo', 'problem', 'report', 'made'])
 
 // Anywhere in the app can hand the chat a question (App.jsx listens for iv:ask and opens the panel): about is what
 // it's about (a run, a failed render, a picture), shown above the message box and sent with the message; send: send
 // it at once (a button that says what it asks, like "Ask Claude Code to fix it"), or leave it typed for the person.
 // show: what the person reads above the message box; about (ids, file paths) is what goes to the agent.
 // say: what the person's own bubble reads when the question is sent for them; text (tool names and all) goes to the agent
-export const askAgent = ({ text = '', about = null, show = null, say = null, send = false } = {}) => window.dispatchEvent(new CustomEvent('iv:ask', { detail: { text, about, show, say, send } }))
+// say: what the person's bubble reads instead of text (text may carry ids and directions for the assistant only);
+// raw: say is already in the person's own words and language, so it is shown as it is
+export const askAgent = ({ text = '', about = null, show = null, say = null, send = false, raw = false } = {}) => window.dispatchEvent(new CustomEvent('iv:ask', { detail: { text, about, show, say, send, raw } }))
 
 // The assistant's name for a button, or null while no text model is set up (the button then doesn't
-// show). One look per window, shared by every button on the page.
+// show); undefined until that is known. One look per window, shared by every button on the page.
 let agentLook = null
 export function useAgentName() {
-  const [name, setName] = useState(null)
+  const [name, setName] = useState(undefined)
   useEffect(() => {
     let live = true
     if (!agentLook) agentLook = window.ivstudio.chat.status().then((s) => (s.ready ? s.agentName || ASSISTANT : null), () => null)
@@ -106,14 +115,14 @@ export function useChat() {
   return [status, reload]
 }
 
-export function ChatButton({ open, popped = false, busy, onClick }) {
+export function ChatButton({ open, popped = false, busy, waiting = false, onClick }) {
   return (
-    <button className={`chat-open mono ${open ? 'on' : ''}`} onClick={onClick} aria-expanded={open} title={popped ? 'The chat is in its own window: bring it forward' : open ? 'Close the chat' : '和助手聊'}>
+    <button className={`chat-open mono ${open ? 'on' : ''}`} onClick={onClick} aria-expanded={open} title={popped ? 'The chat is in its own window: bring it forward' : open ? 'Close the chat' : waiting ? '助手在等你回答' : '和助手聊'}>
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="M4 5h16v11H9l-5 4z" />
       </svg>
       <span className="chat-open-label">Chat</span>
-      {busy && <span className="chat-open-dot" aria-label="working" />}
+      {(busy || waiting) && <span className={`chat-open-dot ${waiting ? 'waiting' : ''}`} role="img" aria-label={waiting ? '在等你回答' : 'working'} />}
     </button>
   )
 }
@@ -194,7 +203,80 @@ function CopyReply({ text }) {
   )
 }
 
-function Entry({ e, onAnswer, onUndo, onOpenShot, agentName, userName, first, waiting }) {
+// The assistant's question with answers to click (sitechat.js ask_person). reply: the person's next message, picked
+// here or typed; until then the options can be clicked, also after a reload.
+function Choice({ e, reply, busy, onChoose }) {
+  const [on, setOn] = useState([])
+  const picked = reply == null ? on : e.options.map((o) => o.label).filter((l) => (reply.picked ? reply.picked.includes(l) : l === reply.text.trim()))
+  const open = reply == null
+  return (
+    <div className={`chat-choice ${open ? '' : 'answered'}`} role="group" aria-label={e.question}>
+      <p className="chat-choice-q">{e.question}</p>
+      <div className="chat-choice-list">
+        {e.options.map((o) => {
+          const lit = picked.includes(o.label)
+          return (
+            <button key={o.label} type="button" className={`chat-choice-opt ${lit ? 'on' : ''}`} disabled={!open || busy} aria-pressed={e.several || !open ? lit : undefined} onClick={() => (e.several ? setOn((l) => (l.includes(o.label) ? l.filter((x) => x !== o.label) : [...l, o.label])) : onChoose([o.label]))}>
+              <span className="chat-choice-mark" aria-hidden="true">{lit ? '✓' : ''}</span>
+              <span className="chat-choice-words">
+                <b>{o.label}</b>
+                {o.note && <span>{o.note}</span>}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      {open && e.several && (
+        <button type="button" className="btn btn-primary chat-choice-go" disabled={!on.length || busy} onClick={() => onChoose(e.options.map((o) => o.label).filter((l) => on.includes(l)))}>
+          {on.length ? `就选这 ${on.length} 项` : '先选几项'}
+        </button>
+      )}
+      {open && <p className="chat-choice-hint">{e.several ? '可以多选。' : ''}都不合适的话，直接在下面打字告诉它。</p>}
+    </div>
+  )
+}
+
+// The card of a step that waits for the person. fields: what they type on it (a password, a key); it goes to the server
+// with their Allow and to nobody else, the assistant included.
+function AskButtons({ e, onAnswer }) {
+  const [v, setV] = useState({})
+  const [sent, setSent] = useState(false)
+  const ready = !sent && (e.fields || []).every((f) => f.optional || v[f.name])
+  const yes = () => {
+    if (!ready) return
+    if (e.fields) setSent(true)
+    // it did not get there (the line dropped, the card is out of date): it can be sent again
+    Promise.resolve(onAnswer(e.id, true, e.fields ? v : undefined)).then((r) => r || setSent(false))
+  }
+  return (
+    <form
+      className="chat-ask-form"
+      autoComplete="off"
+      onSubmit={(ev) => {
+        ev.preventDefault()
+        yes()
+      }}
+    >
+      {e.fields?.map((f) => (
+        <label key={f.name} className="chat-ask-field">
+          <span>{f.label}</span>
+          <input type={f.open ? 'text' : 'password'} autoComplete={f.open ? 'off' : 'new-password'} value={v[f.name] || ''} onChange={(ev) => setV((x) => ({ ...x, [f.name]: ev.target.value }))} />
+        </label>
+      ))}
+      {e.fields?.some((f) => !f.open) && <p className="chat-ask-safe">你填的内容只交给服务器，助手看不到，也不会留在对话里。</p>}
+      <div className="chat-ask-btns">
+        <button type="submit" className="btn btn-primary chat-ask-yes" disabled={!ready}>
+          {e.fields ? '确定' : '允许'}
+        </button>
+        <button type="button" className="btn chat-ask-no" onClick={() => onAnswer(e.id, false)}>
+          {e.fields ? '取消' : '不允许'}
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function Entry({ reply, busy, onChoose, e, onAnswer, onUndo, onOpenShot, agentName, userName, first, waiting, notify }) {
   if (e.kind === 'you')
     return (
       <div className="chat-row you">
@@ -228,6 +310,34 @@ function Entry({ e, onAnswer, onUndo, onOpenShot, agentName, userName, first, wa
     return items.length ? <StepsLine items={items} /> : null
   }
   if (e.kind === 'problem') return <div className="chat-problem small" role="alert">{e.text}</div>
+  // what the assistant made that can be had right here (sitechat.js madeFiles): a sound plays, a file downloads
+  if (e.kind === 'made')
+    return (
+      <div className="chat-made">
+        {e.files.map((f) =>
+          f.kind === 'sound' ? (
+            <div key={f.path} className="chat-made-sound">
+              <span className="chat-made-name" title={f.name}>{f.name}</span>
+              <audio controls preload="none" src={fileUrl(f.path)} aria-label={f.name} />
+            </div>
+          ) : f.url ? (
+            // something of the website's own: an exported film, a share link
+            <a key={f.url} className="chat-made-file" href={f.url} target={f.kind === 'link' ? '_blank' : undefined} rel="noreferrer" download={f.kind === 'link' ? undefined : f.name}>
+              <span className="chat-made-name">{f.kind === 'link' ? new URL(f.url, window.location.href).href : f.name}</span>
+              <span className="chat-made-do mono">{f.kind === 'link' ? '打开' : '下载'}</span>
+            </a>
+          ) : (
+            <button key={f.path} className="chat-made-file" onClick={() => window.ivstudio.files.open(f.path).catch((err) => notify?.(`这个文件现在取不到：${zh(err.message)}`))} title={`下载 ${f.name}`}>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <path d="M12 4v12M6 11l6 6 6-6M4 20h16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              <span className="chat-made-name">{f.name}</span>
+              <span className="chat-made-do mono">下载</span>
+            </button>
+          )
+        )}
+      </div>
+    )
   // a batch that was made while nobody was looking (batches.js): what came out, the takes to see first, the reel
   if (e.kind === 'report')
     return (
@@ -261,18 +371,19 @@ function Entry({ e, onAnswer, onUndo, onOpenShot, agentName, userName, first, wa
     )
   if (e.kind === 'step')
     return (
-      <div className={`chat-step mono small ${e.error ? 'err' : ''}`} title={e.error || undefined}>
+      <div className={`chat-step mono small ${e.error ? 'err' : ''}`} title={e.detail || e.error || undefined}>
         <span aria-hidden="true">{e.error ? '!' : '✓'}</span> {e.label}
         {e.count > 1 && <span className="dim"> ×{e.count}</span>}
         {e.error && <span className="chat-step-why">{e.error}</span>}
       </div>
     )
+  if (e.kind === 'choice') return <Choice e={e} reply={reply} busy={busy} onChoose={onChoose} />
   if (e.kind === 'ask') {
     const args = askArgs(e.args)
     return (
       <div className={`chat-ask ${e.answer ? 'answered' : ''}`} role={e.answer ? undefined : 'group'} aria-label={`Allow ${agentName}: ${e.label}?`}>
         <div className="chat-ask-top">
-          <div className="chat-ask-title">Allow {agentName} to go ahead?</div>
+          <div className="chat-ask-title">{`允许${agentName}继续吗？`}</div>
           <div className="chat-ask-what">{e.label}</div>
           <p className="chat-ask-why small">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -295,14 +406,7 @@ function Entry({ e, onAnswer, onUndo, onOpenShot, agentName, userName, first, wa
         {e.answer ? (
           <p className="small chat-ask-answer">{e.answer === 'allow' ? '✓ Allowed' : e.answer === 'deny' ? 'Not allowed' : 'Not answered'}</p>
         ) : (
-          <div className="chat-ask-btns">
-            <button className="btn btn-primary chat-ask-yes" onClick={() => onAnswer(e.id, true)}>
-              Allow
-            </button>
-            <button className="btn chat-ask-no" onClick={() => onAnswer(e.id, false)}>
-              Don’t allow
-            </button>
-          </div>
+          <AskButtons e={e} onAnswer={onAnswer} />
         )}
       </div>
     )
@@ -334,7 +438,7 @@ function StepsLine({ items }) {
       {open && (
         <ul className="chat-steps-list small">
           {items.map((s, i) => (
-            <li key={i} className={`chat-step ${s.error ? 'err' : ''}`}>
+            <li key={i} className={`chat-step ${s.error ? 'err' : ''}`} title={s.detail || s.error || undefined}>
               <span aria-hidden="true">{s.error ? '!' : '✓'}</span> {s.label}
               {s.count > 1 && <span className="dim"> ×{s.count}</span>}
               {s.error && <span className="chat-step-why">{s.error}</span>}
@@ -480,6 +584,28 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
   const [files, setFiles] = useState([])
   const [dropping, setDropping] = useState(false)
   const [speak, setSpeakState] = useState(readSpeak)
+  // "Follow the assistant" (agentFollow.js): the page beside the chat goes where it works
+  const following = useFollowPref()
+  // said once, from the switch itself: the first time the page follows (what is happening, how to stop it), and
+  // when it didn't follow because the person had typed something on the page that leaving would lose
+  const [followTip, setFollowTip] = useState(null)
+  const eyeRef = useRef(null)
+  useEffect(() => {
+    let timer = null
+    const on = (e) => {
+      setFollowTip(e.detail === 'typed' ? 'typed' : 'first')
+      clearTimeout(timer)
+      timer = setTimeout(() => setFollowTip(null), 12000)
+    }
+    window.addEventListener('iv:follow-told', on)
+    return () => (window.removeEventListener('iv:follow-told', on), clearTimeout(timer))
+  }, [])
+  // its little arrow points at the eye
+  const tipX = () => {
+    const eye = eyeRef.current?.getBoundingClientRect()
+    const head = eyeRef.current?.closest('.chat-head')?.getBoundingClientRect()
+    return eye && head ? Math.max(12, Math.round(head.right - 16 - (eye.left + eye.width / 2) - 5)) : 96
+  }
   const [voices, setVoices] = useState(null)
   const [pinned, setPinned] = useState(false)
   const [noFoot, setNoFoot] = useState(footHidden)
@@ -567,7 +693,23 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
   const send = act(async (words, aboutNow = about, shown = null) => {
     const t = (words ?? text).trim()
     if ((!t && !files.length) || busy) return
+    const w = waiting.current
+    waiting.current = null
+    if (words === undefined && w && t === w.said.trim()) return void (await sendWords(w.text, w.about, files, w.said))
     await sendWords(t, aboutNow, files, shown)
+  })
+  // an answer clicked on the assistant's question: sent as the person's words. The message box is left alone: what they
+  // are writing meanwhile, and the files they had ready, are for their next message.
+  const choosing = useRef(false)
+  const choose = act(async (picked) => {
+    if (busy || choosing.current) return
+    choosing.current = true
+    try {
+      stopSpeaking()
+      await window.ivstudio.chat.send({ text: picked.join('、'), picked, context: contextNow(), files: [] })
+    } finally {
+      choosing.current = false
+    }
   })
   // Read aloud: when a turn ends, its words are read in the chosen voice (chat:say)
   const wasBusy = useRef(busy)
@@ -576,15 +718,22 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
     wasBusy.current = busy
     if (!ended || !speak.on || !chat?.entries?.length) return
     const lastYou = chat.entries.map((e) => e.kind).lastIndexOf('you')
-    const said = chat.entries
-      .slice(lastYou + 1)
-      .filter((e) => e.kind === 'agent')
-      .map((e) => e.text)
-      .join(' ')
+    const now = chat.entries.slice(lastYou + 1)
+    const browser = !speak.voiceId && canRead()
+    // a question at the end is always read whole: the words before it make room (chat:say reads 600 characters)
+    const q = now.find((e) => e.kind === 'choice')
+    const asks = q ? [`${q.question} ${q.options.map((o) => o.label).join('，')}。`, q.question].find((t) => t.length <= 500) : ''
+    const room = (browser ? 1200 : 600) - asks.length - 1
+    let words = now.filter((e) => e.kind === 'agent').map((e) => e.text).join(' ')
+    if (words.length > room) {
+      const cut = words.slice(0, room)
+      words = cut.slice(0, Math.max(...['。', '！', '？', '. ', '\n'].map((x) => cut.lastIndexOf(x))) + 1) || cut
+    }
+    const said = [words, asks].filter(Boolean).join(' ')
     if (!said.trim()) return
     const mine = (readTurn.current += 1)
     // no voice picked: the browser's own, free; else the person's voice on the relay
-    if (!speak.voiceId && canRead()) {
+    if (browser) {
       setReading('playing')
       return readAloud(said.replace(/[*_`#>|]+/g, ' ').replace(/https?:\S+/g, '').slice(0, 1200), () => readTurn.current === mine && setReading(null))
     }
@@ -606,17 +755,23 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
   }, [busy])
   useEffect(() => () => stopSpeaking(), [])
 
+  // one handed over while the assistant is still answering: the box shows the person's words, what the assistant needs
+  // to know with them (ids, files) is kept here and goes along, as long as those words are sent as they are
+  const waiting = useRef(null) // { said, text, about }
   // a question handed over from elsewhere in the app (askAgent): sent at once when it says so and the agent is free,
   // otherwise left in the box with what it's about
   useEffect(() => {
     if (!ask || !status) return
     clearAsk?.()
     setTab('chat')
-    if (ask.send && pick && !busy && ask.text) send(ask.text, ask.about, ask.say ? zh(ask.say) : ask.about ? `${zh('About')}${zh(ask.show || ask.about)}：\n${zh(ask.text)}` : zh(ask.text))
+    const said = ask.say ? (ask.raw ? ask.say : zh(ask.say)) : null
+    if (ask.send && pick && !busy && ask.text) send(ask.text, ask.about, said || (ask.about ? `${zh('About')}${zh(ask.show || ask.about)}：\n${zh(ask.text)}` : zh(ask.text)))
     else {
       setAbout(ask.about || null)
       setAboutShow(ask.show || null)
-      if (ask.text) setText(zh(ask.text))
+      // what waits in the box is what the person would say themselves, never the directions meant for the assistant
+      if (said || ask.text) setText(said || zh(ask.text))
+      waiting.current = said && ask.text ? { said, text: ask.text, about: ask.about || null } : null
       if (ask.send && busy) notify?.('助手还在回答。你的问题已经放在输入框里，等它说完再发。')
       inputRef.current?.focus()
     }
@@ -629,7 +784,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
     await window.ivstudio.chat.open(id)
     reload?.()
   })
-  const answer = act((id, allow) => window.ivstudio.chat.answer({ id, allow }))
+  const answer = act((id, allow, values) => window.ivstudio.chat.answer({ id, allow, ...(values ? { values } : {}) }))
   const undo = act((id) => window.ivstudio.chat.undo(id))
   const stop = act(async () => {
     stopSpeaking()
@@ -682,6 +837,32 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
             Activity
           </button>
         </div>
+        {pick && !popped && (
+          <button
+            ref={eyeRef}
+            className={`chat-icon chat-follow ${following ? 'on' : ''}`}
+            onClick={() => (setFollowTip(null), setFollowPref(!following))}
+            aria-pressed={following}
+            title={following ? '跟着助手看：开着。助手做到哪，旁边的页面就跟到哪。点一下关掉' : '跟着助手看：关着。点一下打开，助手做到哪，旁边的页面就跟到哪'}
+            aria-label="跟着助手看"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z" />
+              <path d="M12 14.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6z" />
+              {!following && <path d="M4.5 4.5l15 15" />}
+            </svg>
+          </button>
+        )}
+        {followTip && pick && !popped && (
+          <div className="chat-follow-tip" role="status" style={{ '--tip-x': `${tipX()}px` }}>
+            {followTip === 'typed'
+              ? '这一页上有你刚打的字，离开会丢，所以这一轮没有带你跳转。助手照常在做，做完会在对话里告诉你。'
+              : '页面在跟着助手走：它做到哪，旁边就跟到哪。不想跟，点这个眼睛图标；你自己一动手，这一轮它也不再带你跳转。'}
+            <button type="button" onClick={() => setFollowTip(null)}>
+              知道了
+            </button>
+          </div>
+        )}
         <Help page="chat" compact />
         {pick && tab === 'chat' && (
           <button
@@ -790,7 +971,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
                     <h3 className="chat-hello">{status?.userName ? `Hi ${status.userName}. What are we making?` : 'What are we making?'}</h3>
                     <p className="small">问片子的事，或者直接说想做什么：写提示词、拍镜头、配音、剪辑都可以。要花钱或删东西之前，会先问你。</p>
                     <div className="chat-ideas">
-                      {ideasFor(context?.page).map((i) => (
+                      {ideasFor(context?.characterId ? 'character' : context?.page).map((i) => (
                         <button key={i} className="chat-idea small" onClick={() => (setText(zh(i)), inputRef.current?.focus())}>
                           <span className="chat-idea-icon" aria-hidden="true">
                             <svg viewBox="0 0 24 24">
@@ -808,11 +989,13 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
                     const name = called
                     // the agent's name and the time once, where its turn starts
                     const starts = AGENT_SIDE.has(e.kind) && !AGENT_SIDE.has(all[i - 1]?.kind)
-                    const at = starts ? all.slice(i).find((x) => x.kind === 'agent')?.at : null
+                    const turn = starts ? all.slice(i) : []
+                    const end = turn.findIndex((x) => x.kind === 'you')
+                    const at = (end < 0 ? turn : turn.slice(0, end)).find((x) => (x.kind === 'agent' || x.kind === 'choice') && x.at)?.at
                     return (
                       <div key={e.key} className={`chat-item ${AGENT_SIDE.has(e.kind) ? 'side-agent' : ''}`}>
                         {starts && <TurnHead name={name} at={at} />}
-                        <Entry waiting={all[i + 1]?.kind === 'ask' && !all[i + 1].answer} onOpenShot={openShot} e={e} onAnswer={answer} onUndo={undo} agentName={name} userName={status?.userName} first={e.kind !== all[i - 1]?.kind} />
+                        <Entry reply={e.kind === 'choice' ? all.slice(i + 1).find((x) => x.kind === 'you') || null : null} busy={busy} onChoose={choose} notify={notify} waiting={all[i + 1]?.kind === 'ask' && !all[i + 1].answer} onOpenShot={openShot} e={e} onAnswer={answer} onUndo={undo} agentName={name} userName={status?.userName} first={e.kind !== all[i - 1]?.kind} />
                       </div>
                     )
                   })

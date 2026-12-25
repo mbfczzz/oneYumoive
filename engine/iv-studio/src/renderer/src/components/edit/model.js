@@ -44,7 +44,7 @@ export function snap(value, points, tolerance) {
 // Every clip start and end, sorted: where ↑ and ↓ jump to.
 export const editPoints = (clips) => [...new Set([0, ...clips.flatMap((c) => [c.start, clipEnd(c)])].map((v) => Math.round(v * 1000) / 1000))].sort((a, b) => a - b)
 
-// What an agent's change did, in a few words: "added 2 clips on V1, moved 1, 1 marker".
+// What an agent's change did, in a few words: "在 V1 加了 2 个片段，改了 V1 上的 1 个片段，加了 1 个标记".
 export function describeChange(before, after) {
   const parts = []
   const byId = (list) => new Map((list || []).map((x) => [x.id, x]))
@@ -53,19 +53,18 @@ export function describeChange(before, after) {
   const added = [...b.values()].filter((c) => !a.has(c.id))
   const removed = [...a.values()].filter((c) => !b.has(c.id))
   const changed = [...b.values()].filter((c) => a.has(c.id) && JSON.stringify(a.get(c.id)) !== JSON.stringify(c))
-  const where = (list) => [...new Set(list.map((c) => c.track))].join(', ')
-  const n = (k, word) => `${k} ${word}${k === 1 ? '' : 's'}`
-  if (added.length) parts.push(`added ${n(added.length, added.every((c) => clipKind(c, after.media) === 'text') ? 'title' : 'clip')} on ${where(added)}`)
-  if (removed.length) parts.push(`removed ${n(removed.length, 'clip')}`)
-  if (changed.length) parts.push(`changed ${n(changed.length, 'clip')} on ${where(changed)}`)
+  const where = (list) => [...new Set(list.map((c) => c.track))].join('、')
+  if (added.length) parts.push(added.every((c) => clipKind(c, after.media) === 'text') ? `加了 ${added.length} 个标题` : `在 ${where(added)} 加了 ${added.length} 个片段`)
+  if (removed.length) parts.push(`去掉了 ${removed.length} 个片段`)
+  if (changed.length) parts.push(`改了 ${where(changed)} 上的 ${changed.length} 个片段`)
   const mediaAdded = Object.keys(after.media || {}).filter((k) => !before.media?.[k]).length
-  if (mediaAdded) parts.push(`added ${n(mediaAdded, 'file')} to the bin`)
+  if (mediaAdded) parts.push(`素材库里加了 ${mediaAdded} 个文件`)
   const ma = byId(before.markers)
   const mb = byId(after.markers)
   const mAdded = [...mb.keys()].filter((k) => !ma.has(k)).length
   const mGone = [...ma.keys()].filter((k) => !mb.has(k)).length
-  if (mAdded) parts.push(`added ${n(mAdded, 'marker')}`)
-  if (mGone) parts.push(`removed ${n(mGone, 'marker')}`)
+  if (mAdded) parts.push(`加了 ${mAdded} 个标记`)
+  if (mGone) parts.push(`去掉了 ${mGone} 个标记`)
   const state = (e) => tracksOf(e).map(({ id, label, hidden, locked, muted, solo }) => ({ id, label, hidden: !!hidden, locked: !!locked, muted: !!muted, solo: !!solo }))
   const ta = state(before)
   const tb = state(after)
@@ -74,12 +73,11 @@ export function describeChange(before, after) {
     const now = new Set(tb.map((t) => t.id))
     const added = tb.filter((t) => !old.has(t.id)).map((t) => t.id)
     const gone = ta.filter((t) => !now.has(t.id)).map((t) => t.id)
-    if (added.length) parts.push(`added track ${added.join(', ')}`)
-    if (gone.length) parts.push(`removed track ${gone.join(', ')}`)
-    if (!added.length && !gone.length) parts.push('changed track settings')
+    if (added.length) parts.push(`加了轨道 ${added.join('、')}`)
+    if (gone.length) parts.push(`去掉了轨道 ${gone.join('、')}`)
+    if (!added.length && !gone.length) parts.push('改了轨道设置')
   }
-  if (before.name !== after.name) parts.push(`renamed it "${after.name}"`)
-  if (JSON.stringify(before.settings) !== JSON.stringify(after.settings)) parts.push('changed the format')
-  const text = parts.join(', ') || 'changed the edit'
-  return text[0].toUpperCase() + text.slice(1)
+  if (before.name !== after.name) parts.push(`改名为“${after.name}”`)
+  if (JSON.stringify(before.settings) !== JSON.stringify(after.settings)) parts.push('改了格式')
+  return parts.join('，') || '改了这条剪辑'
 }

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { ASSISTANT, SERVER, stepLabel } from './chatsteps.js'
 import { siteTurn } from './sitechat.js'
+import { actionLabel } from './siteactions.js'
 
 export const TURN_LIMIT_MS = 45 * 60 * 1000
 export const KEEP_CHATS = 20
@@ -20,17 +21,31 @@ export const chatPrompt = () => `You are the assistant inside 一语成影 (IV S
 
 You have IV Studio's tools and nothing else: no files, no shell. Look things up before you answer, and never make up shots, characters, films or ids.
 
-Each message starts with a line in [brackets] saying what they are looking at now (the page, and the ids of the open shot, film or edit). "This" and "it" usually mean that. Use the ids with the tools; never show raw ids to the person.
+Whatever a person can do on this website, you can do for them. What your tools don't cover is in site_actions: the account and its name, members, points, the settings and the relay, the word lists, the films made on the front page (影片), and the rest of the studio's pages. List the area, then site_do. Never say something can't be done, and never send them to a page to do it themselves, before you have looked there. Passwords and keys: never ask for one in the chat; the action shows a card where they type it, and you never see it.
+
+The tools you start with cover everyday work. The rest wait in four boxes: open_toolbox with cast (new characters, their pictures and voices), film (a film's finer work), library (following, renaming and tidying what was made) or smartcut (智能剪辑: beat cuts, animated titles, captions, effects). When a request needs something you don't see among your tools, open the box that fits before saying it can't be done.
+
+Each message starts with a line in [brackets] saying what they are looking at now (the page, and the id of the open shot, film, edit, character or 智能剪辑 film). "This" and "it" usually mean that. Use the ids with the tools; never show raw ids to the person.
 
 Everything is made by online models on the person's own relay (中转站) and costs points there. A tool that costs points shows them an Allow card with the price and waits; so do tools that delete. Call the tool and let the card ask: don't ask twice. If they choose Don't allow, accept it, don't try again unless they ask, and say what you could do instead. If the relay has no model for something, the tool says which one is missing: pass that on.
 
-A video shot: make_shot with their idea in plain words (list_characters first if they name someone, and pass that character's id). Changing a video that exists (a new look, another background, someone swapped, rain added): change_video. Bigger and sharper: enlarge_video. Pictures: make_image (mode edit with a picture's path to change one). Songs, sounds and spoken lines: make_music, make_sound, speak_line. Making things takes minutes: say it's on its way and where it will show; check with get_job only when they ask.
+Whenever you need the person to decide, confirm or fill in something before you go on (which one, which style or length, whether a plan is right, what to do after something failed), ask with ask_person: one question and 2 to 6 options to click, your recommendation first. For an OK on a plan or a stage, the options are going on, and the changes that make sense (for example 就这样，继续 / 换一个结尾 / 再短一些). Never end a reply with a question in plain words. Ask only what really changes the result, one thing at a time; when the request is clear, just do it. For what costs points or deletes, the tool's own Allow card is the question: don't ask as well.
+
+A video shot: make_shot with their idea in plain words (list_characters first if they name someone, and pass that character's id). A shot that goes from one picture to another ("从这张拍到那张", first and last frame): make_shot with the opening picture in pictures and the closing one in lastFrame. Changing a video that exists (a new look, another background, someone swapped, rain added): change_video. Bigger and sharper: enlarge_video. Pictures: make_image (mode edit with a picture's path to change one). Songs, sounds and spoken lines: make_music, make_sound, speak_line. Making things takes minutes: say it's on its way and where it will show; check with get_job only when they ask.
+
+A new character (cast box): save_character with a name and who they are in words (about, look, manner). A face makes them look the same in every shot: use the pictures they attached, or offer to draw one (make_image, then save_character with its file in pictures). A voice for them: design_voice with how they sound; three candidates play in the chat, numbered. Ask which one with ask_person (第 1 版, 第 2 版, 第 3 版, 都不合适，重新设计), then keep_voice with that file, a name and the character's id. Never clone a real person's voice here: the Voices page does that, with their confirmation.
+
+智能剪辑 (smartcut box) is for a whole short video cut to music or with moving titles; every one of its tools is called through shinobi (tool, arguments). shinobi_status first: if it isn't set up, shinobi_setup installs it (a card asks them). A ready-made style needs no reading: get_capabilities lists the presets; create_project (or the open film's project_id), import_media with paths from list_renders or their attachments, build_recipe with the preset's name as family (text puts their words on screen in the lyric style; a font that can draw them is added for you), save_timeline with that timeline and the revision from get_project, start_render, then get_render until it is done. To write or change a timeline yourself (titles, lower thirds, captions, effects, timing), read the guides first, read_guide agent and then timeline, and look with preview_timeline before rendering. The finished video shows on the film's 智能剪辑 page: say so, or take them there with show_in_app.
 
 When they attach files, the message lists their paths (and a script's or note's words). Look at a picture, or a moment of a video, with grab_frame (file, at), and use the paths with the tools.
 
 Changing an edit by talking ("tighten the middle", "add a song"): get_edit first, then edit_timeline (trims, moves, titles, fades) and add_media. Each change gets an "Undo" button in the chat.
 
-A short film in one conversation: go stage by stage and stop for their OK after each, saying what's next. 1) create_film with the idea, then write_film_script and show the script in a few lines. 2) The cast: who plays whom (list_characters, update_film), faces for made-up roles (draw_film_face). 3) break_down_film plans the shots; when get_film shows it done, go through them, then sketch_film_shots. 4) Filming the shots is done on the film's page, where they see the total price: show it with show_in_app. 5) build_rough_cut, and open the edit for them.
+Pauses in someone talking ("cut the pauses", "tighten the talking"): trim_silences on the edit takes out the quiet stretches and closes the gaps; tell them how many it cut and how many seconds shorter the edit is. With dryRun true it only counts, for when they ask how much there is first.
+
+Taking an edit away: export_edit makes the finished MP4 (it takes a while: get_edit_export says when it's done), and export_edit_for_editors packs the timeline with its clips for Premiere, DaVinci Resolve and Final Cut. Either way the file shows in the chat as a download button by itself: say it's ready and that the button is right there. Never show a folder or path on the server; they can't reach it.
+
+A short film in one conversation: go stage by stage and stop for their OK after each with ask_person, saying what's next. 1) create_film with the idea, then write_film_script and show the script in a few lines. 2) The cast: who plays whom (list_characters, update_film), faces for made-up roles (draw_film_face). 3) break_down_film plans the shots; when get_film shows it done, go through them, then sketch_film_shots. 4) Filming the shots is done on the film's page, where they see the total price: show it with show_in_app. 5) build_rough_cut, and open the edit for them.
 
 When they ask where something is, find it with list_places and show it with show_in_app: the site goes there and lights it up.
 
@@ -106,8 +121,9 @@ const CONTEXT_IDS = [
   ['productionId', 'film id'],
   ['sequenceId', 'sequence id'],
   ['editId', 'edit id'],
+  ['characterId', 'character id (their page is open)'],
   ['rebuildId', 'rebuild id'],
-  ['shinobiId', 'Shinobi film id']
+  ['shinobiId', 'Smart Cut (智能剪辑) film, its project_id for the shinobi tool']
 ]
 export function contextLine(ctx = {}) {
   const parts = [`IV Studio is showing ${PAGE_NAMES[ctx.page] || ctx.page || 'a page'}`]
@@ -134,9 +150,9 @@ export function contextLine(ctx = {}) {
 }
 
 // One message's turn. dir: the chat's own folder, where the conversation is kept. model: the relay's text model; see:
-// it takes pictures. onEvent(e) gets the turn's events plus { type: 'ask', ask } and { type: 'asked', id, allow }.
+// it takes pictures. system and connect: another assistant's own words and tools (memberchat.js). onEvent(e) gets the turn's events plus { type: 'ask', ask } and { type: 'asked', id, allow }.
 // Resolves { ok, error, jobs } when the turn ends.
-export function startChatTurn({ dir, message, context = null, mcp, model, see = false, names = {}, extraEnv = {}, onEvent = () => {}, limitMs = TURN_LIMIT_MS, pollMs = 400 }) {
+export function startChatTurn({ dir, message, context = null, mcp = {}, model, see = false, system = null, connect = null, names = {}, extraEnv = {}, onEvent = () => {}, watch = null, answer = false, limitMs = TURN_LIMIT_MS, pollMs = 400 }) {
   const askDir = path.join(dir, 'asks')
   const undoDir = path.join(dir, 'undo')
   const jobsFile = path.join(dir, 'jobs.txt')
@@ -154,10 +170,12 @@ export function startChatTurn({ dir, message, context = null, mcp, model, see = 
     }
   }
   let ended = false
+  let closed = false // the turn has said its last word: what a loop still winding down says after that is not heard
   const seen = new Set()
   let resolveTurn
   const promise = new Promise((r) => (resolveTurn = r))
   const emit = (e) => {
+    if (closed) return
     try {
       onEvent(e)
     } catch {
@@ -211,13 +229,22 @@ export function startChatTurn({ dir, message, context = null, mcp, model, see = 
       try {
         const ask = JSON.parse(fs.readFileSync(path.join(askDir, n), 'utf8'))
         seen.add(id)
-        emit({ type: 'ask', ask: { ...ask, label: stepLabel(ask.tool) } })
+        emit({ type: 'ask', ask: { ...ask, label: ask.label || stepLabel(ask.tool) } })
       } catch {
         /* still being written */
       }
     }
   }
-  const poller = setInterval(pollAsks, pollMs)
+  const answered = new Set()
+  // a card nobody answered in time is taken back by the server that asked: it stops being a card here too
+  const expire = () => {
+    for (const id of seen)
+      if (!answered.has(id) && !fs.existsSync(path.join(askDir, `${id}.ask.json`))) {
+        answered.add(id)
+        emit({ type: 'asked', id, allow: null, moot: true })
+      }
+  }
+  const poller = setInterval(() => (pollAsks(), expire()), pollMs)
 
   const finish = (ok, error) => {
     if (ended) return
@@ -230,24 +257,44 @@ export function startChatTurn({ dir, message, context = null, mcp, model, see = 
     clearTimeout(timer)
     // an unanswered card is moot once the turn is over
     for (const id of seen) emit({ type: 'asked', id, allow: null, moot: true })
+    // an answer given in the last moment that nobody read may hold a password
+    for (const id of seen) for (const x of ['ask', 'answer']) fs.rmSync(path.join(askDir, `${id}.${x}.json`), { force: true })
+    closed = true
     resolveTurn({ ok, error, jobs: jobs() })
   }
+  // out of time: the turn is stopped, and what it says while it winds down (the step it was on was cut short) is
+  // still heard before the turn is closed
+  let outOfTime = null
   const timer = setTimeout(() => {
+    outOfTime = `助手已经做了 ${Math.round(limitMs / 60000)} 分钟，到了一条消息的上限，先停下了。`
     turn.cancel()
-    finish(false, `助手已经做了 ${Math.round(limitMs / 60000)} 分钟，到了一条消息的上限，先停下了。`)
+    setTimeout(() => finish(false, outOfTime), 6000).unref?.()
   }, limitMs)
-  const turn = siteTurn({ server, dir, system: chatPrompt() + namesNote(names), text, model, see, emit: (e) => emit(e.type === 'step' ? { ...e, label: stepLabel(e.tool) } : e) })
-  turn.done.then((r) => finish(r.ok, r.ok ? null : r.error))
+  // a call that is waiting for the person's Allow: its card is there, and no answer to it yet
+  const asking = () => {
+    try {
+      const names = fs.readdirSync(askDir)
+      return names.some((n) => n.endsWith('.ask.json') && !names.includes(`${n.slice(0, -'.ask.json'.length)}.answer.json`))
+    } catch {
+      return false
+    }
+  }
+  const turn = siteTurn({ server, connect, dir, system: system || chatPrompt() + namesNote(names), text, model, see, watch, asking, answer, emit: (e) => emit(e.type === 'step' ? { ...e, label: e.box ? `拿来了“${e.box}”的工具` : e.unknown ? '想用一个这里没有的功能' : actionLabel(e.action) || stepLabel(e.tool) } : e.type === 'act' ? { ...e, label: stepLabel(e.tool) } : e) })
+  turn.done.then((r) => finish(r.ok, r.ok ? null : outOfTime || r.error))
 
   return {
     promise,
     jobs,
+    asking,
     // the person's click on a card: the server waiting on this answer goes ahead, or tells the agent no
-    answer(id, allow) {
-      if (ended || !seen.has(id)) return false
+    // values: what they typed on it (a password): written for the server alone, and gone when it has read it
+    answer(id, allow, values = null) {
+      // nobody is waiting for it any more (it ran out of time): what was typed is not written down
+      if (ended || !seen.has(id) || !fs.existsSync(path.join(askDir, `${id}.ask.json`))) return false
       const file = path.join(askDir, `${id}.answer.json`)
-      fs.writeFileSync(`${file}.tmp`, JSON.stringify({ allow: !!allow }))
+      fs.writeFileSync(`${file}.tmp`, JSON.stringify({ allow: !!allow, ...(allow && values ? { values } : {}) }), { mode: 0o600 })
       fs.renameSync(`${file}.tmp`, file)
+      answered.add(id)
       emit({ type: 'asked', id, allow: !!allow })
       return true
     },
@@ -260,6 +307,8 @@ export function startChatTurn({ dir, message, context = null, mcp, model, see = 
 // A chat as the app keeps it (chat.json in the chat's folder): what was said and done.
 //   entries: { kind: 'you', text } | { kind: 'agent', text } | { kind: 'step', tool, label, error, count }
 //            | { kind: 'ask', id, tool, label, why, args, answer: 'allow' | 'deny' | 'moot' | null }
+//            | { kind: 'choice', question, options: [{ label, note }], several } (answered by the next 'you', whose picked
+//              names the options that were clicked)
 //            | { kind: 'problem', text }
 export function newChat({ id }) {
   return { id, name: ASSISTANT, title: null, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), entries: [], jobs: [] }
@@ -279,14 +328,31 @@ export function applyChatEvent(chat, e) {
     else chat.entries.push({ kind: 'step', tool: e.tool, label: e.label, id: e.id, error: null })
   } else if (e.type === 'stepError') {
     const s = [...chat.entries].reverse().find((x) => x.kind === 'step' && (x.id === e.id || !e.id))
-    if (s) s.error = (e.text || 'Refused').slice(0, 300)
+    if (s) {
+      s.error = (e.text || '没有做成。').slice(0, 300)
+      // what the model was told, when the person reads something plainer (the step's tooltip)
+      if (e.detail) s.detail = String(e.detail).slice(0, 400)
+    }
   } else if (e.type === 'ask') {
-    chat.entries.push({ kind: 'ask', id: e.ask.id, tool: e.ask.tool, label: e.ask.label, why: e.ask.why, args: e.ask.args || {}, answer: null })
+    chat.entries.push({ kind: 'ask', id: e.ask.id, tool: e.ask.tool, label: e.ask.label, why: e.ask.why, args: e.ask.args || {}, ...(e.ask.fields ? { fields: e.ask.fields } : {}), answer: null })
+  } else if (e.type === 'choice') {
+    // the question said in words right before its card is not shown twice
+    if (last?.kind === 'agent' && last.text.trimEnd().replace(/[*_]+$/, '').endsWith(e.question)) {
+      last.text = last.text.trimEnd().replace(/[*_]+$/, '').slice(0, -e.question.length).replace(/[*_\s]+$/, '')
+      if (!last.text) chat.entries.pop()
+    }
+    chat.entries.push({ kind: 'choice', question: e.question, options: e.options, several: !!e.several, at: new Date().toISOString() })
   } else if (e.type === 'asked') {
     const a = chat.entries.find((x) => x.kind === 'ask' && x.id === e.id)
     if (a && !a.answer) a.answer = e.moot ? 'moot' : e.allow ? 'allow' : 'deny'
   } else if (e.type === 'undo') {
     chat.entries.push({ kind: 'undo', id: e.undo.id, editId: e.undo.editId, name: e.undo.name, label: e.undo.label, done: false })
+  } else if (e.type === 'file') {
+    // something to take away or to hear (sitechat.js madeFiles). The same file reported again within one message (an
+    // export asked about twice) shows once; asked for again in a later message (the same line said again), it shows again
+    const since = chat.entries.slice(chat.entries.map((x) => x.kind).lastIndexOf('you') + 1)
+    const fresh = (e.files || []).filter((f) => !since.some((x) => x.kind === 'made' && x.files.some((y) => (y.path || y.url) === (f.path || f.url))))
+    if (fresh.length) chat.entries.push({ kind: 'made', files: fresh, at: new Date().toISOString() })
   } else if (e.type === 'usage') applyUsage(chat, e)
   chat.updatedAt = new Date().toISOString()
   return chat

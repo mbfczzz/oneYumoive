@@ -1,3 +1,4 @@
+import { useAgentDone } from '../agentFollow'
 import { useEffect, useRef, useState } from 'react'
 import { openItem } from './ToolItem'
 import { media } from '../media'
@@ -24,7 +25,7 @@ import { MoreMenu } from './AudioKit'
 import { confirmPaid } from '../paidConfirm'
 import { AD_BEATS, AD_LENGTHS, adBrief, BEAT_IDS, beatsOf, CTAS, ctaLine, PLATFORMS } from '../../../service/adbrief'
 import { autoPictureModels, faceKeepers, shotProps } from '../../../service/sketchplan'
-import { FilmCost } from '../relayRun'
+import { askDrawing, FilmCost } from '../relayRun'
 import { canUse, filmMix, NAMES, promptTarget, ROUTES, SHORT, shotVideo, suggest } from '../../../service/filmmodels'
 import { mainFilms, openFilm, removeFilm, studioWay, onShown } from '../../../../../embed/merge.js'
 import ProjectFiles from './ProjectFiles'
@@ -34,6 +35,30 @@ import StageBoard from './StageBoard'
 // six-step wizard: Idea, Story, Cast and places, Storyboard, Film it, Watch. The storyboard is the heart of it:
 // every shot is a panel with a sketch, its action and its line, and the same board fills in with takes.
 const P = () => window.ivstudio.productions
+// The film's paid pictures, each asked about once with its price before it starts (the service draws nothing without it)
+const shotsOf = (v) => v.scenes.flatMap((x) => x.shots)
+const asSketches = (r) => (r ? `正在画 ${r.length} 张草图。` : null)
+const paint = async (v, title, count, run, detail = '') => {
+  const spend = await askDrawing({ picture: v.settings?.picture, title, count, detail })
+  return spend ? run(spend) : null
+}
+const FIRST = '还没有图的场景和人物会先各画一张。'
+const sketchAll = (v, act, { redo = false, shotIds = null } = {}) => {
+  const n = shotIds ? shotIds.length : shotsOf(v).filter((sh) => redo || !(sh.sketch || sh.sketchSet)).length
+  return act(() => paint(v, redo ? `重画 ${n} 张草图？` : `画 ${n} 张草图？`, n, (spend) => P().sketch(v.id, { ...(shotIds ? { shotIds } : { redo }), spend }), `${redo ? '镜头、提示词和你的修改都不变。' : ''}${FIRST}`), asSketches)
+}
+// planning is free; the sketches that come with it are not, so they are a choice
+const planFilm = (v, act, opts = {}, said = null) => {
+  return act(async () => {
+    const spend = await askDrawing({ picture: v.settings?.picture, title: '规划分镜时，要一起画草图吗？', detail: `规划不花钱。画草图是每个镜头一张，${FIRST}`, confirm: '规划并画草图', cancel: '只规划' })
+    // Esc or a click beside the question: nothing at all
+    return spend === null ? null : P().breakDown(v.id, { ...opts, sketch: !!spend, ...(spend ? { spend } : {}) })
+  }, (r) => (r === null ? null : said))
+}
+const artCount = (v, redo) => {
+  const used = new Set(v.scenes.map((sc) => (sc.location || '').toLowerCase()))
+  return [...(v.locations || []).filter((l) => used.has(l.name.toLowerCase())), ...(v.props || [])].filter((x) => redo || !(x.pictures || []).length).length
+}
 // each step's icon in its tab (WizIcons.jsx)
 const STEP_ICONS = { idea: 'idea', story: 'story', cast: 'cast', board: 'board', film: 'clapper', watch: 'play' }
 export const STEPS = [
@@ -380,6 +405,7 @@ export function ProjectsList({ notify, openProject, go }) {
   // a music video opens in its own builder (Workflows → Music video), on that video
   const openMv = (id) => (openItem({ page: 'musicvideo', id }), go('musicvideo'))
   const openAny = (p) => (p.kind === 'guide' ? openFilm(p) : p.kind === 'mv' ? openMv(p.id) : openProject(p.id))
+  useAgentDone(load)
   useEffect(() => {
     load()
     return onShown(load)
@@ -507,7 +533,7 @@ export function ProjectsList({ notify, openProject, go }) {
               <span className="dim">{p.kind === 'mv' ? (p.scenes ? plural(p.scenes, 'scene') : 'just started') : p.files ? plural(p.files, 'file') : p.shots ? plural(p.shots, 'shot') : ''}</span>
               <span className="proj-card-more" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
                 <MoreMenu
-                  label={`More for ${p.name}`}
+                  label={`${p.name}的更多操作`}
                   items={[
                     !['guide'].includes(p.kind) && { label: 'Change the cover', onClick: () => setCovering(p) },
                     !['mv', 'guide'].includes(p.kind) && { label: 'Save as one file', onClick: () => setSaving(p) },
@@ -552,6 +578,7 @@ export function ProjectPage({ named, missing, productionId, notify, go, openShot
   const [tab, setTab] = useState('steps')
   const load = () => P().get(productionId).then(setV, (err) => (/^No project/.test(err.message) ? missing(productionId) : notify(err.message)))
   useEffect(() => named('project', productionId, v?.name), [v?.name])
+  useAgentDone(load)
   useEffect(() => {
     load()
     const off = P().onChanged((u) => u.id === productionId && load())
@@ -588,7 +615,7 @@ export function ProjectPage({ named, missing, productionId, notify, go, openShot
   const status = {
     idea: v.logline ? `${clock(v.targetSeconds)} · ${v.kind === 'ad' ? PLATFORMS[adBrief(v.ad).platform].short : FORMATS.find(([a]) => a === v.aspect)?.[1] || v.aspect}` : '',
     story: v.scenes.length ? plural(v.scenes.length, 'scene') : '',
-    cast: v.cast.length || v.locations.length ? [v.cast.length && `${v.cast.length} cast`, v.locations.length && plural(v.locations.length, 'place')].filter(Boolean).join(' · ') : '',
+    cast: v.cast.length || v.locations.length ? [v.cast.length && `${v.cast.length} 位演员`, v.locations.length && `${v.locations.length} 个地点`].filter(Boolean).join(' · ') : '',
     board: t.shots ? `${t.shots} 格` : '',
     film: t.shots && filmed ? `${filmed} of ${t.shots}` : '',
     watch: v.editId ? '已粗剪' : ''
@@ -1187,7 +1214,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
   const toBoard = async () => {
     const empty = v.scenes.length > 0 && v.scenes.every((sc) => !sc.shots.length) && v.breakdown?.state !== 'running'
     setStep('board')
-    if (empty) act(() => P().breakDown(v.id, { sketch: true }), 'Planning your storyboard. Each panel gets a sketch as it’s planned.')
+    if (empty) planFilm(v, act, {}, '正在规划分镜。')
   }
   // who plays each role (and, with everything on, what they wear)
   const roleCards = (withOutfit) => (
@@ -1215,7 +1242,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
                 <>
                   <textarea rows={2} key={`d${made?.description || ''}`} defaultValue={made?.description || ''} placeholder="What do they look like? Age, face, hair." aria-label={`What ${role} looks like`} onBlur={(e) => e.target.value !== (made?.description || '') && setMade(role, { description: e.target.value })} />
                   <span className="wiz-role-acts">
-                    <button className="link-btn mono small" disabled={!!drawing} onClick={draw(role, () => P().drawFace(v.id, role, { again: !!made?.face }), `${role}'s face is drawn. Their sketches are marked to redraw.`)}>
+                    <button className="link-btn mono small" disabled={!!drawing} onClick={draw(role, () => paint(v, `画${role}的脸？`, 1, (spend) => P().drawFace(v.id, role, { again: !!made?.face, spend })), (r) => (r ? `${role}的脸画好了，用到这张脸的草图会标成待重画。` : null))}>
                       {drawing === role ? 'Drawing…' : made?.face ? 'Draw a new face' : 'Draw their face now'}
                     </button>
                     <button className="link-btn mono small" disabled={!!drawing} onClick={() => facePicture(role)}>
@@ -1551,7 +1578,7 @@ function DirectorRow({ v, act }) {
             Stop
           </button>
         ) : (
-          <button className="btn btn-small btn-primary" onClick={() => act(() => P().direct(v.id), 'The director is on it. Its notes show under the crew.')} title="定风格、写提示词、审看每条备选，最后剪出来。拍镜头会先进队列等你确认。">
+          <button className="btn btn-small btn-primary" onClick={() => act(() => (v.lookbook?.at ? P().direct(v.id) : paint(v, '让导演接手？', artCount(v, false), (spend) => P().direct(v.id, { spend }), '导演先定风格，给场景和道具各画一张图。')), (r) => (r === null ? null : '导演开始工作了，进展写在剧组下面。'))} title="定风格、写提示词、审看每条备选，最后剪出来。拍镜头会先进队列等你确认。">
             {d.stage === 'done' || d.stage === 'stopped' ? '▶ Direct it again' : '▶ Direct it'}
           </button>
         )}
@@ -1572,7 +1599,11 @@ function CrewFeed({ v, act }) {
   const send = async () => {
     if (!text.trim() || sending) return
     setSending(true)
-    const r = await act(() => P().ask(v.id, { who, text, shotId: who === 'reviewer' ? shot || shots[0]?.id || null : null }), null)
+    const r = await act(() => {
+      const say = (spend) => P().ask(v.id, { who, text, shotId: who === 'reviewer' ? shot || shots[0]?.id || null : null, ...(spend ? { spend } : {}) })
+      if (who !== 'art' && who !== 'director') return say()
+      return paint(v, who === 'art' ? '让美术组按意见重画？' : '把意见交给导演？', artCount(v, true), say, who === 'art' ? '场景和道具各重画一张。' : '导演转给美术组时，场景和道具会各重画一张；转给别人就不用画。')
+    }, null)
     if (r) setText('')
     setSending(false)
   }
@@ -1649,7 +1680,7 @@ function CrewCard({ v, act, onWatch }) {
   const reviewed = filmed.filter((s) => s.crew?.job && s.crew.job === s.state.previewsJob && !s.crew.error)
   const failed = filmed.filter((s) => s.crew?.job === s.state.previewsJob && s.crew.error)
   const n = (id) => shots.findIndex((s) => s.id === id) + 1
-  const make = (redo) => act(() => P().lookBook(v.id, { redo }), (r) => (r ? `美术组${r.places || r.props ? `画好了 ${[r.places && `${r.places} 个地点`, r.props && `${r.props} 件道具`].filter(Boolean).join('、')}` : '定好了风格'}${r.outfits ? `，给 ${r.outfits} 个人配了服装` : ''}。之后每个镜头都会照着来。` : null))
+  const make = (redo) => act(() => paint(v, redo ? '重新定风格？' : '定风格？', artCount(v, redo), (spend) => P().lookBook(v.id, { redo, spend }), '场景和道具各画一张图。'), (r) => (r ? `美术组${r.places || r.props ? `画好了 ${[r.places && `${r.places} 个地点`, r.props && `${r.props} 件道具`].filter(Boolean).join('、')}` : '定好了风格'}${r.outfits ? `，给 ${r.outfits} 个人配了服装` : ''}。之后每个镜头都会照着来。` : null))
   const setMusic = (file) => {
     const s = songs.find((x) => x.file === file)
     return act(() => P().update(v.id, { music: s ? { file: s.file, name: s.name, volume: v.music?.volume ?? 0.4 } : null }), s ? `The cut's music: ${s.name}. It plays under the whole cut.` : 'The cut has no music track.')
@@ -1888,9 +1919,7 @@ function FilmSettings({ v, act }) {
   const drawn = v.scenes.flatMap((x) => x.shots).filter((sh) => sh.sketch || sh.sketchSet).length
   const pickPicture = async (id) => {
     await save({ picture: id }, drawn ? null : 'Saved. New sketches are drawn with it.')
-    const fam = id === 'auto' ? auto?.fam : fams?.find((f) => f.id === id)
-    if (drawn && (await ask({ title: drawn === 1 ? 'Redraw the sketch?' : `Redraw all ${drawn} sketches?`, message: `${drawn === 1 ? 'It is' : 'They are'} drawn again with ${fam?.label || 'the new model'}. Your shots, prompts and edits stay as they are.`, confirm: 'Redraw them', cancel: 'Not now' })))
-      act(() => P().sketch(v.id, { redo: true }), (r) => `Redrawing ${r.length === 1 ? 'one sketch' : `${r.length} sketches`}.`)
+    if (drawn) sketchAll({ ...v, settings: { ...v.settings, picture: id } }, act, { redo: true })
   }
   // shots whose prompt was written for the other video model (productions.js writtenForOther)
   const other = v.scenes.flatMap((x) => x.shots).filter((sh) => String(sh.prompt || '').trim() && sh.promptFor !== promptTarget(v, sh)).length
@@ -2091,10 +2120,8 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
   const keepers = faceKeepers(fams || [])
   const roomier = crowded.length ? keepers.find((f) => (f.maxRefs || 0) > (crowded[0].sketchLeftOut.max || 0)) || null : null
   const hasFaces = v.cast.some((c) => c.characterId || c.face)
-  const redrawAll = async () =>
-    (await ask({ title: drawn === 1 ? 'Redraw the sketch?' : `Redraw all ${drawn} sketches?`, message: `Each panel gets a new sketch${drawing?.fam ? ` from ${drawing.fam.label}` : ''}. Your shots, prompts and edits stay as they are.`, confirm: 'Redraw them' })) &&
-    act(() => P().sketch(v.id, { redo: true }), (r) => `Redrawing ${r.length === 1 ? 'one sketch' : `${r.length} sketches`}.`)
-  const plan = () => act(() => P().breakDown(v.id, { sketch: true }), 'Planning the shots. Each panel gets a sketch when its shot is planned.')
+  const redrawAll = () => sketchAll(v, act, { redo: true })
+  const plan = () => planFilm(v, act, {}, '正在规划镜头。')
   const ready = useReady()
   // a shot picked for a paid model films through the queue (builders plan B3): Film it prices it and asks once
   const paidLater = all.filter((s) => s.prompt && !s.projectId && s.state?.status === 'ready')
@@ -2233,8 +2260,8 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
                   </button>
                 )}
                 {unsketched > 0 && !t.sketching && (
-                  <button className="btn btn-small" onClick={() => act(() => P().sketch(v.id), (r) => `Sketching ${plural(r.length, 'panel')}.`)}>
-                    Sketch {unsketched === all.length ? 'every panel' : `the ${plural(unsketched, 'panel')} left`}
+                  <button className="btn btn-small" onClick={() => sketchAll(v, act)}>
+                    {unsketched === all.length ? '给每格画草图' : `给剩下的 ${unsketched} 格画草图`}
                   </button>
                 )}
                 {drawn > 0 && !t.sketching && (
@@ -2252,7 +2279,7 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
                 </span>
                 <button
                   className="link-btn mono small"
-                  onClick={async () => (await ask({ title: 'Plan it all again?', message: 'Every scene gets new shots, prompts and sketches. Anything you filmed stays in Shots and the Library.', confirm: 'Plan it again' })) && act(() => P().breakDown(v.id, { redo: true, sketch: true }))}
+                  onClick={async () => (await ask({ title: 'Plan it all again?', message: 'Every scene gets new shots, prompts and sketches. Anything you filmed stays in Shots and the Library.', confirm: 'Plan it again' })) && planFilm(v, act, { redo: true })}
                 >
                   Plan it all again
                 </button>
@@ -2292,7 +2319,7 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
       {b?.state === 'done' && !film && b.cutScenes?.length > 0 && (
         <p className="small pink">
           The writer’s answer for scene {b.cutScenes.join(', ')} was cut short, so it may be missing its last moments. Check it, or{' '}
-          <button className="link-btn small" onClick={() => act(() => P().breakDown(v.id, { sceneIds: b.cutScenes.map((n) => v.scenes[n - 1]?.id).filter(Boolean), sketch: true }))}>
+          <button className="link-btn small" onClick={() => planFilm(v, act, { sceneIds: b.cutScenes.map((n) => v.scenes[n - 1]?.id).filter(Boolean) })}>
             plan {b.cutScenes.length === 1 ? 'it' : 'them'} again
           </button>
           .
@@ -2477,7 +2504,7 @@ function Panel({ v, sh, n, film, ch, face, onClick }) {
   const reviewed = sh.crew?.job && sh.crew.job === st.previewsJob && sh.crew.best
   const crew = !film ? null : v.reviewing?.includes(sh.id) ? ['Reviewing…', 'busy'] : !reviewed ? null : st.status === 'pick' && (st.candidates?.length || 0) > 1 ? (sh.crew.allRedo ? ['⚠ Redo', 'bad'] : [`★ Take ${sh.crew.best}`, sh.crew.verdict === 'usable' ? 'ok' : 'warn']) : ['pick', 'finished'].includes(st.status) ? verdictChip[sh.crew.verdict] || null : null
   return (
-    <button className={`wiz-panel ${film ? `film ${st.status}` : ''}`} style={{ '--ratio': ratio(v.aspect) }} onClick={onClick}>
+    <button className={`wiz-panel ${film ? `film ${st.status}` : ''}`} data-thing={`filmshot:${sh.id}`} style={{ '--ratio': ratio(v.aspect) }} onClick={onClick}>
       <span className="wiz-panel-frame">
         {video ? (
           <video src={src(video)} muted loop playsInline preload="metadata" poster={sh.sketch ? fileUrl(sh.sketch) : undefined} onMouseEnter={(e) => e.target.play().catch(() => {})} onMouseLeave={(e) => e.target.pause()} />
@@ -2855,7 +2882,7 @@ function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, 
               </>
             ) : (
               <>
-                <button className="btn btn-small" disabled={!!working || !sh.action} onClick={busy('sketch', () => act(() => P().sketch(v.id, { shotIds: [sh.id] }), 'Sketching the panel.'))}>
+                <button className="btn btn-small" disabled={!!working || !sh.action} onClick={busy('sketch', () => sketchAll(v, act, { shotIds: [sh.id] }))}>
                   {sh.sketch ? 'Redraw the sketch' : 'Sketch it'}
                 </button>
                 <button className="btn btn-small" disabled={!!working || !sh.action} onClick={busy('prompt', () => act(() => P().writePrompt(v.id, sceneId, sh.id), 'Prompt rewritten.'))}>
@@ -2894,8 +2921,7 @@ function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, 
               disabled={!!working}
               onClick={busy('update', async () => {
                 await act(() => P().writePrompt(v.id, sceneId, sh.id))
-                await act(() => P().sketch(v.id, { shotIds: [sh.id] }))
-                setChanged(false)
+                if (await sketchAll(v, act, { shotIds: [sh.id] })) setChanged(false)
               })}
             >
               {working === 'update' ? 'Updating…' : 'Update them'}

@@ -4,6 +4,7 @@ const boot = window.__YY_ENGINE__ // { uploads } from /studio/boot.js
 // opened by its own address: the main site shows it inside its frame. The chat's own window stays as it is.
 if (window === top && !location.hash && !location.search) location.replace('/#/studio/home')
 const client = crypto.randomUUID()
+window.__yyClient = client // this tab's name on the server
 const listeners = new Map()
 const uploads = new Map() // server path -> promise of the upload that makes it
 

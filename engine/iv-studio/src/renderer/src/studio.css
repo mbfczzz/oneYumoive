@@ -2908,20 +2908,6 @@ body.resizing * {
   max-height: 280px;
   overflow: auto;
 }
-.shinobi-tools {
-  display: grid;
-  gap: 8px;
-}
-.shinobi-tools[open] {
-  padding-top: 6px;
-}
-.shinobi-tool {
-  display: grid;
-  grid-template-columns: 220px 1fr;
-  gap: 12px;
-  padding: 6px 0;
-  border-top: 1px solid var(--line);
-}
 
 .char-img,
 .char-video-wrap {
@@ -8316,9 +8302,6 @@ button.nav-update:hover {
 }
 .shinobi .sh-agent .wf-runs {
   flex: 1 1 300px;
-}
-.shinobi .sh-more .shinobi-tools input {
-  min-height: 44px;
 }
 @media (max-width: 1180px) {
   .shinobi .sh-setup {

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 // IV Studio's own confirmation dialog, in place of the system box:
 //   if (await ask({ title: 'Delete "Theo"?', message: 'Its videos stay on disk.', confirm: 'Delete', danger: true })) ...
 // With input ({ value, placeholder }), it asks for a few words and resolves with them (false when cancelled or empty).
+// With dismiss, the cancel button is a choice of its own (false) and leaving the question (Esc, a click beside it) is null.
 // <ConfirmHost /> is mounted once in App and shows whatever ask() requests.
 let open = null
 export function ask(options) {
@@ -25,7 +26,7 @@ export function ConfirmHost() {
     else okRef.current?.focus()
     const onKey = (e) => {
       // Escape and the arrows belong to this question, not to the viewer it was asked from
-      if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), answer(false))
+      if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), answer(req.dismiss ? null : false))
       else if (e.key.startsWith('Arrow') && !req.input) e.stopPropagation()
       // Enter on Cancel is Cancel; anywhere else it's yes
       else if (e.key === 'Enter' && !(e.target.tagName === 'BUTTON' && e.target !== okRef.current)) (e.preventDefault(), e.stopPropagation(), answer(true))
@@ -40,7 +41,7 @@ export function ConfirmHost() {
   }
   if (!req) return null
   return (
-    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && answer(false)}>
+    <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && answer(req.dismiss ? null : false)}>
       <div className={`modal confirm ${req.danger ? 'danger' : ''}`} role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
         <p className="mono label">{req.kicker || (req.danger ? 'Are you sure?' : 'Confirm')}</p>
         <h2 id="confirm-title">{req.title}</h2>

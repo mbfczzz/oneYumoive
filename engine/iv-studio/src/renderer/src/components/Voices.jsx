@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useAgentDone } from '../agentFollow'
 import { takeWords } from '../audio'
 import Stage from './Stage'
 import { showBelow } from './AudioQuick'
@@ -76,6 +77,7 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
   // the design form's words and takes live here, so the banner's quick bar and the form below share them
   const d = useDesignVoice(notify)
   const load = () => V().list().then(setVoices, (err) => notify(err.message))
+  useAgentDone(load)
   useEffect(() => {
     load()
     // words from the Audio home's Make bar (audio.js giveWords)
@@ -142,7 +144,7 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
           {list.map((v) => {
             const owners = ownerOf(v.id)
             return (
-              <div key={v.id} className="voice-tile">
+              <div key={v.id} className="voice-tile" data-thing={`voice:${v.id}`}>
                 <div className="voice-tile-head">
                   <VoiceAvatar name={v.name} picture={owners.find((c) => c.picture)?.picture} size={44} />
                   <div className="voice-tile-names">
@@ -151,7 +153,7 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
                       {KIND[v.kind] || v.kind}
                     </span>
                   </div>
-                  <MoreMenu items={[{ label: 'Delete this voice', danger: true, onClick: () => remove(v) }]} label={`More for ${v.name}`} />
+                  <MoreMenu items={[{ label: 'Delete this voice', danger: true, onClick: () => remove(v) }]} label={`${v.name}的更多操作`} />
                 </div>
                 {v.description && <p className="voice-desc small dim">{v.description}</p>}
                 <Player file={v.reference} label={v.name} />
@@ -181,7 +183,7 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
           <ChoiceCard name="From words" role="radio" aria-checked={tab === 'design'} on={tab === 'design'} line={<InOut input="What they sound like" output="3 takes, keep the one that fits" />} runs="paid" onClick={() => setTab('design')} />
           <ChoiceCard name="From a recording" role="radio" aria-checked={tab === 'clone'} on={tab === 'clone'} line={<InOut input="Up to 20 s of someone talking" output="That voice, saying anything" />} runs="paid" runsLabel="只用自己的、虚构的，或本人同意的声音" onClick={() => setTab('clone')} />
         </div>
-        <section className="audio-card">
+        <section className="audio-card" data-thing="voice-design">
           {tab === 'design' ? <DesignVoice notify={notify} ready={status?.ready} onSaved={load} d={d} characters={characters} giveTo={giveTo} setGiveTo={setGiveTo} onGive={giveTo2} /> : <CloneVoice notify={notify} ready={status?.ready} onSaved={load} />}
         </section>
       </Group>
@@ -376,6 +378,7 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
   const [q, setQ] = useState('')
   const [others, setOthers] = useState(false)
   const loadLines = () => V().lines().then(setLines, () => {})
+  useAgentDone(() => (loadLines(), V().list().then(setVoices, () => {})))
   useEffect(() => {
     // words from the Audio home's Make bar (audio.js giveWords)
     const said = takeWords('lines')
@@ -447,7 +450,7 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
               {pickable.map((v) => {
                 const o = owner(v.id)
                 return (
-                  <button key={v.id} role="radio" aria-checked={voiceId === v.id} className={`voice-chip ${voiceId === v.id ? 'on' : ''}`} onClick={() => setVoiceId(v.id)}>
+                  <button key={v.id} role="radio" aria-checked={voiceId === v.id} data-thing={`voice:${v.id}`} className={`voice-chip ${voiceId === v.id ? 'on' : ''}`} onClick={() => setVoiceId(v.id)}>
                     <VoiceAvatar name={v.name} picture={o?.picture} size={30} />
                     <span className="voice-chip-name">
                       {o?.name || v.name}
@@ -481,6 +484,7 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
             {linesPart.map((l) => (
               <Track
                 key={l.id}
+                thing={`line:${l.id}`}
                 file={l.file}
                 duration={l.duration}
                 title={l.text}

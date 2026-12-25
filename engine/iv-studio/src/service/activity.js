@@ -7,6 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { CHAT_READS, stepLabel } from './chatsteps.js'
+import { actionOf } from './siteactions.js'
 
 export const ACTIVITY_FOLDER = 'activity'
 export const KEEP_DAYS = 30
@@ -73,14 +74,16 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
 
 // One step, written down. Returns the entry, or null when it isn't kept (a look that worked).
 export function record(dataDir, { tool, args = {}, value = null, error = null, ms = null, who, spend = null, undo = null, at = new Date().toISOString() }) {
-  if (looksOnly(tool) && !error) return null
+  // an action of the site goes by its own name (siteactions.js)
+  const site = tool === 'site_do' ? actionOf(args.action) : null
+  if ((looksOnly(tool) || site?.reads) && !error) return null
   const entry = {
     id: newId(),
     at,
     who,
     tool,
-    label: stepLabel(tool),
-    about: aboutOf(args),
+    label: site?.label || stepLabel(tool),
+    about: aboutOf(site ? args.args : args),
     refs: refsOf(args, value, tool),
     ok: !error,
     ...(error ? { error: String(error).split('\n')[0].slice(0, 300) } : {}),

@@ -98,6 +98,7 @@ function Clip({ c, m, kind, zoom, height, selected, tool, locked, onPointerDown,
   return (
     <div
       className={`tl-clip ${kind} ${selected ? 'on' : ''} ${c.muted ? 'muted' : ''} ${locked ? 'locked' : ''} tool-${tool}`}
+      data-thing={`clip:${c.id}`}
       style={{ left: c.start * zoom, width }}
       onPointerDown={(e) => e.button === 0 && onPointerDown(e, 'move')}
       onPointerMove={cutting ? (e) => setGuide(e.clientX - e.currentTarget.getBoundingClientRect().left) : undefined}
@@ -219,7 +220,12 @@ export default function Timeline({ tracks, clips, media, markers, time, zoom, se
         let start = Math.max(0, c.start + dt)
         const s1 = snap(start, points([c.id]), tol)
         const s2 = snap(start + clipLength(c), points([c.id]), tol) - clipLength(c)
-        start = Math.abs(s1 - start) <= Math.abs(s2 - start) ? s1 : s2
+        // whichever end found something to hold on to, the nearer one when both did; free of both, on a whole frame
+        const d1 = s1 === start ? Infinity : Math.abs(s1 - start)
+        const d2 = s2 === start ? Infinity : Math.abs(s2 - start)
+        const held = points([c.id]).some((p) => p === start || p === start + clipLength(c))
+        if (d1 !== Infinity || d2 !== Infinity) start = d1 <= d2 ? s1 : s2
+        else if (!held && ev.clientX !== e.clientX) start = Math.round(start / FRAME) * FRAME
         const t = trackAt(ev.clientY)
         map.set(c.id, { ...c, start: Math.max(0, start), track: t && fits(clipKind(c, media), t) && !locked(t) ? t : c.track })
       } else if (mode === 'right') {
@@ -311,7 +317,9 @@ export default function Timeline({ tracks, clips, media, markers, time, zoom, se
         return null
       }
     })()
-    const start = snapOn ? snap(secondsAt(e.clientX), points([]), SNAP_PX / zoom) : secondsAt(e.clientX)
+    const at = secondsAt(e.clientX)
+    const near = snapOn ? snap(at, points([]), SNAP_PX / zoom) : at
+    const start = near === at ? Math.round(at / FRAME) * FRAME : near
     const c = { ...clipFor(m, track, Math.max(0, start)), ...(range && { in: range.in, out: range.out }) }
     onCommit([...clips, c])
     onSelect(c.id)
@@ -321,7 +329,7 @@ export default function Timeline({ tracks, clips, media, markers, time, zoom, se
   const ticks = Array.from({ length: Math.ceil(width / zoom / step) + 1 }, (_, i) => i * step)
 
   return (
-    <div className="tl" ref={box} style={{ height }}>
+    <div className="tl" data-thing="timeline" ref={box} style={{ height }}>
       <div className="tl-inner" style={{ width: HEAD + width }}>
         <div className="tl-row tl-ruler-row">
           <div className="tl-corner mono">{timecode(time)}</div>

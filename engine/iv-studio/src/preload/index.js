@@ -135,7 +135,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
   },
   // the Dashboard's "Let Claude Code make it" (src/service/agentrun.js)
   // the chat panel with the person's own agent (src/service/agentchat.js)
-  chat: { status: call('chat:status'), models: call('chat:models'), setModel: call('chat:setModel'), new: call('chat:new'), open: call('chat:open'), send: call('chat:send'), answer: call('chat:answer'), stop: call('chat:stop'), undo: call('chat:undo'), say: call('chat:say'), onChange: on('chat:changed'), onShow: on('chat:show'), popout: call('chat:popout'), dock: call('chat:dock'), popped: call('chat:popped'), pin: call('chat:pin'), setContext: call('chat:setContext'), openInApp: call('chat:openInApp'), onPopped: on('chat:popped'), onDocked: on('chat:docked'), onOpenInApp: on('app:open'), forwardAsk: call('chat:forwardAsk'), onAsk: on('chat:ask') },
+  chat: { status: call('chat:status'), models: call('chat:models'), setModel: call('chat:setModel'), new: call('chat:new'), open: call('chat:open'), send: call('chat:send'), answer: call('chat:answer'), stop: call('chat:stop'), undo: call('chat:undo'), say: call('chat:say'), onChange: on('chat:changed'), onShow: on('chat:show'), onAct: on('chat:act'), follow: call('chat:follow'), seen: call('chat:seen'), popout: call('chat:popout'), dock: call('chat:dock'), popped: call('chat:popped'), pin: call('chat:pin'), setContext: call('chat:setContext'), openInApp: call('chat:openInApp'), onPopped: on('chat:popped'), onDocked: on('chat:docked'), onOpenInApp: on('app:open'), forwardAsk: call('chat:forwardAsk'), onAsk: on('chat:ask') },
   activity: { list: call('activity:list'), undo: call('activity:undo'), onChange: on('activity:changed') },
   // recipes: the chat's saved requests, as Dashboard buttons (src/service/recipes.js)
   recipes: { list: call('recipes:list'), remove: call('recipes:remove'), onChange: on('recipes:changed') },
@@ -176,6 +176,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
     interchange: call('edits:interchange'),
     filmstrip: call('edits:filmstrip'),
     peaks: call('edits:peaks'),
+    silences: call('edits:silences'),
     fullScreen: call('window:fullScreen'),
     onProgress: on('edits:progress'),
     onChanged: on('edits:changed'),

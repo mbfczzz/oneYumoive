@@ -23,6 +23,10 @@ export const file = (p) => (p ? `/studio/proto/ivfile/local/?p=${encodeURICompon
 export const media = (u) => (u || '').replace(/^https?:\/\/[^/]+\/view\?/, '/studio/proto/ivmedia/view/?').replace(/^ivmedia:\/\//, '/studio/proto/ivmedia/').replace(/^ivfile:\/\//, '/studio/proto/ivfile/')
 /** 在当前页面旁边打开或收起助手 */
 export async function chat() { await ready(); frame.contentWindow.__yyOpen({ page: 'chat', flip: true }) }
+/** 顶栏的“助手”按钮：助手在等人回答时带一个点 */
+let talk = null
+function drawAsks() { if (!talk) return; const on = !!frame?.contentWindow?.__yyAsks; talk.classList.toggle('asks', on); talk.title = on ? '助手在等你回答' : ''; on ? talk.setAttribute('aria-label', '助手，在等你回答') : talk.removeAttribute('aria-label') }
+export const talkBtn = (b) => { talk = b; drawAsks(); return b }
 export const incognito = () => frame?.contentWindow?.__yyIncognito?.()
 /** 打开一页并交给它一句话：{idea} 写成镜头，{text} 交给助手 */
 let gift = null
@@ -37,10 +41,11 @@ function moved(e) {
   // 框刚打开时报的是它自己的起始页，不算用户换了页
   if (e.detail.first) return
   // 主站刚让它打开的那一页，或者发现内容已经不在、退回了列表
-  const swap = Date.now() - asked < 5000 || e.detail.swap; asked = 0
+  const led = e.detail.follow, swap = led ? led === 'swap' : Date.now() - asked < 5000 || e.detail.swap; asked = 0
   if (!location.hash.startsWith('#/studio') || location.hash === hash(now)) return
   // 主站刚打开的那一页自己换了地址（编号不认识、只是个入口）：替掉原地址，后退键才不会在两页之间打转
-  if (swap) { history.replaceState(null, '', hash(now)); title(now.page, now.id) } else location.hash = hash(now)
+  // 助手带着走的，导航和分页也要跟着换，所以再报一次“地址变了”
+  if (swap) { history.replaceState(null, '', hash(now)); title(now.page, now.id); if (led) dispatchEvent(new HashChangeEvent('hashchange')) } else location.hash = hash(now)
 }
 const title = (page, id) => { document.title = `${label && label.page === page && label.id === (id || null) ? label.name : name(page)} · 一语成影` }
 /** 打开的那部片子、那个镜头叫什么：写进标签页标题 */
@@ -52,7 +57,7 @@ function named(e) {
 const put = (to) => { asked = Date.now(); frame.contentWindow.__yyOpen(to) }
 function build() {
   frame = h('iframe', { title: '工作室', src: '/studio/?in=1', allow: 'fullscreen; microphone; clipboard-write; autoplay' }); box = h('div', { class: 'studio', hidden: true }, h('div', { class: 'loading' }, '正在打开…'), frame); document.body.append(box)
-  frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); if (w.__yyPage) moved({ detail: { ...w.__yyPage, first: true } }); if (w.__yyName) named({ detail: w.__yyName }); w.addEventListener('keydown', () => {}, { passive: true }) }
+  frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); w.addEventListener('yy:asks', drawAsks); w.addEventListener('iv:agent-done', (e) => { if (!e.detail?.look) dispatchEvent(new CustomEvent('yy:did', { detail: e.detail?.tool })) }); drawAsks(); if (w.__yyPage) moved({ detail: { ...w.__yyPage, first: true } }); if (w.__yyName) named({ detail: w.__yyName }); w.addEventListener('keydown', () => {}, { passive: true }) }
 }
 export function hide() { if (box) box.hidden = true; clearTimeout(off) }
 export function drop() { box?.remove(); box = frame = now = null }

@@ -9,6 +9,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Uv } from './uv.js'
+import { titleFont } from './edits.js'
 
 export const ENGINE = {
   name: 'OpenKatana',
@@ -18,6 +19,10 @@ export const ENGINE = {
   licence: 'Apache-2.0'
 }
 const PACKAGE = `openkatana[mcp,vision,text] @ ${ENGINE.repo}/archive/${ENGINE.commit}.zip`
+
+// The engine's tools that hand work to ComfyUI or Blender on the same machine. The website has neither (nothing here
+// runs on a graphics card), so they are neither listed nor run.
+export const NOT_HERE = /^(build_workflow|check_workflow|submit_workflow|collect_workflow|import_workflow_output|process_clip|run_model_workflow|render_blender|create_animation_kit|assemble_blender_clips|analyze_camera_motion)$/
 
 const readJson = (file, fallback) => {
   try {
@@ -47,9 +52,11 @@ export function findBrowser(platform = process.platform, env = process.env) {
 }
 
 export class Shinobi {
-  constructor({ dataDir, ffmpegDir, onLog }) {
+  constructor({ dataDir, ffmpegDir, onLog, fontFile = null }) {
     this.dir = path.join(dataDir, 'shinobi')
     this.ffmpegDir = ffmpegDir
+    // the font for words in Latin letters (the editor's own title font); other scripts get one this machine has
+    this.fontFile = fontFile
     this.onLog = onLog || (() => {})
     this.uv = new Uv({ dataDir, onLog: this.onLog })
     this.toolList = null
@@ -128,7 +135,8 @@ export class Shinobi {
 
   // One of the engine's tools (the same set an agent gets), with JSON arguments; resolves with its JSON result.
   async call(tool, args = {}) {
-    if (tool === 'build_recipe') args = this.fitToMusic(args)
+    if (NOT_HERE.test(tool)) throw new Error(`${tool} needs ComfyUI or Blender on this machine, and this site has neither. Use the tools that draw in the browser (timeline, text, effects, compositions, 3D scenes).`)
+    if (tool === 'build_recipe') args = this.withFont(this.fitToMusic(args))
     const file = path.join(os.tmpdir(), `shinobi-${randomUUID()}.json`)
     fs.writeFileSync(file, JSON.stringify(args))
     try {
@@ -149,8 +157,29 @@ export class Shinobi {
     } catch {}
     return args
   }
+  // Words on screen need a font file inside the film's folder: the engine reads no system fonts and downloads nothing,
+  // so a style with words would only say "needs a declared font family". One this machine has that can draw the words
+  // (the choice the editor's own titles make: Chinese, Japanese and Korean get a font that has them) is copied into the
+  // film's fonts folder, once, and the recipe is told to use it.
+  withFont(args) {
+    // only when no font was named at all: a family the timeline already declares, or a file that was given, is theirs
+    if (!String(args?.text || '').trim() || !args.project_id || args.font_file || args.font_family) return args
+    try {
+      // only into a film that is there (a mistyped id is the engine's to refuse, with nothing left behind)
+      if (!fs.existsSync(path.join(this.projectDir(args.project_id), 'project.json'))) return args
+      const from = titleFont(String(args.text), this.fontFile)
+      if (!from || !fs.existsSync(from)) return args
+      const dir = path.join(this.projectDir(args.project_id), 'fonts')
+      const name = path.basename(from)
+      fs.mkdirSync(dir, { recursive: true })
+      if (!fs.existsSync(path.join(dir, name))) fs.copyFileSync(from, path.join(dir, name))
+      return { ...args, font_family: 'IV Title', font_file: `fonts/${name}` }
+    } catch {
+      return args
+    }
+  }
   async tools() {
-    if (!this.toolList) this.toolList = JSON.parse(await this.run(['tools']))
+    if (!this.toolList) this.toolList = JSON.parse(await this.run(['tools'])).filter((t) => !NOT_HERE.test(t.name))
     return this.toolList
   }
 
@@ -207,7 +236,10 @@ export class Shinobi {
         const job = readJson(path.join(jobs, j, 'job.json'), null)
         if (!job) return null
         const video = job.video ? path.join(this.projectDir(id), job.video) : null
-        return { id: job.id || j, requestId: job.request_id, state: job.state, createdAt: job.created_at, error: job.error || null, video: video && fs.existsSync(video) ? video : null }
+        // the file is there (empty, then growing) from the moment the render starts, and stays behind when it fails:
+        // it only counts once the job has succeeded
+        const over = job.state === 'succeeded'
+        return { id: job.id || j, requestId: job.request_id, state: job.state, createdAt: job.created_at, error: job.error || (['failed', 'cancelled'].includes(job.state) && job.message) || null, video: over && video && fs.existsSync(video) && fs.statSync(video).size > 0 ? video : null }
       })
       .filter(Boolean)
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))

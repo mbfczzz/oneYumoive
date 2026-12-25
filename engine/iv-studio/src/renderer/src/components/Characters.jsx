@@ -14,7 +14,7 @@ const DONE = ['success', 'error', 'cancelled']
 
 // Make a new character: [id, what you have, one line]
 const WAYS = [
-  ['nothing', 'Nothing yet', 'Add a ready-made actor'],
+  ['nothing', '现成的演员', '加进来就能用'],
   ['words', 'An idea of them', 'Describe them, get a face'],
   ['photos', 'Photos', 'Their face from a few sides']
 ]
@@ -142,7 +142,7 @@ export function CharacterList({ openShot, notify, characters, setCharacters, go,
               ['Voice', !v ? 'none yet' : v.name === c.name ? 'their own' : `${v.name} (borrowed)`, !v]
             ]
             return (
-              <div key={c.id} className="pk-castcard">
+              <div key={c.id} className="pk-castcard" data-thing={`character:${c.id}`}>
                 <button className="pk-castcard-open" onClick={() => openBible(c.id)} aria-label={`${c.name}: their page`}>
                   <span className="pk-castcard-face">
                     {face(c) ? <img src={fileUrl(face(c))} alt="" /> : <span className="portrait-initial">{c.name.slice(0, 1)}</span>}
@@ -263,6 +263,7 @@ export function CharacterList({ openShot, notify, characters, setCharacters, go,
       )}
       {open && (
         <CharacterProfile
+          key={open.id}
           c={open}
           face={face(open)}
           voices={voices}

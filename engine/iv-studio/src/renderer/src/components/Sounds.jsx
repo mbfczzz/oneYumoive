@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useAgentDone } from '../agentFollow'
 import { takeWords } from '../audio'
 import Stage from './Stage'
 import { ChoiceCard, Group, InOut } from './PageKit'
@@ -63,6 +64,7 @@ function SoundRow({ sound, kinds, edits, notify, reuse, reload, openEdit }) {
   if (!done)
     return (
       <Track
+        thing={`sound:${sound.id}`}
         title={sound.name}
         sub={sound.description}
         meta={meta}
@@ -86,13 +88,13 @@ function SoundRow({ sound, kinds, edits, notify, reuse, reload, openEdit }) {
                 Stop
               </button>
             )}
-            <MoreMenu items={[{ label: 'Make another like this', onClick: () => reuse(sound) }, { label: 'Delete', danger: true, onClick: remove }]} label={`More for ${sound.name}`} />
+            <MoreMenu items={[{ label: 'Make another like this', onClick: () => reuse(sound) }, { label: 'Delete', danger: true, onClick: remove }]} label={`${sound.name}的更多操作`} />
           </>
         }
       />
     )
   return (
-    <div className={`sound-set ${sound.files.length > 1 ? 'pk-takes' : ''}`}>
+    <div className={`sound-set ${sound.files.length > 1 ? 'pk-takes' : ''}`} data-thing={`sound:${sound.id}`}>
       {sound.files.map((f, i) => (
         <Track
           key={f.file}
@@ -107,7 +109,7 @@ function SoundRow({ sound, kinds, edits, notify, reuse, reload, openEdit }) {
               <button className="btn btn-small btn-primary" onClick={() => toEdit(i, edits[0]?.id || null)} title={edits[0] ? `Onto A2 of “${edits[0].name}”` : 'Onto A2 of a new edit'}>
                 Add to an edit
               </button>
-              <MoreMenu items={menu(i)} label={`More for ${sound.name} take ${i + 1}`} />
+              <MoreMenu items={menu(i)} label={`${sound.name} 备选 ${i + 1} 的更多操作`} />
             </>
           }
         />
@@ -130,6 +132,7 @@ export function SoundsPage({ notify, openEdit, go }) {
   const set = (patch) => setForm((f) => ({ ...f, ...patch }))
   const check = () => S().status().then(setStatus, (err) => setStatus({ error: err.message, missing: [] }))
   const reload = () => S().list().then(setList, (err) => notify(err.message))
+  useAgentDone(reload)
   useEffect(() => {
     S().meta().then(setMeta)
     check()

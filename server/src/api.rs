@@ -240,7 +240,8 @@ pub async fn del_asset(u: User, State(a): State<S>, P(id): P<String>, Query(q): 
 }
 pub async fn voices(_: User, State(a): State<S>) -> R { let (m, v) = relay::voices(&a).await; Ok(Json(json!({"ready": !m.is_empty(), "voices": v.iter().map(|v| json!({"id": v, "name": v})).collect::<Vec<_>>()}))) }
 /// 用中转站的配音模型读这一句。结果按“原句+语言+语速”绑定，改字后自动作废
-pub async fn speak(u: User, State(a): State<S>, P(lid): P<String>, Json(b): Json<Value>) -> R {
+pub async fn speak(u: User, a: State<S>, l: P<String>, b: Json<Value>) -> R { extra::through(speak_all(u, a, l, b)).await }
+async fn speak_all(u: User, State(a): State<S>, P(lid): P<String>, Json(b): Json<Value>) -> R {
     let p = a.project(&u, pid(&b))?; let l = p.doc.lines.iter().find(|l| l.id == lid).ok_or_else(gone)?.clone(); let (m, all) = relay::voices(&a).await; if m.is_empty() { return Err(err(422, "voice", "还没有选用配音模型。", json!({}))) } if l.text.trim().is_empty() { return Err(bad("这一句还没有文字。")) }
     let v = [Some(speech::voice_of(&p.doc, &l).to_string()), b["voice_id"].as_str().map(String::from)].into_iter().flatten().find(|v| all.contains(v)).ok_or_else(|| err(422, "voice", "先给这个角色选一个音色。", json!({})))?;
     let key = speech::audio_key(&p.doc, &l); let act = extra::acting(&p.doc, &l); let how = format!("{}，{}，{}{}", plan::lang_name(&p.doc.lang_of(&l)), l.tone, match l.speed.as_str() { "slow" => "慢速", "fast" => "稍快", _ => "自然语速" }, if act.is_empty() { String::new() } else { format!("。表演要求：{act}。只演出来，不要念出这些说明") });

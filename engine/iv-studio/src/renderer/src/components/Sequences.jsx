@@ -1,3 +1,4 @@
+import { useAgentDone } from '../agentFollow'
 import { useEffect, useState } from 'react'
 import { fileUrl } from './edit/model'
 import Stage from './Stage'
@@ -24,6 +25,7 @@ function List({ openOne, notify, go }) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const load = () => api().list().then(setList, (err) => notify(err.message))
+  useAgentDone(load)
   useEffect(() => {
     load()
   }, [])

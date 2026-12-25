@@ -3,6 +3,7 @@
 // tracks and paths, and a zip whose every entry matches its file.
 //   node test/interchange.mjs
 import assert from 'node:assert/strict'
+import { localStamp } from '../src/service/timeline.js'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -126,13 +127,18 @@ await ok('EDL: V1 only, source and record timecodes, the file named', () => {
 await ok('the folder, the media copies and the zip', async () => {
   const out = path.join(dir, 'out')
   const r = await exportInterchange(edit, out, { stamp: new Date('2026-11-10T12:00:00Z') })
-  assert.equal(path.basename(r.folder), 'The Seed - rough cut - for Premiere and Resolve 2026-11-10-12-00')
+  assert.equal(path.basename(r.folder), `The Seed - rough cut - 给剪辑软件 ${localStamp(new Date('2026-11-10T12:00:00Z')).slice(0, 16)}`)
   assert.equal(r.media.length, 4)
   const sizes = (list) => list.map((f) => fs.statSync(f).size).sort((a, b) => a - b)
   assert.deepEqual(sizes(r.media), sizes(Object.values(edit.media).map((m) => m.path)), 'every file copied whole')
-  assert.ok(fs.readFileSync(r.xml, 'utf8').includes(`${path.basename(r.folder).replace(/ /g, '%20')}/Media/shot%20one.mp4`), 'the XML points at the copies')
+  assert.ok(fs.readFileSync(r.xml, 'utf8').includes(`${encodeURI(path.basename(r.folder))}/Media/shot%20one.mp4`), 'the XML points at the copies')
   assert.ok(fs.readFileSync(r.fcpxml, 'utf8').includes('/Media/song.wav'))
-  assert.match(fs.readFileSync(r.readme, 'utf8'), /Not carried over: fades/)
+  assert.equal(path.basename(r.readme), '说明.txt')
+  const note = fs.readFileSync(r.readme, 'utf8')
+  assert.ok(note.startsWith('\uFEFF《The Seed · rough cut》'), 'read as UTF-8 by Notepad and TextEdit')
+  assert.match(note, /带不过去的：淡入淡出/)
+  assert.match(note, /1920×1080，每秒 24 帧/)
+  assert.ok(!/[A-Za-z]{4,} [a-z]{3,} [a-z]{3,}/.test(note.replace(/DaVinci Resolve|Final Cut Pro|Premiere Pro|The Seed · rough cut/g, '')), 'no English sentences left in the note')
   // read the zip back: central directory, then each entry against its file
   const z = fs.readFileSync(r.zip)
   const end = z.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]))

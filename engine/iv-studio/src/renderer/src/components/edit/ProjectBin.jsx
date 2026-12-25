@@ -64,7 +64,7 @@ export default function ProjectBin({ media, sourceId, onSource, onAdd, onTitle, 
   const libSrc = (f) => (f.path ? fileUrl(f.path) : comfyMedia(f.url))
 
   return (
-    <section className="ed-panel ed-bin">
+    <section className="ed-panel ed-bin" data-thing="bin">
       <header className="ed-panel-head">
         <div className="ed-tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'project'} className={tab === 'project' ? 'on' : ''} onClick={() => setTab('project')}>

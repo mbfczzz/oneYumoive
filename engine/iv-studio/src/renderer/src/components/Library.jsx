@@ -1,4 +1,5 @@
 import { useMemo, useEffect, useRef, useState } from 'react'
+import { useAgentDone } from '../agentFollow'
 import { media, poster } from '../media'
 import Stage from './Stage'
 import QuickBar from './AudioQuick'
@@ -62,7 +63,7 @@ function ShotTile({ p, status, onOpen, onDelete, onCover, ms }) {
   const key = `project:${p.id}`
   const pill = status === 'done' ? (p.finals < 2 ? 'Finished' : `${p.finals} finals`) : status === 'empty' ? 'No take yet' : null
   return (
-    <div className="tile-wrap shelf-item">
+    <div className="tile-wrap shelf-item" data-thing={`shot:${p.id}`}>
       <button className="shelf-tile pk-shot" onClick={onOpen} onMouseEnter={() => ref.current?.play?.().catch(() => {})} onMouseLeave={() => ref.current && (ref.current.pause(), (ref.current.currentTime = 0.3))} {...selectProps(ms, key, p.name)}>
         <Tick ms={ms} on={ms.has(key)} />
         <span className="shelf-media">
@@ -108,7 +109,7 @@ function PickCard({ p, onOpen, ms }) {
   const key = `project:${p.id}`
   const takes = (p.takes || []).slice(0, 3)
   return (
-    <article className={`pk-pick ${ms.has(key) ? 'picked' : ''}`}>
+    <article className={`pk-pick ${ms.has(key) ? 'picked' : ''}`} data-thing={`shot:${p.id}`}>
       {ms.on && <button className="pk-pick-select" {...selectProps(ms, key, p.name)} />}
       <Tick ms={ms} on={ms.has(key)} />
       <div className="pk-pick-head">
@@ -157,7 +158,7 @@ function RenderRow({ p, render, onOpen }) {
   const st = render?.state || {}
   const pct = st.stage === 'running' || st.stage === 'finishing' ? Math.max(0, Math.min(100, st.pct || 0)) : 0
   return (
-    <article className="pk-run">
+    <article className="pk-run" data-thing={`shot:${p.id}`}>
       <span className="pk-run-media">{p.cover ? <video src={`${media(p.cover)}#t=0.3`} muted playsInline preload="metadata" /> : <span className="shelf-empty mono">Rendering</span>}</span>
       <div className="pk-run-body">
         <h3 className="pk-run-name">{p.name}</h3>
@@ -190,6 +191,8 @@ export default function Library({ openShot, go, notify, characters = [] }) {
   const [covering, setCovering] = useState(null)
 
   const reload = () => window.ivstudio.projects.list().then(setProjects)
+  // the assistant started, renamed or removed a shot: the list is read again
+  useAgentDone(reload)
   useEffect(() => {
     reload()
   }, [])

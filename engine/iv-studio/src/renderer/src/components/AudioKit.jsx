@@ -171,10 +171,10 @@ export function Player({ file, duration, label = '这一段', size = 'normal' })
 }
 
 // A track row: the words or name, small details, the player, and the actions on the right.
-export function Track({ file, duration, title, titleClass = '', sub, meta, actions, status, children, clamp = true }) {
+export function Track({ file, duration, title, titleClass = '', sub, meta, actions, status, children, clamp = true, thing }) {
   const [open, setOpen] = useState(false)
   return (
-    <div className="track">
+    <div className="track" data-thing={thing}>
       <div className="track-main">
         {title != null && (
           <div className={`track-title ${clamp && !open ? 'clamp' : ''} ${titleClass}`} onClick={() => clamp && setOpen((o) => !o)} title={clamp && !open ? 'Click to read it all' : undefined}>

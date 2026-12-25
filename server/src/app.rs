@@ -144,11 +144,15 @@ pub fn who(a: &App, h: &HeaderMap) -> Option<User> {
     let t = cookie(h)?;
     a.db().query_row("SELECT u.id,u.name,u.admin,u.points FROM sessions s JOIN users u ON u.id=s.user WHERE s.token=? AND s.expires>? AND u.off=0", params![hash(&t), now()], |r| Ok(User { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)?, points: r.get(3)? })).optional().ok().flatten()
 }
+/// 助手替谁办事：只由本机的 /site 入口在核对引擎口令之后放进来，浏览器带不进来
+#[derive(Clone)] pub struct Acting(pub User);
+pub fn user_of(a: &App, id: &str) -> Option<User> { a.db().query_row("SELECT id,name,admin,points FROM users WHERE id=? AND off=0", [id], |r| Ok(User { id: r.get(0)?, name: r.get(1)?, admin: r.get(2)?, points: r.get(3)? })).optional().ok().flatten() }
 impl<X: Send + Sync> FromRequestParts<X> for User where S: FromRef<X> {
     type Rejection = E;
     async fn from_request_parts(p: &mut Parts, s: &X) -> R<Self> {
         // 写入请求必须带自定义头：跨站页面带不了，拦住伪造提交
         if !p.method.is_safe() && !p.headers.contains_key("x-yy") { return Err(err(403, "csrf", "请求来源不正确。", json!({}))) }
+        if let Some(Acting(u)) = p.extensions.get::<Acting>() { return Ok(u.clone()) }
         who(&S::from_ref(s), &p.headers).ok_or_else(|| err(401, "login", "请先登录。", json!({})))
     }
 }
@@ -171,7 +175,7 @@ fn session(a: &App, h: &HeaderMap, user: &str) -> R<Response> {
 }
 fn text<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("").trim() }
 fn need_header(h: &HeaderMap) -> R<()> { if h.contains_key("x-yy") { Ok(()) } else { Err(err(403, "csrf", "请求来源不正确。", json!({}))) } }
-pub async fn me(State(a): State<S>, h: HeaderMap) -> R { let n: i64 = a.db().query_row("SELECT count(*) FROM users", [], |r| r.get(0))?; let u = who(&a, &h); Ok(Json(json!({"setup": n == 0, "user": u.map(|u| json!({"id": u.id, "name": u.name, "admin": u.admin, "points": u.points})), "live": crate::live::clips(&a)}))) }
+pub async fn me(State(a): State<S>, h: HeaderMap, act: Option<axum::Extension<Acting>>) -> R { let n: i64 = a.db().query_row("SELECT count(*) FROM users", [], |r| r.get(0))?; let u = act.map(|x| x.0.0).or_else(|| who(&a, &h)); Ok(Json(json!({"setup": n == 0, "user": u.map(|u| json!({"id": u.id, "name": u.name, "admin": u.admin, "points": u.points})), "live": crate::live::clips(&a)}))) }
 /// 首次使用：凭服务器上生成的初始化码建管理员，避免公网上被人抢先注册
 pub async fn setup(State(a): State<S>, h: HeaderMap, Json(b): Json<Value>) -> R<Response> {
     need_header(&h)?;
@@ -202,8 +206,17 @@ pub async fn login(State(a): State<S>, h: HeaderMap, Json(b): Json<Value>) -> R<
 pub async fn logout(State(a): State<S>, h: HeaderMap) -> R<Response> { need_header(&h)?; if let Some(t) = cookie(&h) { a.db().execute("DELETE FROM sessions WHERE token=?", [hash(&t)])?; } Ok(([(header::SET_COOKIE, "yy_session=; Path=/; Max-Age=0")], Json(json!({"ok": true}))).into_response()) }
 pub async fn users(Admin(_): Admin, State(a): State<S>) -> R { let db = a.db(); let mut q = db.prepare("SELECT u.id,u.name,u.admin,u.points,u.created,u.off,(SELECT count(*) FROM projects p WHERE p.owner=u.id AND p.deleted=0) FROM users u ORDER BY u.created")?; let v: Vec<Value> = q.query_map([], |r| Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "admin": r.get::<_, bool>(2)?, "points": r.get::<_, i64>(3)?, "created": r.get::<_, i64>(4)?, "off": r.get::<_, bool>(5)?, "films": r.get::<_, i64>(6)?})))?.collect::<std::result::Result<_, _>>()?; Ok(Json(json!(v))) }
 pub async fn add_user(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) -> R { Ok(Json(json!({"id": create_user(&a, text(&b, "name"), text(&b, "password"), b["admin"] == true, false)?}))) }
-/// 改角色、停用或恢复。不能动自己，所以任何时候都至少有一位能用的管理员
-pub async fn edit_user(Admin(me): Admin, State(a): State<S>, axum::extract::Path(id): axum::extract::Path<String>, Json(b): Json<Value>) -> R {
+/// 改用户名：自己改自己的，管理员可以改别人的
+fn rename(a: &App, id: &str, name: &str) -> R<()> {
+    if name.is_empty() || name.chars().count() > 40 { return Err(bad("请填写 1 到 40 个字的用户名。")) } let db = a.db();
+    if db.query_row("SELECT 1 FROM users WHERE name=? AND id<>?", [name, id], |_| Ok(())).optional()?.is_some() { return Err(bad("这个用户名已经有人用了。")) }
+    if db.execute("UPDATE users SET name=? WHERE id=?", [name, id])? == 0 { return Err(gone()) } Ok(())
+}
+/// 改名、改角色、停用或恢复。角色和停用不能动自己，所以任何时候都至少有一位能用的管理员
+pub async fn edit_user(me: User, State(a): State<S>, axum::extract::Path(id): axum::extract::Path<String>, Json(b): Json<Value>) -> R {
+    if !me.admin && id != me.id { return Err(err(403, "admin", "只有管理员可以使用这里。", json!({}))) }
+    if b["name"].is_string() { rename(&a, &id, text(&b, "name"))?; if b["admin"].is_null() && b["off"].is_null() { return Ok(Json(json!({"ok": true}))) } }
+    if !me.admin { return Err(err(403, "admin", "只有管理员可以使用这里。", json!({}))) }
     if id == me.id { return Err(bad("不能改自己的角色，也不能停用自己。请让另一位管理员来改。")) }
     let mut db = a.db(); let tx = db.transaction()?; let mut n = 0;
     if let Some(v) = b["admin"].as_bool() { n += tx.execute("UPDATE users SET admin=? WHERE id=?", params![v, id])? }
@@ -216,7 +229,8 @@ pub async fn del_user(Admin(me): Admin, State(a): State<S>, axum::extract::Path(
     let list: Vec<String> = { let db = a.db(); if db.query_row("SELECT 1 FROM users WHERE id=?", [&id], |_| Ok(())).optional()?.is_none() { return Err(gone()) } let mut q = db.prepare("SELECT id FROM projects WHERE owner=?")?; q.query_map([&id], |r| r.get(0))?.collect::<std::result::Result<_, _>>()? };
     busy(&a, "SELECT count(*) FROM segments s JOIN jobs j ON j.id=s.job WHERE j.user=? AND s.status IN ('queued','submitting','running','unknown')", &id)?; busy(&a, "SELECT count(*) FROM exports WHERE user=? AND status IN ('queued','running')", &id)?;
     for p in &list { purge(&a, &id, p)? }
-    let mut db = a.db(); let tx = db.transaction()?; for q in ["DELETE FROM ledger WHERE user=?", "DELETE FROM quotes WHERE user=?", "DELETE FROM users WHERE id=?"] { tx.execute(q, [&id])?; } tx.commit()?; Ok(Json(json!({"ok": true})))
+    { let mut db = a.db(); let tx = db.transaction()?; for q in ["DELETE FROM ledger WHERE user=?", "DELETE FROM quotes WHERE user=?", "DELETE FROM users WHERE id=?"] { tx.execute(q, [&id])?; } tx.commit()?; }
+    let _ = tokio::spawn(crate::engine::mate_forget(a.clone(), id)).await; Ok(Json(json!({"ok": true})))
 }
 fn busy(a: &App, q: &str, id: &str) -> R<()> { if a.db().query_row(q, [id], |r| r.get::<_, i64>(0))? > 0 { Err(bad("还有镜头或成片正在生成，等它做完再删。")) } else { Ok(()) } }
 /// 把一部影片彻底删掉：记录、版本、素材和导出文件。别的影片还在用的素材留下
@@ -265,10 +279,10 @@ pub(crate) mod tests {
     #[tokio::test] async fn members_come_and_go() {
         let (a, d) = app(); let me = create_user(&a, "a", "12345678", true, true).unwrap(); let id = create_user(&a, "b", "12345678", false, false).unwrap(); let boss = || Admin(User { id: me.clone(), name: "a".into(), admin: true, points: 0 });
         let p = |x: &str| axum::extract::Path(x.to_string());
-        assert!(edit_user(boss(), State(a.clone()), p(&me), Json(json!({"off": true}))).await.is_err()); assert!(del_user(boss(), State(a.clone()), p(&me)).await.is_err());
+        assert!(edit_user(boss().0, State(a.clone()), p(&me), Json(json!({"off": true}))).await.is_err()); assert!(del_user(boss(), State(a.clone()), p(&me)).await.is_err());
         let mut h = HeaderMap::new(); h.insert("x-yy", "1".parse().unwrap()); let r = login(State(a.clone()), h.clone(), Json(json!({"name": "b", "password": "12345678"}))).await.unwrap();
         let mut c = HeaderMap::new(); c.insert(header::COOKIE, r.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().parse().unwrap()); assert!(who(&a, &c).is_some());
-        edit_user(boss(), State(a.clone()), p(&id), Json(json!({"off": true}))).await.map(|_| ()).unwrap(); assert!(who(&a, &c).is_none()); assert_eq!(login(State(a.clone()), h, Json(json!({"name": "b", "password": "12345678"}))).await.unwrap_err().0, StatusCode::FORBIDDEN);
+        edit_user(boss().0, State(a.clone()), p(&id), Json(json!({"off": true}))).await.map(|_| ()).unwrap(); assert!(who(&a, &c).is_none()); assert_eq!(login(State(a.clone()), h, Json(json!({"name": "b", "password": "12345678"}))).await.unwrap_err().0, StatusCode::FORBIDDEN);
         new_project(&a.db(), &id, &Doc::blank()).unwrap(); del_user(boss(), State(a.clone()), p(&id)).await.map(|_| ()).unwrap();
         for t in ["projects", "snapshots"] { assert_eq!(a.db().query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).unwrap(), 0) } std::fs::remove_dir_all(d).unwrap();
     }

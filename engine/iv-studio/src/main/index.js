@@ -14,6 +14,7 @@ import { createGuard } from './incognitoguard'
 import { GUARD_KEYS, publicGuard } from '../service/incognitoguard'
 import { ACTIVITY_FOLDER, markUndone, pruneActivity, readActivity } from '../service/activity'
 import { setupChat } from './chat'
+import { setupMates } from './mate'
 import { ATTACH_EXTENSIONS, undoEditChange } from '../service/agentchat'
 import { Edits, FORMATS, LOUDNESS, titleFont } from '../service/edits'
 import { EditGen } from '../service/editgen'
@@ -758,7 +759,7 @@ app.whenReady().then(() => {
   })
   handle('library:toEdit', async (item, editId = null) => putOnEdit(await localCopy(item.file), item.label.slice(0, 60), editId, item.type === 'video' ? 'iv' : item.type))
   // ---------- Shinobi: the agent-driven editor (OpenKatana engine), and face likeness ----------
-  const shinobi = new Shinobi({ dataDir: DATA, ffmpegDir: path.dirname(edits.ffmpeg), onLog: (line) => send('shinobi:log', line) })
+  const shinobi = new Shinobi({ dataDir: DATA, ffmpegDir: path.dirname(edits.ffmpeg), fontFile: edits.fontFile, onLog: (line) => send('shinobi:log', line) })
   const briefFile = (id) => path.join(shinobi.projectDir(id), 'iv-brief.md')
   handle('shinobi:status', () => shinobi.status())
   handle('shinobi:install', () => shinobi.install())
@@ -903,6 +904,8 @@ app.whenReady().then(() => {
   handle('edits:interchange', (id, opts = {}) => exportInterchange(edits.get(id), path.join(videosDir(), 'Edits'), { zip: opts.zip !== false, clean: incogData.cleanExport }))
   handle('edits:filmstrip', (file, duration) => edits.filmstrip(file, duration))
   handle('edits:peaks', (file) => edits.peaks(file))
+  // the quiet stretches of a clip's file, for the editor's Trim silences (silence.js)
+  handle('edits:silences', (file, opts) => edits.silences(file, opts))
   // New footage from inside an edit (extend, fill/bridge, retake): placeholders on the timeline until each lands.
   const editgen = new EditGen({ edits, studio: () => studio, localCopy, onChange: (id) => send('editgen:changed', { id, gens: editgen.view(id) }) })
   const genEdits = new Set(editgen.openEdits().map((x) => x.id))
@@ -1076,8 +1079,31 @@ app.whenReady().then(() => {
     return s
   })
 
+  // The tools the assistant works with run in their own process (mcp/server.js): tell it where this app's Videos
+  // folder is, so what it exports lands beside what the editor exports and can be downloaded the same way
+  try {
+    process.env.IV_STUDIO_VIDEOS = app.getPath('videos')
+  } catch {
+    /* a computer without a Videos folder: the server finds its own */
+  }
   // The chat assistant (chat.js)
-  const chatRoom = setupChat({ handle, send, dataDir: DATA, settings: () => readSettings(BASE), saveSettings: (patch) => writeSettings(patch, BASE), mcp: mcpCommand, studio: () => studio, voices: () => voices, edits, pending, context: () => chatContext })
+  const chatRoom = setupChat({ handle, send, dataDir: DATA, settings: () => readSettings(BASE), saveSettings: (patch) => writeSettings(patch, BASE), mcp: mcpCommand, studio: () => studio, voices: () => voices, edits, pending, context: () => chatContext, onGone: (fn) => (ipcMain.gone = fn), person: () => ipcMain.person?.() || null, sendTo: ipcMain.sendTo ? (user, channel, payload) => guard?.sendBlocked(channel) || ipcMain.sendTo(user, channel, payload) : null })
+  // The members' assistant (mate.js). It has nothing of the studio's, so Incognito and its lock are not its business.
+  if (ipcMain.tellMate)
+    setupMates({
+      handle: (channel, fn) =>
+        ipcMain.handle(channel, async (_e, ...args) => {
+          try {
+            return { ok: true, value: (await fn(...args)) ?? null }
+          } catch (err) {
+            return { ok: false, error: err.message }
+          }
+        }),
+      person: () => ipcMain.person(),
+      tell: (who, msg) => ipcMain.tellMate(who, msg),
+      root: path.join(process.env.YY_ENGINE_DATA, 'mates'),
+      settings: () => readSettings(BASE)
+    })
   // Overnight batches (batches.js): when every shot of one is done its takes are checked, the reel is cut and the report
   // goes into the chat that asked for it
   const batches = new Batches({ dir: path.join(DATA, 'batches') })
@@ -1205,7 +1231,7 @@ app.whenReady().then(() => {
       const newest = [...jobs].reverse().find((j) => j.plan?.engine || j.plan?.request) || {}
       const engine = newest.plan?.engine || req.engine || null
       const takes = lastRun ? lastRun.outputs.filter((o) => o.kind === 'preview' && o.url).slice(0, 4).map((o) => ({ url: o.url, candidate: o.candidate })) : []
-      return { ...p, jobCount: jobs.length, cover: (finals.at(-1) || previews.at(-1))?.url || null, coverPicture: picked, coverPicked: !!picked, finals: finals.length, previews: previews.length, running: jobs.some((j) => jobInFlight(j)), mode: req.mode || null, character: req.character || 'none', aspect: req.aspect || null, takes, engine, seconds: newest.plan?.resolved?.seconds || null }
+      return { ...p, jobCount: jobs.filter((j) => j.kind === 'previews').length || jobs.length, cover: (finals.at(-1) || previews.at(-1))?.url || null, coverPicture: picked, coverPicked: !!picked, finals: finals.length, previews: previews.length, running: jobs.some((j) => jobInFlight(j)), mode: req.mode || null, character: req.character || 'none', aspect: req.aspect || null, takes, engine, seconds: newest.plan?.resolved?.seconds || null }
     })
   )
   // Sequences: shots that carry on from each other, laid back to back in an edit (Workflows → Sequences; sequence.js)
