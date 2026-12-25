@@ -1,3 +1,4 @@
+import Gated from './Gated'
 import { useAgentDone } from '../agentFollow'
 import { useEffect, useRef, useState } from 'react'
 import { openItem } from './ToolItem'
@@ -632,7 +633,16 @@ export function ProjectPage({ named, missing, productionId, notify, go, openShot
         <button role="tab" aria-selected={tab === 'files'} className={`proj-tab ${tab === 'files' ? 'on' : ''}`} onClick={() => setTab('files')}>
           Files <span className="proj-tab-n mono">{(v.files || []).length}</span>
         </button>
+        <button role="tab" aria-selected={tab === 'crew'} className={`proj-tab ${tab === 'crew' ? 'on' : ''}`} onClick={() => setTab('crew')}>
+          剧组
+        </button>
       </div>
+      {tab === 'crew' &&
+        (t.shots ? (
+          <CrewCard v={v} act={act} onWatch={() => (setTab('steps'), setStep('watch'))} />
+        ) : (
+          <p className="dim crew-wait">导演、美术、配乐、审片员和剪辑师都在这里。他们照着分镜干活，先在“步骤”里把分镜排出来。</p>
+        ))}
       {tab === 'files' && <ProjectFiles v={v} notify={notify} onChanged={load} />}
       {tab === 'steps' && (
         <>
@@ -1418,8 +1428,15 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
         <LookbookBox value={v.look?.lookbook || null} onChange={(lookbook) => saveLook({ lookbook })} writer={slate?.writer} />
       </div>
 
-      <details className="wiz-more">
-        <summary className="mono small">Props (optional)</summary>
+        </>
+      )
+    },
+    {
+      key: 'props',
+      icon: 'spark',
+      node: (
+        <>
+          <h2 className="wiz-q">Props (optional)</h2>
         <p className="small dim">Things that matter to the story, like a car or a ring. Their description and picture go into every shot that names them.</p>
         <div className="wiz-places">
           {v.props.map((x, i) => (
@@ -1436,7 +1453,6 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
             + Add a prop
           </button>
         </div>
-      </details>
         </>
       )
     }
@@ -2080,12 +2096,10 @@ function AdLanes({ v, act, characters, face, film, setStep, onOpen, onTakes }) {
             <button className="lora-chip-x" aria-label="Next shot" disabled={sel >= shots.length - 1} onClick={() => setSel(sel + 1)}>
               ›
             </button>
-            {vertical && (
-              <button className={`wiz-switch small ${safe ? 'on' : ''}`} role="switch" aria-checked={safe} onClick={() => setSafe(!safe)}>
-                <span className="wiz-switch-knob" aria-hidden="true" />
-                Safe zones
-              </button>
-            )}
+            <button className={`wiz-switch small ${vertical && safe ? 'on' : ''}`} role="switch" aria-checked={vertical && safe} disabled={!vertical} title={vertical ? undefined : '安全区只用于竖屏广告'} onClick={() => setSafe(!safe)}>
+              <span className="wiz-switch-knob" aria-hidden="true" />
+              Safe zones{vertical ? '' : '（竖屏才有）'}
+            </button>
           </div>
         </aside>
       </div>
@@ -2291,13 +2305,12 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
       {everything ? (
         <FilmSettings v={v} act={act} />
       ) : (
-        <details className="wiz-more wiz-more-settings">
+        <details className="wiz-more wiz-more-settings" open>
           <summary className="mono small">More settings</summary>
           <FilmSettings v={v} act={act} />
         </details>
       )}
       <FilmModels v={v} act={act} />
-      <CrewCard v={v} act={act} onWatch={() => setStep('watch')} />
       {film && paidLater.length > 0 && <p className="small dim">{paidLater.length === 1 ? 'One shot is' : `${paidLater.length} shots are`} picked for a paid model. Film it shows {paidLater.length === 1 ? 'its price' : 'their prices'} first, in one confirm, then {paidLater.length === 1 ? 'it films' : 'they film'} through the queue: one take each, final as it is.</p>}
       {b?.sketchError && !film && <p className="small pink">Sketches: {b.sketchError}</p>}
       {!film && notDrawn.length > 0 && (
@@ -2344,8 +2357,8 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
             </span>
             <span className="mono small dim">{clock(sc.shots.reduce((n, s) => n + s.seconds, 0))}</span>
             {sc.stale && <span className="mono small pink">script changed</span>}
-            {film && sc.shots.some((s) => s.prompt && !s.projectId && s.state?.status === 'ready') && (
-              <button className="link-btn mono small" onClick={() => filmIt(sc.id)}>
+            {film && (
+              <button className="link-btn mono small" disabled={!sc.shots.some((s) => s.prompt && !s.projectId && s.state?.status === 'ready')} title={sc.shots.some((s) => s.prompt && !s.projectId && s.state?.status === 'ready') ? undefined : '这一场没有等着拍的镜头'} onClick={() => filmIt(sc.id)}>
                 Film this scene
               </button>
             )}
@@ -2712,11 +2725,12 @@ function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, 
             </span>
           </div>
         )}
-        {(speaker || sh.line) && (
+        {(
           <span className="wiz-line-again">
+            {!speaker && !sh.line && <span className="small dim">先选谁说话，再用录音。</span>}
             <button
               className="link-btn mono small"
-              disabled={!!working}
+              disabled={!!working || (!speaker && !sh.line)}
               title="A recording of the line (your own voice, an actor, a take from elsewhere). The shot lip-syncs to it."
               onClick={busy('record', async () => {
                 const files = await window.ivstudio.files.pick('audio')
@@ -2802,22 +2816,6 @@ function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, 
             onRestore={(index) => act(() => P().restorePrompt(v.id, sceneId, sh.id, index), 'The earlier prompt is back.')}
           />
         </div>
-        <div className="shot-fine-row">
-          {/* GitHub #35: every one of Create's controls for this shot; its takes come back here */}
-          {sh.prompt && toCreate && !['rendering', 'finishing'].includes(st.status) && (
-            <button
-              className="btn btn-small wiz-to-create"
-              disabled={!!working}
-              title="Opens Create with everything Film it would use. Change anything there; the takes come back to this storyboard."
-              onClick={busy('create', async () => {
-                const r = await act(() => P().createRequest(v.id, sh.id, { fromSketch }))
-                if (r?.projectId) toCreate(r)
-              })}
-            >
-              {working === 'create' ? 'Getting it ready…' : 'Open in Create'}
-            </button>
-          )}
-        </div>
       </>
     )
   }
@@ -2890,6 +2888,23 @@ function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, 
                 </button>
               </>
             )}
+            {/* GitHub #35: every one of Create's controls for this shot; its takes come back here */}
+            {toCreate && (
+              <Gated
+                notify={notify}
+                why={!sh.prompt ? '先写好这个镜头的提示词。' : ['rendering', 'finishing'].includes(st.status) && '正在拍，等它拍完。'}
+                className="btn btn-small wiz-to-create"
+                disabled={!!working}
+                title="Opens Create with everything Film it would use. Change anything there; the takes come back to this storyboard."
+                onClick={busy('create', async () => {
+                  const r = await act(() => P().createRequest(v.id, sh.id, { fromSketch }))
+                  if (r?.projectId) toCreate(r)
+                })}
+              >
+                {working === 'create' ? 'Getting it ready…' : 'Open in Create'}
+              </Gated>
+            )}
+            {!film && <span className="small dim">要拍这个镜头，到“拍摄”这一步。</span>}
             {st.error && <p className="small pink">{st.error}</p>}
             {!film && sh.sketchError && !sh.sketch && !sh.sketchSet && <p className="small pink">Not sketched: {sh.sketchError}</p>}
             {!film && sh.sketchEnNote && <p className="small dim">{sh.sketchEnNote}</p>}

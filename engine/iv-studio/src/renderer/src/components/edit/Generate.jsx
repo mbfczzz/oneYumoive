@@ -9,10 +9,10 @@ import { editPoints, VIDEO_EDITS } from '../../../../service/videoedits'
 // lands.
 
 // A small right-click menu at the pointer. items: [{ label, hint, onClick, disabled }]
-export function ContextMenu({ x, y, items, onClose }) {
+export function ContextMenu({ x, y, above, from, items, onClose }) {
   useEffect(() => {
-    const close = () => onClose()
-    const esc = (e) => e.key === 'Escape' && onClose()
+    const close = (e) => !from?.contains(e.target) && onClose()
+    const esc = (e) => e.key === 'Escape' && (onClose(), from?.focus())
     window.addEventListener('pointerdown', close)
     window.addEventListener('keydown', esc)
     return () => {
@@ -25,15 +25,25 @@ export function ContextMenu({ x, y, items, onClose }) {
   const [at, setAt] = useState({ left: x, top: y })
   useLayoutEffect(() => {
     const r = ref.current.getBoundingClientRect()
-    setAt({ left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)), top: Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) })
+    setAt({ left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)), top: above != null && y + r.height > window.innerHeight - 8 ? Math.max(8, above - r.height) : Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) })
+    // opened from a button: the keyboard goes on in the menu
+    if (from) ref.current.querySelector('button:not([aria-disabled])')?.focus()
   }, [x, y])
+  const walk = (e) => {
+    if (!['ArrowDown', 'ArrowUp', ' ', 'Enter'].includes(e.key)) return
+    e.nativeEvent.stopPropagation()
+    if (!e.key.startsWith('Arrow')) return
+    e.preventDefault()
+    const l = [...ref.current.querySelectorAll('button')]
+    l[(l.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1) + l.length) % l.length]?.focus()
+  }
   return (
-    <div ref={ref} className="tl-menu" style={at} onPointerDown={(e) => e.stopPropagation()}>
+    <div ref={ref} className="tl-menu" role="menu" style={at} onKeyDown={walk} onPointerDown={(e) => e.stopPropagation()}>
       {items.map((it, i) =>
         it === '-' ? (
           <div key={i} className="tl-menu-sep" />
         ) : (
-          <button key={i} className="tl-menu-item" disabled={it.disabled} onClick={() => (onClose(), it.onClick())}>
+          <button key={i} role="menuitem" className={`tl-menu-item${it.disabled ? ' off' : ''}`} aria-disabled={it.disabled || undefined} onClick={() => !it.disabled && (onClose(), it.onClick())}>
             <span>{it.label}</span>
             {it.hint && <span className="mono small dim">{it.hint}</span>}
           </button>

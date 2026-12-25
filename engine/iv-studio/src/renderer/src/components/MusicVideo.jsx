@@ -1059,7 +1059,7 @@ function ScenePanel({ v, s, i, n, setSel, live, busy, run, edit, id, notify, fac
             </div>
           </Step>
 
-          <details className="mv-scene-more">
+          <details className="mv-scene-more" open>
             <summary className="mono small">
               <b>More</b> <span className="dim">· references in this scene, split or join scenes</span>
             </summary>

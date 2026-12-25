@@ -85,13 +85,12 @@ function EditRow({ e, full, openEdit, notify, onCover, reload }) {
         <Strip full={full} seconds={e.seconds} />
       </div>
       <div className="pk-edit-actions">
-        {exported ? (
+        <button className={`btn ${exported ? '' : 'btn-primary'}`} onClick={() => openEdit(e.id)}>
+          Open
+        </button>
+        {exported && (
           <button className="btn" onClick={showFile}>
             Show file
-          </button>
-        ) : (
-          <button className="btn btn-primary" onClick={() => openEdit(e.id)}>
-            Open
           </button>
         )}
         <button className="btn pk-edit-more" aria-expanded={more} onClick={() => setMore(!more)}>
@@ -100,11 +99,6 @@ function EditRow({ e, full, openEdit, notify, onCover, reload }) {
       </div>
       {more && (
         <div className="pk-edit-extra">
-          {exported && (
-            <button className="btn" onClick={() => openEdit(e.id)}>
-              Open it
-            </button>
-          )}
           <button className="btn" onClick={onCover}>
             Change the cover
           </button>

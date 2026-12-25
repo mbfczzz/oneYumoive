@@ -423,13 +423,19 @@ function RenderTray({ queue, setQueue, notify, renders, onOpen, onCancel, onDism
   const lined = queue.items.filter((i) => i.status === 'waiting').length
   const asks = queue.items.filter((i) => i.status === 'needs_ok').length // held until the person says yes: nothing is charged before that
   const none = !renders.length && !queue.items.length
-  const label = none ? '' : [asks && `${asks} 个等你确认`, running.length && `${running.length} 个生成中`, lined && `${lined} 个排队中`, ready.length && `${ready.length} 个已完成`, !running.length && !ready.length && renders.length && `${renders.length} 个已停止`].filter(Boolean).join(' · ') || `${queue.items.length} 条记录`
+  const label = none ? '任务' : [asks && `${asks} 个等你确认`, running.length && `${running.length} 个生成中`, lined && `${lined} 个排队中`, ready.length && `${ready.length} 个已完成`, !running.length && !ready.length && renders.length && `${renders.length} 个已停止`].filter(Boolean).join(' · ') || `${queue.items.length} 条记录`
   // 状态胶囊放在主站顶栏里（web/js/studio.js 的 tray），这里只管把文字报出去
   useEffect(() => {
     window.__yyTray = { label, busy: running.length > 0, open, toggle: () => setOpen((o) => !o) }
     window.dispatchEvent(new CustomEvent('yy:tray'))
   }, [label, running.length, open])
-  if (none) return null
+  if (none) return open ? (
+    <div className="render-tray open" ref={box}>
+      <div className="render-tray-list" role="list" aria-label="Your renders">
+        <p className="small dim render-tray-none">现在没有正在做的，也没有排队的。生成图片、视频、声音或导出时，进度都在这里看。</p>
+      </div>
+    </div>
+  ) : null
   const canStop = (r) => isRunning(r) && (r.kind === 'image' || r.kind === 'video' || r.kind === 'jobs')
   const words = (s) => (s.stage === 'done' ? 'Ready' : s.stage === 'failed' ? 'Stopped' : s.stage === 'running' ? `${s.count > 1 ? `${s.done} of ${s.count} · ` : ''}${s.pct ? `${s.pct}%` : 'Rendering'}` : `Waiting${s.position ? ` · ${s.position} in line` : ''}`)
   return (

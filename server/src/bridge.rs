@@ -57,7 +57,7 @@ async fn audio_ready(State(a): State<S>, h: HeaderMap) -> O { if !auth(&a, &h) {
 fn ticket(a: &App, rid: &str) -> Value { let u = a.engine.bridge_url(&format!("/req/{rid}")); json!({"request_id": rid, "status_url": format!("{u}/status"), "response_url": u, "cancel_url": format!("{u}/cancel")}) }
 async fn queue(State(a): State<S>, P(ep): P<String>, h: HeaderMap, Json(i): Json<Value>) -> O {
     if !auth(&a, &h) { return no(401, "口令不对") } if !relay::on(&a) { return no(403, "还没有接入中转站") }
-    if ep == AUDIO { let Some(m) = relay::studio_audio(&a).await else { return no(422, NO_AUDIO) }; return match relay::submit(&a, "/v1/audio/generations", &audio(&m, &i), &token(16)).await { Ok(t) => yes(ticket(&a, &format!("a_{t}"))), Err(e) if e == relay::UNSURE => no(502, e), Err(e) => no(422, e) } }
+    if ep == AUDIO { let Some(m) = relay::studio_audio(&a).await else { return no(422, NO_AUDIO) }; return match relay::submit(&a, "/v1/audio/generations", &audio(&m, &i), &token(16)).await { Ok(t) => { let id = format!("a_{t}"); note(&a, &id, "s_audio", &m, &i); yes(ticket(&a, &id)) } Err(e) if e == relay::UNSURE => no(502, e), Err(e) => no(422, e) } }
     let m = match ep.as_str() { EDIT => relay::studio_edit(&a).await, UPSCALE => relay::studio_upscale(&a).await, _ => relay::studio_model(&a, &ep).await };
     let Some(m) = m else { return no(403, "你的中转站里没有这个模型，请在工作室换一个，或先在中转站上架") };
     let (path, b, n) = match body(&m, &ep, &i) { Ok(x) => x, Err(e) => return no(422, e) };
@@ -65,10 +65,13 @@ async fn queue(State(a): State<S>, P(ep): P<String>, h: HeaderMap, Json(i): Json
         let id = format!("i_{}", token(12)); DRAW.lock().unwrap().insert(id.clone(), None); let (a, k) = (a.clone(), id.clone());
         tokio::spawn(async move { let r = futures_util::future::join_all((0..n).map(|x| { let (a, b, k) = (&a, &b, format!("{k}-{x}")); async move { relay::submit(a, path, b, &k).await } })).await; let ok: Vec<String> = r.iter().filter_map(|x| x.clone().ok()).collect(); let r = if ok.is_empty() { Err(r[0].clone().unwrap_err()) } else { Ok(ok) }; DRAW.lock().unwrap().insert(k, Some(r)); }); id
     } else { match relay::submit(&a, path, &b, &token(16)).await { Ok(t) => format!("v_{t}"), Err(e) if e == relay::UNSURE => return no(502, e), Err(e) => return no(422, e) } };
-    yes(ticket(&a, &rid))
+    note(&a, &rid, match ep.as_str() { EDIT => "s_edit", UPSCALE => "s_upscale", _ if m["modality"] == "image" => "s_image", _ => "s_video" }, m["id"].as_str().unwrap_or(""), &i); yes(ticket(&a, &rid))
 }
+/// 工作室的生成也进后台的生成记录
+fn note(a: &App, id: &str, kind: &str, model: &str, i: &Value) { crate::admin::began(a, crate::admin::Call { id, user: "", project: "", kind, model, title: ["prompt", "text"].iter().find_map(|k| i[*k].as_str()).unwrap_or(""), points: 0 }) }
 /// None：还在做
-async fn state(a: &App, rid: &str) -> Option<Result<Value, String>> {
+pub async fn state(a: &App, rid: &str) -> Option<Result<Value, String>> { let r = look(a, rid).await?; crate::admin::ended(a, rid, r.as_ref().map(|_| ()).map_err(|e| e.as_str())); Some(r) }
+async fn look(a: &App, rid: &str) -> Option<Result<Value, String>> {
     let pic = rid.starts_with("i_"); let ids = if pic { match DRAW.lock().unwrap().get(rid) { None => return Some(Err(relay::UNSURE.into())), Some(None) => return None, Some(Some(Err(e))) => return Some(Err(e.clone())), Some(Some(Ok(l))) => l.clone() } } else { vec![rid.strip_prefix("v_").or(rid.strip_prefix("a_"))?.to_string()] };
     let (mut out, mut bad) = (vec![], None); for i in ids { match relay::check(a, &i).await { Task::Wait => return None, Task::Bad(e) => bad = Some(e), Task::Done { urls, .. } => out.extend(urls) } }
     if out.is_empty() { return Some(Err(bad.unwrap_or_default())) }
@@ -100,11 +103,11 @@ async fn acting(State(a): State<S>, mut r: Request, next: axum::middleware::Next
     use axum::response::IntoResponse; let h = r.headers();
     if h.get("x-engine-token").and_then(|v| v.to_str().ok()) != Some(a.engine.token.as_str()) { return err(401, "login", "口令不对。", json!({})).into_response() }
     let u = h.get("x-yy-user").and_then(|v| v.to_str().ok()).and_then(|id| user_of(&a, id)); let Some(u) = u else { return err(403, "off", "这个账号已经不能用了。", json!({})).into_response() };
-    if ["/setup", "/login", "/logout"].iter().any(|x| r.uri().path().ends_with(x)) || r.uri().path().contains("/assistant") { return gone().into_response() }
+    if { let p = r.uri().path(); let p = p.strip_prefix("/site").unwrap_or(p); ["/setup", "/login", "/logout"].contains(&p) || p.starts_with("/assistant") } { return gone().into_response() }
     r.headers_mut().remove(axum::http::header::COOKIE); r.extensions_mut().insert(Acting(u)); next.run(r).await
 }
 pub fn router(a: S) -> axum::Router {
-    axum::Router::new().nest("/site", crate::api().layer(axum::middleware::from_fn_with_state(a.clone(), acting))).route("/text/models", get(text_models)).route("/text/chat/completions", post(text_chat)).route("/queue/yy/audio", get(audio_ready).post(async |s: State<S>, h: HeaderMap, j: Json<Value>| queue(s, P(AUDIO.into()), h, j).await)).route("/tools", get(tools)).route("/queue/{*ep}", post(queue)).route("/req/{r}/status", get(status)).route("/req/{r}", get(result)).route("/req/{r}/cancel", put(async || no(400, "中转站不支持中途取消"))).route("/rest/storage/upload/initiate", post(initiate)).route("/put/{n}", put(upload)).layer(axum::extract::DefaultBodyLimit::disable()).with_state(a)
+    axum::Router::new().nest("/site", crate::api().layer(axum::middleware::from_fn_with_state(a.clone(), crate::admin::watch)).layer(axum::middleware::from_fn_with_state(a.clone(), acting))).route("/text/models", get(text_models)).route("/text/chat/completions", post(text_chat)).route("/queue/yy/audio", get(audio_ready).post(async |s: State<S>, h: HeaderMap, j: Json<Value>| queue(s, P(AUDIO.into()), h, j).await)).route("/tools", get(tools)).route("/queue/{*ep}", post(queue)).route("/req/{r}/status", get(status)).route("/req/{r}", get(result)).route("/req/{r}/cancel", put(async || no(400, "中转站不支持中途取消"))).route("/rest/storage/upload/initiate", post(initiate)).route("/put/{n}", put(upload)).layer(axum::extract::DefaultBodyLimit::disable()).with_state(a)
 }
 
 #[cfg(test)]

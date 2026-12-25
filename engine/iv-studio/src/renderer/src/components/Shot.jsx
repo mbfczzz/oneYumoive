@@ -1,3 +1,4 @@
+import Gated from './Gated'
 import { useAgentDone } from '../agentFollow'
 import { askTool, useRelayTools } from '../relayRun'
 import { SIZES } from '../../../service/videoedits'
@@ -167,6 +168,7 @@ function VersionsCard({ run, finishes, notify, marks, onMark, onCompare, review,
   const state = (x) => (x.out?.url ? '' : x.job.status === 'error' ? 'error' : 'busy')
   // the sizes above this version's own that the relay's upscaler makes
   const upscaler = tools?.upscale
+  const notYet = v.job.status === 'error' ? '这一版没有做成，换一版再用。' : '等这一版做好就能用。'
   const short = Math.min(res.width || 0, res.height || 0)
   const larger = upscaler?.ready ? (upscaler.tiers || []).filter((t) => SIZES[t] > (SIZES[v.job.plan?.enhance?.resolution] || short)) : []
   async function enlarge(tier) {
@@ -257,11 +259,9 @@ function VersionsCard({ run, finishes, notify, marks, onMark, onCompare, review,
               下载
             </button>
           )}
-          {v.out?.url && (
-            <button className={`btn btn-small ${marks(markKey) ? 'on' : ''}`} onClick={() => onMark(versionOf(run, v.key, v.out.url, v.label))}>
-              {marks(markKey) ? 'Marked' : 'Mark'}
-            </button>
-          )}
+          <Gated notify={notify} why={!v.out?.url && notYet} className={`btn btn-small ${marks(markKey) ? 'on' : ''}`} onClick={() => onMark(versionOf(run, v.key, v.out.url, v.label))}>
+            {marks(markKey) ? '已加入对比' : '加入对比'}
+          </Gated>
           {v.out?.path && (
             <button className="btn btn-small" disabled={!!reviewing[`${f.id}:0`]} onClick={() => review(f, 0)}>
               {reviewing[`${f.id}:0`] ? 'Reviewing…' : 'Review'}
@@ -271,6 +271,11 @@ function VersionsCard({ run, finishes, notify, marks, onMark, onCompare, review,
             <button className="btn btn-small version-newpart" disabled={!!carrying} onClick={() => newPartOnly()} title="Save just the new part, without the source or the overlap, next to this file: for laying continuations end to end in an editor">
               {carrying === 'newpart' ? 'Cutting…' : 'New part only'}
             </button>
+          )}
+          {!(v.out?.path && larger.length > 0) && (
+            <Gated notify={notify} why={!v.out?.path ? notYet : !upscaler?.ready ? '中转站里还没有放大用的模型。' : '这一版已经是能做的最大尺寸。'}>
+              放大到…
+            </Gated>
           )}
           {v.out?.path && larger.length > 0 && (
             <select className="version-larger" value="" aria-label="放大" onChange={(e) => e.target.value && enlarge(e.target.value)}>
@@ -282,16 +287,14 @@ function VersionsCard({ run, finishes, notify, marks, onMark, onCompare, review,
               ))}
             </select>
           )}
-          {v.out?.url && shotFromVersion && (
-            <button className="btn btn-small version-carry" disabled={!!carrying} onClick={() => carryOn()} title="A new shot that picks up where this version ends">
+          {shotFromVersion && (
+            <Gated notify={notify} why={!v.out?.url && notYet} className="btn btn-small version-carry" disabled={!!carrying} onClick={() => carryOn()} title="A new shot that picks up where this version ends">
               {carrying === 'continue' ? 'Opening…' : 'Continue from this'}
-            </button>
+            </Gated>
           )}
-          {v.out?.url && (
-            <button className={`btn btn-small version-lastframe ${frameMenu ? 'on' : ''}`} disabled={!!carrying} onClick={() => setFrameMenu(!frameMenu)} aria-expanded={frameMenu}>
-              {carrying === 'frame' ? 'Reading the frame…' : '使用尾帧'}
-            </button>
-          )}
+          <Gated notify={notify} why={!v.out?.url && notYet} className={`btn btn-small version-lastframe ${frameMenu ? 'on' : ''}`} disabled={!!carrying} onClick={() => setFrameMenu(!frameMenu)} aria-expanded={frameMenu}>
+            {carrying === 'frame' ? 'Reading the frame…' : '使用尾帧'}
+          </Gated>
         </div>
         {frameMenu && v.out?.url && (
           <div className="lastframe-drawer">
@@ -582,7 +585,7 @@ export default function Shot({ named, missing, projectId, jobs: live, setJobs, n
                     {reviewing[`${run.id}:${o.candidate}`] ? 'Reviewing…' : 'Review'}
                   </button>
                   <button className={`link-btn mono small ${isMarked(`${run.id}:${o.candidate}`) ? 'pink' : ''}`} onClick={() => mark(versionOf(run, o.candidate, o.url, `#${o.candidate}`))}>
-                    {isMarked(`${run.id}:${o.candidate}`) ? 'Marked' : 'Mark'}
+                    {isMarked(`${run.id}:${o.candidate}`) ? '已加入对比' : '加入对比'}
                   </button>
                   <button className={`btn btn-small take-pick ${picked[run.id] === o.candidate ? 'btn-primary' : ''}`} onClick={() => pick(run, o.candidate)}>
                     {picked[run.id] === o.candidate ? 'Picked' : 'Pick'}
@@ -699,7 +702,11 @@ export default function Shot({ named, missing, projectId, jobs: live, setJobs, n
           </button>
         )}
         {runs.length > 0 && <SelectButton ms={ms} label="Select runs" />}
-        {marked.length === 1 && <span className="mono dim small">1 marked: mark another take, final or enhanced copy to compare</span>}
+        {marked.length < 2 && (
+          <Gated notify={notify} why={marked.length ? '已加入 1 条，再给另一条点“加入对比”。' : '先给两条视频点“加入对比”，就能并排看。'}>
+            Compare
+          </Gated>
+        )}
         {marked.length >= 2 && (
           <span className="compare-bar">
             <button className="btn btn-small btn-primary" onClick={() => setComparing(true)}>

@@ -35,11 +35,11 @@ const SHARE_HINT = {
 }
 
 // Effect controls: the selected clip's settings, or (nothing selected) the edit's format, markers and keys.
-export default function Inspector({ clip, media, meta, settings, markers, selMarker, onClip, onSettings, onMarkers, onSeek }) {
+export default function Inspector({ clip, media, meta, settings, markers, selMarker, wantsClip, onClip, onSettings, onMarkers, onSeek }) {
+  if (!clip && wantsClip) return <p className="small dim ed-insp ed-insp-none">先在时间线上点一个片段，这里就能改它的音量、淡入淡出、起止时间；点字幕片段可以改文字、位置和颜色。</p>
   if (!clip)
     return (
       <div className="ed-insp">
-        <p className="mono label">Edit settings</p>
         <span className="dim small">Format</span>
         <div className="segmented ed-seg">
           {Object.entries(meta.formats).map(([id, f]) => (

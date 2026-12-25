@@ -41,7 +41,9 @@ async fn sound_all(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json<
     let q = bridge::audio(&m, &json!({"prompt": if music { format!("纯音乐配乐，没有人声和歌词。{text}。整段约 {secs} 秒，情绪连贯，结尾自然收住。") } else { format!("只有音效，没有音乐，没有人说话：{text}。约 {secs} 秒。") }, "max_duration_seconds": secs})); let key = token(8);
     { let mut db = a.db(); let tx = db.transaction()?; if tx.execute("UPDATE users SET points=points-1 WHERE id=? AND points>=1", [&u.id])? == 0 { return Err(err(402, "points", "点数不够：需要 1 点。", json!({}))) } tx.execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,-1,?,?,?)", params![u.id, format!("{} · {}", p.doc.title, if music { "生成配乐" } else { "生成音效" }), format!("snd-{key}"), now()])?; tx.commit()?; }
     let aid = format!("ast_{}", token(10));
-    match sound_file(&a, "/v1/audio/generations", &q, &a.dir.join("assets"), &aid).await {
+    crate::admin::began(&a, crate::admin::Call { id: &aid, user: &u.id, project: &id, kind: if music { "music" } else { "fx" }, model: &m, title: text, points: 1 });
+    let r = sound_file(&a, "/v1/audio/generations", &q, &a.dir.join("assets"), &aid).await; crate::admin::ended(&a, &aid, r.as_ref().map(|_| ()).map_err(|e| e.as_str()));
+    match r {
         Ok((f, i)) => { let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("mp3").to_string(); media::add_asset(&a, &u.id, &id, "audio", &format!("{} {}", if music { "配乐" } else { "音效" }, text.chars().take(14).collect::<String>()), &ext, f.metadata()?.len(), &i, &aid)?; Ok(Json(json!({"id": aid, "meta": i}))) }
         Err(e) => { let mut db = a.db(); let tx = db.transaction()?; if tx.execute("INSERT OR IGNORE INTO ledger(user,delta,reason,ref,at) VALUES(?,1,'没有做成退回',?,?)", params![u.id, format!("refund-snd-{key}"), now()])? == 1 { tx.execute("UPDATE users SET points=points+1 WHERE id=?", [&u.id])?; } tx.commit()?; Err(oops(format!("{e}点数已退回。"))) }
     }

@@ -178,6 +178,10 @@ pub async fn create(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
 fn usual(a: &App, model: &str, kind: &str) -> Option<i64> { let l: Vec<i64> = a.db().prepare("SELECT s.updated-j.created FROM segments s JOIN jobs j ON j.id=s.job WHERE j.model=? AND (j.kind=? OR (?='video' AND j.kind IN ('redo','trial'))) AND s.status='done' AND s.external!='' ORDER BY s.updated DESC LIMIT 20").and_then(|mut q| q.query_map([model, kind, kind], |r| r.get(0))?.collect()).ok()?; let mut l = l; l.sort(); l.get(l.len() / 2).copied() }
 /// 模型编号 → 给人看的名字；中转站已经下架的就显示编号
 fn called(a: &App, id: &str) -> String { if id == "preview" { return "分镜预演".into() } a.kv("relay_models")["list"].as_array().and_then(|l| l.iter().find(|m| m["id"] == id)?["name"].as_str().map(String::from)).unwrap_or_else(|| id.into()) }
+/// 模型编号换成名字
+pub fn names(a: &App) -> impl Fn(&str) -> String { let l: HashMap<String, String> = a.kv("relay_models")["list"].as_array().map(|l| l.iter().filter_map(|m| Some((m["id"].as_str()?.to_string(), m["name"].as_str()?.to_string()))).collect()).unwrap_or_default(); move |id| if id == "preview" { "分镜预演".into() } else { l.get(id).cloned().unwrap_or_else(|| id.into()) } }
+/// 管理员替人停下还在排队的一段，点数照常退回
+pub fn stop_queued(a: &App, seg: &str) -> R<bool> { let st: Option<String> = a.db().query_row("SELECT status FROM segments WHERE id=?", [seg], |r| r.get(0)).optional()?; Ok(st.as_deref() == Some("queued") && finish(a, seg, "cancelled", "管理员停下了", "", "")?) }
 pub fn view(a: &App, user: &str, id: &str) -> R<Value> {
     let db = a.db();
     let mut j = db.query_row("SELECT id,project,kind,model,parent,parent_idx,spec,points,created FROM jobs WHERE id=? AND user=?", [id, user], |r| Ok(json!({"id": r.get::<_, String>(0)?, "project": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "model": r.get::<_, String>(3)?, "parent": r.get::<_, Option<String>>(4)?, "parent_idx": r.get::<_, Option<i64>>(5)?, "spec": serde_json::from_str::<Value>(&r.get::<_, String>(6)?).unwrap_or_default(), "points": r.get::<_, i64>(7)?, "created": r.get::<_, i64>(8)?}))).optional()?.ok_or_else(gone)?;
@@ -190,9 +194,10 @@ pub async fn get(u: User, State(a): State<S>, P(id): P<String>) -> R { Ok(Json(v
 pub async fn list(u: User, State(a): State<S>, P(id): P<String>) -> R { a.project(&u, &id)?; let ids: Vec<String> = { let db = a.db(); let mut q = db.prepare("SELECT id FROM jobs WHERE project=? AND user=? ORDER BY created DESC LIMIT 60")?; q.query_map([&id, &u.id], |r| r.get(0))?.collect::<Result<_, _>>()? }; Ok(Json(json!(ids.iter().map(|i| view(&a, &u.id, i)).collect::<R<Vec<_>>>()?))) }
 
 /// 结束一段。只有第一次有效：重复回调、轮询和取消同时到达时不会重复退点。
+/// 只有还在排队的才取消得了：查的时候在排队、动手时已经交出去的，照样算没取消
 fn finish(a: &App, seg: &str, status: &str, error: &str, asset: &str, note: &str) -> R<bool> {
     let mut db = a.db(); let tx = db.transaction()?;
-    if tx.execute("UPDATE segments SET status=?,error=?,asset=?,note=?,updated=? WHERE id=? AND status NOT IN ('done','failed','cancelled')", params![status, error, asset, note, now(), seg])? == 0 { return Ok(false) }
+    if tx.execute("UPDATE segments SET status=?,error=?,asset=?,note=?,updated=? WHERE id=? AND status NOT IN ('done','failed','cancelled') AND (?1<>'cancelled' OR status='queued')", params![status, error, asset, note, now(), seg])? == 0 { return Ok(false) }
     let (job, points, user, kind, parent, idx): (String, i64, String, String, Option<String>, Option<i64>) = tx.query_row("SELECT s.job,s.points,j.user,j.kind,j.parent,j.parent_idx FROM segments s JOIN jobs j ON j.id=s.job WHERE s.id=?", [seg], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
     if status != "done" && points > 0 && tx.execute("INSERT OR IGNORE INTO ledger(user,delta,reason,ref,at) VALUES(?,?,'未成片退回',?,?)", params![user, points, format!("refund-{seg}"), now()])? == 1 { tx.execute("UPDATE users SET points=points+? WHERE id=?", params![points, user])?; }
     if status == "done" && kind == "redo" { tx.execute("UPDATE segments SET candidate=? WHERE job=? AND idx=?", params![asset, parent, idx])?; }

@@ -246,7 +246,8 @@ async fn speak_all(u: User, State(a): State<S>, P(lid): P<String>, Json(b): Json
     let v = [Some(speech::voice_of(&p.doc, &l).to_string()), b["voice_id"].as_str().map(String::from)].into_iter().flatten().find(|v| all.contains(v)).ok_or_else(|| err(422, "voice", "先给这个角色选一个音色。", json!({})))?;
     let key = speech::audio_key(&p.doc, &l); let act = extra::acting(&p.doc, &l); let how = format!("{}，{}，{}{}", plan::lang_name(&p.doc.lang_of(&l)), l.tone, match l.speed.as_str() { "slow" => "慢速", "fast" => "稍快", _ => "自然语速" }, if act.is_empty() { String::new() } else { format!("。表演要求：{act}。只演出来，不要念出这些说明") });
     let mut q = json!({"model": m, "input": l.text.trim(), "instructions": how}); if v != "默认音色" { q["voice"] = json!(v) } let fail = |e: String| err(422, "voice", format!("配音没有成功。{e}"), json!({}));
-    let aid = format!("ast_{}", token(10)); let (f, i) = extra::sound_file(&a, "/v1/audio/speech", &q, &a.dir.join("assets"), &aid).await.map_err(fail)?; let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("mp3").to_string();
+    let aid = format!("ast_{}", token(10)); crate::admin::began(&a, crate::admin::Call { id: &aid, user: &u.id, project: &p.id, kind: "voice", model: &m, title: &l.text, points: 0 });
+    let r = extra::sound_file(&a, "/v1/audio/speech", &q, &a.dir.join("assets"), &aid).await; crate::admin::ended(&a, &aid, r.as_ref().map(|_| ()).map_err(|e| e.as_str())); let (f, i) = r.map_err(fail)?; let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("mp3").to_string();
     media::add_asset(&a, &u.id, &p.id, "audio", &format!("配音 {}", l.text.chars().take(16).collect::<String>()), &ext, f.metadata()?.len(), &i, &aid)?;
     let p = a.edit(&u.id, &p.id, |d| if let Some(x) = d.lines.iter_mut().find(|x| x.id == lid) { x.audio = aid.clone(); x.audio_ms = i["ms"].as_i64().unwrap_or(0); x.audio_for = key; x.original_voice = false; x.heard = false })?; Ok(Json(p.view()))
 }

@@ -4,6 +4,7 @@ import { takeWords } from '../audio'
 import Stage from './Stage'
 import { ChoiceCard, Group, InOut, usePages } from './PageKit'
 import { ask } from './Confirm'
+import Gated from './Gated'
 import { ListSearch, MoreMenu, Track } from './AudioKit'
 import { startRender } from '../renders'
 
@@ -193,7 +194,6 @@ function SongRow({ song, edits, notify, sendToCreate, openEdit, reuse, remixThis
     done && { divider: true, label: '' },
     { label: song.remix ? 'Remix again' : 'Make another like this', onClick: () => reuse(song) },
     done && { label: 'Remix this song', onClick: () => remixThis(song) },
-    done && { label: 'Show file', onClick: () => window.ivstudio.files.reveal(song.file) },
     { label: 'Delete', danger: true, onClick: remove }
   ]
   return (
@@ -227,6 +227,12 @@ function SongRow({ song, edits, notify, sendToCreate, openEdit, reuse, remixThis
               Use in a shot
             </button>
           )}
+          <Gated notify={notify} why={!done && '做好以后才能放进剪辑。'} onClick={() => toEdit(null)}>
+            放进新剪辑
+          </Gated>
+          <Gated notify={notify} why={!done && '做好以后才能下载。'} onClick={() => window.ivstudio.files.reveal(song.file)}>
+            Show file
+          </Gated>
           {making && (
             <button className="btn btn-small" onClick={async () => (await M().cancel(song.id).catch((err) => notify(err.message)), reload())}>
               Stop

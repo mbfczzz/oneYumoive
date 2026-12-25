@@ -25,9 +25,12 @@ export const media = (u) => (u || '').replace(/^https?:\/\/[^/]+\/view\?/, '/stu
 export async function chat() { await ready(); frame.contentWindow.__yyOpen({ page: 'chat', flip: true }) }
 /** 顶栏的“助手”按钮：助手在等人回答时带一个点 */
 let talk = null
-function drawAsks() { if (!talk) return; const on = !!frame?.contentWindow?.__yyAsks; talk.classList.toggle('asks', on); talk.title = on ? '助手在等你回答' : ''; on ? talk.setAttribute('aria-label', '助手，在等你回答') : talk.removeAttribute('aria-label') }
+function drawAsks() { if (!talk) return; const on = !!frame?.contentWindow?.__yyAsks; talk.classList.toggle('asks', on); talk.title = on ? '助手在等你回答' : ''; talk.setAttribute('aria-label', on ? '助手，在等你回答' : '助手') }
+/** 打开“全部功能”的快捷键 */
+export const allKey = (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k'
 export const talkBtn = (b) => { talk = b; drawAsks(); return b }
-export const incognito = () => frame?.contentWindow?.__yyIncognito?.()
+/** 无痕模式是工作室里的开关：人在别的页面时先带过去再开 */
+export async function incognito() { if (!location.hash.startsWith('#/studio')) location.hash = '#/studio/home'; await ready(); frame.contentWindow.__yyIncognito?.() }
 /** 打开一页并交给它一句话：{idea} 写成镜头，{text} 交给助手 */
 let gift = null
 export function give(page, what) { gift = what; const to = `#/studio/${page}`; if (location.hash === to) dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = to }
@@ -57,7 +60,7 @@ function named(e) {
 const put = (to) => { asked = Date.now(); frame.contentWindow.__yyOpen(to) }
 function build() {
   frame = h('iframe', { title: '工作室', src: '/studio/?in=1', allow: 'fullscreen; microphone; clipboard-write; autoplay' }); box = h('div', { class: 'studio', hidden: true }, h('div', { class: 'loading' }, '正在打开…'), frame); document.body.append(box)
-  frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); w.addEventListener('yy:asks', drawAsks); w.addEventListener('iv:agent-done', (e) => { if (!e.detail?.look) dispatchEvent(new CustomEvent('yy:did', { detail: e.detail?.tool })) }); drawAsks(); if (w.__yyPage) moved({ detail: { ...w.__yyPage, first: true } }); if (w.__yyName) named({ detail: w.__yyName }); w.addEventListener('keydown', () => {}, { passive: true }) }
+  frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); w.addEventListener('yy:asks', drawAsks); w.addEventListener('iv:agent-done', (e) => { if (!e.detail?.look) dispatchEvent(new CustomEvent('yy:did', { detail: e.detail?.tool })) }); drawAsks(); if (w.__yyPage) moved({ detail: { ...w.__yyPage, first: true } }); if (w.__yyName) named({ detail: w.__yyName }); w.addEventListener('keydown', (e) => { if (allKey(e) && now?.page !== 'edit') { e.preventDefault(); dispatchEvent(new Event('yy:all')) } }) /* 剪辑台里 Ctrl+K 是切开片段 */ }
 }
 export function hide() { if (box) box.hidden = true; clearTimeout(off) }
 export function drop() { box?.remove(); box = frame = now = null }

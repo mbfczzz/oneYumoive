@@ -1,5 +1,5 @@
 import { useAgentDone } from '../agentFollow'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useRef } from 'react'
 import { media } from '../media'
 import { Progress } from './Shot'
 import Failure from './Failure'
@@ -181,7 +181,7 @@ const MORE = [
 
 function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }) {
   const { v, busy, run } = useItem({ id, notify, get: api().get, isIt: (r) => !!r?.animal && !!r.beatTimes, busyOf: (x) => x.state.busy || x.sheets.some((s) => !DONE.includes(s.status)), every: 4000 })
-  const [moreOpen, setMoreOpen] = useState(false)
+  const more = useRef(null)
   const [part, setPart] = useState(null) // the open part under More (a STEPS index)
   const [takes, setTakes] = useState(1)
   if (!v) return <div className="animalcam flow-page"><p className="dim">Loading…</p></div>
@@ -192,7 +192,7 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
   const go = (i) => {
     const under = MORE.some(([k]) => k === i)
     if (under) {
-      setMoreOpen(true)
+      if (more.current) more.current.open = true // folded by hand: open it again to show what is missing
       setPart(i)
     }
     requestAnimationFrame(() => document.querySelector(under ? `.ac-part-${i}` : `.ac-s${i}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
@@ -249,7 +249,7 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
             <Film {...props} />
           </Step>
 
-          <details className="pk-fold ac-more" open={moreOpen} onToggle={(e) => setMoreOpen(e.target.open)}>
+          <details className="pk-fold ac-more" open ref={more}>
             <summary>
               <b>More</b> <span className="dim">· filled in from the genre. Open any to change it.</span>
               {MORE.reduce((n, [k]) => n + missesAt(k), 0) > 0 && <span className="ac-step-miss">{`还差 ${MORE.reduce((n, [k]) => n + missesAt(k), 0)} 项`}</span>}

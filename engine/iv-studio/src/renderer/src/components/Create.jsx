@@ -737,6 +737,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
             })()}
           </section>
 
+          {form.mode === 'text' && <p className="dim small create-text-hint">现在是“只用文字”，所以没有放素材这一步。想用图片、视频或声音，在最上面换一种开头。</p>}
           {form.mode !== 'text' && (<section {...stepBox('media')}>
               <StepHead
                 n={steps.media}
@@ -804,9 +805,14 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
               <span className="create-label mono">
                 Prompt {char && <span className="dim">· 用 <code>{'{char}'}</code> 代表 {char.name.split(' ')[0]}</span>}
               </span>
-              <button className="link-btn mono" onClick={() => set({ prompt: SEEDANCE_TEMPLATE })}>
-                Insert template
-              </button>
+              <span className="prompt-head-acts">
+                <button className="link-btn mono" onClick={() => setCinemaOpen(true)}>
+                  Choose the cinematography{cinema.length > 0 ? `（${cinema.length}）` : ''}
+                </button>
+                <button className="link-btn mono" onClick={() => set({ prompt: SEEDANCE_TEMPLATE })}>
+                  Insert template
+                </button>
+              </span>
             </div>
             <MentionBox
               className="prompt"
@@ -843,9 +849,9 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
               </div>
               <div className="voice-control">
                 {form.voiceLine ? (<MediaTile item={form.voiceItem || { kind: 'audio', path: form.voiceLine }} label="Lip-sync" onEdit={() => setEditing('voice')} onRemove={() => set({ voiceLine: null, voiceItem: null })} />) : (<>
-                    {char?.voiceId && (<div className="speak-line">
-                        <input value={say} placeholder={`What ${char.name.split(' ')[0]} says`} onChange={(e) => setSay(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && say.trim() && !speaking && speakLine()} />
-                        <button className="btn btn-small btn-primary" disabled={!say.trim() || speaking} onClick={speakLine}>
+                    {(<div className="speak-line">
+                        <input value={say} placeholder={char?.voiceId ? `What ${char.name.split(' ')[0]} says` : char ? '这个角色还没有音色，先在角色页里给一个' : '先在上面选一个有音色的角色，就能打字配音'} disabled={!char?.voiceId} onChange={(e) => setSay(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && say.trim() && !speaking && speakLine()} />
+                        <button className="btn btn-small btn-primary" disabled={!char?.voiceId || !say.trim() || speaking} onClick={speakLine}>
                           {speaking ? 'Speaking… (up to a minute the first time)' : 'Speak it'}
                         </button>
                       </div>)}
@@ -926,24 +932,26 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                   </div>
                   <span className="dim small">{KL_TIERS.find(([id]) => id === form.tier)?.[2]}</span>
                 </div>)}
-                {form.mode !== 'continue' && (<div className="create-field">
+                {(<div className="create-field">
                     <span className="create-label mono">Takes</span>
                     <div className="segmented">
-                      {[1, 2, 3].map((n) => (<button key={n} className={form.previews === n ? 'on' : ''} onClick={() => set({ previews: n })}>
+                      {[1, 2, 3].map((n) => (<button key={n} disabled={form.mode === 'continue' && n > 1} className={(form.mode === 'continue' ? 1 : form.previews) === n ? 'on' : ''} onClick={() => set({ previews: n })}>
                           {n}
                         </button>))}
                     </div>
+                    {form.mode === 'continue' && <span className="dim small">续拍一次只做一条。</span>}
                   </div>)}
-                {!kl && (<div className="create-field">
+                {(<div className="create-field">
                   <span className="create-label mono">Sound</span>
                   <div className="segmented">
                     {[
                       [true, 'With sound'],
                       [false, 'Silent']
-                    ].map(([v, l]) => (<button key={l} className={form.audio === v ? 'on' : ''} onClick={() => set({ audio: v })}>
+                    ].map(([v, l]) => (<button key={l} disabled={kl} className={form.audio === v && !kl ? 'on' : ''} onClick={() => set({ audio: v })}>
                         {l}
                       </button>))}
                   </div>
+                  {kl && <span className="dim small">{webName} 不能选有没有声音，换一个模型才行。</span>}
                 </div>)}
                 <div className="create-field">
                   <span className="create-label mono">Price</span>

@@ -1,5 +1,6 @@
 // Film craft in the window (filmcraft.js): the Cinematography picker, the prompt tools (a director's note, Tighten,
 // Enrich, Distill, Stronger shot, New angle, Variants) and the Lookbook.
+import { cinemaName } from './cinemaNames'
 import { useEffect, useMemo, useState } from 'react'
 
 // Each setup's example picture (assets/cinema/<id>.webp): the same woman at the same café window, rendered with the
@@ -37,7 +38,7 @@ export function CinemaPicker({ value = [], onChange, onClose }) {
     const words = q.trim().toLowerCase()
     return groups
       .filter((g) => !group || g.id === group)
-      .map((g) => ({ ...g, items: g.items.filter((i) => !words || `${i.label} ${i.snippet} ${i.tags.join(' ')}`.toLowerCase().includes(words)) }))
+      .map((g) => ({ ...g, items: g.items.filter((i) => !words || `${i.label} ${cinemaName(i.label)} ${i.snippet} ${i.tags.join(' ')}`.toLowerCase().includes(words)) }))
       .filter((g) => g.items.length)
   }, [groups, group, q])
   const toggle = (i) => onChange(chosen.has(i.id) ? value.filter((s) => s.id !== i.id) : [...value, { id: i.id, label: i.label, snippet: i.snippet }])
@@ -63,7 +64,7 @@ export function CinemaPicker({ value = [], onChange, onClose }) {
             </button>
             {groups.map((g) => (
               <button key={g.id} role="tab" aria-selected={group === g.id} className={group === g.id ? 'on' : ''} onClick={() => setGroup(g.id)}>
-                {g.label}
+                {cinemaName(g.label)}
               </button>
             ))}
           </div>
@@ -73,14 +74,14 @@ export function CinemaPicker({ value = [], onChange, onClose }) {
           {slate && !shown.length && <p className="small dim">Nothing matches “{q}”.</p>}
           {shown.map((g) => (
             <section key={g.id} className="craft-group">
-              <h4 className="mono small dim">{g.label}</h4>
+              <h4 className="mono small dim">{cinemaName(g.label)}</h4>
               <div className="craft-tiles">
                 {g.items.map((i) => (
                   <button
                     key={i.id}
                     className={`craft-tile ${chosen.has(i.id) ? 'on' : ''}`}
                     aria-pressed={chosen.has(i.id)}
-                    aria-label={`${i.label}: ${i.snippet}`}
+                    aria-label={`${cinemaName(i.label)}: ${i.snippet}`}
                     onClick={() => toggle(i)}
                     onMouseEnter={() => setHover(i)}
                     onMouseLeave={() => setHover((h) => (h?.id === i.id ? null : h))}
@@ -98,7 +99,7 @@ export function CinemaPicker({ value = [], onChange, onClose }) {
                         ✓
                       </span>
                     )}
-                    <span className="craft-tile-label">{i.label}</span>
+                    <span className="craft-tile-label">{cinemaName(i.label)}</span>
                   </button>
                 ))}
               </div>
@@ -109,7 +110,7 @@ export function CinemaPicker({ value = [], onChange, onClose }) {
           <span className="small craft-foot-text">
             {hover ? (
               <>
-                <strong>{hover.label}</strong> <span className="dim">{hover.snippet}</span>
+                <strong>{cinemaName(hover.label)}</strong> <span className="dim">{hover.snippet}</span>
               </>
             ) : (
               <span className="dim">{value.length ? `${value.length} chosen: ${value.map((s) => s.label).join(', ')}` : 'Nothing chosen yet. Hover a picture to read what it adds.'}</span>
@@ -148,8 +149,8 @@ export function CinemaChips({ value = [], onChange, onOpen, label = 'Cinematogra
     <div className="craft-chosen">
       {value.map((s) => (
         <span key={s.id} className="craft-chip on small" title={s.snippet}>
-          {s.label}
-          <button aria-label={`Remove ${s.label}`} onClick={() => onChange(value.filter((x) => x.id !== s.id))}>
+          {cinemaName(s.label)}
+          <button aria-label={`Remove ${cinemaName(s.label)}`} onClick={() => onChange(value.filter((x) => x.id !== s.id))}>
             ×
           </button>
         </span>

@@ -499,10 +499,12 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
                     <button className="btn btn-small btn-primary" onClick={() => sendToCreate(l)}>
                       Use in a shot
                     </button>
+                    <button className="btn btn-small" onClick={() => window.ivstudio.files.reveal(l.file)}>
+                      Show file
+                    </button>
                     <MoreMenu
                       items={[
                         { label: 'Say it again in this voice', onClick: () => (setVoiceId(voices.find((v) => v.name === l.voice)?.id || voiceId), setText(l.text), setTune({ control: l.control || '' }), setTuneKey((k) => k + 1), window.scrollTo?.(0, 0), document.querySelector('.main')?.scrollTo({ top: 0, behavior: 'smooth' })) },
-                        { label: 'Show file', onClick: () => window.ivstudio.files.reveal(l.file) },
                         { label: 'Delete', danger: true, onClick: () => remove(l) }
                       ]}
                     />

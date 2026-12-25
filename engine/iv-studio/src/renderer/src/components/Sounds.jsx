@@ -58,7 +58,6 @@ function SoundRow({ sound, kinds, edits, notify, reuse, reload, openEdit }) {
     ...edits.slice(0, 6).map((e) => ({ label: e.name, onClick: () => toEdit(take, e.id) })),
     { divider: true, label: '' },
     { label: 'Make another like this', onClick: () => reuse(sound) },
-    { label: 'Show file', onClick: () => window.ivstudio.files.reveal(sound.files[take].file) },
     { label: 'Delete', danger: true, onClick: remove }
   ]
   if (!done)
@@ -108,6 +107,9 @@ function SoundRow({ sound, kinds, edits, notify, reuse, reload, openEdit }) {
             <>
               <button className="btn btn-small btn-primary" onClick={() => toEdit(i, edits[0]?.id || null)} title={edits[0] ? `Onto A2 of “${edits[0].name}”` : 'Onto A2 of a new edit'}>
                 Add to an edit
+              </button>
+              <button className="btn btn-small" onClick={() => window.ivstudio.files.reveal(f.file)}>
+                Show file
               </button>
               <MoreMenu items={menu(i)} label={`${sound.name} 备选 ${i + 1} 的更多操作`} />
             </>

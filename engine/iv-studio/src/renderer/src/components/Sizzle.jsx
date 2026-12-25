@@ -1,3 +1,4 @@
+import Gated from './Gated'
 import { useAgentDone } from '../agentFollow'
 import { useEffect, useState } from 'react'
 import { fileUrl } from './edit/model'
@@ -197,16 +198,16 @@ function Project({ id, back, notify, go, openEdit }) {
                   <PainterSelect list={painters} value={painter?.id} onChange={setModel} />
                 </label>
               )}
-              {['ready', 'editing'].includes(status) && (
+              {(
                 <div className="row-actions">
-                  {s.editId && (
+                  {s.editId && ['ready', 'editing'].includes(status) && (
                     <button className="btn btn-small" disabled={!!busy} onClick={cut}>
                       {busy === 'cut' ? '正在剪…' : '重新剪一版'}
                     </button>
                   )}
-                  <button className="btn btn-small" disabled={!!busy} onClick={s.shinobiId ? () => go('shinobi') : shinobi}>
+                  <Gated notify={notify} why={!['ready', 'editing'].includes(status) && '等上面的画面、旁白和配乐都做好，才能交给它剪。'} disabled={!!busy} onClick={s.shinobiId ? () => go('shinobi') : shinobi}>
                     {s.shinobiId ? '到智能剪辑里看' : '交给智能剪辑来剪'}
-                  </button>
+                  </Gated>
                 </div>
               )}
             </Step>

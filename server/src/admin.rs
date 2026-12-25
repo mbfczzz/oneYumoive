@@ -1,0 +1,277 @@
+//! 管理后台：概览、用户、生成记录、点数流水、日志。只读为主，写操作都留下记录。
+use crate::app::*;
+use crate::{jobs, media, relay};
+use axum::extract::{Json, Path as P, Query, Request, State};
+use axum::http::{HeaderMap, Method, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use rusqlite::{OptionalExtension, params, types::Value as Sql};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use tower::ServiceExt;
+
+pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS logs(id INTEGER PRIMARY KEY, at INT NOT NULL, level TEXT NOT NULL, kind TEXT NOT NULL, user TEXT NOT NULL, name TEXT NOT NULL, act TEXT NOT NULL, detail TEXT NOT NULL, ip TEXT NOT NULL, via TEXT NOT NULL, n INT NOT NULL DEFAULT 1, target TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS calls(id TEXT PRIMARY KEY, at INT NOT NULL, updated INT NOT NULL, user TEXT NOT NULL, project TEXT NOT NULL, kind TEXT NOT NULL, model TEXT NOT NULL, title TEXT NOT NULL, status TEXT NOT NULL, error TEXT NOT NULL, points INT NOT NULL);
+CREATE INDEX IF NOT EXISTS logs_at ON logs(at);
+CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
+CREATE INDEX IF NOT EXISTS jobs_at ON jobs(created);
+CREATE INDEX IF NOT EXISTS ledger_at ON ledger(at);
+CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user);
+CREATE INDEX IF NOT EXISTS assets_owner ON assets(owner);
+";
+const DAY: i64 = 86_400_000;
+/// 日志留多久、每一类最多留多少条。分开算，谁也不能靠刷登录把管理操作挤掉
+const KEEP: (i64, i64) = (90 * DAY, 50_000);
+
+// ---------- 记日志 ----------
+#[derive(Clone)] pub struct Log { at: i64, level: &'static str, kind: &'static str, user: String, name: String, act: String, detail: String, n: i64, target: String }
+type Row = (Log, String, String);
+#[derive(Clone, Default)] struct From_ { ip: String, via: &'static str }
+tokio::task_local! { static FROM: From_; }
+/// 程序自己的警告和报错先放在这里，由 worker 存进数据库
+static SYSTEM: Mutex<Vec<Log>> = Mutex::new(vec![]);
+fn cut(s: &str, n: usize) -> String { if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s.into() } }
+/// 日志里不留密钥
+fn clean(s: &str) -> String {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#"(?i)(bearer\s+|\bkey\s+|(?:api[_-]?key|token|password|secret)["']?\s*[=:]\s*["']?)[^\s"',&]{6,}|\bsk-[A-Za-z0-9_-]{8,}"#).unwrap());
+    cut(&RE.replace_all(s, "${1}***"), 600)
+}
+impl App {
+    /// 只放进队列，不碰数据库：拿着数据库锁的地方也能调
+    pub fn log(&self, level: &'static str, kind: &'static str, u: (&str, &str), act: &str, detail: impl AsRef<str>) { self.log_on(level, kind, u, act, detail, "") }
+    fn log_on(&self, level: &'static str, kind: &'static str, u: (&str, &str), act: &str, detail: impl AsRef<str>, target: &str) {
+        let f = FROM.try_with(|f| f.clone()).unwrap_or_default(); let mut q = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        // 登录失败可能一秒来几千次：同一个人的并成一条，只加次数
+        if merges(level, kind) && let Some(x) = q.iter_mut().find(|x| x.0.level == level && x.0.kind == kind && x.0.user == u.0 && x.0.act == act) { x.0.n += 1; x.0.at = now(); x.1 = f.ip; return }
+        if q.len() < 5000 { q.push((Log { at: now(), level, kind, user: u.0.into(), name: cut(u.1, 40), act: act.into(), detail: clean(detail.as_ref()), n: 1, target: target.into() }, f.ip, f.via.into())) }
+    }
+    pub fn did(&self, u: &User, kind: &'static str, act: &str, detail: impl AsRef<str>) { self.log("info", kind, (&u.id, &u.name), act, detail) }
+    /// 对另一个用户做的事：记下是谁，按那个人筛日志时也找得到
+    pub fn did_to(&self, u: &User, target: &str, act: &str, detail: impl AsRef<str>) { self.log_on("info", "admin", (&u.id, &u.name), act, detail, target) }
+}
+fn merges(level: &str, kind: &str) -> bool { level == "warn" && kind == "login" }
+fn put(a: &App, l: Vec<Row>) -> anyhow::Result<()> {
+    if l.is_empty() { return Ok(()) } let mut db = a.db(); let tx = db.transaction()?;
+    for (l, ip, via) in l {
+        if merges(l.level, l.kind) && tx.execute("UPDATE logs SET n=n+?,at=?,ip=? WHERE id=(SELECT id FROM logs WHERE at>=? AND kind=? AND level=? AND user=? AND act=? ORDER BY id DESC LIMIT 1)", params![l.n, l.at, ip, l.at - 600_000, l.kind, l.level, l.user, l.act])? > 0 { continue }
+        tx.execute("INSERT INTO logs(at,level,kind,user,name,act,detail,ip,via,n,target) VALUES(?,?,?,?,?,?,?,?,?,?,?)", params![l.at, l.level, l.kind, l.user, l.name, l.act, l.detail, ip, via, l.n, l.target])?;
+    }
+    tx.commit()?; Ok(())
+}
+pub fn flush(a: &App) { let l = std::mem::take(&mut *a.logs.lock().unwrap_or_else(|e| e.into_inner())); if let Err(e) = put(a, l) { eprintln!("日志没有存上：{e:#}") } }
+/// 同一句话在这一秒里报了很多遍，只留一条并写上次数
+fn system(a: &App) {
+    let l = std::mem::take(&mut *SYSTEM.lock().unwrap_or_else(|e| e.into_inner())); let mut out: Vec<Log> = vec![];
+    for x in l { match out.iter_mut().find(|o| o.detail == x.detail && o.level == x.level) { Some(o) => o.n += 1, None => out.push(x) } }
+    if let Err(e) = put(a, out.into_iter().map(|l| (l, String::new(), String::new())).collect()) { eprintln!("日志没有存上：{e:#}") }
+}
+fn prune(a: &App) -> anyhow::Result<()> {
+    let t = now(); let db = a.db(); db.execute("DELETE FROM logs WHERE at<?", [t - KEEP.0])?; for (k, _) in LOG_KINDS { db.execute("DELETE FROM logs WHERE kind=?1 AND id<=(SELECT id FROM logs WHERE kind=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)", params![k, KEEP.1])?; }
+    db.execute("UPDATE calls SET status='failed',error='一直没有等到结果',updated=? WHERE status='running' AND at<?", [t, t - DAY])?; Ok(())
+}
+/// 工作室没再来问的那些（引擎重启、页面关了），自己去中转站问一声，别让它们一直挂着
+async fn settle(a: &App) {
+    let l: Vec<String> = { let db = a.db(); db.prepare("SELECT id FROM calls WHERE status='running' AND at<? AND kind IN ('s_video','s_edit','s_upscale','s_audio') ORDER BY at DESC LIMIT 20").and_then(|mut s| s.query_map([now() - 600_000], |r| r.get(0))?.collect()).unwrap_or_default() };
+    for id in l { let _ = tokio::time::timeout(std::time::Duration::from_secs(10), crate::bridge::state(a, &id)).await; }
+}
+pub async fn worker(a: S) {
+    // 配音、音效和工作室的图片是当场等结果的：重启前没等到的，不会再有结果
+    let _ = a.db().execute("UPDATE calls SET status='failed',error='生成途中服务重启了',updated=? WHERE status='running' AND kind IN ('voice','music','fx','s_image')", [now()]);
+    let mut n = 0u32; loop { flush(&a); system(&a); if n % 600 == 0 { settle(&a).await; if let Err(e) = prune(&a) { eprintln!("旧日志没有清掉：{e:#}") } } n = n.wrapping_add(1); tokio::time::sleep(std::time::Duration::from_secs(1)).await }
+}
+/// 把 warn 和 error 也留一份给后台看
+pub struct Tap;
+impl<T: tracing::Subscriber> tracing_subscriber::Layer<T> for Tap {
+    fn on_event(&self, e: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, T>) {
+        let level = match *e.metadata().level() { tracing::Level::ERROR => "error", tracing::Level::WARN => "warn", _ => return };
+        struct V(String); impl tracing::field::Visit for V { fn record_debug(&mut self, f: &tracing::field::Field, v: &dyn std::fmt::Debug) { use std::fmt::Write; if f.name() == "message" { let _ = write!(self.0, "{v:?}"); } else { let _ = write!(self.0, " {}={v:?}", f.name()); } } }
+        let mut v = V(String::new()); e.record(&mut v); let act = if e.metadata().target().contains("engine") { "工作室引擎" } else { "网站服务" };
+        let mut q = SYSTEM.lock().unwrap_or_else(|e| e.into_inner()); if q.len() < 1000 { q.push(Log { at: now(), level, kind: "system", user: String::new(), name: String::new(), act: act.into(), detail: clean(v.0.trim()), n: 1, target: String::new() }) }
+    }
+}
+/// 反向代理写的来访地址。X-Forwarded-For 前面几段是访客自己能编的，只信最后一段
+fn ip(h: &HeaderMap) -> String { let g = |k: &str| h.get(k).and_then(|v| v.to_str().ok()); g("x-real-ip").or_else(|| g("x-forwarded-for").and_then(|v| v.rsplit(',').next())).and_then(|v| v.trim().parse::<std::net::IpAddr>().ok()).map(|x| x.to_string()).unwrap_or_default() }
+/// 哪些操作值得记：名称，以及是不是后台的事。用户管理和登录在各自的函数里记，写得更细
+fn label(m: &Method, p: &[&str], q: &str) -> Option<(&'static str, &'static str)> {
+    let has = |k: &str| q.split('&').any(|x| x.split('=').next() == Some(k));
+    Some(match (m.as_str(), p) {
+        ("POST", ["projects"] | ["start"]) => ("work", "新建影片"), ("DELETE", ["projects", _]) => ("work", if has("purge") { "彻底删除影片" } else if has("restore") { "从回收站恢复影片" } else { "把影片放进回收站" }),
+        ("POST", ["projects", _, "fork"]) => ("work", "另存影片"), ("POST", ["projects", _, "versions", _, "restore"]) => ("work", "恢复旧版本"), ("DELETE", ["assets", _]) if has("confirm") => ("work", "删除素材"),
+        ("POST", ["jobs"]) => ("work", "确认生成"), ("POST", ["jobs", _, "cancel"]) => ("work", "取消生成"), ("POST", ["exports"]) => ("work", "开始导出"), ("POST", ["exports", _, "share"]) => ("work", "打开分享链接"), ("DELETE", ["exports", _, "share"]) => ("work", "关闭分享链接"),
+        ("PUT", ["relay"]) => ("admin", "修改中转站设置"), ("POST", ["live"]) => ("admin", "制作活的画面"), ("DELETE", ["live"]) => ("admin", if has("clips") { "撤掉活的画面" } else { "停下排队的活的画面" }),
+        ("PUT", ["terms"]) => ("admin", "保存词条草稿"), ("POST", ["terms", _, "publish"]) => ("admin", "发布词条"), ("PUT", ["styles"]) => ("admin", "保存画风"), ("POST", ["styles", _, "image"]) => ("admin", "更换画风封面"), _ => return None,
+    })
+}
+pub async fn watch(State(a): State<S>, r: Request, next: Next) -> Response {
+    let act = r.extensions().get::<Acting>().map(|x| x.0.clone()); let f = From_ { ip: if act.is_some() { String::new() } else { ip(r.headers()) }, via: if act.is_some() { "助手" } else { "" } };
+    let path = r.uri().path().to_string(); let p: Vec<&str> = path.trim_matches('/').split('/').collect(); let l = label(r.method(), &p, r.uri().query().unwrap_or(""));
+    let u = l.and_then(|_| act.or_else(|| who(&a, r.headers())));
+    // 删除以后就查不到名字了，所以先取；只取本人的，别人的影片名不会因为一次被拒绝的请求进到记录里
+    let what = match (&u, &p[..]) { (Some(u), ["projects", id, ..]) => a.db().query_row("SELECT title FROM projects WHERE id=? AND owner=?", [*id, &u.id], |r| r.get::<_, String>(0)).optional().ok().flatten().map(|t| format!("《{t}》")).unwrap_or_default(), (Some(_), ["terms" | "styles", id, ..]) => id.to_string(), _ => String::new() };
+    let a2 = a.clone(); FROM.scope(f, async move { let o = next.run(r).await; if let (Some((k, act)), Some(u)) = (l, u) && o.status().is_success() { a2.did(&u, k, act, what) } o }).await
+}
+
+// ---------- 没有任务单的生成：配音、音效、工作室 ----------
+pub struct Call<'a> { pub id: &'a str, pub user: &'a str, pub project: &'a str, pub kind: &'a str, pub model: &'a str, pub title: &'a str, pub points: i64 }
+pub fn began(a: &App, c: Call) { let t = now(); if let Err(e) = a.db().execute("INSERT OR IGNORE INTO calls VALUES(?,?,?,?,?,?,?,?,'running','',?)", params![c.id, t, t, c.user, c.project, c.kind, c.model, cut(c.title, 200), c.points]) { eprintln!("生成记录没有存上：{e}") } }
+pub fn ended(a: &App, id: &str, r: Result<(), &str>) { let (s, e) = match r { Ok(()) => ("done", ""), Err(e) => ("failed", e) }; if let Err(e) = a.db().execute("UPDATE calls SET status=?,error=?,updated=?,points=CASE WHEN ?1='failed' THEN 0 ELSE points END WHERE id=? AND status='running'", params![s, clean(e), now(), id]) { eprintln!("生成记录没有存上：{e}") } }
+
+// ---------- 查 ----------
+type Q = Query<HashMap<String, String>>;
+struct Where { sql: Vec<String>, args: Vec<Sql> }
+impl Where {
+    fn new() -> Self { Where { sql: vec!["1".into()], args: vec![] } }
+    fn eq(&mut self, col: &str, v: Option<&String>) -> &mut Self { if let Some(v) = v.filter(|v| !v.is_empty()) { self.sql.push(format!("{col}=?")); self.args.push(v.clone().into()) } self }
+    /// 最近几天：1 是今天，按来访者的时区算
+    fn since(&mut self, q: &HashMap<String, String>) -> &mut Self { if let Some(d) = q.get("days").and_then(|d| d.parse::<i64>().ok()).filter(|d| (1..=3650).contains(d)) { self.sql.push("at>=?".into()); self.args.push((midnight(tz(q)) - (d - 1) * DAY).into()) } self }
+    /// 空格隔开的几个词都要找到，各自落在哪一列都行；书名号不算
+    fn find(&mut self, cols: &[&str], v: Option<&String>) -> &mut Self { for v in v.map_or("", |v| v).split(|c: char| c.is_whitespace() || c == '《' || c == '》').filter(|v| !v.is_empty()).take(8) { self.sql.push(format!("({})", cols.iter().map(|c| format!("instr(lower(coalesce({c},'')),?)>0")).collect::<Vec<_>>().join(" OR "))); for _ in cols { self.args.push(v.to_lowercase().into()) } } self }
+    fn text(&self) -> String { self.sql.join(" AND ") }
+}
+fn tz(q: &HashMap<String, String>) -> i64 { q.get("tz").and_then(|x| x.parse::<i64>().ok()).filter(|x| x.abs() <= 840).unwrap_or(-480) * 60_000 }
+fn midnight(tz: i64) -> i64 { let t = now() - tz; t - t.rem_euclid(DAY) + tz }
+const PAGE: i64 = 40;
+/// 用在生成上的点数：扣的减去退的，管理员调整的不算
+pub const SPENT: &str = "(delta<0 OR ref LIKE 'refund-%') AND ref NOT LIKE 'grant-%'";
+/// 退回的点数记在当初扣点的那一天，不然隔天退回会让当天变成负数
+const SPENDING: &str = "(SELECT user,delta,CASE WHEN ref LIKE 'refund-%' THEN coalesce((SELECT j.created FROM segments s JOIN jobs j ON j.id=s.job WHERE s.id=substr(l.ref,8)),(SELECT o.at FROM ledger o WHERE o.ref=substr(l.ref,8)),at) ELSE at END AS at FROM ledger l WHERE (delta<0 OR ref LIKE 'refund-%') AND ref NOT LIKE 'grant-%')";
+/// 一页一页地给；带 csv 就把筛出来的都导成表格（最多 2 万行）
+fn list(a: &App, q: &HashMap<String, String>, from: &str, w: Where, cols: &[&str], order: &str) -> R<(Vec<Value>, i64)> {
+    let db = a.db(); let total: i64 = db.query_row(&format!("SELECT count(*) FROM {from} WHERE {}", w.text()), rusqlite::params_from_iter(&w.args), |r| r.get(0))?;
+    let (n, skip) = if q.contains_key("csv") { (20_000, 0) } else { (PAGE, q.get("page").and_then(|p| p.parse::<i64>().ok()).unwrap_or(1).clamp(1, 1_000_000).saturating_sub(1) * PAGE) };
+    let mut s = db.prepare(&format!("SELECT {} FROM {from} WHERE {} ORDER BY {order} LIMIT {n} OFFSET {skip}", cols.join(","), w.text()))?;
+    let v = s.query_map(rusqlite::params_from_iter(&w.args), |r| { let mut o = serde_json::Map::new(); for (i, c) in cols.iter().enumerate() { let k = c.rsplit(" AS ").next().unwrap(); o.insert(k.into(), match r.get::<_, Sql>(i)? { Sql::Integer(n) => json!(n), Sql::Text(t) => json!(t), Sql::Real(f) => json!(f), _ => Value::Null }); } Ok(Value::Object(o)) })?.collect::<Result<_, _>>()?; Ok((v, total))
+}
+fn time(ms: i64, tz: i64) -> String { let s = (ms - tz).div_euclid(1000); let (d, s) = (s.div_euclid(86400), s.rem_euclid(86400)); let z = d + 719_468; let era = z.div_euclid(146_097); let doe = z.rem_euclid(146_097); let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365; let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); let mp = (5 * doy + 2) / 153; let (day, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 }); format!("{:04}-{m:02}-{day:02} {:02}:{:02}:{:02}", yoe + era * 400 + i64::from(m <= 2), s / 3600, s / 60 % 60, s % 60) }
+/// 表格软件会把 = + - @ 开头的格子当公式算，前面加一个撇号
+fn cell(v: &Value) -> String { let s = match v { Value::String(s) => if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.clone() }, Value::Null => String::new(), v => v.to_string() }; format!("\"{}\"", s.replace('"', "\"\"")) }
+fn csv(name: &str, head: &[(&str, &str)], rows: &[Value], tz: i64) -> Response {
+    let mut o = String::from("\u{feff}") + &head.iter().map(|h| cell(&json!(h.1))).collect::<Vec<_>>().join(",") + "\r\n";
+    for r in rows { o += &head.iter().map(|h| if h.0 == "at" { cell(&json!(time(r["at"].as_i64().unwrap_or(0), tz))) } else { cell(&r[h.0]) }).collect::<Vec<_>>().join(","); o += "\r\n" }
+    ([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.csv\""))], o).into_response()
+}
+
+pub const KINDS: [(&str, &str); 14] = [("video", "视频"), ("redo", "重做片段"), ("trial", "试拍"), ("image", "图片"), ("export", "导出"), ("voice", "配音"), ("music", "配乐"), ("fx", "音效"), ("s_image", "工作室图片"), ("s_video", "工作室视频"), ("s_edit", "工作室改视频"), ("s_upscale", "工作室放大"), ("s_audio", "工作室声音"), ("preview", "分镜预演")];
+const STATES: [(&str, &str); 4] = [("running", "进行中"), ("done", "完成"), ("failed", "失败"), ("cancelled", "已取消")];
+fn named(l: &[(&str, &str)], k: &str) -> String { l.iter().find(|x| x.0 == k).map_or(k, |x| x.1).into() }
+/// 三处记录合成一张表。排队、提交、核对都算进行中，细的状态留在 stage
+const RECORDS: &str = "(SELECT x.*,u.name AS name,p.title AS film FROM (
+ SELECT s.id AS id,j.created AS at,s.updated AS updated,j.user AS user,j.project AS project,CASE WHEN j.model='preview' THEN 'preview' ELSE j.kind END AS kind,j.model AS model,s.title AS title,s.status AS stage,CASE WHEN s.status IN ('done','failed','cancelled') THEN s.status ELSE 'running' END AS status,s.error AS error,CASE WHEN s.status IN ('failed','cancelled') THEN 0 ELSE s.points END AS points,CASE WHEN s.asset<>'' THEN 1 ELSE 0 END AS file FROM segments s JOIN jobs j ON j.id=s.job
+ UNION ALL SELECT id,created,created,user,project,'export','','导出成片',status,CASE WHEN status IN ('done','failed') THEN status ELSE 'running' END,error,0,CASE WHEN status='done' THEN 1 ELSE 0 END FROM exports
+ UNION ALL SELECT id,at,updated,user,project,kind,model,title,status,status,error,points,0 FROM calls) x LEFT JOIN users u ON u.id=x.user LEFT JOIN projects p ON p.id=x.project)";
+pub async fn records(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R<Response> {
+    let mut w = Where::new(); w.eq("user", q.get("user")).eq("kind", q.get("kind")).eq("status", q.get("status")).since(&q).find(&["title", "film", "name", "error", "model"], q.get("q"));
+    let (mut v, total) = list(&a, &q, RECORDS, w, &["id", "at", "updated", "user", "name", "film", "kind", "model", "title", "stage", "status", "error", "points", "file"], "at DESC,id DESC")?; let m = jobs::names(&a);
+    for x in &mut v { let id = x["model"].as_str().unwrap_or("").to_string(); x["model"] = json!(m(&id)); x["kind_name"] = json!(named(&KINDS, x["kind"].as_str().unwrap_or(""))); x["status_name"] = json!(named(&STATES, x["status"].as_str().unwrap_or(""))) }
+    if q.contains_key("csv") { for x in &mut v { if x["name"].is_null() { x["name"] = json!(if x["kind"].as_str().is_some_and(|k| k.starts_with("s_")) { "工作室" } else { "已删除的用户" }) } } }
+    if q.contains_key("csv") { return Ok(csv("records", &[("at", "时间"), ("name", "用户"), ("kind_name", "类型"), ("film", "影片"), ("title", "内容"), ("model", "模型"), ("status_name", "结果"), ("points", "点数"), ("error", "原因")], &v, tz(&q))) }
+    Ok(Json(json!({"items": v, "total": total, "size": PAGE, "kinds": KINDS})).into_response())
+}
+pub async fn record(Admin(_): Admin, State(a): State<S>, P(id): P<String>) -> R {
+    let mut w = Where::new(); w.eq("id", Some(&id)); let (v, _) = list(&a, &HashMap::new(), RECORDS, w, &["id", "at", "updated", "user", "name", "film", "kind", "model", "title", "stage", "status", "error", "points", "file"], "at")?;
+    let mut v = v.into_iter().next().ok_or_else(gone)?; let m = v["model"].as_str().unwrap_or("").to_string(); v["model"] = json!(jobs::names(&a)(&m)); v["model_id"] = json!(m); v["kind_name"] = json!(named(&KINDS, v["kind"].as_str().unwrap_or("")));
+    let s: Option<(String, String, String, i64, i64)> = a.db().query_row("SELECT s.payload,s.external,s.note,s.start_ms,s.end_ms FROM segments s WHERE s.id=?", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
+    if let Some((p, ext, note, from, to)) = s { let p: Value = serde_json::from_str(&p).unwrap_or_default(); let r = &p["request"]; v["prompt"] = r["prompt"].clone(); v["refs"] = json!(p["refs"].as_array().map_or(0, |l| l.len())); v["task"] = json!(ext); v["note"] = json!(note); v["ms"] = json!(to - from); v["ratio"] = r["ratio"].clone(); v["tier"] = r["resolution"].clone() }
+    v["media"] = json!(result_file(&a, &id)?.and_then(|f| mime_guess::from_path(f).first_raw().map(|m| m.split('/').next().unwrap_or("").to_string()))); Ok(Json(v))
+}
+fn result_file(a: &App, id: &str) -> R<Option<std::path::PathBuf>> {
+    let s: Option<String> = a.db().query_row("SELECT asset FROM segments WHERE id=? AND asset<>''", [id], |r| r.get(0)).optional()?; if let Some(x) = s { return Ok(media::file_of(a, &x)) }
+    let f: Option<String> = a.db().query_row("SELECT files FROM exports WHERE id=? AND status='done'", [id], |r| r.get(0)).optional()?;
+    Ok(f.and_then(|f| serde_json::from_str::<Value>(&f).ok()).and_then(|f| f.as_array()?.iter().find(|x| x["kind"] == "video")?["file"].as_str().map(String::from)).map(|n| a.dir.join("exports").join(id).join(n)).filter(|p| p.is_file()))
+}
+/// 一条记录做出来的那张图、那段片子。只给得出生成的结果，给不出用户上传的东西
+pub async fn record_file(Admin(_): Admin, State(a): State<S>, P(id): P<String>, r: Request) -> R<Response> { let f = result_file(&a, &id)?.ok_or_else(gone)?; let mut o = tower_http::services::ServeFile::new(f).oneshot(r).await.into_response(); o.headers_mut().insert(header::CACHE_CONTROL, "private, no-cache".parse().unwrap()); Ok(o) }
+/// 替用户停下还在排队的；已经交给中转站的停不了，照实说
+pub async fn stop(Admin(me): Admin, State(a): State<S>, P(id): P<String>) -> R {
+    let (uid, who, title): (String, String, String) = a.db().query_row("SELECT j.user,coalesce(u.name,''),s.title FROM segments s JOIN jobs j ON j.id=s.job LEFT JOIN users u ON u.id=j.user WHERE s.id=?", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?.ok_or_else(gone)?;
+    if !jobs::stop_queued(&a, &id)? { return Err(bad("这一条已经交给中转站，或者已经结束，停不下来了。")) } a.did_to(&me, &uid, "停下排队的生成", format!("{who}：{title}")); Ok(Json(json!({"ok": true})))
+}
+
+pub async fn ledger(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R<Response> {
+    let from = "(SELECT l.id AS id,l.at AS at,l.user AS user,u.name AS name,l.delta AS delta,l.reason AS reason FROM ledger l LEFT JOIN users u ON u.id=l.user)"; let mut w = Where::new(); w.eq("user", q.get("user")).since(&q).find(&["reason", "name"], q.get("q"));
+    match q.get("dir").map(|s| s.as_str()) { Some("in") => w.sql.push("delta>0".into()), Some("out") => w.sql.push("delta<0".into()), _ => {} }
+    let (got, used): (i64, i64) = a.db().query_row(&format!("SELECT coalesce(sum(max(delta,0)),0),coalesce(sum(max(-delta,0)),0) FROM {from} WHERE {}", w.text()), rusqlite::params_from_iter(&w.args), |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let (v, total) = list(&a, &q, from, w, &["id", "at", "user", "name", "delta", "reason"], "id DESC")?;
+    if q.contains_key("csv") { return Ok(csv("points", &[("at", "时间"), ("name", "用户"), ("delta", "点数"), ("reason", "原因")], &v, tz(&q))) }
+    Ok(Json(json!({"items": v, "total": total, "size": PAGE, "got": got, "used": used})).into_response())
+}
+const LOG_KINDS: [(&str, &str); 4] = [("login", "登录"), ("admin", "管理操作"), ("work", "创作操作"), ("system", "系统")];
+pub async fn logs(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R<Response> {
+    flush(&a); system(&a); let mut w = Where::new(); w.eq("kind", q.get("kind")).eq("level", q.get("level")).since(&q); if let Some(u) = q.get("user").filter(|u| !u.is_empty()) { w.sql.push("(user=? OR target=?)".into()); w.args.extend([u.clone().into(), u.clone().into()]) } w.find(&["act", "detail", "name", "ip"], q.get("q"));
+    let (mut v, total) = list(&a, &q, "logs", w, &["id", "at", "level", "kind", "user", "name", "act", "detail", "ip", "via", "n"], "at DESC,id DESC")?; for x in &mut v { x["kind_name"] = json!(named(&LOG_KINDS, x["kind"].as_str().unwrap_or(""))); x["level_name"] = json!(named(&[("info", "正常"), ("warn", "提醒"), ("error", "报错")], x["level"].as_str().unwrap_or(""))) }
+    if q.contains_key("csv") { return Ok(csv("logs", &[("at", "时间"), ("kind_name", "类别"), ("level_name", "级别"), ("name", "用户"), ("act", "操作"), ("detail", "详情"), ("n", "次数"), ("ip", "IP"), ("via", "经由")], &v, tz(&q))) }
+    Ok(Json(json!({"items": v, "total": total, "size": PAGE, "days": KEEP.0 / DAY})).into_response())
+}
+
+pub async fn user(Admin(_): Admin, State(a): State<S>, P(id): P<String>) -> R {
+    let db = a.db(); let mut v = db.query_row("SELECT id,name,admin,points,created,off,seen FROM users WHERE id=?", [&id], |r| Ok(json!({"id": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "admin": r.get::<_, bool>(2)?, "points": r.get::<_, i64>(3)?, "created": r.get::<_, i64>(4)?, "off": r.get::<_, bool>(5)?, "seen": r.get::<_, i64>(6)?}))).optional()?.ok_or_else(gone)?;
+    let n = |q: &str| db.query_row(q, [&id], |r| r.get::<_, i64>(0));
+    v["films"] = json!(n("SELECT count(*) FROM projects WHERE owner=? AND deleted=0")?); v["binned"] = json!(n("SELECT count(*) FROM projects WHERE owner=? AND deleted=1")?); v["bytes"] = json!(n("SELECT coalesce(sum(size),0) FROM assets WHERE owner=?")?);
+    v["used"] = json!(n(&format!("SELECT coalesce(-sum(delta),0) FROM ledger WHERE user=? AND {SPENT}"))?); v["devices"] = json!(db.query_row("SELECT count(*) FROM sessions WHERE user=? AND expires>?", params![id, now()], |r| r.get::<_, i64>(0))?);
+    let mut s = db.prepare(&format!("SELECT status,count(*) FROM {RECORDS} WHERE user=? GROUP BY status"))?; let mut o = json!({}); for x in s.query_map([&id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))? { let (k, n) = x?; o[k] = json!(n) } v["records"] = o; Ok(Json(v))
+}
+/// 让一个人在所有设备上退出，不改密码也不停用
+pub async fn sign_out(Admin(me): Admin, State(a): State<S>, P(id): P<String>) -> R {
+    if id == me.id { return Err(bad("要退出自己的账号，请用菜单里的“退出登录”。")) } let name: String = a.db().query_row("SELECT name FROM users WHERE id=?", [&id], |r| r.get(0)).optional()?.ok_or_else(gone)?;
+    let n = a.db().execute("DELETE FROM sessions WHERE user=?", [&id])?; a.did_to(&me, &id, "让用户退出登录", format!("{name}，{n} 台设备")); Ok(Json(json!({"devices": n})))
+}
+
+fn disk(p: &std::path::Path) -> (u64, u64) { use std::os::unix::ffi::OsStrExt; let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return (0, 0) }; let mut s: libc::statvfs = unsafe { std::mem::zeroed() }; if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 { return (0, 0) } (s.f_bavail as u64 * s.f_frsize as u64, s.f_blocks as u64 * s.f_frsize as u64) }
+pub async fn overview(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R {
+    flush(&a); system(&a); let days = if q.get("days").is_some_and(|d| d == "30") { 30 } else { 7 }; let z = tz(&q); let today = midnight(z); let from = today - (days - 1) * DAY; let (free, size) = disk(&a.dir);
+    let (up, on) = (a.engine.off || a.engine.up.load(std::sync::atomic::Ordering::Relaxed), relay::on(&a));
+    let db = a.db(); let n = |q: &str, t: i64| db.query_row(q, [t], |r| r.get::<_, i64>(0));
+    let mut chart: Vec<Value> = (0..days).map(|i| json!({"at": from + i * DAY, "done": 0, "failed": 0, "points": 0, "active": 0})).collect(); let mut add = |k: &str, t: i64, n: i64| { if let Some(x) = chart.get_mut(((t - from).div_euclid(DAY)) as usize) { x[k] = json!(x[k].as_i64().unwrap_or(0) + n) } };
+    { let mut s = db.prepare(&format!("SELECT (at-?1)/{DAY},status,count(*) FROM {RECORDS} WHERE at>=?1 AND status IN ('done','failed') GROUP BY 1,2"))?; for x in s.query_map([from], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?)))? { let (d, k, n) = x?; add(&k, from + d * DAY, n) } }
+    { let mut s = db.prepare(&format!("SELECT (at-?1)/{DAY},-sum(delta) FROM {SPENDING} WHERE at>=?1 GROUP BY 1"))?; for x in s.query_map([from], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? { let (d, n) = x?; add("points", from + d * DAY, n) } }
+    let sum = |k: &str| chart.iter().map(|x| x[k].as_i64().unwrap_or(0)).sum::<i64>();
+    let top: Vec<Value> = { let mut s = db.prepare(&format!("SELECT user,coalesce(name,'工作室'),count(*),(SELECT coalesce(-sum(delta),0) FROM {SPENDING} l WHERE l.user=r.user AND l.at>=?1) FROM {RECORDS} r WHERE at>=?1 GROUP BY user ORDER BY 3 DESC LIMIT 5"))?; s.query_map([from], |r| Ok(json!({"user": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "n": r.get::<_, i64>(2)?, "points": r.get::<_, i64>(3)?})))?.collect::<Result<_, _>>()? };
+    let fails: Vec<Value> = { let mut s = db.prepare(&format!("SELECT id,at,coalesce(name,'工作室'),kind,title,error FROM {RECORDS} WHERE status='failed' AND at>=? ORDER BY at DESC LIMIT 5"))?; s.query_map([from], |r| Ok(json!({"id": r.get::<_, String>(0)?, "at": r.get::<_, i64>(1)?, "name": r.get::<_, String>(2)?, "kind": named(&KINDS, &r.get::<_, String>(3)?), "title": r.get::<_, String>(4)?, "error": r.get::<_, String>(5)?})))?.collect::<Result<_, _>>()? };
+    Ok(Json(json!({"days": days, "chart": chart, "done": sum("done"), "failed": sum("failed"), "spent": sum("points"), "users": n("SELECT count(*) FROM users WHERE created>?", 0)?, "new_users": n("SELECT count(*) FROM users WHERE created>=?", from)?, "active": n("SELECT count(*) FROM users WHERE seen>=?", from)?, "films": n("SELECT count(*) FROM projects WHERE deleted=0 AND created>?", 0)?,
+        "running": n(&format!("SELECT count(*) FROM {RECORDS} WHERE status='running' AND at>?"), 0)?, "errors": n("SELECT coalesce(sum(n),0) FROM logs WHERE level='error' AND at>=?", today)?, "bad_logins": n("SELECT coalesce(sum(n),0) FROM logs WHERE kind='login' AND level='warn' AND at>=?", today)?, "top": top, "fails": fails, "relay": on, "engine": up, "free": free, "size": size, "version": env!("CARGO_PKG_VERSION")})))
+}
+pub fn routes() -> axum::Router<S> {
+    use axum::routing::{get, post};
+    axum::Router::new().route("/admin/overview", get(overview)).route("/admin/records", get(records)).route("/admin/records/{id}", get(record)).route("/admin/records/{id}/file", get(record_file)).route("/admin/records/{id}/stop", post(stop)).route("/admin/ledger", get(ledger)).route("/admin/logs", get(logs)).route("/admin/users/{id}", get(user)).route("/admin/users/{id}/logout", post(sign_out))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::app;
+    fn q(l: &[(&str, &str)]) -> Q { Query(l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()) }
+    async fn body(r: Response) -> String { String::from_utf8(axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap() }
+    #[test] fn secrets_stay_out() { let s = clean("Bearer abcdef123456 api_key=zzzzzzzzz sk-abcdefghijk 好"); assert!(!s.contains("abcdef") && !s.contains("zzz") && s.ends_with('好'), "{s}") }
+    #[test] fn the_right_address() { let mut h = HeaderMap::new(); h.insert("x-forwarded-for", "1.1.1.1, 9.9.9.9".parse().unwrap()); assert_eq!(ip(&h), "9.9.9.9"); h.insert("x-forwarded-for", "<b>".parse().unwrap()); assert_eq!(ip(&h), "") }
+    #[test] fn cells_and_days() { assert_eq!(cell(&json!("=1+1")), "\"'=1+1\""); assert_eq!(cell(&json!("a\"b")), "\"a\"\"b\""); assert_eq!(time(1_766_620_800_000, -480 * 60_000), "2025-12-25 08:00:00"); assert_eq!(time(951_782_400_000, 0), "2000-02-29 00:00:00"); let m = midnight(-480 * 60_000); assert!(m <= now() && now() - m < DAY) }
+    #[test] fn only_what_matters_is_logged() { assert!(label(&Method::PATCH, &["projects", "x"], "").is_none()); assert_eq!(label(&Method::DELETE, &["projects", "x"], "purge").unwrap().1, "彻底删除影片"); assert_eq!(label(&Method::DELETE, &["assets", "x"], ""), None) }
+    #[tokio::test] async fn records_ledger_and_logs() {
+        let (a, d) = app(); let me = create_user(&a, "boss", "12345678", true, true).unwrap(); let id = create_user(&a, "小林", "12345678", false, false).unwrap(); let boss = || Admin(user_of(&a, &me).unwrap());
+        let p = new_project(&a.db(), &id, &crate::doc::Doc::blank()).unwrap(); let t = now();
+        a.db().execute("INSERT INTO jobs VALUES('j',?,?,'q','r','video','m1',NULL,NULL,'{}',30,?)", params![p.id, id, t]).unwrap();
+        for (i, s) in ["done", "queued", "running"].iter().enumerate() { a.db().execute("INSERT INTO segments(id,job,idx,title,start_ms,end_ms,payload,points,status,updated) VALUES(?,'j',?,?,0,1000,'{\"request\":{\"prompt\":\"雨\"}}',10,?,?)", params![format!("s{i}"), i as i64, format!("第{i}段"), s, t]).unwrap(); }
+        began(&a, Call { id: "c1", user: &id, project: &p.id, kind: "music", model: "m2", title: "钢琴", points: 1 }); ended(&a, "c1", Err("没有额度")); ended(&a, "c1", Ok(()));
+        let get = async |l: &[(&str, &str)]| serde_json::from_str::<Value>(&body(records(boss(), State(a.clone()), q(l)).await.unwrap()).await).unwrap();
+        assert_eq!(get(&[]).await["total"], 4); assert_eq!(get(&[("status", "running")]).await["total"], 2); let f = get(&[("status", "failed"), ("days", "1")]).await; assert_eq!((f["items"][0]["error"].as_str(), f["items"][0]["points"].as_i64()), (Some("没有额度"), Some(0))); assert_eq!(get(&[("q", "钢琴")]).await["total"], 1); assert_eq!(get(&[("q", "' OR 1=1 --")]).await["total"], 0); assert_eq!(get(&[("user", &me)]).await["total"], 0);
+        assert_eq!(record(boss(), State(a.clone()), P("s0".into())).await.unwrap().0["prompt"], "雨");
+        // 只停得下排队的，点数退回本人
+        let had = user_of(&a, &id).unwrap().points; assert!(stop(boss(), State(a.clone()), P("s2".into())).await.is_err()); let _ = stop(boss(), State(a.clone()), P("s1".into())).await.unwrap(); assert_eq!(user_of(&a, &id).unwrap().points, had + 10); assert!(stop(boss(), State(a.clone()), P("s1".into())).await.is_err());
+        let _ = grant(boss(), State(a.clone()), P(id.clone()), Json(json!({"points": -5, "note": "试用"}))).await.unwrap();
+        let l: Value = serde_json::from_str(&body(ledger(boss(), State(a.clone()), q(&[("user", &id), ("dir", "out")])).await.unwrap()).await).unwrap(); assert_eq!((l["total"].as_i64(), l["used"].as_i64()), (Some(1), Some(5)));
+        let l: Value = serde_json::from_str(&body(logs(boss(), State(a.clone()), q(&[("kind", "admin")])).await.unwrap()).await).unwrap(); assert_eq!(l["total"], 2); assert_eq!(l["items"][0]["detail"], "小林 -5 点，试用");
+        let l: Value = serde_json::from_str(&body(logs(boss(), State(a.clone()), q(&[("user", &id), ("q", "调整 《小林》")])).await.unwrap()).await).unwrap(); assert_eq!(l["total"], 1); // 按被操作的人也筛得到，几个词都要有
+        let e = grant(boss(), State(a.clone()), P(id.clone()), Json(json!({"points": -999_999}))).await.unwrap_err(); assert!(e.1["error"].as_str().unwrap().contains("不够扣"));
+        let t = body(logs(boss(), State(a.clone()), q(&[("csv", "1")])).await.unwrap()).await; assert!(t.starts_with('\u{feff}') && t.contains("停下排队的生成"));
+        let o = overview(boss(), State(a.clone()), q(&[])).await.unwrap().0; assert_eq!((o["done"].as_i64(), o["failed"].as_i64(), o["running"].as_i64(), o["chart"].as_array().unwrap().len()), (Some(1), Some(1), Some(1), 7));
+        // 昨天扣、今天退：两边都算在昨天，今天不会是负数
+        let y = now() - DAY; for (d, r, at) in [(-7, "job_x", y), (7, "refund-job_x", now())] { a.db().execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,?,'x',?,?)", params![id, d, r, at]).unwrap(); }
+        let o = overview(boss(), State(a.clone()), q(&[])).await.unwrap().0; assert!(o["chart"].as_array().unwrap().iter().all(|x| x["points"].as_i64().unwrap() >= -10)); assert_eq!(o["chart"][5]["points"], 0);
+        // 猛刷登录失败：并成一条，挤不掉别的
+        for _ in 0..9000 { a.log("warn", "login", ("", ""), "登录失败", "没有这个用户名") } flush(&a); a.log("warn", "login", ("", ""), "登录失败", "没有这个用户名"); flush(&a);
+        let l: Value = serde_json::from_str(&body(logs(boss(), State(a.clone()), q(&[("kind", "login"), ("level", "warn")])).await.unwrap()).await).unwrap(); assert_eq!((l["total"].as_i64(), l["items"][0]["n"].as_i64()), (Some(1), Some(9001))); prune(&a).unwrap();
+        let u = user(boss(), State(a.clone()), P(id.clone())).await.unwrap().0; assert_eq!((u["films"].as_i64(), u["records"]["done"].as_i64()), (Some(1), Some(1)));
+        a.db().execute("INSERT INTO sessions VALUES('x',?,?)", params![id, now() + 9999]).unwrap(); assert_eq!(sign_out(boss(), State(a.clone()), P(id.clone())).await.unwrap().0["devices"], 1); assert!(sign_out(boss(), State(a.clone()), P(me.clone())).await.is_err()); std::fs::remove_dir_all(d).unwrap();
+    }
+}

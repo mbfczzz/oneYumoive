@@ -332,6 +332,9 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
       : null,
     [edit?.id, selected, Math.round(time * 2), edit?.clips?.length]
   )
+  // the side panel's tab follows the selection: a clip opens its own settings, and the person can switch either way
+  const [side, setSide] = useState('edit')
+  useEffect(() => setSide(selected ? 'clip' : 'edit'), [selected])
   if (!edit || !meta) return null
   const tracks = tracksOf(edit)
   const markers = edit.markers || []
@@ -359,16 +362,24 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
     setPlaying(true)
   }
 
+  // what a cut at the playhead would touch, and why there is nothing to cut
+  const midClip = (edge = 0) => edit.clips.filter((c) => time > c.start + edge && time < clipEnd(c) - edge)
+  const noCut = (edge) => {
+    const on = midClip(edge)
+    return !edit.clips.length ? '时间线上还没有片段' : !on.length ? '先把播放头移到片段中间' : on.every((c) => isLocked(c.track)) ? `${on[0].track} 轨锁着，先解锁` : ''
+  }
   function doSplit() {
     const under = (c) => time > c.start && time < clipEnd(c) && !isLocked(c.track)
     const target = selClip && under(selClip) ? selClip : edit.clips.find((c) => under(c) && c.track === targets.video) || edit.clips.find((c) => under(c) && c.track[0] === 'V')
     const next = target && split(edit.clips, target.id, time)
     if (next) commit({ clips: next })
+    else notify(noCut(0) || '播放头下面没有画面片段；要切声音，先点中它', 'info')
   }
   function splitAll() {
     let next = edit.clips
     for (const c of edit.clips) if (!isLocked(c.track)) next = split(next, c.id, time) || next
     if (next !== edit.clips) commit({ clips: next })
+    else notify(noCut(0) || '这里切不开', 'info')
   }
   function doDelete(ripple) {
     if (selMarker && !selected) {
@@ -384,7 +395,7 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
   function rippleTrim(side) {
     const under = (c) => time > c.start + FRAME && time < clipEnd(c) - FRAME && !isLocked(c.track)
     const c = (selClip && under(selClip) && selClip) || edit.clips.find((x) => x.track === targets.video && under(x)) || edit.clips.find((x) => x.track === targets.audio && under(x)) || edit.clips.find(under)
-    if (!c) return
+    if (!c) return notify(noCut(FRAME) || '这里没有可以剪的片段', 'info')
     const cut = side === 'start' ? time - c.start : clipEnd(c) - time
     const trimmed = fitFades(side === 'start' ? { ...c, in: c.in + cut } : { ...c, out: c.out - cut })
     commit({ clips: edit.clips.map((x) => (x.id === c.id ? trimmed : x.track === c.track && x.start >= clipEnd(c) - 1e-6 ? { ...x, start: x.start - cut } : x)) })
@@ -517,38 +528,80 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
       listening.current = false
     }
   }
-  const quietItem = (clip) => ({ label: '剪掉停顿…', hint: '把这一段里超过半秒的安静处剪掉', onClick: () => trimQuiet(clip) })
 
   // ---------- new footage from inside the edit ----------
-  // Right-click on a clip or on empty track space: what can be made there.
-  function openMenu(e, { track, at, clip, gap }) {
-    // a sound clip: the one thing to do there is take its pauses out
-    if (track.kind === 'audio') return void (clip && !track.locked && setMenu({ x: e.clientX, y: e.clientY, items: [quietItem(clip)] }))
-    if (track.kind !== 'video') return
-    const items = []
-    if (track.locked) items.push({ label: `${track.id} is locked`, disabled: true, onClick: () => {} })
-    else if (clip) {
-      const m = edit.media[clip.media]
-      const next = edit.clips.find((x) => x.track === clip.track && x.id !== clip.id && Math.abs(x.start - clipEnd(clip)) < FRAME + 1e-3)
-      items.push({ label: 'Repair frames…', hint: 'redraw a small area in up to 9 frames', disabled: m?.kind !== 'video' || !!m.alpha, onClick: () => {
+  // Everything AI can do to a clip. Every item is always listed; one that can't be used now says why. The same list
+  // opens from the "AI 处理" button in the toolbar and from a right-click on the timeline.
+  function aiItems({ track, at, clip, gap }) {
+    const m = clip && edit.media[clip.media]
+    const next = clip && edit.clips.find((x) => x.track === clip.track && x.id !== clip.id && Math.abs(x.start - clipEnd(clip)) < FRAME + 1e-3)
+    // the empty stretch: the one that was clicked, or the one right after the chosen clip
+    const after = clip && !next && edit.clips.filter((x) => x.track === clip.track && x.start > clipEnd(clip)).sort((a, b) => a.start - b.start)[0]
+    const hole = gap?.to != null ? { track: track.id, ...gap } : after ? { track: clip.track, from: clipEnd(clip), to: after.start } : null
+    const none = !clip && '先在时间线上点一个片段'
+    const locked = track?.locked && `${track.id} 轨锁着，先解锁`
+    const moving = none || locked || (m?.kind !== 'video' && '只能用在视频片段上') || (m?.alpha && '透明底的片段用不了')
+    const seen = none || locked || (!['video', 'image'].includes(m?.kind) && '只能用在视频或图片片段上')
+    const item = (label, hint, why, onClick) => ({ label, hint: why || hint, disabled: !!why, onClick })
+    const len = clip ? clipLength(clip) : 0
+    const where = clip ? Math.min(Math.max(at, clip.start), clipEnd(clip)) : 0
+    return [
+      item('改画面…', '换人、换场景、去掉东西、变夜晚', moving, () => setGenSpec({ kind: 'change', clip: clip.id })),
+      item('重拍这一段…', '只重做几秒，其余不动', moving, () => setGenSpec({ kind: 'retake', clip: clip.id, from: +Math.max(clip.start, Math.min(where - 1, clipEnd(clip) - Math.min(2, len))).toFixed(1), to: +Math.min(clipEnd(clip), Math.max(clip.start, where - 1) + Math.min(2, len)).toFixed(1) })),
+      item('Repair frames…', 'redraw a small area in up to 9 frames', moving, () => {
         setPlaying(false)
-        setRepair({ clip, file: m.path, time: clip.in + Math.max(0, at - clip.start) })
-      } })
-      if (m?.kind === 'video' && !m.alpha) {
-        const len = clipLength(clip)
-        const where = Math.min(Math.max(at, clip.start), clipEnd(clip))
-        items.push({ label: '改画面…', hint: '换人、换场景、去掉东西、变夜晚', onClick: () => setGenSpec({ kind: 'change', clip: clip.id }) })
-        items.push({ label: '重拍这一段…', hint: '只重做几秒，其余不动', onClick: () => setGenSpec({ kind: 'retake', clip: clip.id, from: +Math.max(clip.start, Math.min(where - 1, clipEnd(clip) - Math.min(2, len))).toFixed(1), to: +Math.min(clipEnd(clip), Math.max(clip.start, where - 1) + Math.min(2, len)).toFixed(1) }) })
-      }
-      if (['video', 'image'].includes(m?.kind)) {
-        items.push({ label: '接着往下拍…', hint: '从最后一帧开始', onClick: () => setGenSpec({ kind: 'extend', clip: clip.id }) })
-        if (next) items.push({ label: '接到下一个片段…', hint: '中间补一个过渡镜头', onClick: () => setGenSpec({ kind: 'bridge', clip: clip.id, next: next.id }) })
-      }
-      items.push({ label: 'Sound for this stretch…', hint: '特效音、环境音或两样都要', onClick: () => setSoundSpec({ clip: clip.id, ...stretchAround(clip, at) }) })
-      if (m?.kind === 'video' && m.hasAudio !== false) items.push(quietItem(clip))
+        setRepair({ clip, file: m.path, time: clip.in + Math.max(0, where - clip.start) })
+      }),
+      '-',
+      item('接着往下拍…', '从最后一帧开始', seen, () => setGenSpec({ kind: 'extend', clip: clip.id })),
+      item('接到下一个片段…', '中间补一个过渡镜头', seen || (!next && '后面要紧挨着另一个片段'), () => setGenSpec({ kind: 'bridge', clip: clip.id, next: next.id })),
+      item('补上这段空隙…', hole && `${(hole.to - hole.from).toFixed(1)} 秒，接上前后两个片段`, locked || (!hole && '两个片段中间要有空隙') || (hole.to - hole.from > 15 && `空了 ${(hole.to - hole.from).toFixed(1)} 秒，最多补 15 秒`), () => setGenSpec({ kind: 'bridge', gap: hole })),
+      '-',
+      item('Sound for this stretch…', '特效音、环境音或两样都要', none || locked || (track.kind !== 'video' && '只能用在画面片段上'), () => setSoundSpec({ clip: clip.id, ...stretchAround(clip, at) })),
+      item('剪掉停顿…', '把这一段里超过半秒的安静处剪掉', none || locked || (m?.kind === 'audio' || (m?.kind === 'video' && m.hasAudio !== false) ? '' : '这个片段没有声音'), () => trimQuiet(clip))
+    ]
+  }
+  function openMenu(e, on) {
+    if (on.track.kind === 'text') return
+    setMenu({ x: e.clientX, y: e.clientY, items: aiItems(on) })
+  }
+  // from the toolbar: the chosen clip, else the picture under the playhead, else the empty stretch it stands in
+  function openAi(e) {
+    const video = tracks.filter((t) => t.kind === 'video')
+    const clip = edit.clips.find((c) => c.id === selected) || video.map((t) => edit.clips.find((c) => c.track === t.id && c.start <= time && clipEnd(c) > time)).find(Boolean) || null
+    const track = clip ? tracks.find((t) => t.id === clip.track) : video.find((t) => t.id === targets.video) || video[0]
+    let gap = null
+    if (!clip && track) {
+      const on = edit.clips.filter((c) => c.track === track.id)
+      const before = on.filter((c) => clipEnd(c) <= time).sort((a, b) => clipEnd(b) - clipEnd(a))[0]
+      const after = on.filter((c) => c.start >= time).sort((a, b) => a.start - b.start)[0]
+      if (before && after) gap = { from: clipEnd(before), to: after.start }
     }
-    else if (gap?.to != null) items.push({ label: '补上这段空隙…', hint: `${(gap.to - gap.from).toFixed(1)} 秒，接上前后两个片段`, disabled: gap.to - gap.from > 15, onClick: () => setGenSpec({ kind: 'bridge', gap: { track: track.id, ...gap } }) })
-    if (items.length) setMenu({ x: e.clientX, y: e.clientY, items })
+    if (clip && clip.id !== selected) setSelected(clip.id)
+    openAt(e, aiItems({ track, at: time, clip, gap }))
+  }
+  // cuts that were only on the keyboard
+  function openCuts(e) {
+    const cut = noCut(0)
+    const trim = noCut(FRAME)
+    const picture = cut || (!midClip().some((c) => !isLocked(c.track) && (c.id === selected || c.track[0] === 'V')) && '要切声音或字幕，先点中它')
+    const item = (label, key, why, onClick) => ({ label, hint: why || key, disabled: !!why, onClick })
+    openAt(e, [
+      item('在播放头处切开片段', 'S', picture, doSplit),
+      item('在播放头处切开所有轨道', 'Ctrl+K', cut, splitAll),
+      '-',
+      item('剪掉播放头之前的部分，后面接上', 'Q', trim, () => rippleTrim('start')),
+      item('剪掉播放头之后的部分，后面接上', 'W', trim, () => rippleTrim('end')),
+      '-',
+      item('跳到上一个标记', 'Ctrl+Shift+M', !markers.length && '还没有标记', () => jumpMarker(-1)),
+      item('跳到下一个标记', 'Shift+M', !markers.length && '还没有标记', () => jumpMarker(1))
+    ])
+  }
+  function openAt(e, items) {
+    const r = e.currentTarget.getBoundingClientRect()
+    // pressed again: the menu's own button closes it
+    if (menu?.from === e.currentTarget) return setMenu(null)
+    setMenu({ x: r.left, y: r.bottom + 6, above: r.top - 6, from: e.currentTarget, items })
   }
   async function startGen(spec) {
     clearTimeout(saveTimer.current)
@@ -730,10 +783,17 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
         <div className="ed-split v" onPointerDown={(e) => dragSplit(e, (dx) => setLayout({ insp: clamp(layout.insp - dx, 200, 480) }))} />
         <section className="ed-panel ed-effects">
           <header className="ed-panel-head">
-            <span className="mono label">{selClip ? 'Clip' : 'Edit settings'}</span>
+            <div className="ed-side-tabs" role="tablist" aria-label="右侧面板">
+              {[['clip', '片段'], ['edit', '剪辑设置']].map(([id, name]) => (
+                <button key={id} role="tab" aria-selected={side === id} className={side === id ? 'on' : ''} onClick={() => setSide(id)}>
+                  {name}
+                </button>
+              ))}
+            </div>
           </header>
           <Inspector
-            clip={selClip}
+            clip={side === 'clip' ? selClip : null}
+            wantsClip={side === 'clip'}
             media={edit.media}
             meta={meta}
             settings={edit.settings}
@@ -754,6 +814,9 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
 
       <div className="ed-toolbar">
         <div className="ed-tools">
+          <button className="btn btn-small ed-ai" aria-haspopup="menu" onClick={openAi} title="改画面、重拍、续拍、补空隙、配声音、剪停顿：对选中的片段做">
+            <Icon name="spark" /> AI 处理
+          </button>
           <div className="segmented ed-seg ed-toolset" role="radiogroup" aria-label="Tool">
             {TOOLS.map(([id, label, key]) => (
               <button key={id} role="radio" aria-checked={tool === id} className={tool === id ? 'on' : ''} onClick={() => setTool(id)} title={`${window.yyZh ? window.yyZh(label) : label}（${key}）`}>
@@ -765,6 +828,9 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
           <span className="ed-sep" />
           <button className="ed-icon-btn" disabled={!edit.clips.length} onClick={doSplit} title="Split at the playhead (S); every track: Ctrl+K" aria-label="Split">
             <Icon name="split" />
+          </button>
+          <button className="ed-icon-btn ed-cuts" aria-haspopup="menu" onClick={openCuts} title="更多剪法：切开所有轨道、剪到播放头、跳到标记" aria-label="更多剪法">
+            ▾
           </button>
           <button className="ed-icon-btn" disabled={!selected} onClick={() => doDelete(false)} title="Delete" aria-label="Delete">
             <Icon name="trash" />
