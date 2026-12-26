@@ -5,6 +5,7 @@ import Stage from './Stage'
 import { showBelow } from './AudioQuick'
 import { ChoiceCard, Group, InOut, usePages } from './PageKit'
 import { ask } from './Confirm'
+import { saySound } from '../relayRun'
 import { MediaEditor, MediaTile } from './MediaEditor'
 import { ListSearch, MoreMenu, Player, Track, VoiceAvatar } from './AudioKit'
 
@@ -89,8 +90,8 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
   const voiceless = voices ? characters.filter((c) => !c.voiceId || !voices.some((v) => v.id === c.voiceId)) : []
   const [giveTo, setGiveTo] = useState('')
   async function giveTo2(voiceId, charId) {
-    const list = characters.map((c) => (c.id === charId ? { ...c, voiceId, voiceDeclined: false } : c))
-    setCharacters(await window.ivstudio.characters.save(list))
+    await window.ivstudio.characters.saveOne({ id: charId, voiceId, voiceDeclined: false })
+    setCharacters(await window.ivstudio.characters.list())
   }
   async function rename(id, name) {
     setVoices((vs) => vs.map((v) => (v.id === id ? { ...v, name } : v)))
@@ -204,9 +205,10 @@ function useDesignVoice(notify) {
     const key = `${description.trim()}\n${text.trim()}`
     const more = takes.length > 0 && made.current === key
     setBusy(true)
-    setTakes([])
     try {
-      setTakes(await V().design({ description, text, seed: more ? 1 + Math.floor(Math.random() * 100000) : 1, count: 3 }))
+      const out = await saySound({ key: `design:${key}`, title: more ? '再做三版音色？' : '做三版音色？', n: 3, detail: '三版，每版念一句试听', make: (yes) => (setTakes([]), V().design({ description, text, seed: more ? 1 + Math.floor(Math.random() * 100000) : 1, count: 3, ...yes })) })
+      if (!out) return
+      setTakes(out)
       made.current = key
     } catch (err) {
       notify(err.message)
@@ -413,8 +415,8 @@ export function LinesPage({ notify, characters, sendToCreate, go }) {
       // asked of the list as it is now, not as this page last drew it (a second click can come before the redraw)
       const now = await V().lines().catch(() => lines)
       const said = now.some((l) => l.voiceId === voiceId && l.text === text.trim() && (l.control || '') === how)
-      await V().speak({ voiceId, text, ...(said ? { seed: 1 + Math.floor(Math.random() * 100000) } : {}), ...(how ? { control: tune.control } : {}) })
-      loadLines()
+      const line = await saySound({ key: `line:${voiceId}:${text.trim()}:${how}`, title: said ? '再念一遍？' : '念这一句？', detail: '一句台词', make: (yes) => V().speak({ voiceId, text, ...(said ? { seed: 1 + Math.floor(Math.random() * 100000) } : {}), ...(how ? { control: tune.control } : {}), ...yes }) })
+      if (line) loadLines()
     } catch (err) {
       notify(err.message)
     } finally {

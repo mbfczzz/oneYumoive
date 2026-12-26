@@ -8,8 +8,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeWhole } from './listfile.js'
 import { claimsOutside } from './adbrief.js'
 import { FORMATS } from './edits.js'
+import { alive, ME } from './owner.js'
+import { inDoubt, needsYes, STILL } from './failures.js'
 import { noDashes } from './seedlint.js'
 import { captureSite } from './sitecapture.js'
 import { balance, END_CARD, mainCta, palette, timeScenes, titleSize } from './sizzlecut.js'
@@ -35,14 +38,6 @@ const now = () => new Date().toISOString()
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 const words = (t, n = 600) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
 const host = (url) => new URL(url).hostname.replace(/^www\./, '')
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
 const voiceKey = (id) => `voice:${id}`
 const siteWords = (s) => [s.name, s.site.title, s.site.description, ...s.site.headings, ...s.site.ctas, ...s.site.paragraphs, s.ask?.idea].filter(Boolean).join(' ')
 
@@ -91,10 +86,7 @@ export class Sizzles {
   }
   write(s) {
     s.updatedAt = now()
-    fs.mkdirSync(this.folder(s.id), { recursive: true })
-    fs.writeFileSync(`${this.file(s.id)}.tmp`, JSON.stringify(s, null, 2))
-    fs.renameSync(`${this.file(s.id)}.tmp`, this.file(s.id))
-    return s
+    return writeWhole(this.file(s.id), s)
   }
   // one piece brought up to date, unless it was taken off or started again meanwhile
   put(id, key, piece) {
@@ -112,7 +104,8 @@ export class Sizzles {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((s) => ({ id: s.id, name: s.name, url: s.url, format: s.format, status: this.statusOf(s), scenes: s.plan?.scenes.length || 0, cover: this.capture(s, 'hero'), editId: s.editId, updatedAt: s.updatedAt }))
   }
-  remove(id) {
+  async remove(id) {
+    if (fs.existsSync(this.file(id)) && this.statusOf(await this.refresh(id)) === 'rendering') throw new Error(STILL)
     fs.rmSync(this.folder(id), { recursive: true, force: true })
     return true
   }
@@ -128,7 +121,7 @@ export class Sizzles {
       const site = await captureSite({ url: String(url).trim(), browser: this.browser(), outDir: this.folder(id, 'site'), onLog: this.onLog })
       return this.write({ id, name: words(name, 60) || words(site.siteName, 60) || words(String(site.title || '').split(/\s*[|–—_·]\s*|\s+-\s+/)[0], 40) || host(site.url), url: site.url, format, createdAt: now(), site, ask: null, plan: null, approvedAt: null, assets: {}, editId: null })
     } catch (err) {
-      this.remove(id)
+      fs.rmSync(this.folder(id), { recursive: true, force: true })
       throw err
     }
   }
@@ -245,6 +238,8 @@ export class Sizzles {
     return out
   }
   missing = (s) => [...this.pieces(s)].filter(([key]) => !s.assets[key] || ['error', 'cancelled'].includes(s.assets[key].status))
+  // what the next making makes: not a piece the relay may have charged for although it failed; that one is taken off first
+  todo = (s) => this.missing(s).filter(([key]) => !inDoubt(s.assets[key]?.error))
   statusOf(s) {
     if (!s.plan || !s.approvedAt) return 'planning'
     if (Object.values(s.assets).some((a) => !DONE.includes(a.status))) return 'rendering'
@@ -256,31 +251,31 @@ export class Sizzles {
   async makeAssets(id, { model = null, spend = null } = {}) {
     const s = this.get(id)
     if (!s.approvedAt) throw new Error('先确认分镜，再开始制作。')
-    if (!spend?.approved) throw Object.assign(new Error('这一步要花中转站的积分，还没有确认。'), { code: 'spend_not_approved' })
-    const todo = this.missing(s)
+    needsYes(spend)
+    const todo = this.todo(s)
     if (todo.some(([, p]) => p.type === 'image') && !model) throw new Error('先选一个图片模型。')
-    for (const [key, p] of todo) s.assets[key] = { type: p.type, made: p.made, ref: randomUUID().slice(0, 8), status: 'queued', owner: process.pid }
+    for (const [key, p] of todo) s.assets[key] = { type: p.type, made: p.made, ref: randomUUID().slice(0, 8), status: 'queued', owner: ME }
     this.write(s)
     const refs = new Map(todo.map(([key]) => [key, s.assets[key].ref]))
     const go = async ([key, p]) => {
       const base = { type: p.type, made: p.made, ref: refs.get(key) }
       try {
         if (p.type === 'voice') {
-          this.put(id, key, { ...base, status: 'running', owner: process.pid })
-          const line = await this.voices.speak({ voiceId: p.voiceId, text: p.text })
+          this.put(id, key, { ...base, status: 'running', owner: ME })
+          const line = await this.voices.speak({ voiceId: p.voiceId, text: p.text, spend })
           this.put(id, key, { ...base, status: 'success', file: line.file, seconds: line.duration })
         } else if (p.type === 'music') {
-          const song = await this.music.create({ name: `${s.name} 宣传片配乐`, caption: p.caption, instrumental: true, seconds: p.seconds })
+          const song = await this.music.create({ name: `${s.name} 宣传片配乐`, caption: p.caption, instrumental: true, seconds: p.seconds, spend })
           this.put(id, key, { ...base, status: 'running', songId: song.id })
         } else if (p.type === 'image') {
           const set = await this.images.create({ mode: 'generate', model, prompt: p.prompt, aspect: s.format, count: 1, name: `${s.name} · 宣传片画面`, tag: `sizzle:${id}`, spend })
           this.put(id, key, { ...base, status: 'running', imageId: set.id })
         } else {
-          const job = await this.studio.generatePreviews({ mode: 'text', prompt: p.prompt, character: 'none', aspect: s.format, seconds: p.seconds, previews: 1, audio: false, spend, projectName: `宣传片 · ${s.name}` })
-          this.put(id, key, { ...base, status: 'running', jobId: job.id })
+          // noted before it goes out, so a restart in between doesn't lose sight of it
+          await this.studio.generatePreviews({ mode: 'text', prompt: p.prompt, character: 'none', aspect: s.format, seconds: p.seconds, previews: 1, audio: false, spend, projectName: `宣传片 · ${s.name}`, onJob: (job) => this.put(id, key, { ...base, status: 'running', jobId: job.id }) })
         }
       } catch (err) {
-        this.put(id, key, { ...base, status: 'error', error: err.message })
+        this.put(id, key, { ...base, status: 'error', error: err.message, ...(err.job ? { jobId: err.job.id } : {}) })
       }
     }
     // the spoken lines take as long as they take: they carry on after this answers
@@ -302,7 +297,7 @@ export class Sizzles {
     const s = this.get(id)
     for (const [key, a] of Object.entries(s.assets)) {
       if (DONE.includes(a.status)) continue
-      const next = await this.look(a).catch(() => null)
+      const next = await this.look(a).catch((err) => (/^No (song|picture set) /.test(err.message) ? { ...a, status: 'error', error: '这一件的记录已经删掉了。' } : null))
       if (next) this.put(id, key, next)
     }
     return this.get(id)
@@ -317,13 +312,13 @@ export class Sizzles {
       return set.status === 'success' ? { ...a, status: 'success', file: set.files[0] } : DONE.includes(set.status) ? { ...a, status: 'error', error: set.error || '画面没有做成。' } : null
     }
     if (a.jobId) {
-      const j = await this.studio.refreshJob(a.jobId)
-      if (!DONE.includes(j.status)) return null
+      const j = await this.studio.followJob(a.jobId)
+      if (!DONE.includes(j?.status)) return null
       const out = j.status === 'success' && (j.outputs || []).find((o) => o.kind === 'preview')
       return out ? { ...a, status: 'success', file: await this.studio.localCopy(out) } : { ...a, status: 'error', error: j.error || '这一条没有交回视频。' }
     }
     // started by a program that has closed since
-    return a.owner && a.owner !== process.pid && !alive(a.owner) ? { ...a, status: 'error', error: '还没做完程序就关闭了，请先到中转站看这次有没有扣费，再决定要不要重做。' } : null
+    return a.owner && !alive(a.owner) ? { ...a, status: 'error', error: '还没做完程序就关闭了，请先到中转站看这次有没有扣费，再决定要不要重做。' } : null
   }
 
   // ---------- 4 the cut ----------
@@ -462,7 +457,8 @@ export class Sizzles {
 
   // ---------- views ----------
   view(s) {
-    const todo = this.missing(s).map(([, p]) => p)
+    const todo = this.todo(s).map(([, p]) => p)
+    const lacking = this.missing(s)
     const known = siteWords(s)
     const doubt = (t) => claimsOutside(t, known).map((c) => c.words)
     return {
@@ -471,7 +467,8 @@ export class Sizzles {
       captures: this.captures(s),
       logo: this.capture(s, 'logo'),
       todo: { shots: todo.filter((p) => p.type === 'shot').map((p) => p.seconds), images: todo.filter((p) => p.type === 'image').length, voices: todo.filter((p) => p.type === 'voice').length, music: todo.some((p) => p.type === 'music') },
-      made: [this.pieces(s).size - todo.length - Object.values(s.assets).filter((a) => !DONE.includes(a.status)).length, this.pieces(s).size],
+      doubts: lacking.length - todo.length,
+      made: [this.pieces(s).size - lacking.length - Object.values(s.assets).filter((a) => !DONE.includes(a.status)).length, this.pieces(s).size],
       scenes: (s.plan?.scenes || []).map((sc) => ({ ...sc, piece: s.assets[sc.id] || null, said: s.assets[voiceKey(sc.id)] || null, picture: sc.kind === 'screen' ? this.capture(s, sc.capture) : null, doubts: doubt(`${sc.text || ''} ${sc.voice || ''}`) })),
       music: s.plan ? { ...s.plan.music, piece: s.assets.music || null } : null
     }

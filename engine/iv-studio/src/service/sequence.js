@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { inTurn } from './inturn.js'
 import { applyOps } from './timeline.js'
 
 export const SEQ_SHOTS = 12
@@ -90,10 +91,15 @@ export class Sequences {
   }
 
   // Films shot i. A shot that carries on opens on the last frame of the clip before it. spend: agreed in the window.
-  async film(id, i, { spend = null } = {}) {
-    let q = this.get(id)
+  // One at a time: a second press (another tab, the assistant) finds the shot busy.
+  film(id, i, opts = {}) {
+    return inTurn(`sequence:${id}`, () => this.filmNow(id, i, opts))
+  }
+  async filmNow(id, i, { spend = null }) {
+    const q = this.get(id)
     const s = q.shots[i]
     if (!s) throw new Error(`没有第 ${Number(i) + 1} 个镜头。`)
+    if (s.job) throw new Error(`第 ${Number(i) + 1} 个镜头正在拍，拍完再重拍。`)
     if (!s.prompt.trim()) throw new Error(`先写第 ${Number(i) + 1} 个镜头里发生了什么。`)
     if (s.link === 'carry' && !q.shots[i - 1].clip) throw new Error(`先拍好第 ${i} 个镜头：这个镜头要从它的最后一帧接着拍。`)
     const opening = s.link === 'carry' ? await this.lastFrame(id, q.shots[i - 1].clip) : s.picture
@@ -104,12 +110,27 @@ export class Sequences {
       q.projectId = this.studio.createProject(`${q.name} · 连续镜头`, id).id
       this.write(q)
     }
-    const job = await this.studio.generatePreviews({ projectId: q.projectId, mode: opening ? (someone ? 'reference' : 'frames') : 'text', prompt: opening && someone ? `${role}\n\n${prompt}` : prompt, media: opening ? [{ kind: 'picture', file: opening }] : [], character: q.character, aspect: q.aspect, seconds: s.seconds, previews: 1, spend })
-    q = this.get(id)
-    const at = q.shots.findIndex((x) => x.id === s.id)
-    if (at >= 0) Object.assign(q.shots[at], { job: job.id, key: shotKey(q, at), error: null })
-    this.write(q)
-    return job
+    // gone meanwhile (the shot was taken out, or the whole sequence): thrown before anything goes out
+    const note = (patch) => {
+      const now = this.get(id)
+      const at = now.shots.findIndex((x) => x.id === s.id)
+      if (at < 0) throw new Error('这个镜头已经从连续镜头里去掉了，所以没有拍。')
+      Object.assign(now.shots[at], patch(now, at))
+      this.write(now)
+    }
+    // noted before it goes out: a restart, or an answer that never came, doesn't leave it looking unfilmed
+    let noted = false
+    const onJob = (job) => (note((now, at) => ({ job: job.id, key: shotKey(now, at), error: null })), (noted = true))
+    try {
+      return await this.studio.generatePreviews({ projectId: q.projectId, mode: opening ? (someone ? 'reference' : 'frames') : 'text', prompt: opening && someone ? `${role}\n\n${prompt}` : prompt, media: opening ? [{ kind: 'picture', file: opening }] : [], character: q.character, aspect: q.aspect, seconds: s.seconds, previews: 1, spend, onJob })
+    } catch (err) {
+      // refused: the shot is as it was. One that may have been charged for stays on it, failed, and says so (refresh)
+      if (noted && !err.job)
+        try {
+          note(() => ({ job: s.job, key: s.key, error: s.error }))
+        } catch {} // gone meanwhile: nothing to put back
+      throw err
+    }
   }
   async lastFrame(id, clip) {
     fs.mkdirSync(this.work(id), { recursive: true })
@@ -126,7 +147,7 @@ export class Sequences {
   async refresh(id) {
     for (const s of this.get(id).shots) {
       if (!s.job) continue
-      const j = await this.studio.refreshJob(s.job).catch(() => null)
+      const j = await this.studio.followJob(s.job)
       if (!j || !DONE.includes(j.status)) continue
       const out = j.status === 'success' ? (j.outputs || []).find((o) => o.kind === 'preview') : null
       const file = out ? await this.studio.localCopy(out).catch(() => null) : null

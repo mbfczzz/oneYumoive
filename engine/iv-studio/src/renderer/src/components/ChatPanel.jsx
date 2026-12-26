@@ -8,6 +8,8 @@ import Help from './Help'
 import ChatModelPicker from './ChatModelPicker'
 import { Recipes } from './Dashboard'
 import { setFollowPref, useFollowPref } from '../agentFollow'
+import { pointsWords } from '../../../service/videoedits'
+import { relayApi, soundPoints } from '../relayRun'
 
 const fileUrl = (p) => `ivfile://local/?p=${encodeURIComponent(p)}`
 const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n || 0))
@@ -584,6 +586,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
   const [files, setFiles] = useState([])
   const [dropping, setDropping] = useState(false)
   const [speak, setSpeakState] = useState(readSpeak)
+  const [sayPoints, setSayPoints] = useState(null) // what one reply read in a voice of theirs costs
   // "Follow the assistant" (agentFollow.js): the page beside the chat goes where it works
   const following = useFollowPref()
   // said once, from the switch itself: the first time the page follows (what is happening, how to stop it), and
@@ -663,7 +666,10 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
   }, [text])
   // the voices to read replies in (Audio → Voices), once Read aloud is on
   useEffect(() => {
-    if (speak.on && !voices) window.ivstudio.voices.list().then(setVoices, () => setVoices([]))
+    if (speak.on && !voices) {
+      window.ivstudio.voices.list().then(setVoices, () => setVoices([]))
+      relayApi().tools().then((t) => setSayPoints(soundPoints(t)), () => {})
+    }
   }, [speak.on])
 
   // reading: 'making' while the voice is made (a few seconds), 'playing' while it plays. readTurn drops a read that's finished after a newer message was sent.
@@ -942,7 +948,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
                 <option value="">浏览器自带的声音，不花钱</option>
                 {(voices || []).map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.name}（按配音扣积分）
+                    {v.name}（每条回答{pointsWords(sayPoints)}）
                   </option>
                 ))}
               </select>
@@ -1096,9 +1102,9 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
                     <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z" />
                   </svg>
                   <p>
-                  助手用中转站的文本模型，只能动这个工作室里的东西。要花积分或删东西时，会先让你点头。
+                  助手用中转站的文本模型，这个网站里你能做的事它都能替你做。要花积分或删东西时，会先让你点头。
                   </p>
-                  <button className="chat-foot-x" onClick={hideFoot} aria-label="Hide this note" title="Hide this note">
+                  <button className="chat-foot-x" onClick={hideFoot} aria-label="不再显示这一行" title="不再显示这一行">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M7 7l10 10M17 7L7 17" />
                     </svg>

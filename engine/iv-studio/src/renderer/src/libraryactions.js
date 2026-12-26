@@ -11,7 +11,7 @@ export function deleteChoices(item, set) {
   if (kind === 'image')
     return n > 1
       ? [
-          { label: 'Delete this picture', title: `Delete ${item.variant || 'this picture'}?`, message: 'This picture’s file is deleted from this PC. The rest of the set stays.' },
+          { label: 'Delete this picture', title: item.variant ? `删除“${item.variant}”？` : '删除这张图片？', message: 'This picture’s file is deleted from this PC. The rest of the set stays.' },
           { label: `Delete all ${n}`, all: true, title: `Delete all ${n} pictures of “${name}”?`, message: `All ${n} picture files are deleted from this PC.` }
         ]
       : [{ label: 'Delete picture', all: true, title: `Delete “${name}”?`, message: 'The picture file is deleted from this PC.' }]

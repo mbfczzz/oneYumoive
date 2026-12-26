@@ -7,7 +7,9 @@ import Stage from './Stage'
 import { ToolShelf, ShelfTile, Step, Summary, SummaryDock, SummaryFrame, ToolFlow } from './FlowKit'
 import TileDelete from './TileDelete'
 import { sizzleProgress, startRender } from '../renders'
-import { filmModel, filmPoints, NO_FILM, relayApi } from '../relayRun'
+import { filmModel, filmPoints, NO_FILM, relayApi, soundPoints } from '../relayRun'
+import { pointsWords } from '../../../service/videoedits'
+import { inDoubt } from '../../../service/failures'
 import { Cover, PainterSelect, SaveText, Segments, useItem, useOpenItem, usePainters } from './ToolItem'
 
 // A website made into a film (src/service/sizzle.js): the site is captured, the text model writes a storyboard from what
@@ -117,12 +119,11 @@ function Project({ id, back, notify, go, openEdit }) {
       const film = filmModel(tools)
       if (todo.shots.length && !film) throw new Error(NO_FILM)
       if (todo.images && !painter) throw new Error('中转站里还没有能用的图片模型。先在设置里勾选一个。')
-      const points = [todo.shots.length ? filmPoints(tools, todo.shots, '720p') : 0, todo.images ? (painter.points ? painter.points * todo.images : null) : 0]
+      const sounds = todo.voices + (todo.music ? 1 : 0)
+      const points = [todo.shots.length ? filmPoints(tools, todo.shots, '720p') : 0, todo.images ? (painter.points ? painter.points * todo.images : null) : 0, sounds ? soundPoints(tools, sounds) : 0]
       const lines = [todo.shots.length && `${todo.shots.length} 个实景镜头（${film.model}，共 ${todo.shots.reduce((a, b) => a + b, 0)} 秒）`, todo.images && `${todo.images} 张画面（${painter.label}）`, todo.music && '1 段配乐', todo.voices && `${todo.voices} 句旁白`].filter(Boolean).join('、')
-      const sum = points.every((n) => Number.isFinite(n)) ? points[0] + points[1] : null
-      const sound = todo.music || todo.voices
-      const price = sum == null || (!sum && sound) ? '按中转站的价格扣费。' : `约 ${Math.round(sum * 100) / 100} 积分${sound ? '，配乐和旁白另按中转站的价格算' : ''}，由中转站扣除。`
-      if (!(await ask({ title: `制作 ${left} 件素材？`, message: `${lines}。${price}`, confirm: '开始制作' }))) return null
+      const sum = points.every((n) => Number.isFinite(n)) ? points.reduce((a, b) => a + b, 0) : null
+      if (!(await ask({ title: `制作 ${left} 件素材？`, message: `${lines}。${pointsWords(sum)}，由中转站扣除。`, confirm: '开始制作' }))) return null
       const next = await api().make(id, { model: painter?.id, spend: { approved: true, approvedUsd: 1e9 } })
       startRender({ kind: 'poll', id: `sizzle:${id}`, poll: () => sizzleProgress(id), name: s.name, open: { page: 'sizzle', id }, what: 'pieces' })
       return next
@@ -142,7 +143,7 @@ function Project({ id, back, notify, go, openEdit }) {
       : status === 'rendering'
         ? { label: `正在制作，完成 ${done} / ${count}`, disabled: true }
         : status === 'approved'
-          ? { label: done ? `制作剩下的 ${left} 件` : `制作 ${left} 件素材`, disabled: !!busy, onClick: make }
+          ? { label: !left && s.doubts ? `有 ${s.doubts} 件要先核对积分` : done ? `制作剩下的 ${left} 件` : `制作 ${left} 件素材`, disabled: !!busy || !left, onClick: make }
           : s.editId
             ? { label: '打开剪辑', disabled: !!busy, onClick: () => openEdit(s.editId) }
             : { label: busy === 'cut' ? '正在剪…' : '剪成片子', disabled: !!busy, onClick: cut }
@@ -268,6 +269,15 @@ function Project({ id, back, notify, go, openEdit }) {
 // What a piece says about itself: being made, or why it wasn't; one that's there can be made again
 function Said({ piece, redo, locked, what = '这一件' }) {
   if (!piece) return null
+  if (inDoubt(piece.error))
+    return (
+      <span className="small err">
+        {piece.error}{' '}
+        <button className="link-btn small" disabled={locked} onClick={redo}>
+          核对过了，下次重做
+        </button>
+      </span>
+    )
   if (piece.status === 'error' || piece.status === 'cancelled') return <span className="small err">{piece.error || '没有做成。'}点右边的按钮可以重新制作。</span>
   if (piece.status !== 'success') return <span className="small dim">正在制作…</span>
   return (

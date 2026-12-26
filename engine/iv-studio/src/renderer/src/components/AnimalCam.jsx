@@ -10,7 +10,7 @@ import { fileUrl } from './edit/model'
 import TileDelete from './TileDelete'
 import './animalcam.css'
 import { track } from '../renders'
-import { askFilm, askTool } from '../relayRun'
+import { askFilm, askPictures } from '../relayRun'
 import { DONE, PainterSelect, pick, Segments, useItem, useOpenItem, usePainters, when } from './ToolItem'
 
 // Animal Cam (src/service/animalcam.js): animal videos that look filmed on a phone. The service keeps seven parts;
@@ -295,7 +295,7 @@ function Animal({ v, id, save, part, run, busy, notify, characters }) {
   const chosen = options?.find((f) => f.id === model) || options?.[0]
   const make = () =>
     run('make', async () => {
-      const spend = await askTool({ title: '画两张参考图？', model: chosen.label, points: chosen.points ? chosen.points * 2 : null })
+      const spend = await askPictures({ title: '画两张参考图？', model: chosen, n: 2, refs: a.photo ? 1 : 0 })
       if (spend) await api().makeSheet(id, { model: chosen.id, count: 2, spend })
     })
   const lookable = characters.filter((c) => c.picture)

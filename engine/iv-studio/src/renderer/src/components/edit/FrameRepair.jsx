@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { fileUrl } from './model'
 import { ask } from '../Confirm'
-import { askTool } from '../../relayRun'
+import { askPictures } from '../../relayRun'
+import { picturePoints } from '../../../../service/imagerefs'
 import { pointsWords } from '../../../../service/videoedits'
 import './FrameRepair.css'
 
@@ -102,6 +103,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
   }
   const video = useRef(null)
   const active = useRef(false)
+  const quit = useRef(false) // no longer waiting for the redraw: the relay makes it all the same
 
   useEffect(() => {
     let id, closed = false
@@ -157,18 +159,22 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
   }
   const painter = pics.find(m => m.id === model) || pics[0]
   const beside = match ? mapping?.neighbour : null
+  const refs = 1 + !!beside + !!reference
   function redraw() {
     task('正在准备…', async () => {
-      const yes = await askTool({ title: '重画这组画面？', model: painter?.label, points: painter?.points, detail: ['只发送标出的那一小块', beside && `和第 ${beside.frame + 1} 帧的同一处`, reference && '参考图'].filter(Boolean).join('、') })
+      if (!painter) throw new Error('中转站里还没有能改图的图片模型。请先在中转站上架，再到设置里点“保存并刷新模型”。')
+      const yes = await askPictures({ title: '重画这组画面？', model: painter, refs, detail: ['只发送标出的那一小块', beside && `和第 ${beside.frame + 1} 帧的同一处`, reference && '参考图'].filter(Boolean).join('、') })
       if (!yes || !active.current) return
       setBusy('Redrawing the grid…')
+      quit.current = false
       let rec = await api().frameRepair.redraw(info.id, { grid, prompt, reference, neighbour: !!beside, model: painter?.id, spend: yes })
       setJob(rec.id)
-      while (active.current && !['success', 'error', 'cancelled'].includes(rec.status)) {
+      while (active.current && !quit.current && !['success', 'error', 'cancelled'].includes(rec.status)) {
         await new Promise(resolve => setTimeout(resolve, 1300))
         if (!active.current) return
         rec = await api().images.get(rec.id)
       }
+      if (quit.current) throw new Error('先不等了。这一张已经交给中转站，会照样扣积分，画好以后在“图片”页里能找到。')
       if (rec.status !== 'success' || !rec.files?.[0]) throw new Error(rec.error || 'Redraw stopped.')
       setPicture(rec.files[0])
       setUse(Array(count).fill(true))
@@ -204,8 +210,8 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
         <div className="fr-line">
           <strong>Check this clip</strong>
           <span className="small dim" role="status">{scan ?
-            `${scan.mode === 'quick' ? 'Scanning locally' : 'Checking anatomy'} · ${scan.done} / ${scan.total || '…'}${scan.matches ? ' · ' + scan.matches + ' potential issues' : ''}` :
-            quick ? `${quick.done} frames scanned locally` : 'Manual selection available'}</span>
+            `${scan.mode === 'quick' ? '正在快速扫描' : '正在检查脸和手'} · ${scan.done} / ${scan.total || '…'}${scan.matches ? ` · 发现 ${scan.matches} 处可疑` : ''}` :
+            quick ? `扫描了 ${quick.done} 帧` : '也可以自己挑画面'}</span>
           <span className="spacer" />
           {scan ? <button className="btn btn-small" onClick={() => api().frameRepair.stop(info.id).catch(e => setScanError(e.message))}>Stop scan</button> :
             quick ? <>
@@ -228,7 +234,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
             <button className="btn btn-small" disabled={!hits.length || !!busy} onClick={() => chooseHit(hits[(hits.findIndex(h => h.key === choice) + 1) % hits.length])}>Next issue</button>
           </div>
           <div className="small dim">{hits.find(h => h.key === choice)?.reason ||
-            (vision && reviewType === 'vision' ? `${vision.stopped ? 'Stopped after' : 'Checked'} ${vision.done} of ${vision.total} poses in ${vision.range.count ? 'frames ' + (vision.range.start + 1) + '–' + (vision.range.start + vision.range.count) : 'the clip'}. Check suggestions before applying.` :
+            (vision && reviewType === 'vision' ? `${vision.range.count ? `第 ${vision.range.start + 1} 到 ${vision.range.start + vision.range.count} 帧` : '整段片子'}里${vision.stopped ? '中途停下，已看' : '看了'} ${vision.done} / ${vision.total} 个画面。采用前请自己核对一下建议。` :
             '快速扫描会标出画面突变和闪烁。“检查脸和手”会让文本模型逐个画面看一遍。')}</div>
         </>}
         {scanError && <div role="alert">{scanError}</div>}
@@ -277,7 +283,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
         {picture ? <Sheet title="Redraw · check alignment" file={picture} poses={poses} /> :
           <fieldset disabled={!!busy}>
             <label>重画用的模型<select value={painter?.id || ''} onChange={e => setModel(e.target.value)}>
-              {pics.map(m => <option key={m.id} value={m.id}>{m.label}{m.points != null ? ` · ${pointsWords(m.points)}` : ''}</option>)}
+              {pics.map(m => <option key={m.id} value={m.id}>{m.label}{m.points != null ? ` · ${pointsWords(picturePoints(m, { refs }))}` : ''}</option>)}
             </select></label>
             <label>What needs fixing?<textarea rows={3} value={prompt} placeholder="Restore the missing eyes. Keep the gaze and motion blur." onChange={e => setPrompt(e.target.value)} /></label>
             {mapping?.neighbour ? <label className="fr-beside">
@@ -296,7 +302,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
         <button className="btn btn-small" disabled={!!busy} onClick={onClose}>Close</button>
         {grid && <button className="btn btn-small" disabled={!!busy} onClick={() => { setError(''); picture ? setPicture('') : setGrid('') }}>Back</button>}
         <span className="spacer" />
-        {busy ? <><span role="status">{busy}</span>{job && <button className="btn btn-small" onClick={() => api().images.cancel(job).catch(e => setError(e.message))}>Stop</button>}</> :
+        {busy ? <><span role="status">{busy}</span>{job && <button className="btn btn-small" onClick={() => (quit.current = true)}>先不等</button>}</> :
           !grid ? <button className="btn btn-small btn-primary" disabled={!info || !!scan || (!!error && !video.current?.readyState)} onClick={prepare}>Preview grid</button> :
           !picture ? <button className="btn btn-small btn-primary" disabled={!prompt.trim() || !painter} onClick={redraw}>重画</button> :
           <button className="btn btn-small btn-primary" disabled={!selected} onClick={() => task('Blending into a new copy…', async () => {

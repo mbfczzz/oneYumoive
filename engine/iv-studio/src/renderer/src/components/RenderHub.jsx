@@ -3,7 +3,7 @@ import { fileUrl } from './edit/model'
 import { againRequest, imageState, isQuiet, isRunning, jobsState, jobTitle, nextSteps, noSet, publishRenders, readyWords, renderPopupOn as popupOn, revealMedia, setRenderPrefs, startRender, videoState } from '../renders'
 import { ask } from './Confirm'
 import { confirmSpend } from './Spend'
-import { askTool } from '../relayRun'
+import { askPictures } from '../relayRun'
 import { confirmPlan, LANES, modelWords, stageTone, statusTone, statusWords } from '../../../service/queuemath'
 import { pointsWords } from '../../../service/videoedits'
 import { queuedPoints, relayApi } from '../relayRun'
@@ -190,7 +190,8 @@ export default function RenderHub({ openShot, openImage, openTarget, notify, hid
   // the tray: stop a render, or take a finished one off the list
   const [hidden, setHidden] = useState(() => new Set())
   // Stop: the render is stopped and leaves the list (GitHub #63: a stopped render stayed, with Watch opening onto
-  // nothing); one that finished meanwhile stays, ready, and one that couldn't be stopped stays, with why
+  // nothing); one that finished meanwhile stays, ready, and so does one the relay already has: it is made and charged for
+  // all the same, and that is said
   async function cancel(r) {
     try {
       let finished = false
@@ -200,12 +201,15 @@ export default function RenderHub({ openShot, openImage, openTarget, notify, hid
           if (!(gone = noSet(err))) throw err
           return null
         })
-        finished = !gone && out?.status === 'success'
+        finished = !gone && (out?.status === 'success' || !!out?.going)
+        if (out?.say) notify?.(out.say, 'info')
       } else {
         const ids = r.kind === 'video' ? [r.job?.id] : r.ids
         // a stop that didn't go through keeps the render on the list: it may well still be running
         let problem = null
-        for (const id of ids.filter(Boolean)) if (isRunning({ state: videoState(jobs.current[id] || { status: 'queued' }) })) await window.ivstudio.jobs.cancel(id).catch((err) => (problem ||= err))
+        let say = null
+        for (const id of ids.filter(Boolean)) if (isRunning({ state: videoState(jobs.current[id] || { status: 'queued' }) })) await window.ivstudio.jobs.cancel(id).then((x) => x?.going && (say = x.result), (err) => (problem ||= err))
+        if (say) return void notify?.(say, 'info')
         if (problem) throw new Error(`Couldn't stop ${r.name}: ${problem.message}`)
         finished = stateOf(live.current.find((x) => x.key === r.key) || r).stage === 'done'
       }
@@ -222,7 +226,7 @@ export default function RenderHub({ openShot, openImage, openTarget, notify, hid
       if (r.kind === 'image') {
         const s = (await window.ivstudio.images.get(r.set.id).catch(() => null)) || r.set
         const fam = (await window.ivstudio.images.status().catch(() => null))?.families?.find((f) => (f.models || []).some((m) => (m?.name || m) === s.model))
-        const spend = await askTool({ title: `再生成 ${s.count || 1} 张图片？`, model: fam?.label || s.model, points: fam?.points == null ? null : fam.points * (s.count || 1) })
+        const spend = await askPictures({ title: `再生成 ${s.count || 1} 张图片？`, model: fam || { id: s.model, label: s.familyLabel || s.model }, n: s.count || 1, refs: s.refs?.length || 0 })
         if (!spend) return
         const rec = await window.ivstudio.images.create({ mode: s.mode, model: s.model, prompt: s.prompt, aspect: s.aspect, megapixels: s.megapixels, count: s.count, refs: s.refs || [], cards: s.cards || [], seed: null, spend })
         startRender({ kind: 'image', set: rec, name: rec.name })
@@ -256,22 +260,7 @@ export default function RenderHub({ openShot, openImage, openTarget, notify, hid
         <div className="ready-drops" aria-live="polite">
           {drops.map((k) => {
             const r = byKey(k)
-            if (!r) return null
-            return (
-              <div key={k} className="ready-drop">
-                <button className="ready-drop-open" onClick={() => (setPopup(null), setOpening(k))}>
-                  <ReadyThumb r={r} />
-                  <span className="ready-drop-text">
-                    <span className="mono ready-drop-kicker">{readyWords(r)}</span>
-                    <span className="ready-drop-name">{r.name}</span>
-                    <span className="mono small dim">Click to open it</span>
-                  </span>
-                </button>
-                <button className="ready-drop-x" aria-label="Dismiss" title="Dismiss (it stays on its page)" onClick={() => setDrops((d) => d.filter((x) => x !== k))}>
-                  ×
-                </button>
-              </div>
-            )
+            return r && <ReadyDrop key={k} r={r} onOpen={() => (setPopup(null), setOpening(k))} onClose={() => setDrops((d) => d.filter((x) => x !== k))} />
           })}
         </div>
       )}
@@ -286,6 +275,40 @@ export default function RenderHub({ openShot, openImage, openTarget, notify, hid
         onDismiss={(r) => setHidden((h) => new Set([...h, r.key]))}
       />
     </>
+  )
+}
+
+// One "ready" drop. It leaves by itself after a while (the list in the header keeps it), but not while the pointer or the
+// keyboard is on it, nor while the page is out of sight.
+const DROP_MS = 12000
+function ReadyDrop({ r, onOpen, onClose }) {
+  const [held, setHeld] = useState(false)
+  const close = useRef(onClose)
+  close.current = onClose
+  useEffect(() => {
+    let t
+    const count = () => {
+      clearTimeout(t)
+      if (!held && !document.hidden) t = setTimeout(() => close.current(), DROP_MS)
+    }
+    count()
+    document.addEventListener('visibilitychange', count)
+    return () => (clearTimeout(t), document.removeEventListener('visibilitychange', count))
+  }, [held])
+  return (
+    <div className="ready-drop" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)} onFocus={() => setHeld(true)} onBlur={() => setHeld(false)}>
+      <button className="ready-drop-open" onClick={onOpen}>
+        <ReadyThumb r={r} />
+        <span className="ready-drop-text">
+          <span className="mono ready-drop-kicker">{readyWords(r)}</span>
+          <span className="ready-drop-name">{r.name}</span>
+          <span className="mono small dim">Click to open it</span>
+        </span>
+      </button>
+      <button className="ready-drop-x" aria-label="Dismiss" title="Dismiss (it stays on its page)" onClick={onClose}>
+        ×
+      </button>
+    </div>
   )
 }
 
@@ -505,7 +528,7 @@ function QueueList({ queue, setQueue, notify }) {
   const q = window.ivstudio.runQueue
   const act = (p) => p.then(setQueue, (err) => notify?.(err.message))
   const needOk = queue.items.filter((i) => i.status === 'needs_ok')
-  const finished = queue.items.filter((i) => ['done', 'failed', 'unsure'].includes(i.status))
+  const finished = queue.items.filter((i) => ['done', 'failed'].includes(i.status))
   async function startAll() {
     const tools = await relayApi().tools().catch(() => null)
     const plan = confirmPlan(queue.items, (it) => queuedPoints(tools, it), pointsWords)
@@ -582,7 +605,7 @@ function QueueList({ queue, setQueue, notify }) {
                       </>
                     )}
                     {!['sending', 'sent'].includes(it.status) && (
-                      <button className="lora-chip-x" aria-label={`Take ${it.label} off the queue`} title="Off the queue (nothing is spent)" onClick={() => act(q.remove(it.id))}>
+                      <button className="lora-chip-x" aria-label={`Take ${it.label} off the queue`} title={it.status === 'unsure' ? '核对过积分以后，从列表里拿掉' : 'Off the queue (nothing is spent)'} onClick={() => act(q.remove(it.id))}>
                         ×
                       </button>
                     )}

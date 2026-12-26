@@ -4,7 +4,7 @@ import { renderPopupOn, startRender } from '../renders'
 import Stage from './Stage'
 import ModelPicker from './ModelPicker'
 import { modelCover } from '../modelCovers'
-import { askTool } from '../relayRun'
+import { askPictures } from '../relayRun'
 import { pointsWords } from '../../../service/videoedits'
 import { InOut, usePages } from './PageKit'
 import StartTiles from './StartTiles'
@@ -15,7 +15,7 @@ import TemplateBar from './Templates'
 import { ImageWriter } from './PromptWriter'
 import { RefCard } from './RefCard'
 import { hasCard } from '../../../service/refcards'
-import { QUICK_ROLES, maxRefsFor, saysSomething, takesRefs } from '../../../service/imagerefs'
+import { QUICK_ROLES, maxRefsFor, picturePoints, saysSomething, takesRefs } from '../../../service/imagerefs'
 import { deleteMany, SelectBar, SelectButton, selectProps, Tick, useMultiSelect } from './MultiSelect'
 
 const I = () => window.ivstudio.images
@@ -43,8 +43,8 @@ const PIC_START = [
     ]
   }
 ]
-// what one picture costs with a model, on its card
-const familyCost = (f) => ['paid', pointsWords(f.points)]
+// what one picture costs with a model, on its card; refs: how many pictures go along
+const familyCost = (f, refs) => ['paid', pointsWords(picturePoints(f, { refs }))]
 const DONE = ['success', 'error', 'cancelled']
 // where 1.2 and earlier kept the form: in the window, shared by the normal app and Incognito. It's now Create's memory
 // (createmem.js, per data folder; Incognito's isn't written down). The old copy may hold an Incognito prompt, so it's
@@ -79,7 +79,7 @@ function CharacterPick({ form, set, fam, characters }) {
             {x.name}
           </option>))}
       </select>
-      {c && fam && <p className="small dim image-character-note">{`${fam.label} 会读到${c.name}的外貌描述。想更像本人，就在“参考图”里放一张${c.name}的照片。`}</p>}
+      {c && fam && <p className="small dim image-character-note">{c.picture && fam.edit ? `会照着${c.name}的形象图画。` : `${fam.label} 只会读到${c.name}的外貌描述。想更像本人，${c.picture ? '换一个能改图的模型。' : `先给${c.name}配一张形象图。`}`}</p>}
     </div>)
 }
 
@@ -147,8 +147,9 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
   const fits = (f) => (form.mode === 'edit' ? f.edit : form.mode === 'reference' ? f.reference : true)
   const usable = families.filter((f) => f.ready && fits(f))
   const fam = families.find((f) => f.id === form.family && f.ready) || null
-  // Edit and Reference both pay the edit price and per reference (imagerefs.js, as fal.js checks it)
-  const falWords = pointsWords(fam?.points == null ? null : fam.points * Math.max(1, form.count))
+  // a picture can cost more with references; someone from the cast brings their face picture along (images.js create)
+  const refsNow = takesRefs(form.mode) ? form.refs.length : fam?.edit && characters.find((x) => x.id === form.character)?.picture ? 1 : 0
+  const falWords = pointsWords(picturePoints(fam, { refs: refsNow }) * Math.max(1, form.count))
   // where it's paid from, in the summary lines
   const payWords = '中转站'
   // Again (the viewer) and the Library's Use these settings / Re-roll: the form as a set was made.
@@ -204,7 +205,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
   async function addRefs(paths) {
     const max = maxRefsFor(fam, form.mode)
     const next = [...form.refs, ...paths].slice(0, max)
-    if (form.refs.length + paths.length > max) notify(`${fam?.label || 'This model'} takes up to ${max} picture${max > 1 ? 's' : ''}.`, 'info')
+    if (form.refs.length + paths.length > max) notify(`${fam?.label || '这个模型'}最多用 ${max} 张图片，多出来的没有加进来。`, 'info')
     set({ refs: next })
   }
   function drop(e) {
@@ -238,7 +239,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
   }, [])
 
   async function make() {
-    const spend = await askTool({ title: `生成 ${form.count} 张图片？`, model: fam.label, points: fam.points == null ? null : fam.points * form.count })
+    const spend = await askPictures({ title: `生成 ${form.count} 张图片？`, model: fam, n: form.count, refs: refsNow })
     if (!spend) return
     setBusy(true)
     try {
@@ -278,7 +279,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
     if (mode === form.mode) return
     const f = fam && (mode === 'edit' ? fam.edit : fam.reference) ? fam : families.find((x) => x.ready && (mode === 'edit' ? x.edit : x.reference))
     const max = maxRefsFor(f, mode)
-    if (f && form.refs.length > max) notify(`${f.label} takes ${max === 1 ? 'one picture' : `up to ${max} pictures`} that way, so the last ${form.refs.length - max === 1 ? 'one was' : `${form.refs.length - max} were`} taken off.`, 'info')
+    if (f && form.refs.length > max) notify(`${f.label} 这样做最多用 ${max} 张图片，最后 ${form.refs.length - max} 张先拿下来了。`, 'info')
     set({ mode, refs: f ? form.refs.slice(0, max) : form.refs })
   }
   async function remove(s) {
@@ -310,6 +311,8 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
   const makeLabel = (busy ? '正在开始…' : editMode ? `修改${form.count > 1 ? ` · ${form.count} 个版本` : ''}` : `生成 ${form.count} 张图片`) + (busy ? '' : ` · ${falWords}`)
   const setCard = (r, card) => setForm((f) => ({ ...f, cards: { ...(f.cards || {}), [r]: card } }))
   const canMake = !(busy || blocked || !form.prompt.trim())
+  // why the button is off, beside it
+  const lacks = !fam || !form.model ? '' : withRefs && !form.refs.length ? (editMode ? '先放一张要改的图片。' : '先放一张参考图片。') : !form.prompt.trim() ? (editMode ? '先写要改什么。' : '先写画什么。') : ''
   // the start tiles: a new picture, a picture to change
   const modeStep = (<div className="pk-create-start">
       <StartTiles
@@ -326,7 +329,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
   }
   const pickerModels = families.map((f) => {
     const off = (editMode && (f.ready ? !f.edit : !f.canEdit)) || (refMode && (f.ready ? !f.reference : !f.canReference))
-    const [runs, cost] = familyCost(f)
+    const [runs, cost] = familyCost(f, refsNow)
     const edits = f.ready ? f.edit : f.canEdit
     const refs = f.ready ? f.reference : f.canReference
     return {
@@ -351,7 +354,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
   // what a model that isn't there yet needs, in the picker's preview
   const familySetup = (f) => <p className="notice small">中转站里还没有 {f.label}。上架以后，到设置里点“保存并刷新模型”。</p>
   return (<div className="images-page create-v2">
-      <Stage compact effect="sparks" art="create" title="Create" kicker="New picture" help="image" />
+      <Stage compact effect="sparks" art="create" title="新建图片" kicker="写一句话画一张，也能照着现成的图改" help="image" />
       <div className="pk-create-top">
       {kindSwitch}
 
@@ -462,7 +465,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
             <span>Your picture</span>
             <span className="dim">{editMode ? '修改图片' : refMode ? '参考图片' : '文字生成'}</span>
           </div>
-          <InOut input={editMode ? '你的图片和文字' : refMode ? '你的图片和文字' : '你的文字'} output={`${form.count} 张图片${editMode ? '' : `, ${form.aspect}`}`} />
+          <InOut input={editMode ? '你的图片和文字' : refMode ? '你的图片和文字' : '你的文字'} output={`${form.count} 张图片${editMode ? '' : `，${form.aspect}`}`} />
           {fam && (<p className="small pk-shot-runs">
               <i className={`wf-dot wf-dot-${familyCost(fam)[0]}`} aria-hidden="true" /> {fam.label} · 先显示价格
             </p>)}
@@ -474,7 +477,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
             </div>
             {withRefs && (<div>
                 <dt>{refMode ? 'References' : 'Pictures'}</dt>
-                <dd>{form.refs.length ? `${form.refs.length}` : <span className="pink">none yet</span>}</dd>
+                <dd>{form.refs.length ? `${form.refs.length} 张` : <span className="pink">none yet</span>}</dd>
               </div>)}
             <div>
               <dt>Size</dt>
@@ -483,10 +486,11 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
             <div>
               <dt>Makes</dt>
               <dd>
-                {`${form.count} · ${falWords}`}
+                {`${form.count} 张 · ${falWords}`}
               </dd>
             </div>
           </dl>
+          {lacks && <p className="small dim shot-card-lacks">{lacks}</p>}
           <button className="btn btn-primary shot-card-go" disabled={!canMake} onClick={make}>
             {makeLabel}
           </button>
@@ -510,7 +514,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                     {s.name}
                   </span>
                   <span className="mono small dim">
-                    {s.mode === 'frame' ? 'Last frame of a video' : `${s.familyLabel} · ${s.mode === 'edit' ? 'edit' : s.mode === 'reference' ? 'from references' : 'generate'}${s.cost?.usd != null ? ` · ${s.cost.about ? 'about ' : ''}$${s.cost.usd.toFixed(2)}` : ''}`}
+                    {s.mode === 'frame' ? 'Last frame of a video' : `${s.familyLabel} · ${s.mode === 'edit' ? '修改图片' : s.mode === 'reference' ? '参考图片' : '文字生成'}${s.cost?.usd != null ? ` · ${s.cost.about ? 'about ' : ''}$${s.cost.usd.toFixed(2)}` : ''}`}
                   </span>
                   {!ms.on && (<button className="link-btn small" onClick={() => remove(s)}>
                       Delete
@@ -519,7 +523,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 {s.status === 'success' || (s.status === 'running' && s.files?.length > 0) ? (<>
                     <div className="image-thumbs">
                       {s.files.map((f, i) => (<button key={f} className="image-thumb" onClick={(e) => (ms.on ? ms.click(`image:${s.id}`, e) : setViewing({ set: s, i }))} tabIndex={ms.on ? -1 : undefined}>
-                          <img src={fileUrl(f)} alt={`${s.name}, picture ${i + 1}`} loading="lazy" />
+                          <img src={fileUrl(f)} alt={`${s.name}，第 ${i + 1} 张`} loading="lazy" />
                         </button>))}
                     </div>
                     {s.status === 'running' && <div className="char-pending mono small dim">{`还在画剩下的，已完成 ${s.files.length} / ${s.count}`}</div>}
@@ -536,8 +540,8 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
       {/* Narrow windows: what will be made, and the button, as a bar at the bottom of the window. */}
       <section className="go-dock create-dock">
         <div className="go-info">
-          <span className="mono">{fam ? `${form.count} picture${form.count > 1 ? 's' : ''} · ${(editMode ? "the picture's shape" : form.aspect)} · ${fam.label}` : status ? 'No image model is ready' : 'Checking your image models…'}</span>
-          {fam && <span className="mono dim">{falWords}</span>}
+          <span className="mono">{fam ? `${form.count} 张图片 · ${editMode ? '画幅跟原图' : form.aspect} · ${fam.label}` : status ? 'No image model is ready' : 'Checking your image models…'}</span>
+          {fam && <span className="mono dim">{lacks || falWords}</span>}
         </div>
         <button className="btn btn-primary" disabled={!canMake} onClick={make}>
           {makeLabel}

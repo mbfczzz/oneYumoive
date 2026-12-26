@@ -85,6 +85,14 @@ pub fn estimate(d: &Doc, l: &Line) -> Estimate {
     Estimate { units: n, unit, rate, ms, window_ms, over_ms: (ms - window_ms).max(0), measured, calibrated: cal.is_some() || !is_dialect(&lang), lang, fits_units: ((window_ms - PAUSE_MS).max(0) as f64 / 1000.0 * rate + 1e-6).floor() as usize }
 }
 
+/// 一句话从哪儿断成两句：断在前半放得下的最后一处停顿，都放不下就断在第一处。两边都得有字，光剩标点的不算
+pub fn halve(text: &str, max: usize, lang: &str) -> Option<(String, String)> {
+    let said = |t: &str| t.chars().any(char::is_alphanumeric); let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let cuts: Vec<(usize, usize)> = text.char_indices().filter(|(p, c)| "，,；;。！？!?…".contains(*c) && !(*c == ',' && digit(text[..*p].chars().last()) && digit(text[p + 1..].chars().next()))).map(|(p, _)| (p, p + text[p..].chars().take_while(|c| "，,；;。！？!?…”’」』）)".contains(*c)).map(char::len_utf8).sum::<usize>())).filter(|(p, z)| said(&text[..*p]) && said(&text[*z..])).collect();
+    let (_, z) = *cuts.iter().rev().find(|c| units(&text[..c.0], lang).0 <= max).or(cuts.first())?;
+    Some((text[..z].trim().to_string(), text[z..].trim().to_string()))
+}
+
 /// 规则版精简建议：只删口头填充词、或取能独立成句的分句。没有合适的就返回空，不硬改。
 pub fn shorten(text: &str, max: usize, lang: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
@@ -133,5 +141,12 @@ mod tests {
         assert_eq!(estimate(&d, &l).ms, 1600);
         l.text = "哥，快看这边。".into();
         assert!(!estimate(&d, &l).measured);
+    }
+    #[test]
+    fn a_line_breaks_where_it_pauses() {
+        let two = |t: &str, n: usize| halve(t, n, "zh").map(|(a, b)| format!("{a}|{b}")); let t = "今天下雨，明天也下雨，后天还是下雨，你到底去不去？";
+        assert_eq!([two(t, 9), two(t, 8), two(t, 2)].map(Option::unwrap), ["今天下雨，明天也下雨，|后天还是下雨，你到底去不去？", "今天下雨，|明天也下雨，后天还是下雨，你到底去不去？", "今天下雨，|明天也下雨，后天还是下雨，你到底去不去？"]);
+        for t in ["慢慢走进来；", "……我不知道", "一共1,000块", "走，……！", ""] { assert_eq!(two(t, 3), None, "{t}") }
+        assert_eq!([two("你说“别走！”我就没走。", 5), two("OK, 走吧", 5)].map(Option::unwrap), ["你说“别走！”|我就没走。", "OK,|走吧"]);
     }
 }

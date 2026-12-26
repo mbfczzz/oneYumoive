@@ -71,7 +71,7 @@ export function RefCard({ item, tag, onEdit, onRemove, onCard, guessing = false,
               </button>
             ))}
           </div>
-          {role && <p className="ref-card-take small">Takes {role.take}.</p>}
+          {role?.says && <p className="ref-card-take small">{role.says}。</p>}
           {item.kind !== 'audio' && (
             <label className="ref-card-field">
               <span className="small dim">{role?.id === 'person' ? 'What do they do in this shot?' : 'What happens with it? (optional)'}</span>

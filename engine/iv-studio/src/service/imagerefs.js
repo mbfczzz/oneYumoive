@@ -28,11 +28,20 @@ export function withReference(f) {
   const r = REFERENCE_FAMILIES[f.id]
   if (!r) return { ...f, reference: false, canReference: false, referenceMax: 0, referenceNote: REFERENCE_NO[f.id] || `${f.label} can’t make a picture from references.` }
   const ready = !!f.ready && !!f.edit
-  return { ...f, reference: ready, canReference: f.canEdit !== false, referenceMax: r.max, referenceNote: ready ? null : f.editNote || null }
+  return { ...f, reference: ready, canReference: f.canEdit !== false, referenceMax: Math.min(r.max, f.maxRefs ?? r.max), referenceNote: ready ? null : f.editNote || null }
 }
 
 // The most pictures a family takes in this mode.
-export const maxRefsFor = (fam, mode) => (mode === 'reference' ? fam?.referenceMax || REFERENCE_FAMILIES[fam?.id]?.max || 0 : fam?.maxRefs || 6)
+export const maxRefsFor = (fam, mode) => (mode === 'reference' ? fam?.referenceMax ?? REFERENCE_FAMILIES[fam?.id]?.max ?? 0 : fam?.maxRefs ?? 6)
+
+// What one picture costs in points with this many references, by the relay's own price list; null when it doesn't say.
+// tier: a size of its own (the upscaler); otherwise the one the family's pictures are made in.
+export function picturePoints(fam, { refs = 0, tier = null } = {}) {
+  const by = fam?.refPoints?.[tier || fam?.tier]
+  return (by ? by[Math.min(refs, by.length - 1)] : tier ? fam?.tierPoints?.[tier] : fam?.points) ?? null
+}
+// the same for a film, which draws some of its pictures from references and some from words: the dearer of the two
+export const filmPicturePoints = (fam) => Math.max(picturePoints(fam), picturePoints(fam, { refs: 1 })) || null
 
 // The modes that take pictures.
 export const takesRefs = (mode) => mode === 'edit' || mode === 'reference'

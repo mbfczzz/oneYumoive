@@ -78,7 +78,7 @@ export default function Reel({ notify, openEdit, go }) {
     ['Then', 'Fine-tune and export it in Edit']
   ]
   const inout = {
-    input: [items.length ? `${items.length} picture${items.length === 1 ? '' : 's'}` : 'Pictures', song ? song.name : 'a song'].join(', '),
+    input: `${items.length ? `${items.length} 张图片` : '图片'}和${song ? song.name : '一首歌'}`,
     output: `A ${aspect} edit at ${paceName} pace`
   }
 
@@ -159,7 +159,7 @@ export default function Reel({ notify, openEdit, go }) {
           </Step>
         </div>
 
-        <Summary label="Your reel" kind={paceName} inout={inout} frame={<SummaryFrame aspect={aspect} src={items[0] && fileUrl(items[0])} video={items[0] && !IMAGE.test(items[0])} tag={items.length ? `${items.length} picture${items.length === 1 ? '' : 's'}` : null} />} facts={facts} action={action} />
+        <Summary label="Your reel" kind={paceName} inout={inout} frame={<SummaryFrame aspect={aspect} src={items[0] && fileUrl(items[0])} video={items[0] && !IMAGE.test(items[0])} tag={items.length ? `${items.length} 张图片` : null} />} facts={facts} action={action} />
       </div>
       <SummaryDock facts={facts} action={action} />
     </div>

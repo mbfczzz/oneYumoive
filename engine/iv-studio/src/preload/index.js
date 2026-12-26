@@ -209,7 +209,6 @@ contextBridge.exposeInMainWorld('ivstudio', {
     list: call('music:list'),
     get: call('music:get'),
     rename: call('music:rename'),
-    cancel: call('music:cancel'),
     delete: call('music:delete'),
     toEdit: call('music:toEdit')
   },
@@ -220,7 +219,6 @@ contextBridge.exposeInMainWorld('ivstudio', {
     create: call('sounds:create'),
     list: call('sounds:list'),
     rename: call('sounds:rename'),
-    cancel: call('sounds:cancel'),
     delete: call('sounds:delete'),
     toEdit: call('sounds:toEdit'),
     get: call('sounds:get'),
@@ -245,7 +243,7 @@ contextBridge.exposeInMainWorld('ivstudio', {
   bulk: { plan: call('bulk:plan'), delete: call('bulk:delete') },
   library: { all: call('library:all'), toEdit: call('library:toEdit'), delete: call('library:delete'), describeStatus: call('library:describeStatus'), onDescribe: on('library:describe') },
   turnaround: { list: call('turnaround:list'), make: call('turnaround:make'), delete: call('turnaround:delete') },
-  characters: { list: call('characters:list'), save: call('characters:save'), catalog: call('characters:catalog'), install: call('characters:install'), onProgress: on('characters:progress'), saveOne: call('characters:saveOne'), addPictures: call('characters:addPictures'), removePicture: call('characters:removePicture') },
+  characters: { list: call('characters:list'), catalog: call('characters:catalog'), install: call('characters:install'), onProgress: on('characters:progress'), saveOne: call('characters:saveOne'), delete: call('characters:delete'), addPictures: call('characters:addPictures'), removePicture: call('characters:removePicture') },
   projects: { list: call('projects:list'), get: call('projects:get'), rename: call('projects:rename'), delete: call('projects:delete'), setCover: call('projects:setCover'), coverChoices: call('projects:coverChoices') },
   sequences: {
     list: call('sequences:list'),

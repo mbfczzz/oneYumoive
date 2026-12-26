@@ -11,9 +11,12 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeWhole } from './listfile.js'
 import { FORMATS } from './edits.js'
 import { askWriter, writerModel } from './writer.js'
 import { IMAGE_ASPECTS } from './images.js'
+import { inDoubt, STILL } from './failures.js'
+import { inTurn } from './inturn.js'
 import { probe } from './media.js'
 import { applyOps } from './timeline.js'
 
@@ -34,6 +37,8 @@ const r3 = (v) => Math.round(v * 1000) / 1000
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 const now = () => new Date().toISOString()
 const pad3 = (k) => String(k).padStart(3, '0')
+// the takes the relay is still making: [[shot, take]]
+const making = (r) => Object.entries(r.takes || {}).filter(([, t]) => t.job && !t.final && !DONE.includes(t.status))
 const readJson = (file, fallback) => {
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'))
@@ -218,12 +223,10 @@ export class Rebuilds {
   }
   write(r) {
     r.updatedAt = now()
-    fs.mkdirSync(path.dirname(this.file(r.id)), { recursive: true })
-    fs.writeFileSync(`${this.file(r.id)}.tmp`, JSON.stringify(r, null, 2))
-    fs.renameSync(`${this.file(r.id)}.tmp`, this.file(r.id))
-    return r
+    return writeWhole(this.file(r.id), r)
   }
-  remove(id) {
+  async remove(id) {
+    if (fs.existsSync(this.file(id)) && (making(await this.refresh(id)).length || this.images?.going(`rebuild:${id}`))) throw new Error(STILL)
     fs.rmSync(this.folder(id), { recursive: true, force: true })
     return true
   }
@@ -379,7 +382,12 @@ export class Rebuilds {
       return n + (swap || s.reading?.captions?.length || s.reading?.stickers?.length ? (p.h3.useLast ? 2 : 1) : 0)
     }, 0)
   }
-  async makeFrames(id, { only = null, model = null, spend = null } = {}) {
+  // One painting or filming of a rebuild at a time: a second press (another tab, the assistant) waits for the first and
+  // does only what that one left.
+  makeFrames(id, opts = {}) {
+    return inTurn(`rebuild:${id}`, () => this.paintFrames(id, opts))
+  }
+  async paintFrames(id, { only = null, model = null, spend = null }) {
     let r = this.get(id)
     if (!r.planApprovedAt) throw new Error("The plan needs the person's OK first (approve_rebuild_plan once they say yes).")
     if (r.status === 'rendering') throw new Error('The shots are rendering. Wait for them first.')
@@ -387,34 +395,48 @@ export class Rebuilds {
     const aspect = nearestKey(Object.keys(IMAGE_ASPECTS), r.source.width / r.source.height)
     const images = typeof this.images === 'function' ? this.images() : this.images
     if (this.framesToPaint(r, only) && !model) throw new Error('先选一个能改图的图片模型。')
-    for (const p of todo) {
-      const s = this.shot(r, p.index)
-      const ends = p.h3.useLast ? ['first', 'last'] : ['first']
-      const swap = r.plan.swap
-      const edit = !!swap || !!s.reading?.captions?.length || !!s.reading?.stickers?.length
-      const seed = Math.floor(Math.random() * 1e9)
-      const got = { first: null, last: null, original: { first: s.first, last: p.h3.useLast ? s.last : null }, edited: edit, seed: edit ? seed : null }
-      for (const end of ends) {
-        let file = s[end]
-        if (edit) {
-          this.onLog(`Painting shot ${s.index}'s ${end} frame…`)
-          const set = await images.create({ mode: 'edit', model, spend, prompt: swap ? `${CLEAN_TEXT} Then: ${swap.ask}` : CLEAN_TEXT, refs: [s[end], swap?.picture].filter(Boolean), count: 1, seed, keepAspect: true, aspect, name: `重制 · 镜头 ${s.index} ${end === 'first' ? '首帧' : '尾帧'}`, tag: `rebuild:${id}` })
-          const done = (await images.settled(set.id)).files?.[0]
-          if (!done) throw new Error('图片模型没有交回画面，这一步没有扣费的可以重试。')
-          fs.mkdirSync(this.folder(id, 'frames'), { recursive: true })
-          file = this.folder(id, 'frames', `shot_${pad3(s.index)}_${end}_${Date.now()}${path.extname(done) || '.png'}`)
-          fs.copyFileSync(done, file)
-        }
-        got[end] = await this.fitFrame(id, r, file, s.index, end)
+    const failed = [] // one that can't be painted doesn't keep the others waiting
+    for (const p of todo)
+      try {
+        await this.paintShot(r.id, p, { images, model, spend, aspect })
+      } catch (err) {
+        failed.push(`镜头 ${p.index}：${err.message}`)
       }
-      r = this.get(id)
-      r.frames[p.index] = got
-      delete r.takes[p.index]
-      r.framesApprovedAt = null
-      r.status = 'frames'
-      this.write(r)
-    }
+    if (failed.length) throw new Error(failed.join(' '))
     return this.get(id)
+  }
+  // One shot's first frame, and its last when the take lands on it: painted when something in them changes
+  async paintShot(id, p, { images, model, spend, aspect }) {
+    let r = this.get(id)
+    const s = this.shot(r, p.index)
+    const ends = p.h3.useLast ? ['first', 'last'] : ['first']
+    const swap = r.plan.swap
+    const edit = !!swap || !!s.reading?.captions?.length || !!s.reading?.stickers?.length
+    const seed = Math.floor(Math.random() * 1e9)
+    const got = { first: null, last: null, original: { first: s.first, last: p.h3.useLast ? s.last : null }, edited: edit, seed: edit ? seed : null }
+    const sets = []
+    for (const end of ends) {
+      let file = s[end]
+      if (edit) {
+        this.onLog(`Painting shot ${s.index}'s ${end} frame…`)
+        const set = await images.create({ mode: 'edit', model, spend, prompt: swap ? `${CLEAN_TEXT} Then: ${swap.ask}` : CLEAN_TEXT, refs: [s[end], swap?.picture].filter(Boolean), count: 1, seed, keepAspect: true, aspect, name: `重制 · 镜头 ${s.index} ${end === 'first' ? '首帧' : '尾帧'}`, tag: `rebuild:${id}`, once: `rebuild:${id}:${s.index}:${end}` })
+        const made = await images.settled(set.id)
+        const done = made.files?.[0]
+        if (!done) throw new Error(made.error || '图片模型没有交回画面。')
+        sets.push(set.id)
+        fs.mkdirSync(this.folder(id, 'frames'), { recursive: true })
+        file = this.folder(id, 'frames', `shot_${pad3(s.index)}_${end}_${Date.now()}${path.extname(done) || '.png'}`)
+        fs.copyFileSync(done, file)
+      }
+      got[end] = await this.fitFrame(id, r, file, s.index, end)
+    }
+    r = this.get(id)
+    r.frames[p.index] = got
+    delete r.takes[p.index]
+    r.framesApprovedAt = null
+    r.status = 'frames'
+    this.write(r)
+    for (const x of sets) images.use(x)
   }
   // A frame that isn't the take's own shape gets stretched: one that differs by more than 1% is cropped to it (the middle).
   async fitFrame(id, r, file, index, end) {
@@ -438,35 +460,60 @@ export class Rebuilds {
 
   // ---------- 5 the shots ----------
   // Every remade shot that has no take yet (or whose take failed) is sent to the relay. spend: agreed in the window.
-  shotsToFilm = (r) => this.h3Shots(r).filter((p) => !r.takes[p.index] || ['error', 'cancelled'].includes(r.takes[p.index].status))
-  async makeShots(id, { spend = null } = {}) {
-    let r = this.get(id)
-    if (!r.framesApprovedAt) throw new Error("The frames need the person's OK first.")
-    const aspect = this.h3Aspect(r)
-    for (const p of this.shotsToFilm(r)) {
-      const f = r.frames[p.index]
+  // One the relay may have charged for all the same waits for its own 再拍一次.
+  shotsToFilm = (r) => this.h3Shots(r).filter((p) => !r.takes[p.index] || (['error', 'cancelled'].includes(r.takes[p.index].status) && !inDoubt(r.takes[p.index].error)))
+  makeShots(id, opts = {}) {
+    return inTurn(`rebuild:${id}`, () => this.filmShots(id, opts))
+  }
+  async filmShots(id, { spend = null }) {
+    const start = this.get(id)
+    if (!start.framesApprovedAt) throw new Error("The frames need the person's OK first.")
+    const aspect = this.h3Aspect(start)
+    for (const p of this.shotsToFilm(start)) {
+      const f = start.frames[p.index]
       const media = [{ kind: 'picture', file: f.first }, ...(p.h3.useLast ? [{ kind: 'picture', file: f.last }] : [])]
-      const job = await this.studio.generatePreviews({ mode: 'frames', prompt: p.prompt, character: 'none', aspect, seconds: p.h3.seconds, previews: 1, audio: false, media, spend, projectName: `重制 · ${r.name} · 镜头 ${p.index}` })
-      r = this.get(id)
-      r.takes[p.index] = { job: job.id, status: job.status, final: null, error: null }
-      r.status = 'rendering'
-      this.write(r)
+      const { status, takes } = this.get(id)
+      const was = takes[p.index]
+      let mine = null
+      // noted before it goes out: a restart, or an answer that never came, doesn't leave it looking unfilmed
+      const onJob = (job) => {
+        const r = this.get(id)
+        if (!r.framesApprovedAt) throw new Error('计划刚刚改过。请先确认新的画面，再重拍。')
+        mine = job.id
+        r.takes[p.index] = { job: job.id, status: job.status, final: null, error: null }
+        r.status = 'rendering'
+        this.write(r)
+      }
+      try {
+        await this.studio.generatePreviews({ mode: 'frames', prompt: p.prompt, character: 'none', aspect, seconds: p.h3.seconds, previews: 1, audio: false, media, spend, projectName: `重制 · ${start.name} · 镜头 ${p.index}`, onJob })
+      } catch (err) {
+        // refused: the shot is as it was. One that may have been charged for stays on it, failed, and says so
+        const r = mine && !err.job && this.get(id)
+        if (r && r.takes[p.index]?.job === mine) {
+          if (was) r.takes[p.index] = was
+          else delete r.takes[p.index]
+          r.status = status
+          this.write(r)
+        }
+        throw err
+      }
     }
     return this.get(id)
   }
   // A shot filmed once more: its take is taken off, and the next makeShots films it.
   redoShot(id, index) {
     const r = this.get(id)
+    const t = r.takes[Number(index)]
+    if (t && !t.final && !DONE.includes(t.status)) throw new Error('这个镜头正在拍，拍完再拿掉。')
     delete r.takes[Number(index)]
     return this.write(r)
   }
   // Brings the takes up to date: a finished take is copied in.
   async refresh(id) {
     const r = this.get(id)
-    if (r.status !== 'rendering') return r
-    for (const [index, t] of Object.entries(r.takes)) {
-      if (t.final || !t.job || DONE.includes(t.status)) continue
-      const j = await this.studio.refreshJob(t.job).catch(() => null)
+    if (r.status !== 'rendering' && !making(r).length) return r
+    for (const [index, t] of making(r)) {
+      const j = await this.studio.followJob(t.job)
       if (!j) continue
       t.status = j.status
       t.error = j.error || null
@@ -476,17 +523,18 @@ export class Rebuilds {
         const file = out && (await this.studio.localCopy(out))
         if (file) {
           t.final = this.folder(id, 'takes', `shot_${pad3(index)}_${t.job}${path.extname(file) || '.mp4'}`)
-          fs.copyFileSync(file, t.final)
+          fs.copyFileSync(file, `${t.final}.part`)
+          fs.renameSync(`${t.final}.part`, t.final)
         } else Object.assign(t, { status: 'error', error: '这一条没有交回视频。' })
       }
       this.onLog(`Shot ${index}: ${t.status}`)
     }
-    const takes = this.h3Shots(r).map((p) => r.takes[p.index])
-    if (takes.every((t) => t && (t.final || DONE.includes(t.status)))) r.status = 'ready'
     // what changed while asking the relay (a plan edit, another shot) stays
     const fresh = this.get(id)
     for (const [index, t] of Object.entries(r.takes)) if (fresh.takes[index]?.job === t.job) fresh.takes[index] = t
-    if (fresh.status === 'rendering') fresh.status = r.status
+    // every take has ended: when a filming broke off (the balance ran out, say) the shots it didn't get to can go now
+    const takes = this.h3Shots(fresh).map((p) => fresh.takes[p.index])
+    if (fresh.status === 'rendering' && takes.every((t) => !t || t.final || DONE.includes(t.status))) fresh.status = takes.every(Boolean) ? 'ready' : 'frames'
     return this.write(fresh)
   }
 
@@ -498,7 +546,7 @@ export class Rebuilds {
   async firstCut(id) {
     let r = this.get(id)
     if (!r.plan) throw new Error('Write and approve the plan first.')
-    if (r.status === 'rendering') r = await this.refresh(id)
+    r = await this.refresh(id)
     const format = formatFor(r.source.width, r.source.height)
     const { width: W, height: H } = FORMATS[format]
     const cutDir = this.folder(id, 'cut')
@@ -579,6 +627,7 @@ export class Rebuilds {
     const planned = new Map((r.plan?.shots || []).map((p) => [p.index, p]))
     return {
       ...r,
+      filming: making(r).length,
       toPaint: r.plan ? this.framesToPaint(r) : 0,
       toFilm: r.plan ? this.shotsToFilm(r).map((p) => p.h3.seconds) : [],
       shots: r.shots.map((s) => {

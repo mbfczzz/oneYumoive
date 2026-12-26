@@ -6,6 +6,8 @@ import { ChoiceCard, Group, InOut } from './PageKit'
 import { ask } from './Confirm'
 import { ListSearch, MoreMenu, Track } from './AudioKit'
 import { soundHereProgress, startRender } from '../renders'
+import { askSound } from '../relayRun'
+import { STILL } from '../../../service/failures'
 import { SoundDialog } from './edit/SoundHere'
 
 // Audio -> Sounds: sound effects, ambiences, one-shots and loops from a description (Stable Audio 3, sounds.js).
@@ -46,7 +48,8 @@ function SoundRow({ sound, kinds, edits, notify, reuse, reload, openEdit }) {
     }
   }
   async function remove() {
-    if (!(await ask({ title: `Delete “${sound.name}”?`, message: making ? 'It is still being made: this stops it.' : 'Its files in the sounds folder go too.', confirm: 'Delete', danger: true }))) return
+    if (making) return notify(STILL)
+    if (!(await ask({ title: `Delete “${sound.name}”?`, message: 'Its files in the sounds folder go too.', confirm: 'Delete', danger: true }))) return
     await S().delete(sound.id).catch((err) => notify(err.message))
     reload()
   }
@@ -76,17 +79,12 @@ function SoundRow({ sound, kinds, edits, notify, reuse, reload, openEdit }) {
             )}
             <span className="mono small">
               {state(sound)}
-              {sound.error ? `: ${sound.error}` : ''}
+              {sound.error || sound.note ? `：${sound.error || sound.note}` : ''}
             </span>
           </div>
         }
         actions={
           <>
-            {making && (
-              <button className="btn btn-small" onClick={async () => (await S().cancel(sound.id).catch((err) => notify(err.message)), reload())}>
-                Stop
-              </button>
-            )}
             <MoreMenu items={[{ label: 'Make another like this', onClick: () => reuse(sound) }, { label: 'Delete', danger: true, onClick: remove }]} label={`${sound.name}的更多操作`} />
           </>
         }
@@ -101,7 +99,7 @@ function SoundRow({ sound, kinds, edits, notify, reuse, reload, openEdit }) {
           duration={f.duration}
           clamp={false}
           title={i === 0 ? <input className="song-name" value={name} onChange={(e) => setName(e.target.value)} onBlur={rename} onKeyDown={(e) => e.key === 'Enter' && e.target.blur()} aria-label="Sound name" title="Click to rename" /> : null}
-          sub={i === 0 ? sound.description : null}
+          sub={i === 0 ? [sound.description, sound.note].filter(Boolean).join(' · ') : null}
           meta={sound.files.length > 1 ? `${i === 0 ? `${meta} · ` : ''}take ${i + 1}` : meta}
           actions={
             <>
@@ -169,7 +167,9 @@ export function SoundsPage({ notify, openEdit, go }) {
   async function make() {
     setBusy(true)
     try {
-      const sound = await S().create({ kind: form.kind, description: form.description, seconds: Number(form.seconds), takes: Number(form.takes), name: form.name })
+      const spend = await askSound({ title: '生成这个音效？', n: Number(form.takes) || 1, detail: `${Number(form.takes) > 1 ? `${form.takes} 版，每版` : ''}约 ${form.seconds} 秒` })
+      if (!spend) return
+      const sound = await S().create({ spend, kind: form.kind, description: form.description, seconds: Number(form.seconds), takes: Number(form.takes), name: form.name })
       if (sound?.jobId) startRender({ kind: 'jobs', jobs: [sound.jobId], name: sound.name, open: { page: 'sounds', id: sound.id }, what: 'sound' })
       reload()
     } catch (err) {
@@ -285,7 +285,7 @@ export function SoundsPage({ notify, openEdit, go }) {
           </div>
         </Group>
       )}
-      {videoSpec && <SoundDialog spec={videoSpec} notify={notify} onStart={makeForVideo} onClose={() => setVideoSpec(null)} go={go} />}
+      {videoSpec && <SoundDialog spec={videoSpec} notify={notify} onStart={makeForVideo} onClose={() => setVideoSpec(null)} />}
     </div>
   )
 }

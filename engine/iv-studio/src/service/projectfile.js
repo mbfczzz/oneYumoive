@@ -783,7 +783,7 @@ export function openProjectFile(file, { dataDir, films, edits }, { limits = LIMI
       writeNew(path.join(voicesDir, v.id, 'voice.json'), v)
     }
     if (charsOut.length) {
-      studio.saveCharacters([...studio.characters(), ...charsOut])
+      studio.saveCharacters((all) => [...all, ...charsOut])
       charsSaved = true
     }
     writeNew(films.file(filmId), filmOut)

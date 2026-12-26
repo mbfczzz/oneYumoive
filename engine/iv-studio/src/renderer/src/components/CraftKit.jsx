@@ -22,8 +22,9 @@ export function useSlate() {
 }
 
 // The Cinematography picker: Slate's 165 setups in 12 groups. value: the chosen setups ({ id, label, snippet });
-// onChange gets the new list. A dialog over the page.
-export function CinemaPicker({ value = [], onChange, onClose }) {
+// onChange gets the new list. zh: the phrases in Chinese (unless the prompt they go into is English). A dialog over the page.
+export function CinemaPicker({ value = [], onChange, onClose, zh = true }) {
+  const phrase = (i) => (zh && i.zh) || i.snippet
   const slate = useSlate()
   const [group, setGroup] = useState('')
   const [q, setQ] = useState('')
@@ -38,10 +39,10 @@ export function CinemaPicker({ value = [], onChange, onClose }) {
     const words = q.trim().toLowerCase()
     return groups
       .filter((g) => !group || g.id === group)
-      .map((g) => ({ ...g, items: g.items.filter((i) => !words || `${i.label} ${cinemaName(i.label)} ${i.snippet} ${i.tags.join(' ')}`.toLowerCase().includes(words)) }))
+      .map((g) => ({ ...g, items: g.items.filter((i) => !words || `${i.label} ${cinemaName(i.label)} ${i.snippet} ${i.zh} ${i.tags.join(' ')}`.toLowerCase().includes(words)) }))
       .filter((g) => g.items.length)
   }, [groups, group, q])
-  const toggle = (i) => onChange(chosen.has(i.id) ? value.filter((s) => s.id !== i.id) : [...value, { id: i.id, label: i.label, snippet: i.snippet }])
+  const toggle = (i) => onChange(chosen.has(i.id) ? value.filter((s) => s.id !== i.id) : [...value, { id: i.id, label: i.label, snippet: phrase(i) }])
   // the setup under the pointer (or keyboard): its full phrase shows at the foot
   const [hover, setHover] = useState(null)
   return (
@@ -81,7 +82,7 @@ export function CinemaPicker({ value = [], onChange, onClose }) {
                     key={i.id}
                     className={`craft-tile ${chosen.has(i.id) ? 'on' : ''}`}
                     aria-pressed={chosen.has(i.id)}
-                    aria-label={`${cinemaName(i.label)}: ${i.snippet}`}
+                    aria-label={`${cinemaName(i.label)}：${phrase(i)}`}
                     onClick={() => toggle(i)}
                     onMouseEnter={() => setHover(i)}
                     onMouseLeave={() => setHover((h) => (h?.id === i.id ? null : h))}
@@ -91,7 +92,7 @@ export function CinemaPicker({ value = [], onChange, onClose }) {
                     {MOVES.has(g.id) && (
                       <span className="craft-move mono" aria-hidden="true">
                         <span className="craft-move-arrow" />
-                        moves
+                        运镜
                       </span>
                     )}
                     {chosen.has(i.id) && (
@@ -110,10 +111,10 @@ export function CinemaPicker({ value = [], onChange, onClose }) {
           <span className="small craft-foot-text">
             {hover ? (
               <>
-                <strong>{cinemaName(hover.label)}</strong> <span className="dim">{hover.snippet}</span>
+                <strong>{cinemaName(hover.label)}</strong> <span className="dim">{phrase(hover)}</span>
               </>
             ) : (
-              <span className="dim">{value.length ? `${value.length} chosen: ${value.map((s) => s.label).join(', ')}` : 'Nothing chosen yet. Hover a picture to read what it adds.'}</span>
+              <span className="dim">{value.length ? `已选 ${value.length} 种：${value.map((s) => cinemaName(s.label)).join('、')}` : 'Nothing chosen yet. Hover a picture to read what it adds.'}</span>
             )}
           </span>
           <button className="btn btn-small btn-primary" onClick={onClose}>

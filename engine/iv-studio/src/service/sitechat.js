@@ -96,8 +96,8 @@ export const TOOLBOXES = {
   },
   library: {
     label: '整理素材',
-    use: "following and tidying what was made: one song's, sound's or picture's progress, stopping one that is still being made, renaming a shot or a song, every sound made so far, deleting a sound, a recipe or a website film, the recipes on the Dashboard, and the record of what was done before (the activity log)",
-    tools: ['get_music', 'cancel_music', 'rename_music', 'list_sounds', 'get_sound', 'delete_sound', 'get_image', 'cancel_image', 'cancel_edit_export', 'rename_project', 'list_recipes', 'delete_recipe', 'delete_sizzle', 'list_activity']
+    use: "following and tidying what was made: one song's, sound's or picture's progress, stopping a set of pictures before the rest of it is asked for, renaming a shot or a song, every sound made so far, deleting a sound, a recipe or a website film, the recipes on the Dashboard, and the record of what was done before (the activity log)",
+    tools: ['get_music', 'rename_music', 'list_sounds', 'get_sound', 'delete_sound', 'get_image', 'cancel_image', 'cancel_edit_export', 'rename_project', 'list_recipes', 'delete_recipe', 'delete_sizzle', 'list_activity']
   },
   smartcut: {
     label: '智能剪辑',
@@ -213,6 +213,89 @@ export function openaiMessages(system, history, { model = '', see = false } = {}
   return out
 }
 
+// ---------- making it fit ----------
+// The relay turns down a request whose conversation is longer than it takes for the model (room: characters of the
+// messages as JSON), and a conversation that is too long once would be turned down with every message after it. So
+// what goes out is made to fit. What can be looked up again goes first (what older steps answered and were sent),
+// then the oldest exchanges; the person's words and the newest steps go last. The history on disk is left as it is.
+const LAST_BYTES = 60000 // the relay keeps the newest message in a place of 65,535 bytes, three to a Chinese character
+const SPARE = 500
+const TAKEN_OUT = '… (the rest was taken out to make room; call the tool again if you need it)'
+const bytes = (t) => Buffer.byteLength(t, 'utf8')
+const cutBytes = (t, max) => (bytes(t) <= max ? t : Buffer.from(t).subarray(0, Math.max(0, max)).toString('utf8').replace(/\uFFFD+$/, ''))
+const byPerson = (m) => m.role === 'user' && !m.fromTool
+
+// A message of the person's within max bytes: the words of the files they attached (agentchat.js withAttachments) are
+// cut, the long ones alike and the short ones left whole; their own words only when that isn't enough.
+const FILE_WORDS = /^<<<\n([\s\S]*?)\n>>>$/gm
+export function lessAttached(text, max = LAST_BYTES) {
+  if (bytes(text) <= max) return text
+  const files = [...text.matchAll(FILE_WORDS)].map((m) => bytes(m[1])).sort((a, b) => a - b)
+  let left = Math.max(0, max - (bytes(text) - files.reduce((n, x) => n + x, 0)) - files.length * 100)
+  let most = 0
+  files.forEach((n, i) => {
+    most = Math.max(0, Math.floor(left / (files.length - i)))
+    left -= Math.min(n, most)
+  })
+  const out = text.replace(FILE_WORDS, (all, t) => (bytes(t) > most ? `<<<\n${cutBytes(t, most)}\n… (cut here: too long to be sent whole; ask them for the part you need)\n>>>` : all))
+  return bytes(out) > max ? `${cutBytes(out, max - 30)}\n… (cut here)` : out
+}
+
+export function roomy(system, history, { model = '', see = false, room = 0 } = {}) {
+  let h = history.map((m) => (byPerson(m) && typeof m.content === 'string' ? { ...m, content: lessAttached(m.content) } : m))
+  const build = () => openaiMessages(system, h, { model, see })
+  // a picture goes out as a link where there is a limit (server/src/relay.rs pack), so it counts as one
+  const size = () => JSON.stringify(build(), (k, v) => (k === 'url' && typeof v === 'string' && v.startsWith('data:') ? 'x'.repeat(200) : v)).length
+  const fits = () => !room || size() <= room - SPARE
+  if (fits()) return build()
+  const each = (pick, change) => {
+    for (let i = 0; i < h.length && !fits(); i++) if (pick(h[i], i)) h[i] = change(h[i])
+  }
+  const old = (i) => i < h.length - KEEP_WHOLE
+  const told = (m) => m.role === 'tool' && typeof m.content === 'string'
+  // what a timeline is written from (Smart Cut's guides): given up after everything else that can be looked up again
+  const guide = (m) => told(m) && /^shinobi/.test(m.tool_name || '') && m.content.length > MAX_MID_RESULT
+  const cut = (n) => (m) => (m.content.length > n + 200 ? { ...m, content: `${m.content.slice(0, n)}\n${TAKEN_OUT}` } : m)
+  // what a finished call was sent with (a whole timeline, a script)
+  const bare = (n) => (m) => ({ ...m, tool_calls: m.tool_calls.map((c) => (JSON.stringify(argsOf(c)).length > n ? { ...c, function: { ...c.function, arguments: '{"left_out":"what this call was sent with was taken out to make room"}' } } : c)) })
+  each((m, i) => told(m) && old(i) && !guide(m), cut(OLD_RESULT))
+  each((m, i) => old(i) && m.tool_calls?.length, bare(800))
+  each((m, i) => told(m) && old(i), cut(OLD_RESULT))
+  each((m, i) => told(m) && old(i), cut(300))
+  each((m, i) => told(m) && i < h.length - 3 && !guide(m), cut(OLD_RESULT))
+  // the oldest exchanges, each from the message that began it
+  while (!fits()) {
+    const next = h.findIndex((m, i) => i > 0 && byPerson(m))
+    if (next < 0) break
+    h = h.slice(next)
+  }
+  each((m, i) => told(m) && i < h.length - 1 && !guide(m), cut(OLD_RESULT))
+  if (fits()) return build()
+  // one message's own turn fills it: the oldest steps of it as a line saying what was done, so nothing is done (and
+  // paid for) a second time; then whatever is left, all cut alike
+  const start = h
+  const even = (n) => start.map((m) => (told(m) ? cut(n)(m) : byPerson(m) ? { ...m, content: lessAttached(m.content, Math.max(3000, n * 3)) } : m.role === 'assistant' ? { ...(m.tool_calls?.length ? bare(Math.max(200, n))(m) : m), content: String(m.content || '').slice(0, Math.max(400, n)) } : m))
+  let [lo, hi] = [200, 48000]
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    h = even(mid)
+    if (fits()) lo = mid
+    else hi = mid - 1
+  }
+  h = even(lo)
+  const done = []
+  while (!fits()) {
+    const from = h.findIndex((m) => m.role === 'assistant')
+    const to = h.findIndex((m, i) => i > from && m.role === 'assistant')
+    if (from < 0 || to < 0) break
+    done.push(...(h[from].tool_calls || []).map((c) => c.function?.name))
+    h = [...h.slice(0, from), ...h.slice(to)]
+    const p = h.findLastIndex((m, i) => i < from && byPerson(m))
+    if (p >= 0) h[p] = { ...h[p], content: `${String(h[p].content).replace(/\n\n\[Already done for this message[^\]]*\]$/, '')}\n\n[Already done for this message, so don't do it again: ${done.join(', ')}. What came of it was taken out to make room; look with get or list if you need it.]` }
+  }
+  return build()
+}
+
 // An MCP tool as a function definition (its description cut down; the schema as it is).
 export const toFunction = (t) => ({ type: 'function', function: { name: t.name, description: String(t.description || '').replace(/\s+/g, ' ').slice(0, 700), parameters: t.inputSchema || { type: 'object', properties: {} } } })
 
@@ -259,12 +342,13 @@ export function madeFiles(tool, text) {
   const file = tool === 'export_edit_for_editors' ? r.zip : (tool === 'export_edit' || tool === 'get_edit_export') && r.state === 'done' ? r.file : tool === 'get_edit_export' ? r.lastFinished?.file : null // (or the last one that finished, when none is running)
   return typeof file === 'string' && file ? [{ path: file, name: named(file), kind: /\.zip$/i.test(file) ? 'file' : 'video' }] : []
 }
-export function toolResult(result, max = MAX_RESULT) {
+// see: the model takes pictures. One that doesn't is told so, or it would make up what the picture shows.
+export function toolResult(result, max = MAX_RESULT, see = true) {
   const parts = []
   const images = []
   for (const c of result?.content || []) {
     if (c.type === 'text') parts.push(c.text)
-    else if (c.type === 'image' && c.data) (images.push(c.data), parts.push('[a picture, shown to you below]'))
+    else if (c.type === 'image' && c.data) (images.push(c.data), parts.push(see ? '[a picture, shown to you below]' : "[a picture. You can't look at pictures, so don't say what is in it]"))
     else parts.push(`[${c.type}]`)
   }
   if (!parts.length && result?.structuredContent) parts.push(JSON.stringify(result.structuredContent))
@@ -353,14 +437,19 @@ export function trimHistory(h, keep = KEEP_MESSAGES) {
 // (it resolves at once when nobody is watching). asking(): is the call that is running waiting for the person's Allow
 // (so, stopped now, it was certainly not done). answer: this message answers the assistant's question. round and connect are for tests.
 // Returns { done: Promise<{ ok, error }>, cancel() }.
+// what a model that takes no pictures is told (the rules above it speak of looking at them)
+const NO_EYES = "The text model you run on takes no pictures. grab_frame still saves the frame as a file you can use, but you can't see it, nor any picture they attach. Never describe or judge a picture or a video by its looks: go by the words it was made from, or ask them. If they want you to look at something, say this text model can't, and that an administrator can pick one that can under 设置."
 // one step may take this long: up to 10 minutes on its Allow card, then up to 15 at work
 const STEP_MS = 28 * 60 * 1000
-export function siteTurn({ server, dir, system, text, model, see = false, emit = () => {}, watch = null, asking = () => false, answer = false, round = chatRound, connect = null, maxSteps = MAX_STEPS }) {
+// room: the longest conversation the relay takes for this model, in characters (0: no limit).
+export function siteTurn({ server, dir, system, text, model, see = false, room = 0, emit = () => {}, watch = null, asking = () => false, answer = false, round = chatRound, connect = null, maxSteps = MAX_STEPS }) {
   const ctl = new AbortController()
   let client = null
+  const rules = see ? system : `${system}\n\n${NO_EYES}`
+  const send = (extra = []) => roomy(rules, [...history, ...extra], { model, see, room })
+  let history = null
   const done = (async () => {
     const totals = { input: 0, output: 0, cached: 0 }
-    let history = null
     let pictures = [] // after all of an answer's results: a picture between two results is refused
     // The turn ends before the model's last word (stopped, the relay failed, out of time): what it did so far is
     // kept, so the next message goes on from there instead of doing it all again. Every call gets an answer (a
@@ -418,7 +507,7 @@ export function siteTurn({ server, dir, system, text, model, see = false, emit =
       // already on screen, so whatever goes wrong here (a slow relay, a model that won't) only leaves it as it is.
       const asCard = async (said) => {
         try {
-          const messages = [...openaiMessages(system, history, { model, see }), { role: 'user', content: '[Not from the person: a note from the website. If your last reply asks them to choose, confirm or fill in something, call ask_person now with that same question, word for word, and the answers they can click, your recommendation first. If it does not, or it cannot be answered by picking, reply OK.]' }]
+          const messages = send([{ role: 'user', content: '[Not from the person: a note from the website. If your last reply asks them to choose, confirm or fill in something, call ask_person now with that same question, word for word, and the answers they can click, your recommendation first. If it does not, or it cannot be answered by picking, reply OK.]' }])
           const j = await round({ model, messages, tools: [ASK_PERSON], signal: AbortSignal.any([ctl.signal, AbortSignal.timeout(CARD_WAIT_MS)]) })
           usage(j)
           const m = j.choices?.[0]?.message || {}
@@ -433,7 +522,7 @@ export function siteTurn({ server, dir, system, text, model, see = false, emit =
       }
       for (let step = 0; ; step++) {
         if (ctl.signal.aborted) return stopped()
-        const j = await round({ model, messages: openaiMessages(system, history, { model, see }), tools: offer(), signal: ctl.signal })
+        const j = await round({ model, messages: send(), tools: offer(), signal: ctl.signal })
         const m = j.choices?.[0]?.message || {}
         const u = usage(j)
         emit({ type: 'usage', context: u.prompt_tokens || 0, model })
@@ -516,7 +605,7 @@ export function siteTurn({ server, dir, system, text, model, see = false, emit =
               let raw = null
               try {
                 raw = await client.callTool({ name: tool, arguments: args }, undefined, { timeout: STEP_MS })
-                out = toolResult(raw, resultLimit(tool, args))
+                out = toolResult(raw, resultLimit(tool, args), see)
               } catch (e) {
                 // stopped while it ran. Looking was simply cut short, and a step still waiting for its Allow was never
                 // done. Anything else may have gone through all the same (a generation that was started goes on by
@@ -553,7 +642,7 @@ export function siteTurn({ server, dir, system, text, model, see = false, emit =
             if (made.length) emit({ type: 'file', files: made })
           }
           history.push({ role: 'tool', content: out.text, tool_name: tool })
-          if (out.images.length) pictures.push({ role: 'user', content: `(The picture from ${tool}.)`, images: out.images.slice(0, 2), fromTool: true })
+          if (out.images.length && see) pictures.push({ role: 'user', content: `(The picture from ${tool}.)`, images: out.images.slice(0, 2), fromTool: true })
         }
         history.push(...pictures.splice(0))
       }

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { openItem } from './ToolItem'
 import { media } from '../media'
 import { ask } from './Confirm'
+import { inDoubt } from '../../../service/failures'
 import { needsPrevis } from '../../../service/staging'
 import { fileUrl } from './edit/model'
 import Hero from './Hero'
@@ -13,6 +14,7 @@ import Loading from './Loading'
 import { dayGroup, groupBy, WHEN, inWhen, Chips, useMore, Groups } from './ShelfKit'
 import { askAgent, useAgentName } from './ChatPanel'
 import { CinemaChips, CinemaPicker, LookbookBox, PromptTools, useSlate } from './CraftKit'
+import { cinemaName } from './cinemaNames'
 import { track } from '../renders'
 import { useReady } from './Providers'
 import WizIcon from './WizIcons'
@@ -26,7 +28,7 @@ import { MoreMenu } from './AudioKit'
 import { confirmPaid } from '../paidConfirm'
 import { AD_BEATS, AD_LENGTHS, adBrief, BEAT_IDS, beatsOf, CTAS, ctaLine, PLATFORMS } from '../../../service/adbrief'
 import { autoPictureModels, faceKeepers, shotProps } from '../../../service/sketchplan'
-import { askDrawing, FilmCost } from '../relayRun'
+import { askDrawing, askSound, FilmCost } from '../relayRun'
 import { canUse, filmMix, NAMES, promptTarget, ROUTES, SHORT, shotVideo, suggest } from '../../../service/filmmodels'
 import { mainFilms, openFilm, removeFilm, studioWay, onShown } from '../../../../../embed/merge.js'
 import ProjectFiles from './ProjectFiles'
@@ -45,8 +47,13 @@ const paint = async (v, title, count, run, detail = '') => {
 }
 const FIRST = '还没有图的场景和人物会先各画一张。'
 const sketchAll = (v, act, { redo = false, shotIds = null } = {}) => {
-  const n = shotIds ? shotIds.length : shotsOf(v).filter((sh) => redo || !(sh.sketch || sh.sketchSet)).length
-  return act(() => paint(v, redo ? `重画 ${n} 张草图？` : `画 ${n} 张草图？`, n, (spend) => P().sketch(v.id, { ...(shotIds ? { shotIds } : { redo }), spend }), `${redo ? '镜头、提示词和你的修改都不变。' : ''}${FIRST}`), asSketches)
+  // one that may have been charged for although it failed is drawn again only by itself, and the question says so
+  const doubts = shotsOf(v).filter((sh) => inDoubt(sh.sketchError) && (shotIds ? shotIds.includes(sh.id) : redo || !(sh.sketch || sh.sketchSet))).length
+  const again = doubts > 0 && shotIds?.length === 1
+  const n = (shotIds ? shotIds.length : shotsOf(v).filter((sh) => redo || !(sh.sketch || sh.sketchSet)).length) - (again ? 0 : doubts)
+  if (!n) return act(() => `有 ${doubts} 张草图上一次说不准有没有扣积分，没有重画。请先到中转站后台核对，再点开那个镜头单独重画。`, (said) => said)
+  const more = again ? '上一次说不准有没有扣积分，请先到中转站后台核对；再画一次会另外扣。' : doubts ? `另有 ${doubts} 张说不准有没有扣积分，这次不画。` : ''
+  return act(() => paint(v, redo ? `重画 ${n} 张草图？` : `画 ${n} 张草图？`, n, (spend) => P().sketch(v.id, { ...(shotIds ? { shotIds } : { redo }), spend }), `${more}${redo ? '镜头、提示词和你的修改都不变。' : ''}${FIRST}`), asSketches)
 }
 // planning is free; the sketches that come with it are not, so they are a choice
 const planFilm = (v, act, opts = {}, said = null) => {
@@ -1129,7 +1136,7 @@ function Story({ v, act, notify, setStep }) {
           </p>
         </aside>
       </div>
-      <Foot back={() => setStep('idea')} next={next} label="Next: cast and places" disabled={!text.trim()} busy={saving} hint={v.scenes.length ? `${plural(v.scenes.length, 'scene')} · ${plural(lines, 'spoken line')}` : ''} />
+      <Foot back={() => setStep('idea')} next={next} label="Next: cast and places" disabled={!text.trim()} busy={saving} hint={v.scenes.length ? `${v.scenes.length} 场 · ${lines} 句台词` : ''} />
     </section>
   )
 }
@@ -1890,7 +1897,7 @@ function EditorCard({ v, act, compact = false, onWatch }) {
           </ol>
           <p className={`small ${last.checks.ok ? 'dim' : 'pink'}`}>
             {last.checks.ok
-              ? `The export plays through cleanly, with no black gaps${last.checks.titles ? `, and every title fits the frame${last.checks.wrapped ? ` (${plural(last.checks.wrapped, 'title')} on two lines)` : ''}` : ''}.`
+              ? `导出的影片播放顺畅，没有黑场${last.checks.titles ? `，标题都在画面里${last.checks.wrapped ? `（${last.checks.wrapped} 个标题分成了两行）` : ''}` : ''}。`
               : [last.checks.errors && `${plural(last.checks.errors, 'decoding error')}`, last.checks.black.length && `black from ${last.checks.black[0].from} s`, last.checks.tooTall && `${plural(last.checks.tooTall, 'title')} too long for the frame`].filter(Boolean).join(' · ')}
           </p>
         </div>
@@ -2143,14 +2150,14 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
   // were, and those that failed but are never sent again from here (a paid model, a cloud GPU)
   const failed = all.filter((s) => s.state?.retry)
   const failedHeld = all.filter((s) => s.state?.retryHeld)
+  // Lined up again like any other shot: priced, with one confirm for them all.
+  const heldWords = (held) => (held.length ? `${held.length === 1 ? held[0].label : `有 ${held.length} 个镜头`}没有重拍：${held[0].why.replace(/[。.]$/, '')}。` : '')
   const retryFailed = (sceneId = null) =>
     act(
       async () => {
-        const r = await track(P().retryFailed(v.id, sceneId), { open: { page: 'project', id: v.id }, what: 'shot' })
-        const sent = r?.jobs?.length || 0
-        const held = r?.held || []
-        const said = [sent ? `Filming ${plural(sent, 'failed shot')} again, as ${sent === 1 ? 'it was' : 'they were'}` : '', held.length ? `${held.length === 1 ? held[0].label : plural(held.length, 'shot')} left as ${held.length === 1 ? 'it is' : 'they are'}: ${held[0].why.replace(/\.$/, '')}` : '']
-        return `${said.filter(Boolean).join('. ') || 'No failed shots to film again'}.`
+        const { items, held } = await P().retryFailed(v.id, sceneId)
+        if (items.length && !(await confirmPaid(items, { held }))) return '没有重拍。'
+        return `${items.length ? `${items.length} 个镜头重新排进了队列。` : held.length ? '' : '没有要重拍的镜头。'}${heldWords(held)}`
       },
       (said) => said
     )
@@ -2171,11 +2178,12 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
   // the animatic: { making } while it's built, then { file, seconds, ... } in a player
   const [animatic, setAnimatic] = useState(null)
   const playAnimatic = async (voice) => {
+    const spend = voice && (await askSound({ title: `把 ${v.unsaid} 句台词念出来？`, n: v.unsaid, detail: `${v.unsaid} 句，用各自角色的声音` }).catch(() => null))
+    if (voice && !spend) return
     setAnimatic({ making: true, voice })
-    const r = await act(() => P().animatic(v.id, { voice }))
+    const r = await act(() => P().animatic(v.id, { voice, spend }))
     setAnimatic(r?.file ? { ...r, open: true } : null)
   }
-  const unvoiced = all.filter((s) => s.line && !s.voiceLine && characters.find((c) => c.id === s.character)?.voiceId).length
 
   if (!v.scenes.length)
     return (
@@ -2226,7 +2234,7 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
           </div>
           <div className="wiz-banner-act">
             <span className="mono small dim">
-              {v.filming ? `Saying the lines first · ${plural(v.filming.waiting, 'shot')} to go` : `${t.finished} done · ${t.pick} to pick · ${t.rendering} filming${failed.length + failedHeld.length ? ` · ${failed.length + failedHeld.length} failed` : ''}`}
+              {v.filming ? `先配台词 · 还剩 ${v.filming.waiting} 个镜头` : `完成 ${t.finished} · 待选 ${t.pick} · 拍摄中 ${t.rendering}${failed.length + failedHeld.length ? ` · 没拍成 ${failed.length + failedHeld.length}` : ''}`}
             </span>
             {t.sketched > 0 && (
               <label className="wiz-check small" title="Each shot opens exactly on its storyboard sketch, so the film keeps its framing and faces">
@@ -2241,12 +2249,12 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
                 title="Films each failed shot again exactly as it was sent: the same prompt, pictures and takes. Shots with takes, shots being filmed and paid shots are left alone."
                 onClick={() => retryFailed(null)}
               >
-                {v.retrying ? 'Sending them again…' : `Retry the ${plural(failed.length, 'failed shot')}`}
+                {v.retrying ? '正在重新发送…' : `重拍没拍成的 ${failed.length} 个镜头`}
               </button>
             )}
             {(paidLater.length > 0 || !failed.length) && (
               <button className="btn btn-primary" disabled={!paidLater.length || !!v.filming} onClick={() => filmIt(null)}>
-                {v.filming ? 'Getting the shots ready…' : paidLater.length ? `Film ${paidLater.length === all.length ? 'every shot' : `the ${plural(paidLater.length, 'shot')} left`}` : failedHeld.length ? 'Nothing more to film' : 'Every shot is filmed'}
+                {v.filming ? '正在准备镜头…' : paidLater.length ? (paidLater.length === all.length ? '拍摄全部镜头' : `拍摄剩下的 ${paidLater.length} 个镜头`) : failedHeld.length ? '没有要拍的镜头了' : '镜头都拍好了'}
               </button>
             )}
           </div>
@@ -2407,7 +2415,7 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
       )}
       {shotAt && <ShotDrawer v={v} fams={fams} notify={notify} go={go} sceneId={open.sceneId} sh={shotAt} act={act} ready={ready} characters={characters} face={face} openShot={openShot} toCreate={filmShotToCreate} film={film} fromSketch={fromSketch} onTakes={() => (setOpen(null), setTakes(shotAt.id))} onClose={() => setOpen(null)} />}
       {takesShot && <Takes v={v} sh={takesShot} act={act} onClose={() => setTakes(null)} onOpen={() => (setTakes(null), setOpen({ sceneId: v.scenes.find((s) => s.shots.some((x) => x.id === takesShot.id)).id, shotId: takesShot.id }))} />}
-      {(animatic?.open || (animatic?.making && animatic.voice)) && <Animatic v={v} a={animatic} unvoiced={unvoiced} onVoice={() => playAnimatic(true)} onClose={() => setAnimatic(null)} />}
+      {(animatic?.open || (animatic?.making && animatic.voice)) && <Animatic v={v} a={animatic} onVoice={() => playAnimatic(true)} onClose={() => setAnimatic(null)} />}
     </section>
   )
 }
@@ -2469,7 +2477,8 @@ function SceneTools({ v, sc, k, act, planning }) {
 }
 
 // The animatic in a player: the storyboard as a film, with the lines, before anything is filmed.
-function Animatic({ v, a, unvoiced, onVoice, onClose }) {
+function Animatic({ v, a, onVoice, onClose }) {
+  const silent = v.scenes.flatMap((s) => s.shots).filter((s) => s.line && !s.voiceLine && s.voiceError)
   useEffect(() => {
     const key = (e) => e.key === 'Escape' && onClose()
     window.addEventListener('keydown', key)
@@ -2494,12 +2503,13 @@ function Animatic({ v, a, unvoiced, onVoice, onClose }) {
           <span className="small dim">
             {a.making ? '' : `${plural(a.shots || 0, 'shot')}, ${a.sketched} with sketches, ${a.voiced} with spoken lines. Too slow or too long? Change shot lengths on the board, then play it again.`}
           </span>
-          {!a.making && unvoiced > 0 && (
+          {!a.making && v.unsaid > 0 && (
             <button className="btn btn-small" onClick={onVoice}>
-              Say the {plural(unvoiced, 'line')} in their voices
+              把 {v.unsaid} 句台词念出来
             </button>
           )}
         </div>
+        {!a.making && silent.length > 0 && <p className="small err">有 {silent.length} 句没有念成：{silent[0].voiceError}</p>}
       </div>
     </div>
   )
@@ -2655,6 +2665,16 @@ function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, 
     return () => window.removeEventListener('keydown', key)
   }, [])
   const voiceOf = characters.find((c) => c.id === sh.character)
+  const speaks = sh.speech?.own
+  const say = busy('speak', () =>
+    act(
+      async () => {
+        const spend = await askSound({ title: sh.voiceLine ? '再念一遍这句台词？' : '念这句台词？', detail: `“${sh.line.length > 40 ? `${sh.line.slice(0, 40)}…` : sh.line}”`, again: !sh.voiceLine && inDoubt(sh.voiceError) })
+        return spend && P().speak(v.id, sh.id, { again: !!sh.voiceLine || !!sh.voiceError, spend })
+      },
+      (r) => (r ? '台词念好了，重新拍这个镜头就会用上。' : '')
+    )
+  )
   const body = {
     what: (
       <>
@@ -2717,17 +2737,23 @@ function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, 
             <audio key={sh.voiceLine.file} src={fileUrl(sh.voiceLine.file)} controls preload="none" />
             <span className="wiz-line-again">
               {sh.voiceLine.heard != null && <span className="mono small dim">Heard: “{sh.voiceLine.heard}”</span>}
-              {voiceOf?.voiceId && (
-                <button className="link-btn mono small" disabled={!!working} onClick={busy('speak', () => act(() => P().speak(v.id, sh.id, { again: true }), 'A new take of the line. Film new takes to use it.'))}>
+              {speaks && (
+                <button className="link-btn mono small" disabled={!!working} onClick={say}>
                   {working === 'speak' ? 'Saying it…' : sh.voiceLine.recorded ? 'Use their voice instead' : 'Say it again'}
                 </button>
               )}
             </span>
           </div>
         )}
+        {!sh.voiceLine && sh.voiceError && <span className="small err">这句没有念成：{sh.voiceError}</span>}
         {(
           <span className="wiz-line-again">
             {!speaker && !sh.line && <span className="small dim">先选谁说话，再用录音。</span>}
+            {sh.line && !sh.voiceLine && speaks && (
+              <button className="link-btn mono small" disabled={!!working} onClick={say}>
+                {working === 'speak' ? 'Saying it…' : '用角色的声音念'}
+              </button>
+            )}
             <button
               className="link-btn mono small"
               disabled={!!working || (!speaker && !sh.line)}
@@ -2788,7 +2814,7 @@ function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, 
         </div>
         <div className="wiz-field">
           <span className="shot-q">Any cinematography for this shot?</span>
-          <span className="shot-hint small">{v.look?.setups?.length ? `On top of the film’s look: ${v.look.setups.map((x) => x.label).join(', ')}.` : 'Film stock, lens, light, a move or a mood, each with a picture.'}</span>
+          <span className="shot-hint small">{v.look?.setups?.length ? `影片已选：${v.look.setups.map((x) => cinemaName(x.label)).join('、')}。这里选的只加给这一镜。` : 'Film stock, lens, light, a move or a mood, each with a picture.'}</span>
           <CinemaChips value={sh.setups || []} onChange={(setups) => edit({ setups })} onOpen={() => setCinema(true)} label={sh.setups?.length ? 'Add more' : 'Choose it'} />
         </div>
         <label className="wiz-field">

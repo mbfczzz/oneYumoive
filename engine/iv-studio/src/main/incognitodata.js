@@ -56,7 +56,7 @@ export function incognitoData({ BASE, DATA, INCOGNITO, readSettings, handle, sen
     handle('incogdata:shred', async (word) => {
       if (String(word || '').trim() !== SHRED_WORD) throw new Error(`Type ${SHRED_WORD} to shred Incognito.`)
       const waits = busy()
-      if (waits.length) throw new Error(`Shred when it's done: ${waits.join(' and ')}.`)
+      if (waits.length) throw new Error(`${waits.join('，')}，等它做完再清除。`)
       const r = doShred()
       const said = `Shredded ${r.files} file${r.files === 1 ? '' : 's'} (${mb(r.bytes)}).`
       if (INCOGNITO) {

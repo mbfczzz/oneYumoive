@@ -16,6 +16,9 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import ffmpegStatic from 'ffmpeg-ffprobe-static'
+import { writeWhole } from './listfile.js'
+import { STILL } from './failures.js'
+import { inTurn } from './inturn.js'
 import { negativePhrases } from './lint.js'
 import { applyOps } from './timeline.js'
 
@@ -41,11 +44,6 @@ const readJson = (file, fallback) => {
   } catch {
     return fallback
   }
-}
-const writeJson = (file, value) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2))
-  fs.renameSync(`${file}.tmp`, file)
 }
 
 // ---------- presets ----------
@@ -479,7 +477,7 @@ export class AnimalCams {
   write(c) {
     const out = cleanCam(c)
     out.updatedAt = now()
-    writeJson(this.file(out.id), out)
+    writeWhole(this.file(out.id), out)
     return out
   }
   create({ name = '', genre = 'gym', animal = {}, idea = '', seconds = 10 } = {}) {
@@ -499,6 +497,7 @@ export class AnimalCams {
   }
   delete(id) {
     const c = readJson(this.file(id), null)
+    if (this.studio.going(c?.projectId)) throw new Error(STILL)
     if (c?.projectId) {
       try {
         this.studio.deleteProject(c.projectId)
@@ -577,19 +576,35 @@ export class AnimalCams {
   takeKey = (c, prompt) => JSON.stringify([prompt, c.animal.sheet, c.animal.characterId, c.seconds])
 
   // Films takes. opts: { seed, previews (1 to 4 takes to pick from), anyway (film with checklist misses), spend }.
-  async hunt(id, opts = {}) {
+  // One filming at a time: a second press (another tab, the assistant) finds it busy.
+  hunt(id, opts = {}) {
+    return inTurn(`animalcam:${id}`, () => this.huntNow(id, opts))
+  }
+  async huntNow(id, opts) {
+    if (this.view(id).state.busy) throw new Error('这一次还在拍，拍完再拍下一次。')
     const c = this.get(id)
     const { items } = this.check(id)
     const misses = items.filter((x) => !x.ok)
     if (misses.length && !opts.anyway) throw new Error(`还有 ${misses.length} 项没补：${misses[0].why}`)
     const built = this.promptFor(c)
     const projectId = this.project(c)
-    const j = await this.studio.generatePreviews({ projectId, prompt: `${built.say}\n\n${built.prompt}`, character: 'none', media: [{ kind: 'picture', file: built.picture }], aspect: '9:16', seconds: c.seconds, mode: 'reference', previews: Math.max(1, Math.min(4, Number(opts.previews) || 1)), spend: opts.spend || null, ...(opts.seed != null ? { seed: opts.seed } : {}) })
-    c.take = { previews: j.id, finish: null, key: this.takeKey(c, built.prompt) }
-    c.jobLog = [...(c.jobLog || []), j.id]
-    c.phoneFile = null
     this.write(c)
-    return j
+    // noted before it goes out: a restart, or an answer that never came, doesn't leave it looking unfilmed
+    let mine = null
+    const onJob = (j) => {
+      const now = this.get(id)
+      mine = j.id
+      this.write({ ...now, take: { previews: j.id, finish: null, key: this.takeKey(c, built.prompt) }, jobLog: [...(now.jobLog || []), j.id], phoneFile: null })
+    }
+    const request = { projectId, prompt: `${built.say}\n\n${built.prompt}`, character: 'none', media: [{ kind: 'picture', file: built.picture }], aspect: '9:16', seconds: c.seconds, mode: 'reference', previews: Math.max(1, Math.min(4, Number(opts.previews) || 1)), spend: opts.spend || null, ...(opts.seed != null ? { seed: opts.seed } : {}), onJob }
+    try {
+      return await this.studio.generatePreviews(request)
+    } catch (err) {
+      // refused: the takes before it are still there. One that may have been charged for stays, failed, and says so
+      const now = mine && !err.job && this.get(id)
+      if (now && now.take?.previews === mine) this.write({ ...now, take: c.take, jobLog: now.jobLog.filter((x) => x !== mine), phoneFile: c.phoneFile })
+      throw err
+    }
   }
   // The take the person picks is the film, free: every take is final as it is.
   async finish(id, { candidate = 1 } = {}) {

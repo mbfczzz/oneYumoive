@@ -72,18 +72,25 @@ fn system(a: &App) {
 }
 fn prune(a: &App) -> anyhow::Result<()> {
     let t = now(); let db = a.db(); db.execute("DELETE FROM logs WHERE at<?", [t - KEEP.0])?; for (k, _) in LOG_KINDS { db.execute("DELETE FROM logs WHERE kind=?1 AND id<=(SELECT id FROM logs WHERE kind=?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)", params![k, KEEP.1])?; }
-    db.execute("UPDATE calls SET status='failed',error='一直没有等到结果',updated=? WHERE status='running' AND at<?", [t, t - DAY])?;
-    db.execute("DELETE FROM wire WHERE at<? OR id<=coalesce((SELECT id FROM wire ORDER BY id DESC LIMIT 1 OFFSET 20000),0)", [t - KEEP.0])?; Ok(())
+    // 配音、配乐和音效有人一直等着（extra::carry），由它来定
+    db.execute("UPDATE calls SET status='failed',error='一直没有等到结果',updated=? WHERE status='running' AND at<? AND kind NOT IN ('voice','music','fx')", [t, t - DAY])?;
+    // 交出去过的单子留一个月，凭编号随时能把结果取回来；请求的原样内容只在没有下文时用得着，七天后清掉
+    db.execute("DELETE FROM sent WHERE at<? AND (task<>'' OR error<>'')", [t - 30 * DAY])?; db.execute("UPDATE sent SET body='' WHERE at<? AND body<>'' AND (task<>'' OR error<>'')", [t - 7 * DAY])?; db.execute("DELETE FROM wire WHERE at<? OR id<=coalesce((SELECT id FROM wire ORDER BY id DESC LIMIT 1 OFFSET 20000),0)", [t - KEEP.0])?; Ok(())
 }
 /// 工作室没再来问的那些（引擎重启、页面关了），自己去中转站问一声，别让它们一直挂着
 async fn settle(a: &App) {
-    let l: Vec<String> = { let db = a.db(); db.prepare("SELECT id FROM calls WHERE status='running' AND at<? AND kind IN ('s_video','s_edit','s_upscale','s_audio') ORDER BY at DESC LIMIT 20").and_then(|mut s| s.query_map([now() - 600_000], |r| r.get(0))?.collect()).unwrap_or_default() };
+    let l: Vec<String> = { let db = a.db(); db.prepare("SELECT id FROM calls WHERE status='running' AND at<? AND kind IN ('s_video','s_edit','s_upscale','s_audio','s_image') ORDER BY at DESC LIMIT 20").and_then(|mut s| s.query_map([now() - 600_000], |r| r.get(0))?.collect()).unwrap_or_default() };
     for id in l { let _ = tokio::time::timeout(std::time::Duration::from_secs(10), crate::bridge::state(a, &id)).await; }
 }
-pub async fn worker(a: S) {
-    // 配音、音效和工作室的图片是当场等结果的：重启前没等到的，不会再有结果
-    let _ = a.db().execute("UPDATE calls SET status='failed',error='生成途中服务重启了',updated=? WHERE status='running' AND kind IN ('voice','music','fx','s_image')", [now()]);
-    let mut n = 0u32; loop { flush(&a); system(&a); if n % 600 == 0 { settle(&a).await; if let Err(e) = prune(&a) { eprintln!("旧日志没有清掉：{e:#}") } } n = n.wrapping_add(1); tokio::time::sleep(std::time::Duration::from_secs(1)).await }
+/// 重启前没等到结果的：配音、配乐和音效交出去过的接着等，做好了照样入库；还没有交出去的不会再有结果，花掉的点数退回去。写文字的也是
+fn cut_off(a: &S) -> Vec<impl Future<Output = ()> + Send + 'static + use<>> {
+    let l: Vec<(String, String, String, i64)> = { let db = a.db(); db.prepare("SELECT id,user,kind,points FROM calls WHERE status='running' AND kind IN ('voice','music','fx','text')").and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()).unwrap_or_default() };
+    let mut on = vec![]; for (id, user, kind, points) in l { if let Some(f) = crate::extra::resume(a, &id) { on.push(f); continue } let back = points > 0 && crate::extra::give_back(a, &user, &crate::extra::bill(&kind, &id)).unwrap_or(false); ended(a, &id, Err(if back { "做到一半服务重启了，点数已退回" } else { "做到一半服务重启了" })) } on
+}
+/// 接着等的那些，座位在这里就占上，赶在有人能点之前
+pub fn worker(a: S) -> impl Future<Output = ()> + Send + 'static {
+    let on = cut_off(&a);
+    async move { for f in on { tokio::spawn(f); } let mut n = 0u32; loop { flush(&a); system(&a); if n % 600 == 0 { settle(&a).await; relay::forget(&a); if let Err(e) = prune(&a) { eprintln!("旧日志没有清掉：{e:#}") } } n = n.wrapping_add(1); tokio::time::sleep(std::time::Duration::from_secs(1)).await } }
 }
 /// 把 warn 和 error 也留一份给后台看
 pub struct Tap;
@@ -122,6 +129,9 @@ pub struct Call<'a> { pub id: &'a str, pub user: &'a str, pub project: &'a str, 
 pub fn began(a: &App, c: Call) { let t = now(); if let Err(e) = a.db().execute("INSERT OR IGNORE INTO calls VALUES(?,?,?,?,?,?,?,?,'running','',?)", params![c.id, t, t, c.user, c.project, c.kind, c.model, cut(c.title, 200), c.points]) { eprintln!("生成记录没有存上：{e}") } }
 pub fn ended(a: &App, id: &str, r: Result<(), &str>) { let (s, e) = match r { Ok(()) => ("done", ""), Err(e) => ("failed", e) }; if let Err(e) = a.db().execute("UPDATE calls SET status=?,error=?,updated=?,points=CASE WHEN ?1='failed' THEN 0 ELSE points END WHERE id=? AND status='running'", params![s, clean(e), now(), id]) { eprintln!("生成记录没有存上：{e}") } }
 
+/// 做好了。和别的改动写在同一次事务里
+pub fn done_in(db: &rusqlite::Connection, id: &str) -> anyhow::Result<()> { db.execute("UPDATE calls SET status='done',error='',updated=? WHERE id=? AND status='running'", params![now(), id])?; Ok(()) }
+
 // ---------- 和中转站的每一次往来 ----------
 /// key 是这条生成的编号（提交时的幂等键），task 是中转站给的任务号
 pub struct Wire<'a> { pub key: &'a str, pub task: &'a str, pub path: &'a str, pub body: Option<&'a Value>, pub at: i64, pub r: Result<(u16, &'a Value), &'a str>, pub urls: &'a [String] }
@@ -143,7 +153,9 @@ fn refs_in(v: &Value, out: &mut Vec<String>) {
 }
 pub fn wire(a: &App, w: Wire) {
     let (status, res, error) = match w.r { Ok((c, v)) => (c, text_of(v), String::new()), Err(e) => (0, String::new(), clean(e)) }; let ms = now() - w.at; let bad = status == 0 || status >= 400; let urls = json!(w.urls).to_string();
-    let r = if let Some(b) = w.body { let mut refs = vec![]; refs_in(b, &mut refs); let (req, refs) = (text_of(b), json!(refs).to_string()); a.db().execute("INSERT INTO wire(at,key,task,method,path,status,ms,req,res,error,urls,refs) VALUES(?,?,?,'POST',?,?,?,?,?,?,?,?)", params![w.at, w.key, w.task, w.path, status, ms, req, res, error, urls, refs]) }
+    let r = if let Some(b) = w.body { let mut refs = vec![]; refs_in(b, &mut refs); let (req, refs) = (text_of(b), json!(refs).to_string()); let db = a.db();
+        // 没等到回话、拿同一个编号接着问的，还是那一单：留最后一次的结果，记上一共问了几次
+        match db.execute("UPDATE wire SET task=?,status=?,ms=?-at,res=?,error=?,urls=?,n=n+1 WHERE key=? AND method='POST' AND path=?", params![w.task, status, now(), res, error, urls, w.key, w.path]) { Ok(0) => db.execute("INSERT INTO wire(at,key,task,method,path,status,ms,req,res,error,urls,refs) VALUES(?,?,?,'POST',?,?,?,?,?,?,?,?)", params![w.at, w.key, w.task, w.path, status, ms, req, res, error, urls, refs]), r => r } }
         // 查进度会查很多次：正常的留最近一次，出错的也留最近一次，各记次数
         else { let db = a.db(); match db.execute("UPDATE wire SET at=?,status=?,ms=?,res=?,error=?,urls=?,n=n+1 WHERE task=? AND method='GET' AND (status=0 OR status>=400)=?", params![w.at, status, ms, res, error, urls, w.task, bad]) { Ok(0) => db.execute("INSERT INTO wire(at,key,task,method,path,status,ms,req,res,error,urls,refs) VALUES(?1,coalesce((SELECT key FROM wire WHERE task=?2 AND method='POST' LIMIT 1),''),?2,'GET',?3,?4,?5,'',?6,?7,?8,'[]')", params![w.at, w.task, w.path, status, ms, res, error, urls]), r => r } };
     if let Err(e) = r { eprintln!("模型调用记录没有存上：{e}") }
@@ -213,7 +225,7 @@ fn csv(name: &str, head: &[(&str, &str)], rows: &[Value], tz: i64) -> Response {
     ([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.csv\""))], o).into_response()
 }
 
-pub const KINDS: [(&str, &str); 14] = [("video", "视频"), ("redo", "重做片段"), ("trial", "试拍"), ("image", "图片"), ("export", "导出"), ("voice", "配音"), ("music", "配乐"), ("fx", "音效"), ("s_image", "工作室图片"), ("s_video", "工作室视频"), ("s_edit", "工作室改视频"), ("s_upscale", "工作室放大"), ("s_audio", "工作室声音"), ("preview", "分镜预演")];
+pub const KINDS: [(&str, &str); 15] = [("video", "视频"), ("redo", "重做片段"), ("trial", "试拍"), ("image", "图片"), ("export", "导出"), ("voice", "配音"), ("music", "配乐"), ("fx", "音效"), ("text", "文本"), ("s_image", "工作室图片"), ("s_video", "工作室视频"), ("s_edit", "工作室改视频"), ("s_upscale", "工作室放大"), ("s_audio", "工作室声音"), ("preview", "分镜预演")];
 const STATES: [(&str, &str); 4] = [("running", "进行中"), ("done", "完成"), ("failed", "失败"), ("cancelled", "已取消")];
 fn named(l: &[(&str, &str)], k: &str) -> String { l.iter().find(|x| x.0 == k).map_or(k, |x| x.1).into() }
 /// 三处记录合成一张表。排队、提交、核对都算进行中，细的状态留在 stage
@@ -235,18 +247,23 @@ pub async fn record(Admin(_): Admin, State(a): State<S>, P(id): P<String>) -> R 
     let s: Option<(String, String, String, i64, i64)> = a.db().query_row("SELECT s.payload,s.external,s.note,s.start_ms,s.end_ms FROM segments s WHERE s.id=?", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
     if let Some((p, ext, note, from, to)) = s { let p: Value = serde_json::from_str(&p).unwrap_or_default(); let r = &p["request"]; v["prompt"] = r["prompt"].clone(); v["params"] = params_of(r); v["task"] = json!(ext); v["note"] = json!(note); v["ms"] = json!(to - from) }
     let l = wires(&a, &id)?;
-    if v["prompt"].is_null() && let Some(r) = l.iter().find_map(|w| serde_json::from_str::<Value>(w["req"].as_str()?).ok()) { v["prompt"] = ["prompt", "input", "text"].iter().map(|k| &r[*k]).find(|x| x.is_string()).cloned().unwrap_or_default(); v["params"] = params_of(&r) }
+    if v["prompt"].is_null() && let Some(r) = l.iter().find_map(|w| serde_json::from_str::<Value>(w["req"].as_str()?).ok()) {
+        // 写文字的：最后一句是要它写的内容，前面是固定的要求（在下面的入参里看得到全部）
+        v["prompt"] = ["prompt", "input", "text"].iter().map(|k| &r[*k]).chain(r["messages"].as_array().and_then(|l| l.last()).map(|x| &x["content"])).find(|x| x.is_string()).cloned().unwrap_or_default(); v["params"] = params_of(&r) }
     v["inputs"] = json!(inputs(&a, &id, &l)?.into_iter().map(|(n, f)| json!({"name": n, "type": f.as_deref().map(sort_of)})).collect::<Vec<_>>());
-    let kind = v["kind"].as_str().unwrap_or("").to_string(); v["media"] = match result_file(&a, &id)? { Some(f) => json!([sort_of(&f)]), None if kind.starts_with("s_") => json!(urls_of(&l).iter().map(|_| match &kind[..] { "s_image" => "image", "s_audio" => "audio", _ => "video" }).collect::<Vec<_>>()), None => json!([]) };
+    let kind = v["kind"].as_str().unwrap_or("").to_string(); v["media"] = match result_files(&a, &id)? { l if !l.is_empty() => json!(l.iter().map(|f| sort_of(f)).collect::<Vec<_>>()), _ if kind.starts_with("s_") => json!(urls_of(&l).iter().map(|_| match &kind[..] { "s_image" => "image", "s_audio" => "audio", _ => "video" }).collect::<Vec<_>>()), _ => json!([]) };
     v["calls"] = json!(l.into_iter().map(|mut w| { if let Some(o) = w.as_object_mut() { o.remove("urls"); o.remove("refs"); } w }).collect::<Vec<_>>()); Ok(Json(v))
 }
 /// 提示词和素材以外的生成参数
 fn params_of(r: &Value) -> Value { Value::Object(r.as_object().into_iter().flatten().filter(|(k, v)| !["prompt", "input", "text", "model"].contains(&k.as_str()) && !k.contains("url") && (v.is_number() || v.is_boolean() || v.as_str().is_some_and(|s| !s.is_empty() && s.len() < 200))).map(|(k, v)| (k.clone(), v.clone())).collect()) }
-fn result_file(a: &App, id: &str) -> R<Option<std::path::PathBuf>> {
-    let s: Option<String> = a.db().query_row("SELECT asset FROM segments WHERE id=? AND asset<>''", [id], |r| r.get(0)).optional()?; if let Some(x) = s { return Ok(media::file_of(a, &x)) }
-    if id.starts_with("ast_") { return Ok(media::file_of(a, id)) }
+/// 一条记录存在本站的成品。有的生图模型一次给好几张，都算
+fn result_files(a: &App, id: &str) -> R<Vec<std::path::PathBuf>> {
+    let s: Option<(String, String, String)> = a.db().query_row("SELECT s.asset,s.takes,j.kind FROM segments s JOIN jobs j ON j.id=s.job WHERE s.id=? AND s.asset<>''", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+    if let Some((x, more, kind)) = s { let mut l = vec![x]; if kind == "image" { l.extend(serde_json::from_str::<Vec<String>>(&more).unwrap_or_default()) } return Ok(l.iter().filter_map(|x| media::file_of(a, x)).collect()) }
+    if id.starts_with("ast_") { return Ok(media::file_of(a, id).into_iter().collect()) }
+    if id.starts_with("smp_") { let c: Option<(String, String)> = a.db().query_row("SELECT model,title FROM calls WHERE id=? AND status='done'", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?; return Ok(c.and_then(|(m, t)| crate::extra::voice_kept(a, &m, t.strip_prefix("音色样音 ")?)).into_iter().collect()) }
     let f: Option<String> = a.db().query_row("SELECT files FROM exports WHERE id=? AND status='done'", [id], |r| r.get(0)).optional()?;
-    Ok(f.and_then(|f| serde_json::from_str::<Value>(&f).ok()).and_then(|f| f.as_array()?.iter().find(|x| x["kind"] == "video")?["file"].as_str().map(String::from)).map(|n| a.dir.join("exports").join(id).join(n)).filter(|p| p.is_file()))
+    Ok(f.and_then(|f| serde_json::from_str::<Value>(&f).ok()).and_then(|f| f.as_array()?.iter().find(|x| x["kind"] == "video")?["file"].as_str().map(String::from)).map(|n| a.dir.join("exports").join(id).join(n)).filter(|p| p.is_file()).into_iter().collect())
 }
 async fn send(a: &App, f: std::path::PathBuf, q: &HashMap<String, String>, r: Request) -> R<Response> {
     let id = f.file_stem().and_then(|x| x.to_str()).unwrap_or("").to_string(); let f = match q.get("w").and_then(|w| w.parse().ok()).filter(|w| media::THUMBS.contains(w)) { Some(w) if id.starts_with("ast_") => media::thumb(a, &id, &f, w).await.unwrap_or(f), _ => f };
@@ -254,9 +271,9 @@ async fn send(a: &App, f: std::path::PathBuf, q: &HashMap<String, String>, r: Re
 }
 /// 一条记录做出来的图、片子、声音。工作室的成品在中转站，这里代为转发，过期了就没有了
 pub async fn record_file(Admin(_): Admin, State(a): State<S>, P(id): P<String>, Query(q): Q, r: Request) -> R<Response> {
-    if let Some(f) = result_file(&a, &id)? { return send(&a, f, &q, r).await }
+    let nth = q.get("n").and_then(|n| n.parse().ok()).unwrap_or(0); let l = result_files(&a, &id)?; if !l.is_empty() { return send(&a, l.into_iter().nth(nth).ok_or_else(gone)?, &q, r).await }
     if !["v_", "a_", "i_"].iter().any(|k| id.starts_with(k)) { return Err(gone()) }
-    let u = urls_of(&wires(&a, &id)?).into_iter().nth(q.get("n").and_then(|n| n.parse().ok()).unwrap_or(0)).filter(|u| u.starts_with("https://") || u.starts_with("http://")).ok_or_else(gone)?;
+    let u = urls_of(&wires(&a, &id)?).into_iter().nth(nth).filter(|u| u.starts_with("https://") || u.starts_with("http://")).ok_or_else(gone)?;
     let guess = reqwest::Url::parse(&u).ok().and_then(|u| mime_guess::from_path(u.path()).first_raw()).unwrap_or(""); let mut g = a.http.get(u).timeout(std::time::Duration::from_secs(900)); if let Some(x) = r.headers().get(header::RANGE) { g = g.header(header::RANGE, x) }
     let x = g.send().await.ok().filter(|x| x.status().is_success()).ok_or_else(gone)?; let mut o = Response::builder().status(x.status()).header(header::CACHE_CONTROL, "private, no-cache").header(header::X_CONTENT_TYPE_OPTIONS, "nosniff");
     let ct = x.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or(""); let media = |t: &&str| !t.contains("svg") && ["image/", "video/", "audio/"].iter().any(|k| t.starts_with(k)); o = o.header(header::CONTENT_TYPE, [ct, guess].into_iter().find(media).unwrap_or("application/octet-stream"));
@@ -370,5 +387,11 @@ mod tests {
         // 影片彻底删掉，它的调用记录一起删；工作室的留着
         began(&a, Call { id: "ast_1", user: &id, project: &p.id, kind: "voice", model: "v", title: "", points: 0 }); wire(&a, Wire { key: "ast_1", ..get(Ok((200, &json!({})))) }); wire(&a, Wire { key: "ast_1", task: "t5", path: "/v1/audio/speech", body: Some(&q1), at: now(), r: Ok((200, &json!({}))), urls: &[] }); assert_eq!(wires(&a, "ast_1").unwrap().len(), 1); ended(&a, "ast_1", Ok(()));
         crate::app::purge(&a, &id, &p.id).unwrap(); assert!(wires(&a, "ast_1").unwrap().is_empty()); assert_eq!(wires(&a, "x_k2").unwrap().len(), 1); std::fs::remove_dir_all(d).unwrap();
+    }
+    /// 过了一天还没有结果的不再挂着。声音例外：有人一直在等它，由等的那边来定。交出去过的单子留一个月，过几天再来取也找得到；请求的内容七天后清掉
+    #[test] fn old_records_are_closed_but_sounds_are_waited_for() {
+        let (a, d) = app(); for (id, kind) in [("a", "text"), ("b", "s_video"), ("c", "voice"), ("d", "music"), ("e", "fx")] { began(&a, Call { id, user: "", project: "", kind, model: "m", title: "", points: 0 }) } a.db().execute("UPDATE calls SET at=at-?", [2 * DAY]).unwrap();
+        for (k, days) in [("new", 1), ("week", 8), ("old", 31)] { relay::book(&a, "/v1/images/generations", &json!({"model": "m"}), k).unwrap(); a.db().execute("UPDATE sent SET at=at-?,error='x' WHERE key=?", params![days * DAY, k]).unwrap(); } prune(&a).unwrap();
+        let l = |q: &str| a.db().prepare(q).unwrap().query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap(); assert_eq!((l("SELECT id FROM calls WHERE status='running' ORDER BY id"), l("SELECT key||' '||(body<>'') FROM sent ORDER BY at DESC")), (vec!["c".to_string(), "d".into(), "e".into()], vec!["new 1".to_string(), "week 0".into()])); assert!(KINDS.iter().any(|k| *k == ("text", "文本"))); let _ = std::fs::remove_dir_all(d);
     }
 }

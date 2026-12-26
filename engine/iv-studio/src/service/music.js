@@ -4,13 +4,14 @@
 // a new style; strength says how freely. Its tempo comes from Reel's beat finder and its key from musickey.js; the person
 // can change both.
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { estimateKey } from './musickey.js'
 import { findBeats } from './reel.js'
-import { AUDIO_MODEL, audioProblem, begin, cancelled, now, refreshed, upload } from './relayaudio.js'
+import { needsYes } from './failures.js'
+import { changeList, readList } from './listfile.js'
+import { AUDIO_MODEL, audioProblem, begin, deletable, refreshed, upload } from './relayaudio.js'
 
 export const MUSIC_ENGINES = [{ id: 'seed', label: AUDIO_MODEL, short: '中转站', maxSeconds: 300, note: '按描述生成配乐或歌曲，最长 5 分钟。', licence: '以中转站的条款为准。' }]
 export const MUSIC_KEYS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'].flatMap((k) => [`${k} major`, `${k} minor`])
@@ -32,19 +33,6 @@ const keepWords = (n) => (n < 0.58 ? '旋律、和声、结构和速度都照原
 const AUDIO = /\.(mp3|wav|flac|m4a|aac|ogg|opus|wma)$/i
 const RATE = 11025 // the rate songs are read at for their tempo and key
 
-const readJson = (file, fallback) => {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {
-    return fallback
-  }
-}
-const writeJson = (file, value) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2))
-  fs.renameSync(`${file}.tmp`, file)
-}
-
 // decode() for Music from an ffmpeg runner (Edits.run): a file as mono Float32 samples at `rate`.
 export const monoDecoder = (run) => async (file, rate) => {
   const pcm = await run(['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', String(rate), '-f', 'f32le', 'pipe:1'])
@@ -63,26 +51,21 @@ export class Music {
   }
 
   songsFile = () => path.join(this.dir, 'songs.json')
-  all = () => readJson(this.songsFile(), [])
-  saveAll = (list) => writeJson(this.songsFile(), list)
+  all = () => readList(this.songsFile())
+  change = (fn) => changeList(this.songsFile(), fn)
 
   async status() {
     const error = await audioProblem()
     return { ready: !error, ...(error && { error }), engines: MUSIC_ENGINES.map((e) => ({ ...e, ready: !error })) }
   }
-  async create({ name, caption = '', lyrics = '', instrumental = false, seconds = MUSIC_DEFAULTS.seconds } = {}) {
+  async create({ name, caption = '', lyrics = '', instrumental = false, seconds = MUSIC_DEFAULTS.seconds, spend } = {}) {
     const style = String(caption || '').trim()
     if (!style) throw new Error('先描述想要的音乐：类型、情绪、乐器、人声、快慢。')
     const secs = Math.round(Number(seconds) || 60)
     if (secs < 5 || secs > MUSIC_ENGINES[0].maxSeconds) throw new Error(`长度是 5 到 ${MUSIC_ENGINES[0].maxSeconds} 秒。`)
     const words = instrumental ? '' : String(lyrics || '').trim()
-    const requests = await begin(words ? `一首约 ${secs} 秒的歌，由人声演唱。风格：${style}。歌词：\n${words}` : `一段约 ${secs} 秒的纯音乐，没有人声。风格：${style}。`, secs, 1)
-    return this.add({ name: String(name || '').trim() || style.split(/[.,，。、\n]/)[0].slice(0, 48), caption: style, lyrics: words, instrumental: !words, seconds: secs, requests })
-  }
-  add(song) {
-    const s = { id: randomUUID().slice(0, 8), engine: 'seed', ...song, status: 'running', file: null, createdAt: now() }
-    this.saveAll([s, ...this.all()])
-    return s
+    const prompt = words ? `一首约 ${secs} 秒的歌，由人声演唱。风格：${style}。歌词：\n${words}` : `一段约 ${secs} 秒的纯音乐，没有人声。风格：${style}。`
+    return begin(this, { engine: 'seed', name: String(name || '').trim() || style.split(/[.,，。、\n]/)[0].slice(0, 48), caption: style, lyrics: words, instrumental: !words, seconds: secs, file: null }, { prompt, seconds: secs, spend })
   }
 
   // A song to remix: a sound file on this PC, or a finished song from the list (songId).
@@ -139,13 +122,14 @@ export class Music {
   }
 
   // A song in a new style. strength 0.4..0.9 (REMIX.presets); the tempo and key are read from the song unless given.
-  async remix({ source, songId, name, caption = '', strength = REMIX.default, bpm = null, key = null } = {}) {
+  async remix({ source, songId, name, caption = '', strength = REMIX.default, bpm = null, key = null, spend } = {}) {
     const style = String(caption || '').trim()
     if (!style) throw new Error('先描述新的风格：类型、情绪、乐器、快慢。')
     const amount = Number(strength)
     if (!(amount >= REMIX.min && amount <= REMIX.max)) throw new Error(`Strength is ${REMIX.min} to ${REMIX.max}.`)
     if (key && !MUSIC_KEYS.includes(key)) throw new Error(`Key must be one of: ${MUSIC_KEYS.join(', ')}.`)
     if (bpm != null && bpm !== '' && !(Number(bpm) >= 30 && Number(bpm) <= 300)) throw new Error('Tempo is 30 to 300 BPM.')
+    needsYes(spend)
     const from = this.sourceOf({ source, songId })
     const read = await this.analyse({ source: from.file })
     if (read.duration < 5 || read.duration > REMIX.maxSeconds + 0.5) throw new Error(`改编的歌要在 5 秒到 ${REMIX.maxSeconds / 60} 分钟之间，这首有 ${Math.round(read.duration)} 秒，请先剪短。`)
@@ -155,8 +139,7 @@ export class Music {
     const refs = await this.pieces(from.file, secs)
     const names = refs.map((_, i) => `@audio_file_${i + 1}`).join('、')
     const prompt = `把参考音频里的这首曲子改编成新的风格。参考音频：${names}${refs.length > 1 ? '，按顺序接起来是一整首' : ''}。${keepWords(amount)}。新风格：${style}。${tempo ? `速度约 ${tempo} BPM。` : ''}${tone ? `调性 ${tone}。` : ''}成品约 ${Math.round(secs)} 秒，是完整的一段音乐，不要说话。`
-    const requests = await begin(prompt, secs, 1, refs)
-    return this.add({ name: String(name || '').trim() || `${from.name} (remix)`.slice(0, 60), caption: style, lyrics: '', instrumental: true, seconds: Math.round(secs), bpm: tempo, key: tone, remix: { source: from.file, sourceName: from.name, strength: amount }, requests })
+    return begin(this, { engine: 'seed', name: String(name || '').trim() || `${from.name} (remix)`.slice(0, 60), caption: style, lyrics: '', instrumental: true, seconds: Math.round(secs), bpm: tempo, key: tone, remix: { source: from.file, sourceName: from.name, strength: amount }, file: null }, { prompt, seconds: secs, refs, spend })
   }
 
   refresh = async (song) => refreshed(this, song)
@@ -172,23 +155,16 @@ export class Music {
 
   rename(id, name) {
     if (!String(name || '').trim()) throw new Error('Give the song a name.')
-    const list = this.all()
-    const s = list.find((x) => x.id === id)
-    if (!s) throw new Error(`No song ${id}.`)
-    s.name = String(name).trim()
-    this.saveAll(list)
-    return s
+    if (!this.all().some((x) => x.id === id)) throw new Error(`No song ${id}.`)
+    return this.change((list) => list.map((x) => (x.id === id ? { ...x, name: String(name).trim() } : x))).find((x) => x.id === id)
   }
 
-  cancel = async (id) => cancelled(this, id)
-
-  // Removes the song and its file (a song still being made is only forgotten).
+  // Removes the song and its file.
   // files: false leaves the file to the caller (Select, then Delete, sends it to the Recycle Bin first: bulkdelete.js).
   async delete(id, { files = true } = {}) {
-    const s = this.all().find((x) => x.id === id)
-    if (!s) throw new Error(`No song ${id}.`)
+    const s = deletable(this, id)
     if (files && s.file) fs.rmSync(s.file, { force: true })
-    this.saveAll(this.all().filter((x) => x.id !== id))
+    this.change((list) => list.filter((x) => x.id !== id))
     return { deleted: id }
   }
 }

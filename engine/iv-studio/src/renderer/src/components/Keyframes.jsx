@@ -16,9 +16,10 @@ import { Cover, pick, SaveText, Segments, useItem, useOpenItem, when } from './T
 const IMAGE = /\.(png|jpe?g|webp|bmp)$/i
 const api = () => window.ivstudio.keyframes
 const base = (p) => String(p || '').split(/[\\/]/).pop()
-const toMake = (v) => v.moves.filter((m) => !m.state.fresh && !m.state.busy)
+const toMake = (v) => v.moves.filter((m) => !m.state.fresh && !m.state.busy && !m.state.doubt)
 function status(s) {
   if (s.busy) return { tone: 'busy', word: '生成中' }
+  if (s.doubt) return { tone: 'error', word: '要先核对' }
   if (s.error) return { tone: 'error', word: '没有做成' }
   if (s.fresh) return { tone: 'done', word: '已完成' }
   if (s.changed) return { tone: 'changed', word: '改过，要重做' }
@@ -109,6 +110,7 @@ function Editor({ id, back, notify, jobs: live = {}, openEdit }) {
     if (r?.editId) openEdit(r.editId)
   }
   const making = v.moves.filter((m) => m.state.busy).length
+  const doubts = v.moves.filter((m) => m.state.doubt).length
   const ready = v.parts > 0 && v.finished === v.parts
   const facts = [
     ['图片', `${v.pictures.length} 张`],
@@ -118,7 +120,7 @@ function Editor({ id, back, notify, jobs: live = {}, openEdit }) {
   ]
   const action = ready
     ? { label: busy === 'assemble' ? '正在拼接…' : '拼成一条，去剪辑', disabled: !!busy, onClick: assemble }
-    : { label: making && !todo.length ? `正在生成 ${making} 段…` : todo.length === v.parts ? '生成全部过渡' : `生成剩下的 ${todo.length} 段`, disabled: !!busy || !todo.length, onClick: () => film(null) }
+    : { label: making && !todo.length ? `正在生成 ${making} 段…` : doubts && !todo.length ? `有 ${doubts} 段要先核对积分` : todo.length === v.parts ? '生成全部过渡' : `生成剩下的 ${todo.length} 段`, disabled: !!busy || !todo.length, onClick: () => film(null) }
   const lastPic = v.pictures.at(-1)
 
   return (

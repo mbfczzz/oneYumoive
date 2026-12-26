@@ -112,7 +112,6 @@ const LABELS = {
   add_project_files: '给影片加了参考文件',
   cancel_edit_export: '停掉了导出',
   cancel_image: '停掉了画图',
-  cancel_music: '停掉了写歌',
   delete_character: '删除人物',
   delete_edit: '删除剪辑',
   delete_image: '删除图片',

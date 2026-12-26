@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { answerWords, endsAsking, SITE_TOOLS, TOOLBOXES, OPEN_TOOLBOX, madeFiles, readBoxes, siteTurn, toolResult, trimHistory } from '../src/service/sitechat.js'
+import { answerWords, endsAsking, lessAttached, openaiMessages, roomy, SITE_TOOLS, TOOLBOXES, OPEN_TOOLBOX, madeFiles, readBoxes, siteTurn, toolResult, trimHistory } from '../src/service/sitechat.js'
 
 import { chatDescription, openChoice } from '../src/service/chatsteps.js'
 import { applyChatEvent, newChat } from '../src/service/agentchat.js'
@@ -269,6 +269,99 @@ await ok('a long answer is kept whole while it is worked from, and as its beginn
   const later = trimHistory([...h, ...Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: `n${i}` }))])
   assert.ok(later[2].content.length < 1700 && later[2].content.startsWith('guide guide') && /no longer kept in the conversation/.test(later[2].content))
   assert.equal(later.at(-1).content, 'n5')
+})
+
+// ---------- a relay that takes only so much (server/src/relay.rs pack turns the rest down) ----------
+const sizeOf = (m) => JSON.stringify(m).length
+const you = (content, more = {}) => ({ role: 'user', content, ...more })
+const step = (name, answer, args = {}) => [{ role: 'assistant', content: '', tool_calls: [{ id: `c-${name}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, { role: 'tool', content: answer, tool_name: name }]
+// what OpenAI's chat API insists on: rules first, then the person; every result right after the call it answers
+const sound = (msgs) => {
+  assert.equal(msgs[0].role, 'system')
+  assert.equal(msgs[1].role, 'user')
+  let open = []
+  for (const m of msgs.slice(1)) {
+    if (m.role === 'tool') assert.equal(m.tool_call_id, open.shift(), 'a result answers the call before it')
+    else {
+      assert.deepEqual(open, [], 'no call is left open')
+      open = (m.tool_calls || []).map((c) => (JSON.parse(c.function.arguments), c.id))
+    }
+  }
+  assert.deepEqual(open, [])
+}
+await ok('without a limit, or while it fits, the conversation goes out as it is', () => {
+  const h = [you('做个片子'), ...step('list_projects', 'x'.repeat(5900)), you('好')]
+  assert.deepEqual(roomy('S', h), openaiMessages('S', h))
+  assert.deepEqual(roomy('S', h, { room: 60000 }), openaiMessages('S', h))
+})
+await ok('a long chat fits: what can be looked up again goes first, the newest steps and the person’s words stay', () => {
+  const h = Array.from({ length: 12 }, (_, i) => [you(`第 ${i} 件事`), ...step('get_film', `${i}:${'长'.repeat(5900)}`, { script: 'y'.repeat(3000) })]).flat()
+  h.push(you('现在把第三镜改短一点'))
+  const out = roomy('S'.repeat(7000), h, { room: 60000 })
+  assert.ok(sizeOf(out) <= 60000, String(sizeOf(out)))
+  sound(out)
+  assert.equal(out.at(-1).content, '现在把第三镜改短一点')
+  assert.equal(out.at(-2).content.length, 5903, 'the newest answer is whole')
+  assert.ok(out.some((m) => m.content === '第 0 件事') && out.some((m) => /taken out to make room/.test(m.content || '')), 'older answers are cut before anything the person said is dropped')
+  assert.equal(h[2].content.length, 5902, 'the conversation it was given is not touched')
+})
+await ok('a guide that is being worked from is kept whole as long as there is anything else to cut', () => {
+  const guide = 'g'.repeat(41000)
+  const h = [you('卡点剪一段'), ...step('get_edit', 'a'.repeat(6000)), ...step('shinobi', guide, { tool: 'read_guide' }), ...step('list_renders', 'b'.repeat(6000)), ...step('list_music', 'c'.repeat(6000))]
+  const out = roomy('S'.repeat(7000), h, { room: 60000 })
+  assert.ok(sizeOf(out) <= 60000)
+  sound(out)
+  assert.ok(out.some((m) => m.content === guide))
+})
+await ok('one message that takes very many steps still fits, and the model is told what is already done', () => {
+  const h = [you('全部做完'), ...Array.from({ length: 150 }, (_, i) => step(i % 2 ? 'make_shot' : 'speak_line', 'r'.repeat(6000), { prompt: 'p'.repeat(2000) })).flat()]
+  const out = roomy('S'.repeat(7000), h, { room: 60000 })
+  assert.ok(sizeOf(out) <= 60000, String(sizeOf(out)))
+  sound(out)
+  assert.match(out[1].content, /^全部做完\n\n\[Already done for this message, so don't do it again: speak_line, make_shot/)
+  assert.equal(out[1].content.match(/Already done/g).length, 1)
+})
+await ok('attached files: long ones are cut alike, short ones and the person’s own words are not', () => {
+  const file = (name, words) => `- text file ${name}, its words:\n<<<\n${words}\n>>>`
+  const text = `The person attached:\n${[file('短', '就一句'), ...Array.from({ length: 9 }, (_, i) => file(`长${i}`, '字'.repeat(30000)))].join('\n')}\n\n按这些写个剧本`
+  const out = lessAttached(text)
+  assert.ok(Buffer.byteLength(out) <= 60000 && out.endsWith('按这些写个剧本') && out.includes('<<<\n就一句\n>>>') && out.match(/cut here/g).length === 9 && !out.includes('\uFFFD'), String(Buffer.byteLength(out)))
+  assert.equal(lessAttached('短'), '短')
+  assert.ok(Buffer.byteLength(lessAttached('字'.repeat(40000))) <= 60000)
+  assert.ok(Buffer.byteLength(roomy('S', [you(text)]).at(-1).content) <= 60000, 'also when the model has no limit of its own')
+})
+await ok('whatever the conversation, it fits and stays in order', () => {
+  let seed = 7
+  const r = (k) => (seed = (seed * 1103515245 + 12345) % 2147483648) % k
+  for (let i = 0; i < 120; i++) {
+    const h = []
+    for (let k = 0; k < 1 + r(9); k++) {
+      h.push(you('话'.repeat(1 + r(2600)), r(3) ? {} : { answer: true }))
+      for (let s = 0; s < r(9); s++) h.push(...step(['shinobi', 'get_film', 'make_shot'][r(3)], '答"\n'.repeat(1 + r(r(5) ? 1500 : 14000)), { a: '参'.repeat(r(4000)) }))
+      if (r(2)) h.push({ role: 'user', content: '(The picture from grab_frame.)', images: ['A'.repeat(200000)], fromTool: true })
+      if (r(2)) h.push({ role: 'assistant', content: '说'.repeat(r(900)) })
+    }
+    const room = 30000 + r(40000)
+    const out = roomy('S'.repeat(7000), h, { room, see: false })
+    assert.ok(sizeOf(out) <= room, `${i}: ${sizeOf(out)} > ${room}`)
+    sound(out)
+    assert.ok(out.findLast((m) => m.role === 'user').content.startsWith(h.findLast((m) => m.role === 'user' && !m.fromTool).content.slice(0, 200)), 'the newest message is still there')
+  }
+})
+await ok('a model that takes no pictures is told so and gets none; one that does counts a picture as a link', async () => {
+  const pic = { content: [{ type: 'text', text: '{"file":"/a.jpg"}' }, { type: 'image', data: 'A'.repeat(90000) }] }
+  assert.match(toolResult(pic, 6000, false).text, /can't look at pictures/)
+  assert.match(toolResult(pic).text, /shown to you below/)
+  for (const see of [false, true]) {
+    const asked = []
+    const dir = tmp()
+    const round = async ({ messages }) => (asked.push(messages), { choices: [{ message: asked.length === 1 ? { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'grab_frame', arguments: '{}' } }] } : { role: 'assistant', content: '好了。' } }], usage: {} })
+    const r = await siteTurn({ dir, system: 'sys', text: '看看这一帧', model: 'm', see, room: 60000, connect: async () => ({ ...fakeServer(), callTool: async () => pic }), round, emit: () => {} }).done
+    assert.equal(r.ok, true)
+    assert.equal(/takes no pictures/.test(asked[0][0].content), !see)
+    assert.equal(asked[1].some((m) => Array.isArray(m.content)), see)
+    assert.equal(fs.readFileSync(path.join(dir, 'history.json'), 'utf8').includes('AAAA'), see, 'pictures nobody will look at are not kept')
+  }
 })
 for (const d of made) fs.rmSync(d, { recursive: true, force: true })
 console.log(`${n} checks passed`)

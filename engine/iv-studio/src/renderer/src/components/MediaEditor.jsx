@@ -33,7 +33,6 @@ export function MediaTile({ item, label, onEdit, onRemove, extra = null }) {
 const base = (p) => String(p).split(/[\\/]/).pop()
 const RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
 const ratio = (a) => (a ? a.split(':').reduce((w, h) => w / h) : null)
-const GRID = Array.from({ length: 22 }, (_, n) => 17 * n + 5) // H3 frame counts at 24 fps
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v))
 
 // The biggest box of aspect r centred in w x h.
@@ -44,13 +43,13 @@ function fitBox(w, h, r) {
   return { x: (w - bw) / 2, y: (h - bh) / 2, w: bw, h: bh }
 }
 
-// H3's own sizes: about mp megapixels, both sides on a 32-pixel grid (as src/service/media.js h3Size).
-const h3Size = (w, h, mp) => {
+// About mp megapixels, same shape, even sides (as src/service/media.js fitSize).
+const fitSize = (w, h, mp) => {
   const s = Math.sqrt((mp * 1024 * 1024) / (w * h))
-  const grid = (x) => Math.max(256, Math.round((x * s) / 32) * 32)
-  return { w: grid(w), h: grid(h) }
+  const side = (x) => Math.max(2, Math.round((x * s) / 2) * 2)
+  return { w: side(w), h: side(h) }
 }
-const FITS = [0.5, 1, 2]
+const FITS = [[0.5, '约 50 万像素'], [1, '约 100 万像素'], [2, '约 200 万像素']]
 
 // Crop, trim, resize, or all three, on a copy of the reference. shotAspect is the render's aspect (e.g. "16:9").
 export function MediaEditor({ item, shotAspect, hint, onApply, onClose, notify }) {
@@ -59,10 +58,9 @@ export function MediaEditor({ item, shotAspect, hint, onApply, onClose, notify }
   const [crop, setCrop] = useState(item.edit?.crop || null)
   const [lock, setLock] = useState(null) // aspect string or null (free)
   const [range, setRange] = useState(null) // [start, end]
-  const [fit, setFit] = useState(item.edit?.fitH3 || null) // megapixels to resize to H3's sizes, or null
+  const [fit, setFit] = useState(item.edit?.fitH3 || null) // megapixels to resize to, or null
   const [time, setTime] = useState(0)
   const [playing, setPlaying] = useState(false)
-  const [snap, setSnap] = useState(false)
   const [busy, setBusy] = useState(false)
   const [peaks, setPeaks] = useState(null)
   const stage = useRef(null)
@@ -182,19 +180,13 @@ export function MediaEditor({ item, shotAspect, hint, onApply, onClose, notify }
     const r = bar.current.getBoundingClientRect()
     return clamp((clientX - r.left) / r.width, 0, 1) * info.duration
   }
-  function snapEnd([s, e], on = snap) {
-    if (!on) return [s, e]
-    const frames = Math.round((e - s) * 24)
-    const fit = [...GRID].reverse().find((g) => g <= frames) || GRID[0]
-    return [s, Math.min(info.duration, s + fit / 24)]
-  }
   function dragTrim(e, which) {
     e.preventDefault()
     e.stopPropagation()
     setPlaying(false)
     const move = (ev) => {
       const t = at(ev.clientX)
-      setRange((r) => snapEnd(which === 0 ? [Math.min(t, r[1] - 0.1), r[1]] : [r[0], Math.max(t, r[0] + 0.1)]))
+      setRange((r) => (which === 0 ? [Math.min(t, r[1] - 0.1), r[1]] : [r[0], Math.max(t, r[0] + 0.1)]))
       if (el.current) el.current.currentTime = t
       setTime(t)
     }
@@ -210,7 +202,7 @@ export function MediaEditor({ item, shotAspect, hint, onApply, onClose, notify }
     if (el.current) el.current.currentTime = t
     setTime(t)
   }
-  const setPoint = (which) => setRange((r) => snapEnd(which === 0 ? [Math.min(time, r[1] - 0.1), r[1]] : [r[0], Math.max(time, r[0] + 0.1)]))
+  const setPoint = (which) => setRange((r) => (which === 0 ? [Math.min(time, r[1] - 0.1), r[1]] : [r[0], Math.max(time, r[0] + 0.1)]))
 
   async function apply() {
     const full = !range || (range[0] < 0.01 && range[1] > info.duration - 0.01)
@@ -245,7 +237,7 @@ export function MediaEditor({ item, shotAspect, hint, onApply, onClose, notify }
         {hint && <p className="small dim">{hint}</p>}
 
         {visual && (
-          <div className="me-stage" ref={stage}>
+          <div className={`me-stage ${item.kind}`} ref={stage}>
             {box && (
               <div className="me-frame" style={{ width: box.w, height: box.h }}>
                 {item.kind === 'picture' ? (
@@ -276,7 +268,7 @@ export function MediaEditor({ item, shotAspect, hint, onApply, onClose, notify }
                 None
               </button>
               <button className={crop && !lock ? 'on' : ''} onClick={() => (setLock(null), setCrop(crop || { x: info.width * 0.1, y: info.height * 0.1, w: info.width * 0.8, h: info.height * 0.8 }))}>
-                Free
+                自由
               </button>
               {shotRatio && (
                 <button className={crop && lock === shotRatio ? 'on shot' : ''} onClick={() => pickRatio(shotRatio)} title="The aspect of the shot you're rendering">
@@ -299,9 +291,9 @@ export function MediaEditor({ item, shotAspect, hint, onApply, onClose, notify }
               <button className={!fit ? 'on' : ''} onClick={() => setFit(null)}>
                 As is
               </button>
-              {FITS.map((mp) => (
-                <button key={mp} className={fit === mp ? 'on' : ''} onClick={() => setFit(mp)} title="Resized so H3 can use it: about this many megapixels, both sides on its 32-pixel grid">
-                  Fit for H3 · {mp} MP
+              {FITS.map(([mp, label]) => (
+                <button key={mp} className={fit === mp ? 'on' : ''} onClick={() => setFit(mp)} title="缩放到大约这么多像素，画面比例不变">
+                  {label}
                 </button>
               ))}
             </div>
@@ -309,9 +301,9 @@ export function MediaEditor({ item, shotAspect, hint, onApply, onClose, notify }
               {(() => {
                 const w = crop ? Math.round(crop.w) : info.width
                 const h = crop ? Math.round(crop.h) : info.height
-                if (!fit) return `${w}×${h}${w % 32 || h % 32 ? ' · not on H3’s 32-pixel grid' : ''}`
-                const t = h3Size(w, h, fit)
-                return `${w}×${h} → ${t.w}×${t.h}${item.kind === 'video' ? ' · 24 fps' : ''}`
+                if (!fit) return `${w}×${h}`
+                const t = fitSize(w, h, fit)
+                return `${w}×${h} → ${t.w}×${t.h}`
               })()}
             </span>
           </div>
@@ -348,13 +340,7 @@ export function MediaEditor({ item, shotAspect, hint, onApply, onClose, notify }
               </button>
               <span className="mono small">
                 {range[0].toFixed(2)} → {range[1].toFixed(2)} s · <span className="pink">{len.toFixed(2)} s</span>
-                {item.kind === 'video' && ` · ${Math.round(len * 24)} frames at 24 fps`}
               </span>
-              {item.kind === 'video' && (
-                <label className="me-snap small">
-                  <input type="checkbox" checked={snap} onChange={(e) => (setSnap(e.target.checked), e.target.checked && setRange((r) => snapEnd(r, true)))} /> Snap to H3 lengths
-                </label>
-              )}
             </div>
           </div>
         )}

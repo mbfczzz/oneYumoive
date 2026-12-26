@@ -3,15 +3,17 @@
 //
 // - An item starts only with an OK (item.spend, from the window's confirm). After a restart the ones not yet sent wait
 //   for a new OK.
-// - Nothing is sent twice. An item is written 'sending' before the call. A failure that may have started the work
-//   (err.sendState 'maybe'), or the app stopping mid-call, makes it 'unsure', never sent again. Any other failure is
-//   'failed'.
+// - Nothing is sent twice. An item is written 'sending' before the call, and its job is noted on it before anything goes
+//   out (onJob): when the app stops in between it is followed from there like any other. A failure that may have started
+//   the work (err.sendState 'maybe') makes it 'unsure', never sent again. Any other failure is 'failed'.
 // - The relay without a key or refusing it: nothing was started, so everything stays waiting and the lane holds with the
 //   reason until resume().
 //
 // Statuses: needs_ok · waiting · sending · sent · done · failed · unsure
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeWhole } from './listfile.js'
+import { inDoubt } from './failures.js'
 import { MAX_OPEN, OPEN, IN_FLIGHT, LIMIT, takesOf, spendFits } from './queuemath.js'
 export { MAX_OPEN, OPEN, IN_FLIGHT, takesOf, spendFits } from './queuemath.js'
 // codes an engine throws before anything is sent: not agreed, or the relay isn't set up
@@ -19,10 +21,11 @@ const PRICE_CODES = ['spend_not_approved', 'needs_confirm']
 const SETUP_CODES = ['no_key', 'bad_key', 'no_credit']
 
 export class Queue {
-  // start(input) -> the job a run makes (Studio.generatePreviews); refresh(jobId) -> that job now (Studio.refreshJob).
-  // ready() -> null, or why nothing can start now. onChange(list) after every change.
-  constructor({ dir, start, refresh, ready = () => null, onChange = null, clock = () => new Date(), owner = true }) {
-    Object.assign(this, { dir, start, refresh, ready, onChange, clock })
+  // start(input, onJob) -> the job a run makes (Studio.generatePreviews); refresh(jobId) -> that job now (Studio.refreshJob).
+  // ready() -> null, or why nothing can start now. onChange(list) after every change. settle(): before anything leaves the
+  // list, the films and music videos take their runs from it (a page nobody has opened since doesn't know them yet).
+  constructor({ dir, start, refresh, ready = () => null, onChange = null, settle = null, clock = () => new Date(), owner = true }) {
+    Object.assign(this, { dir, start, refresh, ready, onChange, settle, clock })
     this.held = null // why the relay stopped it, until resume()
     this.ticking = null
     fs.mkdirSync(dir, { recursive: true })
@@ -34,8 +37,7 @@ export class Queue {
   now = () => this.clock().toISOString()
 
   save(item, { quiet = false } = {}) {
-    fs.writeFileSync(`${this.file(item.id)}.tmp`, JSON.stringify(item, null, 1))
-    fs.renameSync(`${this.file(item.id)}.tmp`, this.file(item.id))
+    writeWhole(this.file(item.id), item)
     if (!quiet) this.changed()
     return item
   }
@@ -72,11 +74,13 @@ export class Queue {
   open = () => this.list().filter((i) => OPEN.includes(i.status))
   busy = () => this.open().some((i) => i.status !== 'needs_ok')
 
-  // After a restart: a call that was going out may have started (unsure); an OK is asked for again.
+  // After a restart: a run whose job was noted is followed from there (Studio hands over what hadn't gone yet), one that
+  // hadn't got that far was never sent, and an OK is asked for again. noted: false is only on items of this version.
   recover() {
     for (const it of this.list()) {
-      if (it.status === 'sending') this.save({ ...it, status: 'unsure', error: '提交的时候服务重启了，可能已经开始生成。请先到中转站查看记录，再决定要不要重试。' }, { quiet: true })
-      else if (it.status === 'waiting') this.save({ ...it, status: 'needs_ok', spend: null, note: '服务重启过，请重新确认。' }, { quiet: true })
+      if (it.status === 'sending' && it.jobId) this.save({ ...it, status: 'sent' }, { quiet: true })
+      else if (it.status === 'sending' && it.noted === undefined) this.save({ ...it, status: 'unsure', error: '提交的时候服务重启了，可能已经开始生成。请先到中转站查看记录，再决定要不要重试。' }, { quiet: true })
+      else if (['sending', 'waiting'].includes(it.status)) this.save({ ...it, status: 'needs_ok', spend: null, note: '服务重启过，请重新确认。' }, { quiet: true })
     }
   }
 
@@ -118,7 +122,8 @@ export class Queue {
   // Off the list. A run already sent stays until it finishes (Stop it from the render tray).
   remove(id) {
     const it = this.get(id)
-    if (IN_FLIGHT.includes(it.status)) throw new Error('That run has started: stop it from the render tray instead.')
+    if (IN_FLIGHT.includes(it.status)) throw new Error('这一条已经交给中转站了，停不下来，也会照样扣积分，做好了会自己放进来。')
+    this.settle?.()
     fs.rmSync(this.file(id), { force: true })
     this.changed()
   }
@@ -154,14 +159,18 @@ export class Queue {
   }
   async run() {
     const started = []
-    if (this.held || this.ready()) return started
-    let inFlight = this.used(this.list())
-    for (const it of this.list().filter((i) => i.status === 'waiting')) {
+    const tried = new Set()
+    while (!this.held && !this.ready()) {
+      // read afresh each time: handing one over takes a while, and one behind it may have been taken off or moved
+      const items = this.list()
+      const it = items.find((i) => i.status === 'waiting' && !tried.has(i.id))
       // in order: one too big for the room left waits, and so does everything behind it (alone it may go)
-      if (inFlight > 0 && inFlight + it.takes > LIMIT) break
+      const inFlight = this.used(items)
+      if (!it || (inFlight > 0 && inFlight + it.takes > LIMIT)) break
+      tried.add(it.id)
       const r = await this.send(it)
       if (r === 'held') break
-      if (r === 'sent') (inFlight += it.takes), started.push(it.id)
+      if (r === 'sent') started.push(it.id)
     }
     return started
   }
@@ -171,15 +180,19 @@ export class Queue {
       this.save({ ...item, status: 'needs_ok', spend: null })
       return 'needs_ok'
     }
-    const it = this.save({ ...item, status: 'sending', sentAt: this.now() })
+    const was = { ...item, sentAt: this.now() }
+    let it = this.save({ ...was, status: 'sending', noted: false })
+    const onJob = (job) => (it = this.save({ ...it, noted: true, jobId: job.id, projectId: job.projectId || it.projectId }))
     try {
-      const job = await this.start({ ...it.input, spend: it.spend })
+      const job = await this.start({ ...it.input, spend: it.spend }, onJob)
       this.save({ ...it, status: 'sent', jobId: job.id, projectId: job.projectId || it.projectId, error: null })
       return 'sent'
     } catch (err) {
       const message = String(err?.message || err).slice(0, 600)
+      // refused: its job is off the books again, and the shot that was made for it
+      if (!err?.job) it = was
       if (err?.sendState === 'maybe') {
-        this.save({ ...it, status: 'unsure', error: `${message} 可能已经开始生成，请先到中转站查看记录。` })
+        this.save({ ...it, status: 'unsure', error: /先到中转站|先别重做/.test(message) ? message : `${message} 可能已经开始生成，请先到中转站查看记录。` })
         return 'unsure'
       }
       if (PRICE_CODES.includes(err?.code)) {
@@ -196,7 +209,16 @@ export class Queue {
     }
   }
 
-  // Asks after every sent run; a finished one is done or failed (never sent again).
+  // What is over goes off the list. One that may have been charged for stays until the person has checked it and takes it
+  // off by itself (remove).
+  clear() {
+    this.settle?.()
+    for (const it of this.list()) if (['done', 'failed'].includes(it.status)) fs.rmSync(this.file(it.id), { force: true })
+    this.changed()
+  }
+
+  // Asks after every sent run; a finished one is done, failed or, when it may have been charged for all the same, unsure
+  // (never sent again).
   async refreshAll() {
     for (const it of this.list().filter((i) => i.status === 'sent')) {
       let job
@@ -207,7 +229,7 @@ export class Queue {
         continue
       }
       if (job?.status === 'success') this.save({ ...it, status: 'done', note: job.note || null, doneAt: this.now() })
-      else if (['error', 'cancelled'].includes(job?.status)) this.save({ ...it, status: 'failed', error: job.error || (job.status === 'cancelled' ? 'Stopped.' : 'It didn’t render.'), doneAt: this.now() })
+      else if (['error', 'cancelled'].includes(job?.status)) this.save({ ...it, status: inDoubt(job.error) ? 'unsure' : 'failed', error: job.error || (job.status === 'cancelled' ? 'Stopped.' : 'It didn’t render.'), doneAt: this.now() })
     }
   }
 }

@@ -10,6 +10,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeWhole } from './listfile.js'
 import { probe } from './media.js'
 import { applyOps, audible, clipEnd, clipLength, gradeFilter, localStamp, shown, titleLines, tracksOf, videoLayers } from './timeline.js'
 import { checkCover, frameOf, isPicture, pickedCover } from './covers.js'
@@ -115,10 +116,7 @@ export class Edits {
   // keep: leave updatedAt as it was (a new cover isn't work on the edit, so it doesn't move it up the Continue row)
   write(e, { keep = false } = {}) {
     if (!keep || !e.updatedAt) e.updatedAt = now()
-    fs.mkdirSync(this.dir, { recursive: true })
-    fs.writeFileSync(`${this.file(e.id)}.tmp`, JSON.stringify(e, null, 2))
-    fs.renameSync(`${this.file(e.id)}.tmp`, this.file(e.id))
-    return e
+    return writeWhole(this.file(e.id), e)
   }
   create(name = 'Untitled edit') {
     return this.write({ id: randomUUID().slice(0, 8), name, createdAt: now(), settings: { format: '1080p', fps: 24 }, media: {}, clips: [], exports: [] })

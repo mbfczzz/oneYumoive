@@ -92,7 +92,7 @@ export default function QuickBar({ value, onChange, placeholder, label, goLabel,
             <>No {noun}s match “{words}”.</>
           ) : (
             <button className="link-btn" onClick={toResults}>
-              {found == null ? 'See the results' : `${plural(found)} match: see ${found === 1 ? 'it' : 'them'}`} ↓
+              {found == null ? '看结果' : found ? `找到 ${found} 个，往下看` : '没有找到'} ↓
             </button>
           )}
         </p>

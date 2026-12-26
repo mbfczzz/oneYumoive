@@ -81,7 +81,7 @@ function Review({ plan, busy, onClear, onClose }) {
                 <td>{i.shot}</td>
                 <td className="dim">
                   {i.why}
-                  {i.age ? `, ${i.age} ${i.age === 1 ? 'day' : 'days'} old` : ''}
+                  {i.age ? `，${i.age} 天前的` : ''}
                 </td>
                 <td className="num mono">{size(i.size)}</td>
               </tr>

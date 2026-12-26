@@ -498,7 +498,7 @@ export class Space {
         const take = list === 'losingTakes' ? r.losing : list === 'oldPreviews' ? r.old : r.losing || r.old
         if (!take) continue
         const p = ix.projects.get(r.projectId)
-        items.push({ key: `j:${r.jobIds[0]}:${keyOf(r.path)}`, path: r.path, home: r.home, name: path.basename(r.path), where: where(r.path), shot: p?.name || 'A shot', size: r.size, age: age(r.at), why: r.losing ? `Take ${r.candidate || '?'}, not picked` : `Preview older than ${Number(days) || DEFAULT_DAYS} days`, refs: r.refs })
+        items.push({ key: `j:${r.jobIds[0]}:${keyOf(r.path)}`, path: r.path, home: r.home, name: path.basename(r.path), where: where(r.path), shot: p?.name || 'A shot', size: r.size, age: age(r.at), why: r.losing ? `第 ${r.candidate || '?'} 条，没有选用` : `${Number(days) || DEFAULT_DAYS} 天以前的预览`, refs: r.refs })
       }
     }
     items.sort((a, b) => b.size - a.size)

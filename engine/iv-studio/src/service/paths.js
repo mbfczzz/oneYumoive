@@ -79,7 +79,7 @@ export function resourcesDir(hint) {
 // incognitoCleanExports strips prompts and settings from files leaving Incognito (on), and cleanExportsEverywhere does
 // it in the normal space too (off); incognitoAutoDelete: 0 (off), 1, 7 or 30 days (cleanexport.js, incogshred.js).
 const DEFAULT_SETTINGS = {
-  window: null, chatWindow: null, falKey: null, textModel: '', textVision: false, chatModel: '',
+  window: null, chatWindow: null, falKey: null, textModel: '', textVision: false, textRoom: 0, chatModel: '',
   videosFolder: '', describeOnline: false, usage: null, agentName: '', userName: '',
   highContrast: false, textSize: 'normal', uiSize: 'auto', reduceMotion: false, focusRings: false, underlineLinks: false,
   accent: 'red', topBar: null, renderPopup: true, readyFx: 'full', quietHours: null,

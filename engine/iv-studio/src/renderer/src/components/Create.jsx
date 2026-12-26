@@ -1,6 +1,7 @@
 import { confirmSpend, costOf } from './Spend'
-import { useRelayTools } from '../relayRun'
-import { enginePoints, pointsWords } from '../../../service/videoedits'
+import { saySound, useRelayTools } from '../relayRun'
+import { fitLength, fitTier, lengthsOf, priceAt } from '../../../service/videoedits'
+import { LENGTH } from '../../../service/filmmodels'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSelection } from '../selection'
 import Stage from './Stage'
@@ -16,54 +17,39 @@ import { blocking } from '../../../service/lint'
 import { fileUrl } from './edit/model'
 import { AspectGlyph, DropIcon, showStep, StepHead, StepJump, useFolds } from './CreateKit'
 import { lintSeedance } from '../../../service/seedlint'
-import { SEEDANCE_26_ON } from '../../../service/seedance'
+import { SEEDANCE_26_ON, SEEDANCE_LIMITS } from '../../../service/seedance'
+import { HAPPYWAN_LIMITS } from '../../../service/happywan'
 import { runLabel } from '../../../service/queuemath'
 import { openProviders } from './Providers'
-import { characterLine, hasRoute, modelOf, orList, PROVIDERS, pickRoute, providersFor, routeLine, stillChecking } from '../providers'
+import { characterLine, hasRoute, modelOf, orList, PROVIDERS, pickRoute, providersFor, routeLine, stillChecking, takesPictures } from '../providers'
 import { CinemaPicker } from './CraftKit'
 import { withSetups, withoutSetups } from '../../../service/setuptext'
 import TemplateBar from './Templates'
-import { showFor } from '../../../service/bible'
+import { inChinese, seedancePictures, showFor } from '../../../service/bible'
 import { renderPopupOn, startRender } from '../renders'
 import { nearestAspect, photoRatio } from '../../../service/plan'
 import { InOut } from './PageKit'
 import StartTiles from './StartTiles'
 import ModelPicker from './ModelPicker'
 
-// [id, label, hint, the hint in plain words (Simple words)]
 const MODES = [
-  ['text', 'Text', 'Just the prompt.', 'Describe it in words; nothing else needed.'],
-  ['reference', 'References', 'Pictures, videos or audio guide the shot. Name them <Picture 1>, <Video 1>, <Audio 1>.', 'Your own pictures, clips or sounds steer the shot. Call them <Picture 1>, <Video 1>, <Audio 1> in your words.'],
-  ['frames', 'First / last frame', 'The clip opens on picture 1 and, optionally, ends on picture 2.', 'The video starts on your picture, and can end on a second one.'],
-  ['continue', 'Continue a video', 'Carries a clip on from its last frames. Hunt takes, then finish the whole video at full size.', 'Picks up where a video ends and keeps it going.']
+  ['text', 'Text'],
+  ['reference', 'References'],
+  ['frames', 'First / last frame'],
+  ['continue', 'Continue a video']
 ]
 const ASPECTS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
-const TEMPLATE = `integrated_multimodal_description: [Shot 1] Live-action, filmed on a smartphone. There is no writing anywhere in the picture: no signs, no labels, no captions. A medium close-up of {char}, a woman wearing ___, ___. The camera is handheld, a gentle sway. {char} (S1) ___, then says: <d>[English] ___</d>
+// What the prompt looks like when it is spelled out: who, where, the camera, beat by beat, and the sound. References are
+// @image1, @video1, @audio1 in attach order.
+const PROMPT_TEMPLATE = `{char}，二十多岁，穿着___，在___里___。真实的电影质感，___的光线。
 
-overall_soundscape: ___. Her voice is close and natural.
+一个连续的中景镜头，镜头___。
+0-2 秒：___。这时画面停在：___。
+2-5 秒：___。{char}用普通话轻声说：“___”最后画面停在：___。
 
-non_diegetic_music: N/A`
+声音：___。
 
-const REF_TEMPLATE = `subject_definitions: <Subject 1> is {char}, a woman. <Subject 2> is the ___ from <Picture 1>.
-
-retention_analysis: <Picture 1>: reference - the location keeps ___; the camera position follows the description.
-
-detailed_description: [Shot 1] Live-action, filmed on a smartphone. There is no writing anywhere in the picture: no signs, no labels, no captions. In the ___ from <Picture 1>. {char} is wearing ___. {char} (S1) ___ and says: <d>[English] ___</d>
-
-overall_soundscape: ___. Her voice is close and natural.
-
-non_diegetic_music: N/A`
-
-// Seedance 2.5: references are @image1, @video1, @audio1 in attach order; plain sentences.
-const SEEDANCE_TEMPLATE = `{char}, a woman in her late twenties wearing ___, ___ in ___. Cinematic and realistic, ___ light.
-
-One continuous medium shot, ___ camera.
-0-2 seconds: ___. End state: ___.
-2-5 seconds: ___. Dialogue language: American English. {char} says quietly: "___" End state: ___.
-
-Audio: ___.
-
-Pure video, no subtitles, no on-screen text, no background music.`
+画面里不要字幕，不要文字，不要背景音乐。`
 const ALL_TIERS = [
   ['480p', '480p', '最省积分，适合先试想法。'],
   ['720p', '720p', '成片画质，适合大多数镜头。'],
@@ -77,26 +63,30 @@ const TIERS = SEEDANCE_26_ON ? ALL_TIERS : ALL_TIERS.filter(([id]) => !id.starts
 // Seedance 2.6 (out 2026-12-18) or 2.5: the version is in the quality's id (s26_...); 2.5 keeps Draft and Flash
 const sdVersionOf = (tier) => (String(tier || '').startsWith('s26_') ? '2.6' : '2.5')
 const HW_TIERS = ALL_TIERS.slice(0, 3)
-const KL_TIERS = [['1080p', '1080p', '全高清成片。']]
+const KL_TIERS = ALL_TIERS.filter(([id]) => ['480p', '1080p'].includes(id))
+const TIERS_OF = { seedance: TIERS, happywan: HW_TIERS, kling45: KL_TIERS }
+// how many references a model takes at most, as its planner has it; the relay may offer fewer
+const MOST_OF = { seedance: SEEDANCE_LIMITS, happywan: HAPPYWAN_LIMITS, kling45: { picture: 0, video: 0, audio: 0 } }
+const UNIT = { picture: '张图片', video: '段视频', audio: '段声音' }
 // The all-pages redesign (docs/iv-studio-all-pages-redesign in the IVAI workspace): Create asks what you start with
 // first; that sets the shot's mode and which models can take it. from: the words after "from" in the model picker
 const START = [
-  { id: 'text', name: 'Words', art: 'vid-words', from: 'words alone', line: 'Say what happens, and it films it.' },
-  { id: 'frames', name: 'A picture to bring to life', art: 'vid-frames', from: 'a first picture', line: 'Your picture is the first frame, and it moves from there. Add a last one to land on.' },
-  { id: 'reference', name: 'Pictures of who and where', art: 'vid-refs', from: 'pictures of who and where', line: 'Show it the person, the place or the product, and it films a new shot with them.' },
-  { id: 'continue', name: 'A video to carry on', art: 'vid-continue', from: 'a video to carry on', line: 'It picks up where your video stops, with the same motion.' },
+  { id: 'text', name: 'Words', art: 'vid-words', from: '文字', line: 'Say what happens, and it films it.' },
+  { id: 'frames', name: 'A picture to bring to life', art: 'vid-frames', from: '一张首帧图', line: 'Your picture is the first frame, and it moves from there. Add a last one to land on.' },
+  { id: 'reference', name: 'Pictures of who and where', art: 'vid-refs', from: '人物和地点的图片', line: 'Show it the person, the place or the product, and it films a new shot with them.' },
+  { id: 'continue', name: 'A video to carry on', art: 'vid-continue', from: '一段要续拍的视频', line: 'It picks up where your video stops, with the same motion.' },
 ]
 // which starts each model takes (the *_HINTS above, and switchEngine's rules)
 const MODE_OK = {
   seedance: ['text', 'reference', 'frames', 'continue'],
-  happywan: ['text', 'reference', 'frames'],
+  happywan: ['text', 'reference', 'frames', 'continue'],
   kling45: ['text', 'frames']
 }
 // each model's row in the picker: what it makes
 const MODEL_CARD = {
-  kling45: { line: '1080p，动作连贯' },
-  seedance: { line: '最高 1080p，自带声音' },
-  happywan: { line: '最长 45 秒，自带声音' }
+  kling45: { line: '动作连贯' },
+  seedance: { line: '自带声音' },
+  happywan: { line: '自带声音' }
 }
 const ONLINE_ORDER = ['seedance', 'happywan', 'kling45']
 
@@ -114,23 +104,20 @@ const FRESH_FORM = {
   prompt: '',
   aspect: '16:9',
   seconds: 5,
+  was: null, // the length and quality chosen before a model that can't make them moved them ({ seconds, tier }, videoedits.js)
   previews: 1,
   seed: '', // '' is a new seed every run (studio.js withSeed); a number keeps that one
   media: [],
   voiceLine: null,
-  // First / last frame: the shot takes the first frame's own shape instead of the aspect tile
-  matchPhoto: false,
+  // First / last frame: the shot takes the first frame's own shape until an aspect tile is picked
+  matchPhoto: true,
   // which writer wrote the prompt (Write it for me), kept with the run for its history; null when typed
   writtenBy: null
 }
-const setupOf = (f) => JSON.stringify(Object.fromEntries(Object.entries(f).filter(([k]) => !['projectId', 'projectName', 'voiceItem', 'previews'].includes(k)).map(([k, v]) => [k, k === 'media' ? (v || []).map((m) => m.path) : v])))
+// what choosing a start sets: an empty tray, and for a picture its own shape, whatever an earlier shot had picked
+const startOn = (mode) => ({ mode, media: [], ...(mode === 'frames' ? { matchPhoto: true } : {}) })
+const setupOf = (f) => JSON.stringify(Object.fromEntries(Object.entries(f).filter(([k]) => !['projectId', 'projectName', 'voiceItem', 'previews', 'was'].includes(k)).map(([k, v]) => [k, k === 'media' ? (v || []).map((m) => m.path) : v])))
 const FRESH_SETUP = setupOf(FRESH_FORM)
-// The first <d>[Language] …</d> in a prompt takes the spoken words; a prompt without one is left alone.
-const DIALOGUE = /<d>\[([^\]]+)\][^<]*<\/d>/
-const withLine = (prompt, text) => {
-  const m = DIALOGUE.exec(prompt)
-  return m ? prompt.replace(m[0], `<d>[${m[1]}] ${text}</d>`) : prompt
-}
 
 export default function Create({ characters, notify, openShot, go, incomingLine, clearIncomingLine, incomingPicture, clearIncomingPicture, incomingCharacter, clearIncomingCharacter, incomingRun, clearIncomingRun, kindSwitch }) {
   const [form, setForm] = useState(() => structuredClone(FRESH_FORM))
@@ -226,14 +213,14 @@ export default function Create({ characters, notify, openShot, go, incomingLine,
   }
   async function applyTemplate(t) {
     const patch = await filled(t.form)
-    setForm((f) => ({ ...f, ...patch, ...(!t.form.media && patch.mode !== f.mode ? { media: [] } : {}) }))
+    setForm((f) => ({ ...f, ...patch, was: null, ...(!t.form.media && patch.mode !== f.mode ? { media: [] } : {}) }))
   }
   const engineName = (id) => modelOf(id).name
   const templateSummary = (f) =>
     [engineName(f.engine), MODES.find(([id]) => id === f.mode)?.[1], characters?.find?.((c) => c.id === f.character)?.name, f.aspect, f.seconds && `${f.seconds} s`].filter(Boolean).join(' · ')
   // an iv:go with a mode (App.jsx) can open Create on that mode
   useEffect(() => {
-    const go = (e) => e.detail?.create === 'video' && e.detail.mode && setForm((f) => ({ ...f, mode: e.detail.mode, media: [] }))
+    const go = (e) => e.detail?.create === 'video' && e.detail.mode && setForm((f) => ({ ...f, ...startOn(e.detail.mode) }))
     window.addEventListener('iv:learn', go)
     return () => window.removeEventListener('iv:learn', go)
   }, [])
@@ -249,7 +236,7 @@ export default function Create({ characters, notify, openShot, go, incomingLine,
   const picShape = photoRatio(firstPic?.info) ? { width: firstPic.info.width, height: firstPic.info.height } : null
   const photo = form.matchPhoto ? picShape : null
   const request = useMemo(() => {
-    const { projectId, projectName, voiceItem, matchPhoto, ...r } = form
+    const { projectId, projectName, voiceItem, matchPhoto, was, ...r } = form
     // "Same as photo": the picture's size, and the standard aspect nearest it for everything that files shots by aspect
     const shape = photo ? { photoSize: photo, aspect: nearestAspect(photo) } : {}
     return { ...r, seed: r.seed === '' || r.seed == null ? undefined : r.seed, ...shape, character: r.character ?? 'none', payer: 'fal', with: undefined, media: r.media.map((m) => ({ kind: m.kind, file: m.path })) }
@@ -260,9 +247,6 @@ export default function Create({ characters, notify, openShot, go, incomingLine,
   const kl = form.engine === 'kling45'
   // its name in sentences
   const webName = sd ? 'Seedance' : (hw ? 'HappyWan' : kl ? 'Kling 4.5' : '')
-  // the length each model makes: Seedance 4-30 s, HappyWan 2-45 s, Kling 3-45 s
-  const lenMin = hw ? 2 : kl ? 3 : 4
-  const lenMax = hw || kl ? 45 : 30
   // Every model runs through the relay; falKey says whether it is set up (null while asking)
   const [falKey, setFalKey] = useState(null)
   useEffect(() => {
@@ -276,6 +260,29 @@ export default function Create({ characters, notify, openShot, go, incomingLine,
   const route = pickRoute(form.engine, provStatus, 'fal')
   const checkingProviders = stillChecking(form.engine, provStatus)
   const relay = useRelayTools()
+  // whether a character's pictures go along: not beside a first and last frame, nor to a model that takes none
+  const carries = form.mode !== 'frames' && takesPictures(form.engine, relay)
+  // the lengths and qualities each model really makes on this relay. What this one can't make moves to the nearest it
+  // can, and comes back with a model that can (form.was).
+  const [lenMin, lenMax] = lengthsOf(relay, form.engine, LENGTH[form.engine] || LENGTH.seedance)
+  const tiersOf = (id) => (TIERS_OF[id] || TIERS).map(([t]) => t).filter((t) => !relay?.film?.[id]?.tiers?.length || relay.film[id].tiers.includes(t))
+  const made = tiersOf(form.engine)
+  const fitted = (f, engine) => {
+    const [seconds, s] = fitLength(f.seconds, f.was?.seconds, lengthsOf(relay, engine, LENGTH[engine] || LENGTH.seedance))
+    const [tier, t] = fitTier(f.tier, f.was?.tier, tiersOf(engine))
+    return { seconds, tier, was: s == null && t == null ? null : { seconds: s, tier: t } }
+  }
+  useEffect(() => {
+    const to = fitted(form, form.engine)
+    if (to.seconds !== form.seconds || to.tier !== form.tier || JSON.stringify(to.was) !== JSON.stringify(form.was || null)) set(to)
+  }, [form.engine, form.seconds, form.tier, form.was, lenMin, lenMax, made.join()])
+  // what a model makes on this relay, for the picker
+  const makes = (id) => {
+    const refs = Object.entries(MOST_OF[id]).map(([k, n]) => [k, Math.min(n, relay?.film?.[id]?.most?.[k] ?? n)]).filter(([, n]) => n > 0)
+    return [`${lengthsOf(relay, id, LENGTH[id]).slice(0, 2).join(' 到 ')} 秒`, tiersOf(id).join('、'), refs.length > 0 && `参考素材最多 ${refs.map(([k, n]) => `${n} ${UNIT[k]}`).join('、')}`].filter(Boolean).join('，')
+  }
+  const pickTier = (tier) => set({ tier, was: form.was && { ...form.was, tier: null } })
+  const pickLength = (seconds) => set({ seconds, was: form.was && { ...form.was, seconds: null } })
   const missing = !!(relay && !relay.film?.[form.engine])
   const noRoute = (!checkingProviders && !route) || missing
   // a relay without this model: the first one it has that can start the same way
@@ -284,16 +291,10 @@ export default function Create({ characters, notify, openShot, go, incomingLine,
     const other = ONLINE_ORDER.find((id) => relay.film?.[id] && MODE_OK[id].includes(form.mode))
     if (other) switchEngine(other)
   }, [missing, form.engine, form.mode])
-  // the qualities the relay really makes this model in; one it doesn't have goes to 720p, or the nearest it has
-  const made = relay?.film?.[form.engine]?.tiers
-  const offered = (all) => (made?.length ? all.filter(([id]) => made.includes(id)) : all)
-  useEffect(() => {
-    const list = offered(kl ? KL_TIERS : hw ? HW_TIERS : TIERS).map(([id]) => id)
-    if (list.length && !list.includes(form.tier)) set({ tier: form.tier === 'draft' || form.tier === 'flash480' ? list[0] : list.includes('720p') ? '720p' : list.at(-1) })
-  }, [form.engine, form.tier, made?.join()])
+  const offered = (all) => all.filter(([id]) => made.includes(id))
   // a Seedance 2.6 quality left over while 2.6 is switched off (seedance.js SEEDANCE_26_ON) goes back to 2.5's
   useEffect(() => {
-    if (!SEEDANCE_26_ON && String(form.tier || '').startsWith('s26_')) set({ tier: '720p' })
+    if (!SEEDANCE_26_ON && String(form.tier || '').startsWith('s26_')) set({ tier: '720p', was: null })
   }, [form.tier])
   // for the chat: how this shot is set up so far (selection.js); the prompt's own words stay here
   const charName = characters?.find?.((c) => c.id === form.character)?.name
@@ -340,15 +341,24 @@ export default function Create({ characters, notify, openShot, go, incomingLine,
   async function addFiles(list) {
     if (!list.length) return
     const added = await Promise.all(list.map(async (m) => ({ ...m, info: await window.ivstudio.media.probe(m.path).catch(() => null) })))
-    setForm((f) => {
-      const limit = f.mode === 'frames' ? 2 : f.mode === 'continue' ? 1 : 12
-      return { ...f, media: [...(f.mode === 'continue' ? [] : f.media), ...added].slice(0, limit) }
-    })
+    // only as many of each kind as this start and this model take; what is left out is said
+    const { mode, media, engine } = formNow.current
+    const room = (kind) => (mode === 'frames' ? (kind === 'picture' ? 2 : 0) : mode === 'continue' ? (kind === 'video' ? 1 : 0) : Math.min(MOST_OF[engine]?.[kind] ?? 0, relay?.film?.[engine]?.most?.[kind] ?? Infinity))
+    const fits = []
+    const left = {}
+    for (const m of added) {
+      const n = [...(mode === 'continue' ? [] : media), ...fits].filter((x) => x.kind === m.kind).length
+      if (n < room(m.kind)) fits.push(m)
+      else left[m.kind] = (left[m.kind] || 0) + 1
+    }
+    if (fits.length) setForm((f) => ({ ...f, media: [...(f.mode === 'continue' ? [] : f.media), ...fits] }))
+    const over = Object.entries(left)
+    if (over.length) notify(`${mode === 'frames' ? '首尾帧只收两张图片' : mode === 'continue' ? '续拍只收一段视频' : `${modelOf(engine).name} ${over.map(([k]) => `最多收 ${room(k)} ${UNIT[k]}`).join('、')}`}，多出来的 ${over.map(([k, n]) => `${n} ${UNIT[k]}`).join('、')}没有放进来。`)
   }
 
-  // A line spoken in the character's voice (here, or from Audio > Lines) becomes the voice line, and its
-  // words go into the prompt's dialogue so H3 says what it lip-syncs. A song from Audio > Music becomes the
-  // voice line as it is.
+  // A line spoken in the character's voice (here, or from Audio > Lines) becomes the voice line, and its words go into
+  // the prompt in quotes, so the model says what the recording says. A song from Audio > Music becomes the voice line as
+  // it is.
   const [say, setSay] = useState('')
   const [speaking, setSpeaking] = useState(false)
   async function takeLine(line) {
@@ -359,14 +369,18 @@ export default function Create({ characters, notify, openShot, go, incomingLine,
       notify(`"${line.name}" is the voice line now. Click its tile to trim it to the shot, and say in the prompt that they sing.`, 'info')
       return
     }
-    const prompt = withLine(form.prompt.trim() ? form.prompt : form.mode === 'reference' ? REF_TEMPLATE : TEMPLATE, line.text)
-    set({ voiceLine: line.file, voiceItem: { kind: 'audio', path: line.file, info }, prompt })
-    if (!DIALOGUE.test(prompt)) notify('The line is the voice line now. Put the same words in the prompt, inside <d>[English] …</d>.', 'info')
+    const now = formNow.current.prompt.trim()
+    const there = now.includes(String(line.text || '').trim())
+    const spoken = `{char}说：“${line.text}”`
+    set({ voiceLine: line.file, voiceItem: { kind: 'audio', path: line.file, info }, ...(there ? {} : { prompt: now ? `${now}\n${spoken}` : spoken }) })
+    notify(there ? '这句已经是台词录音了，提示词里也有同样的话。' : now ? '这句已经是台词录音了，同样的话也加到了提示词最后。' : '这句已经是台词录音了，同样的话也写进了提示词。再补上人在哪里、在做什么、镜头怎么走。', 'info')
   }
   async function speakLine() {
     setSpeaking(true)
     try {
-      await takeLine(await window.ivstudio.voices.speak({ voiceId: char.voiceId, text: say }))
+      const line = await saySound({ key: `line:${char.voiceId}:${say.trim()}:`, title: '念这一句？', detail: '一句台词', make: (yes) => window.ivstudio.voices.speak({ voiceId: char.voiceId, text: say, ...yes }) })
+      if (!line) return
+      await takeLine(line)
       setSay('')
     } catch (err) {
       notify(err.message)
@@ -383,21 +397,27 @@ export default function Create({ characters, notify, openShot, go, incomingLine,
   useEffect(() => {
     if (!incomingRun) return
     const { request: q, asked, projectId, projectName } = incomingRun
+    const mode = asked?.mode || q.mode
+    const was = ONLINE_ORDER.includes(asked?.engine || q.engine) ? asked?.engine || q.engine : 'seedance'
+    // a model that can't start this way (Kling can't carry a video on) gives way to the first that can
+    const engine = MODE_OK[was].includes(mode) ? was : ONLINE_ORDER.find((id) => relay?.film?.[id] && MODE_OK[id].includes(mode)) || 'seedance'
     const media = (asked?.media || q.media || []).map((m) => ({ kind: m.kind, path: m.file || m.path, ...(m.softMouth ? { softMouth: true } : {}), ...(m.card ? { card: m.card } : {}) }))
     setForm((f) => ({
       ...f,
       projectId,
       projectName,
-      mode: asked?.mode || q.mode,
-      engine: ['seedance', 'happywan', 'kling45'].includes(asked?.engine || q.engine) ? asked?.engine || q.engine : 'seedance',
+      mode,
+      engine,
       tier: asked?.tier || q.tier || '720p',
       audio: asked?.audio ?? q.audio ?? true,
       character: q.character ?? 'none',
       with: asked?.with || q.with || [],
       prompt: asked?.prompt ?? q.prompt,
       aspect: q.aspect || f.aspect,
+      matchPhoto: !!q.photoSize,
       seconds: q.seconds || f.seconds,
-      previews: q.previews || f.previews,
+      was: null,
+      previews: mode === 'continue' ? 1 : q.previews || f.previews,
       seed: q.seed ?? f.seed,
       voiceLine: asked?.voiceLine || null,
       voiceItem: asked?.voiceLine ? { kind: 'audio', path: asked.voiceLine } : null,
@@ -420,7 +440,7 @@ else if (incomingRun.from === 'film' && incomingRun.film) notify(`Scene ${incomi
   // a picture from Create -> Image (Use in a shot): the shot opens on it, as its first frame
   useEffect(() => {
     if (!incomingPicture) return
-    set({ mode: 'frames', media: [] })
+    set(startOn('frames'))
     addFiles([{ kind: 'picture', path: incomingPicture }])
     clearIncomingPicture?.()
   }, [incomingPicture])
@@ -439,7 +459,7 @@ else if (incomingRun.from === 'film' && incomingRun.film) notify(`Scene ${incomi
     const allowed = form.mode === 'frames' ? ['picture'] : form.mode === 'continue' ? ['video'] : form.mode === 'edit' ? ['video', 'picture'] : ['picture', 'video', 'audio']
     const paths = [...e.dataTransfer.files].map((f) => window.ivstudio.media.pathFor(f)).filter(Boolean)
     const fit = paths.filter((p) => allowed.includes(kindOf(p)))
-    if (fit.length < paths.length) notify(`This mode takes ${allowed.map((k) => `${k}s`).join(', ')}; the other files were left out.`)
+    if (fit.length < paths.length) notify(`这种开拍方式只收${allowed.map((k) => ({ picture: '图片', video: '视频', audio: '声音' })[k]).join('、')}，其余的文件没有加进来。`)
     addFiles(fit.map((path) => ({ kind: kindOf(path), path })))
   }
 
@@ -480,14 +500,12 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
   }, [form.mode, form.media])
   const mediaLabel = (m, i) => (form.mode === 'frames' ? (i === 0 ? 'First frame' : 'Last frame') : form.mode === 'continue' ? 'Source video' : form.mode === 'edit' && m.kind === 'video' ? 'Clip to edit' : `<${m.kind[0].toUpperCase() + m.kind.slice(1)} ${form.media.filter((x, j) => x.kind === m.kind && j <= i).length}>`)
 
-  // Seedance makes 4 to 30 seconds, HappyWan 2 to 45, Kling 3 to 45: the length is kept inside the new engine's range
   function switchEngine(engine) {
     setForm((f) => {
       const mode = (MODE_OK[engine] || MODE_OK.seedance).includes(f.mode) ? f.mode : 'text'
-      const seconds = engine === 'happywan' ? Math.min(45, Math.max(2, Math.round(f.seconds))) : engine === 'kling45' ? Math.min(45, Math.max(3, Math.round(f.seconds))) : Math.min(30, Math.max(4, Math.round(f.seconds)))
       // takes are paid: one take unless more are asked for
       const takes = engine !== 'seedance' && f.engine !== engine ? { previews: 1 } : {}
-      return { ...f, engine, mode, seconds, ...takes, ...(mode !== f.mode ? { media: [] } : {}) }
+      return { ...f, engine, mode, ...fitted(f, engine), ...takes, ...(mode !== f.mode ? { media: [] } : {}) }
     })
   }
 
@@ -495,11 +513,11 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
   // then one with a provider set up.
   function pickStart(mode) {
     if (mode === form.mode) return
-    set({ mode, media: [] })
+    set(startOn(mode))
     const order = ONLINE_ORDER.filter((id) => MODE_OK[id].includes(mode))
     if (!(MODE_OK[form.engine] || MODE_OK.seedance).includes(mode)) switchEngine(order.find((id) => hasRoute(id, provStatus)) || order[0])
   }
-  const startWords = START.find((s) => s.id === form.mode)?.from || 'words alone'
+  const startWords = START.find((s) => s.id === form.mode)?.from || '文字'
   // the picker's rows (ModelPicker.jsx): this PC's first, then the online ones
   const pickerModels = ONLINE_ORDER.map((id) => {
     const m = modelOf(id)
@@ -508,19 +526,19 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
       id,
       name: m.name,
       tag: MODEL_CARD[id]?.tag,
-      line: MODEL_CARD[id]?.line || m.note,
+      line: [relay?.film?.[id]?.tiers?.length && `最高 ${relay.film[id].tiers.at(-1).replace(/k$/, 'K')}`, `最长 ${lengthsOf(relay, id, LENGTH[id])[1]} 秒`, MODEL_CARD[id]?.line].filter(Boolean).join('，'),
       good: m.good,
       group: 'online',
       runs: 'paid',
-      cost: none ? '中转站里还没有' : `${pointsWords(enginePoints(relay, id, [5], id === 'kling45' ? '1080p' : '720p'))} / 5 秒`,
+      cost: none ? '中转站里还没有' : priceAt(relay, id, fitted(form, id).tier),
       sample: m.sample,
       facts: [
         ['Starts from', orList(START.filter((s) => MODE_OK[id].includes(s.id)).map((s) => s.from))],
-        ['Makes', m.note],
-        ['People', characterLine(id)],
+        ['Makes', makes(id)],
+        ['People', characterLine(id, relay)],
         ['Runs on', routeLine(id, provStatus)]
       ],
-      why: MODE_OK[id].includes(form.mode) ? null : `Can’t start from ${startWords}`,
+      why: MODE_OK[id].includes(form.mode) ? null : `不能从${startWords}开始`,
       unset: none,
       setup: () => <AddProvider model={id} go={go} />
     }
@@ -580,15 +598,15 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
   }
   // The prompt checker (src/service/lint.js) on every edit; its errors hold back the hunt unless rendered anyway.
   // Seedance's references, in the order the graph attaches them (seedance.js): the person's own, then the
-  // character's face, then the voice line
+  // character's pictures (when the model takes them), then the voice line
   const sdRefs = useMemo(() => {
-    const face = form.mode !== 'frames' && char && faceOf(char) ? 1 : 0
     const n = (k) => form.media.filter((m) => m.kind === k).length
-    const voice = form.voiceLine && form.mode !== 'frames' ? 1 : 0
-    // the face and the voice line get their role lines from IV Studio when the prompt leaves them out
-    const auto = [face && `@image${n('picture') + 1}`, voice && `@audio${n('audio') + 1}`].filter(Boolean)
-    return { pictures: Array(n('picture') + face).fill(0), videos: Array(n('video')).fill(0), audios: Array(n('audio') + voice).fill(0), auto }
-  }, [form.media, form.mode, form.voiceLine, char, catalog])
+    const theirs = char && carries ? Math.min(seedancePictures(char).length || (faceOf(char) ? 1 : 0), Math.max(0, (relay?.film?.[form.engine]?.most?.picture ?? MOST_OF[form.engine]?.picture ?? 0) - n('picture'))) : 0
+    const voice = form.voiceLine && form.mode !== 'frames' && !kl ? 1 : 0
+    // their pictures and the voice line get their role lines from IV Studio when the prompt leaves them out
+    const auto = [...Array.from({ length: theirs }, (_, i) => `@image${n('picture') + i + 1}`), voice && `@audio${n('audio') + 1}`].filter(Boolean)
+    return { pictures: Array(n('picture') + theirs).fill(0), videos: Array(n('video')).fill(0), audios: Array(n('audio') + voice).fill(0), auto }
+  }, [form.media, form.mode, form.voiceLine, form.engine, char, catalog, carries, relay])
   const findings = useMemo(
     () => (!form.prompt.trim() ? [] : lintSeedance(form.prompt, { mode: form.mode, seconds: form.seconds, refs: sdRefs, auto: sdRefs.auto, model: form.engine })),
     [form.prompt, form.mode, form.seconds, form.media, form.voiceLine, char, members, true, sdRefs]
@@ -606,10 +624,11 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
   const priceText = price?.paid ? costOf(relay, price) : ''
   const huntLabel = busy ? '正在开始…' : errors.length && !anyway ? `先修正 ${errors.length} 处问题` : `生成${r?.previews ? ` ${r.previews} 条` : ''}备选${/^约/.test(priceText) ? ` · ${priceText}` : ''}`
   const canHunt = !(busy || !form.prompt.trim() || !r || blocked || (errors.length > 0 && !anyway))
+  // why the button is off, beside it (what is missing from the plan is planError)
+  const lacks = r && !noRoute && !form.prompt.trim() ? '先写发生什么。' : ''
 
   // Folding steps and the jump bar: each step's one-line summary, for its folded head and its chip
   const folds = useFolds()
-  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`
   const others = []
   const promptLine = form.prompt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
   const stepList = [
@@ -623,14 +642,14 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
       id: 'media',
       n: steps.media,
       short: form.mode === 'frames' ? 'Frames' : form.mode === 'continue' ? 'The video' : 'Builds on',
-      summary: counts.length ? counts.map(([k, n]) => plural(n, k)).join(', ') : 'Nothing added yet',
+      summary: counts.length ? counts.map(([k, n]) => `${n} ${UNIT[k]}`).join('、') : 'Nothing added yet',
       warn: !form.media.length
     },
     {
       id: 'what',
       n: steps.what,
       short: 'What happens',
-      summary: !promptLine ? 'No prompt yet' : `${errors.length ? `${plural(errors.length, 'error')} to fix · ` : ''}${promptLine.length > 90 ? `${promptLine.slice(0, 90)}…` : promptLine}`,
+      summary: !promptLine ? 'No prompt yet' : `${errors.length ? `先改 ${errors.length} 处 · ` : ''}${promptLine.length > 90 ? `${promptLine.slice(0, 90)}…` : promptLine}`,
       warn: !promptLine || errors.length > 0
     },
     {
@@ -640,7 +659,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
       summary: [
         form.mode === 'frames' && form.matchPhoto ? 'Photo shape' : form.aspect,
         `${form.seconds} s`,
-        sd ? TIERS.find(([id]) => id === form.tier)?.[1] : (hw ? `${form.tier} · ${plural(form.previews, 'take')}` : kl ? `1080p · ${plural(form.previews, 'take')}` : (plural(form.previews, 'preview')))
+        sd ? TIERS.find(([id]) => id === form.tier)?.[1] : `${form.tier} · ${form.previews} 条备选`
       ]
         .filter(Boolean)
         .join(' · ')
@@ -656,7 +675,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
   const jumpTo = (id) => (folds.open(id), showStep(id))
 
   return (<div className="create create-v2">
-      <Stage compact effect="sparks" art="create" title="Create" kicker="New shot">
+      <Stage compact effect="sparks" art="create" title="Create" kicker="用文字、图片或一段视频开拍">
         {/* the idea goes to the prompt writer under What happens, which writes the shot's prompt */}
         <QuickBar
           label="Your idea"
@@ -711,7 +730,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
       <div className="create-layout">
         <div className="create-steps">
           <section {...stepBox('who')}>
-            <StepHead n={steps.who} fold={foldOf('who')} title="Who's in it" sub={`A character comes along as their pictures, so ${webName} keeps their look.`} subPlain={'Pick a character and their face comes along, so they look the same.'} />
+            <StepHead n={steps.who} fold={foldOf('who')} title="Who's in it" sub={carries ? `选一个角色，参考图和外貌描述会一起发给 ${webName}，每次拍都像同一个人。` : form.mode === 'frames' ? '首帧已经定了人长什么样，角色的图片不会另外发送，只写上名字和外貌描述。' : `你的中转站里，${webName} 不收参考图，角色只按文字描述来拍。想要长得像，换 HappyWan 或 Seedance。`} />
             {(<div className="cast-picker" role="group" aria-label="Characters">
               {characters.map((c) => {
                 const main = form.character === c.id
@@ -726,10 +745,9 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 <span className="cast-chip-name">Nobody</span>
               </button>
             </div>)}
-            <p className="dim small engine-note">{webName} takes a character as their pictures (face, three-quarter and full body) and their look in words.</p>
             {/* what the picked model gets of the character, from their bible (bible.js) */}
             {char && (() => {
-              const s = showFor(char)
+              const s = showFor(char, carries)
               return (<p className={`small engine-note bible-uses ${s.way === 'words' ? 'pink' : ''}`}>
                   <span className="mono">Uses: {s.label}</span>
                   {s.note && <span className="dim"> · {s.note}</span>}
@@ -743,7 +761,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 n={steps.media}
                 fold={foldOf('media')}
                 title={form.mode === 'frames' ? 'The frames' : form.mode === 'continue' ? 'The video to carry on' : 'What it builds on'}
-                sub={form.mode === 'frames' ? 'The first frame, and a last frame if the clip should land on one.' : form.mode === 'continue' ? 'The clip to continue. 24 fps works best.' : `A person, a place, an outfit, a voice, a camera move. Click a card to say who or what it is and what they do: Write it for me names each one as @image1, @video1, @audio1.${(hw ? ' Clips and sounds are 2 to 45 seconds each, 45 seconds in all.' : kl ? ' Kling 4.5 takes up to 6 pictures, no clips or sounds.' : '')}`}
+                sub={form.mode === 'frames' ? 'The first frame, and a last frame if the clip should land on one.' : form.mode === 'continue' ? `要接着往下拍的那段视频${hw ? '，2 到 45 秒' : ''}。` : `A person, a place, an outfit, a voice, a camera move. Click a card to say who or what it is and what they do: Write it for me names each one as @image1, @video1, @audio1.${hw ? ' Clips and sounds are 2 to 45 seconds each, 45 seconds in all.' : ''}`}
               />
               <div className={`media create-drop ${dragOver ? 'drag-over' : ''} ${form.media.length ? 'filled' : ''}`} onDragOver={(e) => (e.preventDefault(), setDragOver(true))} onDragLeave={() => setDragOver(false)} onDrop={dropMedia}>
                 {form.media.length > 0 ? (<div className="media-tiles">
@@ -809,7 +827,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 <button className="link-btn mono" onClick={() => setCinemaOpen(true)}>
                   Choose the cinematography{cinema.length > 0 ? `（${cinema.length}）` : ''}
                 </button>
-                <button className="link-btn mono" onClick={() => set({ prompt: SEEDANCE_TEMPLATE })}>
+                <button className="link-btn mono" onClick={() => set({ prompt: PROMPT_TEMPLATE })}>
                   Insert template
                 </button>
               </span>
@@ -826,6 +844,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
             <MentionNotes notes={plan?.notes} />
             {form.prompt.trim() && <Findings findings={findings} onFix={(prompt) => set({ prompt })} />}
             {cinemaOpen && (<CinemaPicker
+                zh={!form.prompt.trim() || inChinese(form.prompt)}
                 value={cinema}
                 onChange={(next) => (set({ prompt: withSetups(withoutSetups(form.prompt, cinema.filter((c) => !next.some((n) => n.id === c.id))), next) }), setCinema(next))}
                 onClose={() => setCinemaOpen(false)}
@@ -844,7 +863,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
               <div className="create-voice-head">
                 <span className="create-label mono">Voice line</span>
                 <span className="dim small">
-                  {kl ? 'Kling 4.5 takes no sound, so a voice line is left out.' : `Optional. A recording ${webName} uses as the voice and the words (it goes along as an @audio reference${(hw ? ', 2 to 45 seconds' : '')}).`}
+                  {kl ? 'Kling 4.5 takes no sound, so a voice line is left out.' : form.mode === 'frames' ? '首尾帧只收图片，录音不会带上。想让角色照着录音说话，在最上面换成“人物和地点的图片”。' : `Optional. A recording ${webName} uses as the voice and the words (it goes along as an @audio reference${(hw ? ', 2 to 45 seconds' : '')}).`}
                 </span>
               </div>
               <div className="voice-control">
@@ -879,16 +898,16 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
               })}
             </div>
             {form.mode === 'frames' && form.matchPhoto && (<p className="dim small engine-note">
-                {photo ? `Same as photo: ${photo.width} × ${photo.height}${r ? `, made at ${r.width} × ${r.height}` : ''}.${Math.max(photo.width, photo.height) / Math.min(photo.width, photo.height) > 21 / 9 + 0.01 ? ' Wider than 21:9, so it is made at 21:9.' : ''}` : 'Same as photo: add a first frame and the shot takes its shape.'}
+                {photo ? `跟照片一样：${photo.width} × ${photo.height}${r ? `，按 ${r.width} × ${r.height} 生成` : ''}。${Math.max(photo.width, photo.height) / Math.min(photo.width, photo.height) > 21 / 9 + 0.01 ? '比 21:9 还宽，按 21:9 来。' : ''}` : '跟照片一样：先放一张首帧，镜头就用它的画幅。'}
               </p>)}
             <div className="create-field">
               <span className="create-label mono">
                 Length <span className="create-value">{form.seconds} s</span>
               </span>
               <div className="length-slider">
-                <input type="range" min={lenMin} max={lenMax} step={1} value={form.seconds} onChange={(e) => set({ seconds: Number(e.target.value) })} aria-label="Length in seconds" />
+                <input type="range" min={lenMin} max={lenMax} step={1} value={form.seconds} onChange={(e) => pickLength(Number(e.target.value))} aria-label="Length in seconds" />
                 <div className="length-marks mono" aria-hidden="true">
-                  {(hw ? [2, 10, 20, 30, 45] : kl ? [3, 10, 20, 30, 45] : [4, 10, 20, 30]).map((s) => (<span key={s} style={{ left: `${((s - lenMin) / (lenMax - lenMin)) * 100}%` }}>
+                  {[lenMin, ...[10, 20, 30].filter((s) => s - lenMin > 3 && lenMax - s > 3), lenMax].map((s) => (<span key={s} style={{ left: `${((s - lenMin) / (lenMax - lenMin)) * 100}%` }}>
                       {`${s} s`}
                     </span>))}
                 </div>
@@ -906,7 +925,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                   </>)}
                   <span className="create-label mono">Quality</span>
                   <div className="segmented">
-                    {offered(TIERS).filter(([id]) => sdVersionOf(id) === sdVersionOf(form.tier)).map(([id, label, hint]) => (<button key={id} className={form.tier === id ? 'on' : ''} onClick={() => set({ tier: id })} title={hint}>
+                    {offered(TIERS).filter(([id]) => sdVersionOf(id) === sdVersionOf(form.tier)).map(([id, label, hint]) => (<button key={id} className={form.tier === id ? 'on' : ''} onClick={() => pickTier(id)} title={hint}>
                         {label}
                       </button>))}
                   </div>
@@ -917,7 +936,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 {hw && (<div className="create-field">
                   <span className="create-label mono">Quality</span>
                   <div className="segmented">
-                    {offered(HW_TIERS).map(([id, label, hint]) => (<button key={id} className={form.tier === id ? 'on' : ''} onClick={() => set({ tier: id })} title={hint}>
+                    {offered(HW_TIERS).map(([id, label, hint]) => (<button key={id} className={form.tier === id ? 'on' : ''} onClick={() => pickTier(id)} title={hint}>
                         {label}
                       </button>))}
                   </div>
@@ -926,7 +945,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 {kl && (<div className="create-field">
                   <span className="create-label mono">Quality</span>
                   <div className="segmented">
-                    {KL_TIERS.map(([id, label, hint]) => (<button key={id} className={form.tier === id ? 'on' : ''} onClick={() => set({ tier: id })} title={hint}>
+                    {offered(KL_TIERS).map(([id, label, hint]) => (<button key={id} className={form.tier === id ? 'on' : ''} onClick={() => pickTier(id)} title={hint}>
                         {label}
                       </button>))}
                   </div>
@@ -947,11 +966,11 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                     {[
                       [true, 'With sound'],
                       [false, 'Silent']
-                    ].map(([v, l]) => (<button key={l} disabled={kl} className={form.audio === v && !kl ? 'on' : ''} onClick={() => set({ audio: v })}>
+                    ].map(([v, l]) => (<button key={l} className={form.audio === v ? 'on' : ''} onClick={() => set({ audio: v })}>
                         {l}
                       </button>))}
                   </div>
-                  {kl && <span className="dim small">{webName} 不能选有没有声音，换一个模型才行。</span>}
+                  {!form.audio && <span className="dim small">拍好以后去掉声音，价格不变。</span>}
                 </div>)}
                 <div className="create-field">
                   <span className="create-label mono">Price</span>
@@ -975,9 +994,9 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
             <span>Your shot</span>
             <span className="dim">{`${webName} · ${modeLabel}`}</span>
           </div>
-          <InOut input={`${START.find((s) => s.id === form.mode)?.name || 'Words'}${form.mode === 'text' ? '' : '，加上你的文字'}`} output={r ? `${r.previews} ${'take'}${r.previews > 1 ? 's' : ''}, ${form.seconds} s, ${form.aspect}` : '…'} />
+          <InOut input={`${START.find((s) => s.id === form.mode)?.from || '文字'}${form.mode === 'text' ? '' : '，加上你的文字'}`} output={r ? `${r.previews} 条备选，${form.seconds} 秒，${photo ? '照片的画幅' : form.aspect}` : '…'} />
           <p className="small pk-shot-runs">
-            <i className={`wf-dot wf-dot-${'paid'}`} aria-hidden="true" /> {engineName(form.engine)} · {(route ? `${PROVIDERS[route.provider]?.short || 'online'}, price first` : 'add a provider')}
+            <i className={`wf-dot wf-dot-${'paid'}`} aria-hidden="true" /> {engineName(form.engine)} · {route ? `${PROVIDERS[route.provider]?.short || '中转站'}，先看价格` : '还没有接入中转站'}
           </p>
           <ShotFrame aspect={photo ? `${photo.width}:${photo.height}` : form.aspect} media={form.media} mode={form.mode} char={char} face={faceOf(char)} seconds={form.seconds} />
           <div className="shot-time" aria-hidden="true">
@@ -993,7 +1012,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
             </div>
             {form.mode !== 'text' && (<div>
                 <dt>{form.mode === 'frames' ? 'Frames' : form.mode === 'continue' ? 'Source' : 'References'}</dt>
-                <dd>{counts.length ? counts.map(([k, n]) => `${n} ${k}${n > 1 ? 's' : ''}`).join(', ') : <span className="pink">none yet</span>}</dd>
+                <dd>{counts.length ? counts.map(([k, n]) => `${n} ${UNIT[k]}`).join('、') : <span className="pink">none yet</span>}</dd>
               </div>)}
             <div>
               <dt>Voice line</dt>
@@ -1013,10 +1032,11 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
               </>) : null}
             <div>
               <dt>Quality</dt>
-              <dd>{kl ? '1080p' : (hw ? `${form.tier} · ${form.audio ? 'with sound' : 'silent'}` : `${TIERS.find(([id]) => id === form.tier)?.[1]} · ${form.audio ? 'with sound' : 'silent'}`)}</dd>
+              <dd>{(kl || hw ? `${form.tier} · ${form.audio ? '带声音' : '无声'}` : `${TIERS.find(([id]) => id === form.tier)?.[1]} · ${form.audio ? '带声音' : '无声'}`)}</dd>
             </div>
           </dl>
           {!r && planError && <p className="shot-card-error small">{planError}</p>}
+          {lacks && <p className="small dim shot-card-lacks">{lacks}</p>}
           {errors.length > 0 && !anyway && (<button className="link-btn mono small go-anyway" onClick={() => setAnyway(true)}>
               Render anyway
             </button>)}
@@ -1041,7 +1061,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 {`${r.previews} 条${'备选'}`} · {r.width} × {r.height} · {r.seconds} s · {sd ? `Seedance ${sdVersionOf(form.tier)}` : r.model}
                 {''}
               </span>
-              <span className="mono dim">{(noRoute ? '中转站里还没有这个模型' : (price ? costOf(relay, price) : '正在计算…'))}</span>
+              <span className="mono dim">{(noRoute ? '中转站里还没有这个模型' : lacks || (price ? costOf(relay, price) : '正在计算…'))}</span>
             </>) : (<span className="mono pink">{planError}</span>)}
         </div>
         {errors.length > 0 && !anyway && (<button className="link-btn mono small go-anyway" onClick={() => setAnyway(true)}>

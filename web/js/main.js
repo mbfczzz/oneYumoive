@@ -1,14 +1,14 @@
 // 入口：路由、外框、首页、登录、设置
-import { G, $, h, api, get, post, save, flush, leave, forget, take, derive, setRender, onStatus, toast, modal, confirm, btn, link, badge, banner, kv, chip, chips, card, select, check, field, img, src, sec, when, find, act, loading, clone, HOTKEY } from './core.js'
+import { G, $, h, api, get, post, save, flush, leave, forget, take, derive, setRender, onStatus, toast, modal, confirm, btn, link, banner, kv, chip, chips, card, select, check, field, img, src, sec, when, find, act, loading, clone, HOTKEY, jot, showMark } from './core.js'
 import { all, setup as setupAll } from './all.js'
-import Create, { isAction } from './create.js'
+import Create, { isAction, llm } from './create.js'
 import Make from './make.js'
-import { icon, ib, upload, holdFocus, dirty, out, waiting, pickFile, ACCEPT, LINES, syncLive, LIVE, liveUrl } from './core.js'
+import { icon, ib, upload, holdFocus, dirty, out, waiting, pickFile, ACCEPT, LINES, syncLive, LIVE, liveUrl, openFilm, refresh, fresh, settled, ASK, pinned, unpin } from './core.js'
 import { stage } from './scene.js'
 import * as studio from './studio.js'
 import * as mate from './mate.js'
 import * as admin from './admin.js'
-import { noteBusy, resume } from './kit.js'
+import { noteBusy, resume, voiceList } from './kit.js'
 const app = $('#app')
 const STEP = { ...Create, ...Make }
 const TABS = [
@@ -46,7 +46,7 @@ const mainMenu = (film) => menu([[G.me.name], ...(film || []), ['我的影片', 
 const allBtn = () => h('button', { class: 'btn s ib all-btn', type: 'button', 'aria-label': '全部功能', title: matchMedia('(hover:hover)').matches ? '全部功能（Ctrl+K）' : '全部功能', onclick: () => all().catch((e) => toast(e.message, true)) }, icon('grid', 16))
 /** 助手按钮：成员用自己的助手，管理员的在工作室里 */
 const talkTo = (small) => (G.me?.admin ? h('a', { class: `btn s mate-btn${small ? ' ib' : ''}`, href: '#/studio/chat', title: small ? '助手' : null, 'aria-label': '助手' }, icon('chat', 16), !small && '助手') : mate.button(small))
-async function logout() { await leave(); studio.drop(); mate.drop(); await post('/logout'); forget(); admin.drop(); G.me = null; G.ui = {}; for (const k of ['yy_back', 'yy_late', 'yy_who', 'yy_line', 'yy_mate_open', 'yy_mate_draft']) sessionStorage.removeItem(k); location.replace('#/login') }
+async function logout() { if (pinned() && !(await confirm('还有没处理的内容', '下面挂着的录音或稿子还没有放好，现在退出就没有了。', '仍然退出', '先去处理'))) return; await leave(); unpin(); studio.drop(); mate.drop(); await post('/logout'); forget(); admin.drop(); G.me = null; G.voices = null; G.ui = {}; for (const k of ['yy_back', 'yy_late', 'yy_who', 'yy_line', 'yy_mate_open', 'yy_mate_draft']) sessionStorage.removeItem(k); location.replace('#/login') }
 /** 成员没有工作室，主导航只有自己用得上的几页 */
 const own = (at) => h('nav', { class: 'site', 'aria-label': '主导航' }, [['', '首页'], ['points', '点数'], ['bin', '回收站'], ['settings', '设置']].map(([k, n]) => h('a', { href: `#/${k}`, 'aria-current': at === n || (!at && !k) ? 'page' : null }, n)))
 const shell = (title, body, head = [], foot) => { document.title = title ? `${title} · 一语成影` : '一语成影'; app.replaceChildren(h('header', { class: 'top' }, logo(), G.me && (G.me.admin ? studio.bar(title ? 'none' : '') : own(title)), h('span', { class: 'right' }), G.me && talkTo(), G.me && allBtn(), G.me && h('span', { class: 'state', 'data-points': '' }, `${G.me.points.toLocaleString()} 点`), G.me && mainMenu()), title === '设置' && G.me?.admin ? studio.subs('#/settings') : '', h('main', {}, body), foot || '') }
@@ -68,18 +68,27 @@ function open3d(el, o, tries = 0) {
   const w = { stop: () => clearTimeout(t) }, t = setTimeout(() => { if (show !== w || !el.isConnected) return; show = stage(el, { ...o, lost }); if (!show) still() }, 60); show = w
 } // 先让文字和输入框出来，再搭场景
 /** 一句话开拍：建好影片，把这句话当成第一句回答交给对话 */
-async function shoot(text) { const v = text ? await waiting('正在听你想拍什么…', post('/start', { text })) : await post('/projects', {}); sessionStorage.removeItem('yy_line'); take(v); G.ui = {}; location.hash = `#/p/${v.id}/${text ? 'story' : 'type'}` }
+async function shoot(text) {
+  const here = place(), n = [...text].length; if (n > 20000) return toast(`一次最多两万字，现在有 ${n.toLocaleString()} 个字，请分几次来。`, true)
+  // 对话里一次最多八千字；更长的建好影片，放进“粘贴长文”里一项项核对
+  const long = n > 8000, v = text && !long ? await waiting('正在听你想拍什么…', post('/start', { text })) : await post('/projects', {})
+  sessionStorage.removeItem('yy_line'); if (long) jot('paste', text, v.id); enter(v, long ? 'paste' : text ? 'story' : 'type', here)
+}
+const place = () => location.hash.replace(/^#\/?/, '')
+/** 新建好的影片，直接进去。等的这会儿人已经去了别的地方，就只说一声 */
+const enter = (v, step, here) => { const to = `#/p/${v.id}/${step}`; if (place() !== here) return toast(`《${v.doc.title}》建好了。`, false, ['去看看', () => (location.hash = to)]); openFilm(v); G.ui = {}; location.hash = to }
 // 管理员的首页输入框有三种用法，去处不同，入口只有这一个
 const MODES = [['film', '拍一部影片', '开拍', LINES, (t) => shoot(t)], ['shot', '拍一个镜头', '拍这个', ['黎明时分，一只狐狸走过结冰的湖面', '镜头慢慢推近，她在雨里回过头'], (t) => studio.give('create', t && { idea: t })], ['chat', '交给助手', '交给它', ['把上周拍的几个镜头剪成一条 30 秒的预告', '照这个角色再拍三个不同天气的镜头'], (t) => studio.give('chat', t && { text: t })]]
 const MINE = [MODES[0], ['chat', '交给助手', '交给它', ['拍一条 30 秒的咖啡店短片，暖一点', '把我上一部影片另存一份竖屏版'], (t) => mate.give(t)]]
 function ways() {
-  const MODE = G.me.admin ? MODES : MINE, box = h('div', { class: 'ways' }), draw = (k) => { const m = MODE.find((x) => x[0] === k), old = box.querySelector('input')?.value; G.ui.way = k; box.replaceChildren(chips(MODE.map((x) => [x[0], x[1]]), k, draw), say(m[4], m[3], m[2])); if (old) box.querySelector('input').value = old }
+  const MODE = G.me.admin ? MODES : MINE, box = h('div', { class: 'ways' }), draw = (k) => { const m = MODE.find((x) => x[0] === k), old = box.querySelector('textarea')?.value; if (old !== undefined) sessionStorage.yy_line = old; G.ui.way = k; box.replaceChildren(chips(MODE.map((x) => [x[0], x[1]]), k, draw), say(k === 'film' ? m[4] : async (t) => { await m[4](t); const b = box.querySelector('textarea'); if (b) { b.value = ''; b.dispatchEvent(new Event('input')); sessionStorage.removeItem('yy_line') } }, m[3], m[2])) }
   draw(MODE.some((m) => m[0] === G.ui.way) ? G.ui.way : 'film'); return box
 }
 function say(go, LINE = LINES, label = '开拍') {
-  const i = h('input', { type: 'text', maxlength: 200, 'aria-label': '写一句话开始', placeholder: LINE[0], value: sessionStorage.yy_line || '', autocomplete: 'off' }); let n = 0
-  const t = setInterval(() => { if (!i.isConnected) return clearInterval(t); if (!i.value) i.placeholder = LINE[++n % LINE.length] }, 4200)
-  return h('form', { class: 'say', onsubmit: (e) => { e.preventDefault(); act(() => go(i.value.trim()))(e) } }, i, h('button', { class: 'btn p' }, label))
+  // 一句话、整段故事、写好的脚本都行：写多了往下长，换行照样留着。打到一半去了别处，回来还在
+  const i = h('textarea', { rows: 1, 'aria-label': '写一句话开始', placeholder: LINE[0], value: sessionStorage.yy_line || '', autocomplete: 'off', enterkeyhint: 'go', oninput: () => { sessionStorage.yy_line = i.value; grow() }, onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); f.requestSubmit() } } }); let n = 0
+  const f = h('form', { class: 'say', onsubmit: (e) => { e.preventDefault(); act(async () => { const x = i.value.trim(); await go(x) })(e) } }, i, h('button', { class: 'btn p' }, label)), grow = () => { i.style.height = ''; f.classList.remove('tall'); const tall = i.scrollHeight > i.clientHeight + 4 || i.value.includes('\n'); f.classList.toggle('tall', tall); if (tall) i.style.height = `${Math.min(innerHeight * 0.34, i.scrollHeight)}px` }
+  const t = setInterval(() => { if (!i.isConnected) return clearInterval(t); if (!i.value) i.placeholder = LINE[++n % LINE.length] }, 4200); requestAnimationFrame(() => i.value && grow()); return f
 }
 /** 大标题逐字升起；句末标点往外挂，看起来才真正居中 */
 const rise = (...rows) => { let n = 0; return rows.map((r) => h('span', { class: 'ln', 'aria-hidden': 'true' }, [...r].map((c) => h('span', { class: '，。？'.includes(c) ? 'c hang' : 'c' }, h('i', { style: `--n:${n++}` }, c))))) }
@@ -87,7 +96,7 @@ const rise = (...rows) => { let n = 0; return rows.map((r) => h('span', { class:
 const cue = (els) => { const io = new IntersectionObserver((l) => l.forEach((e) => { if (e.isIntersecting) { e.target.classList.add('risen'); io.unobserve(e.target) } }), { threshold: 0.45 }); els.forEach((e) => io.observe(e)) }
 const LINK = [['先看见它', '挑画风，定角色，选场景。每一帧都能单独改，改动会牵连哪些镜头，也会先告诉你。'], ['再让它动起来', '看清费用再确认生成。哪一段不满意，就只重做那一段，其余的留着。'], [['声音、字幕、剪辑，', '都在这里'], '电脑上开头，手机上接着做。做完导出成片，还能另存一份竖屏版。']]
 function landing() {
-  const go = async (x) => { if (x) sessionStorage.yy_line = x; location.hash = '#/login' }, cv = h('canvas', { class: 'sky', 'aria-hidden': 'true' })
+  const go = async (x) => { if (x) { sessionStorage.yy_line = x; sessionStorage.yy_go = 1 } location.hash = '#/login' }, cv = h('canvas', { class: 'sky', 'aria-hidden': 'true' })
   const acts = [h('section', { class: 'act first' }, h('h1', { class: 'title rise risen', 'aria-label': '一句话，拍成一部电影。' }, rise('一句话，', '拍成一部电影。')), h('p', { class: 'lead' }, '写下一个念头。分镜、画面、配音和剪辑，一路做到成片。'), say(go)), ...LINK.map(([a, b], i) => h('section', { class: `act side s${i}` }, h('div', {}, h('h2', { class: 'title rise', 'aria-label': [a].flat().join('') }, rise(...[a].flat())), h('p', { class: 'lead' }, b)))), h('section', { class: 'act last' }, h('div', {}, h('h2', { class: 'title rise', 'aria-label': '下一部，是你的。' }, rise('下一部，', '是你的。')), btn('开始拍', () => go(''), 'p')))]
   app.className = 'show lp'; app.replaceChildren(cv, h('header', { class: 'top' }, logo(), h('span', { class: 'right' }), h('a', { class: 'btn s p', href: '#/login' }, '登录')), h('main', { class: 'reel' }, acts)); cue(app.querySelectorAll('.act .rise:not(.risen)'))
   // 滚动位置 → 第几幕
@@ -133,8 +142,8 @@ let films2 = null
 async function again() { if (location.hash.length < 3 && films2 && (await films2())) return; const y = scrollY; await route(); scrollTo(0, y) }
 async function home() {
   G.p = null; const at = token, [list, bin] = await Promise.all([get('/projects'), get('/projects?deleted')]); if (at !== token) return; const last = list[0]; noteBusy(list)
-  const open = (p) => { location.hash = `#/p/${p.id}/${p.last_step || 'type'}` }, make = async (b) => { const v = await post('/projects', b); take(v); G.ui = {}; location.hash = `#/p/${v.id}/${b.sample ? 'brief' : 'type'}` }
-  const row = (p) => h('div', { class: 'pick mine' }, h('a', { class: 'go', href: `#/p/${p.id}/${p.last_step || 'type'}` }, p.cover ? alive(img(p.cover, '', '', 640), p.clip) : h('div', { class: 'ph initial', 'aria-hidden': 'true' }, [...p.title][0]), h('div', { class: 'cap' }, p.title), h('p', { class: 'sub' }, [p.type, p.medium, `${sec(p.duration_ms)} 秒`].filter(Boolean).join('　'), h('br'), p.active ? h('span', { class: 'mint' }, `${p.active} 段正在生成`) : `${when(p.updated)}${p.last_device ? `在${p.last_device}上编辑` : ''}`)), ib('trash', '移到回收站', async () => { await api('DELETE', `/projects/${p.id}`); home(); toast(`《${p.title}》已移到回收站。`, false, ['撤销', async () => { await api('DELETE', `/projects/${p.id}?restore`); if (location.hash.length < 3) home() }]) }))
+  const open = (p) => { location.hash = `#/p/${p.id}/${p.last_step || 'type'}` }, make = async (b) => { const here = place(); enter(await post('/projects', b), b.sample ? 'brief' : 'type', here) }, back = () => at === token && home()
+  const row = (p) => h('div', { class: 'pick mine' }, h('a', { class: 'go', href: `#/p/${p.id}/${p.last_step || 'type'}` }, p.cover ? alive(img(p.cover, '', '', 640), p.clip) : h('div', { class: 'ph initial', 'aria-hidden': 'true' }, [...p.title][0]), h('div', { class: 'cap' }, p.title), h('p', { class: 'sub' }, [p.type, p.medium, `${sec(p.duration_ms)} 秒`].filter(Boolean).join('　'), h('br'), p.active ? h('span', { class: 'mint' }, `${p.active} 段正在生成`) : `${when(p.updated)}${p.last_device ? `在${p.last_device}上编辑` : ''}`)), ib('trash', '移到回收站', async () => { await api('DELETE', `/projects/${p.id}`); back(); toast(`《${p.title}》已移到回收站。`, false, ['撤销', async () => { await api('DELETE', `/projects/${p.id}?restore`); if (location.hash.length < 3) home() }]) }))
   const cv = h('canvas', { class: 'sky', 'aria-hidden': 'true' }), hero = h('section', { class: 'hero' }, cv, h('div', { class: 'in' }, h('h1', { class: 'title rise risen', 'aria-label': '今天拍什么？' }, rise('今天拍什么？')), ways(), last && h('div', { class: 'resume' }, h('span', { class: 'dim' }, `上次做到《${last.title}》`), btn('接着做', () => open(last), 's'))))
   let rest = null; const every = () => { films.dataset.all = 1; films.replaceChildren(...list.map(row)); $('main h2.title').textContent = '我的影片'; seek.hidden = false; rest.remove() }
   const admin = G.me.admin, films = h('div', { class: 'grid' }, list.slice(0, admin ? 6 : undefined).map(row)), wait = h('div', { hidden: true })
@@ -149,24 +158,24 @@ async function home() {
 let binShown = 24
 async function bin() {
   const at = token, l = await get('/projects?deleted'); if (at !== token) return
-  const kill = async (list) => { if (!(await confirm(list.length > 1 ? `彻底删除这 ${list.length} 部影片？` : `彻底删除《${list[0].title}》？`, '影片、历史版本、素材和导出的成片都会从服务器删掉，不能恢复。', '彻底删除'))) return; let bad = 0; for (const p of list) await api('DELETE', `/projects/${p.id}?purge`).catch((e) => { bad++; toast(`《${p.title}》没有删掉：${e.message}`, true) }); if (bad < list.length) toast('已彻底删除。'); bin() }
+  const kill = async (list) => { if (!(await confirm(list.length > 1 ? `彻底删除这 ${list.length} 部影片？` : `彻底删除《${list[0].title}》？`, '影片、历史版本、素材和导出的成片都会从服务器删掉，不能恢复。', '彻底删除'))) return; let bad = 0; for (const p of list) await api('DELETE', `/projects/${p.id}?purge`).catch((e) => { bad++; toast(`《${p.title}》没有删掉：${e.message}`, true) }); if (bad < list.length) toast('已彻底删除。'); if (at === token) bin() }
   const grid = h('div', { class: 'grid' }), more = h('p', { style: 'margin-top:28px;text-align:center' })
   shell('回收站', [h('div', { class: 'head' }, h('h1', {}, '回收站'), l.length > 1 && btn('清空回收站', () => kill(l))), !l.length ? h('div', { class: 'blank' }, h('p', {}, '回收站是空的'), h('span', {}, '在首页移走的影片会放在这里，可以随时恢复。'), h('a', { class: 'btn', href: '#/' }, '回到首页')) : [h('p', { class: 'dim', style: 'margin:-12px 0 24px' }, '影片会一直留在这里，直到你恢复或彻底删除。'), grid, more]])
   // 一次放 24 部，多的往下再要：几百部一口气铺开，页面又长又慢
-  function draw() { grid.replaceChildren(...l.slice(0, binShown).map((p) => h('div', { class: 'pick mine still' }, p.cover ? img(p.cover, '', '', 640) : h('div', { class: 'ph initial', 'aria-hidden': 'true' }, [...p.title][0]), h('div', { class: 'cap' }, p.title), h('p', { class: 'sub' }, `${when(p.updated)}移走`), h('div', { class: 'flex' }, btn('恢复', async () => { await api('DELETE', `/projects/${p.id}?restore`); toast(`《${p.title}》已恢复。`, false, ['打开', () => (location.hash = `#/p/${p.id}/${p.last_step || 'type'}`)]); bin() }, 's'), btn('彻底删除', () => kill([p]), 's'))))); more.replaceChildren(l.length > binShown ? btn(`再显示 ${Math.min(24, l.length - binShown)} 部（共 ${l.length} 部）`, () => { binShown += 24; draw() }) : '') }
+  function draw() { grid.replaceChildren(...l.slice(0, binShown).map((p) => h('div', { class: 'pick mine still' }, p.cover ? img(p.cover, '', '', 640) : h('div', { class: 'ph initial', 'aria-hidden': 'true' }, [...p.title][0]), h('div', { class: 'cap' }, p.title), h('p', { class: 'sub' }, `${when(p.updated)}移走`), h('div', { class: 'flex' }, btn('恢复', async () => { await api('DELETE', `/projects/${p.id}?restore`); toast(`《${p.title}》已恢复。`, false, ['打开', () => (location.hash = `#/p/${p.id}/${p.last_step || 'type'}`)]); if (at === token) bin() }, 's'), btn('彻底删除', () => kill([p]), 's'))))); more.replaceChildren(l.length > binShown ? btn(`再显示 ${Math.min(24, l.length - binShown)} 部（共 ${l.length} 部）`, () => { binShown += 24; draw() }) : '') }
   draw()
 }
 
 // ---------- 项目 ----------
-const versions = async () => { await flush(); const l = await get(`/projects/${G.p.id}/versions`); await modal('版本', (close) => h('div', {}, h('p', { class: 'dim' }, `正在编辑第 ${G.p.version} 版。恢复旧版前，会先把现在的内容存下来。`), l.map((v) => h('div', { class: 'kv' }, h('span', { style: 'color:var(--text)' }, `第 ${v.version} 版　${v.note}`), h('span', {}, h('span', { class: 'dim small' }, when(v.at) + '　'), link('恢复', async () => { take(await post(`/projects/${G.p.id}/versions/${v.version}/restore`)); close(); route(); toast('已恢复。') })))), !l.length && h('p', {}, '还没有保存过版本。')), [['关闭', null], [`存为第 ${G.p.version} 版`, async () => { take(await post(`/projects/${G.p.id}/versions`, { note: '手动保存' })); toast('已保存。'); route() }, 'p']]) }
+const versions = async () => { await flush(); const l = await get(`/projects/${G.p.id}/versions`); await modal('版本', (close) => h('div', {}, h('p', { class: 'dim' }, `正在编辑第 ${G.p.version} 版。恢复旧版前，会先把现在的内容存下来。`), l.map((v) => h('div', { class: 'kv' }, h('span', { style: 'color:var(--text)' }, `第 ${v.version} 版　${v.note}`), h('span', {}, h('span', { class: 'dim small' }, when(v.at) + '　'), link('恢复', async () => { const id = G.p.id, x = await post(`/projects/${id}/versions/${v.version}/restore`); take(x); close(); if (G.p?.id === id) { route(); toast('已恢复。') } })))), !l.length && h('p', {}, '还没有保存过版本。')), [['关闭', null], [`存为第 ${G.p.version} 版`, async () => { take(await post(`/projects/${G.p.id}/versions`, { note: '手动保存' })); toast('已保存。'); route() }, 'p']]) }
 /** 另存一份：接着在新的那份里做，步骤不变 */
-const copyFilm = async () => { await flush(); const step = G.p.doc.last_step || 'type', n = await post(`/projects/${G.p.id}/fork`, {}); location.hash = `#/p/${n.id}/${step}`; toast('已另存一份，原片没有改动。') }
+const copyFilm = async () => { await flush(); const here = place(), step = G.p.doc.last_step || 'type', n = await post(`/projects/${G.p.id}/fork`, {}), go = () => { location.hash = `#/p/${n.id}/${step}` }, off = place() !== here; if (!off) go(); toast(`已另存一份，原片没有改动。${G.p?.doc.timeline.length ? '做好的视频、配音和粗剪也在新的那份里。' : ''}`, false, off ? ['去看看', go] : null) }
 async function materials() {
   await flush(); const l = await get(`/projects/${G.p.id}/assets`)
   const drop = async (a, close) => {
     const u = await api('DELETE', `/assets/${a.id}`)
     if (!(await confirm('删除这个素材？', h('div', {}, u.used.length ? [banner('下面这些地方正在使用，删除后会空出来。', true), u.used.map((x) => kv(x.title, x.where.join('；')))] : h('p', {}, '没有地方在使用。'), h('p', { class: 'dim' }, '文件会从服务器删除，不能恢复。已经导出的成片不受影响。')), '删除'))) return
-    await api('DELETE', `/assets/${a.id}?confirm`); take(await get(`/projects/${G.p.id}`)); close(); route(); materials()
+    const id = G.p.id; await api('DELETE', `/assets/${a.id}?confirm`); if (G.p?.id !== id) return; take(await get(`/projects/${id}`)); close(); if (G.p?.id !== id) return; route(); materials()
   }
   const size = (n) => (n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`), KIND = { image: '图片', clip: '视频', audio: '声音' }
   const see = (a) => (a.kind === 'image' ? img(a.id, a.name) : a.kind === 'clip' ? h('video', { src: `${src(a.id)}#t=0.1`, controls: true, preload: 'metadata', playsinline: true }) : h('audio', { src: src(a.id), controls: true, preload: 'none' }))
@@ -184,34 +193,42 @@ async function materials() {
 const small = (p) => (p[0] === '/' ? p : `/img/md/${p}.webp`), big = (p) => (/^(\/|ast_|lib:)/.test(p) ? p : 'lib:' + p)
 async function project(id, step) {
   const my = token
-  if (G.p?.id !== id) { await leave(); G.ui = {}; app.replaceChildren(loading()); take(await get(`/projects/${id}`)); if (my !== token) return; resume(id) }
+  if (G.p?.id !== id) {
+    await leave(); if (my !== token) return
+    // 上一部已经存好，从这里起它就关上了：这会儿才做完的东西不会写进新打开的这一部
+    G.p = G.d = null; G.ui = {}; delete app.dataset.step; app.replaceChildren(loading())
+    const v = await get(`/projects/${id}`); if (my !== token) return; openFilm(v); resume(id)
+  }
   // 没写步骤或写错了：回到上次做到的那一步，地址也改对
   if (!STEP[step]) { step = STEP[G.p.doc.last_step] ? G.p.doc.last_step : 'type'; history.replaceState(null, '', `#/p/${id}/${step}`) }
   const d = G.p.doc; if (d.last_step !== step && step !== 'quote') save({ last_step: step, last_device: device() }, 1500)
   let ex = null, dv = null
   const probe = NEEDS[step] || {}
-  if (probe.extra || probe.derive) { if (app.dataset.step !== step) { const m = $('main'); if (m) m.replaceChildren(loading()) } ;[dv, ex] = await Promise.all([probe.derive ? derive() : null, probe.extra ? probe.extra() : null]); if (my !== token) return }
-  const v = STEP[step](dv, ex), t = tabOf(step), same = app.dataset.step === step + id, y = same ? scrollY : 0, chat = $('.chatlog')?.scrollTop
+  if (probe.extra || probe.derive) { if (app.dataset.step !== step + id) { const m = $('main'); if (m) m.replaceChildren(loading()) } ;[dv, ex] = await Promise.all([probe.derive ? derive() : null, probe.extra ? probe.extra() : null]); if (my !== token) return }
+  await settled(); if (my !== token) return // 拼音选到一半，等它落定再换
+  const v = STEP[step](dv, ex), t = tabOf(step), same = app.dataset.step === step + id, y = same ? scrollY : 0, log0 = same && $('.chatlog'), logY = log0 && log0.scrollHeight - log0.scrollTop - log0.clientHeight > 60 ? log0.scrollTop : 1e9
   const sts = [h('span', { class: 'state', role: 'status' }), h('span', { class: 'state' })], [st, st2] = sts
   const foot = h('footer', { class: 'bar' }, h('span', { class: 'st' }, v.status || ''), v.more && btn(v.more[0], v.more[1]), v.back && btn(v.back[0], v.back[1]), v.next && h('button', { class: 'btn p', type: 'button', disabled: v.next[2], title: matchMedia('(hover:hover)').matches ? `也可以按 ${HOTKEY}` : null, onclick: act(v.next[1]) }, v.next[0]))
   const first = (i) => TABS[i][1]()[0][0]
   const href = (i) => `#/p/${id}/${i === 1 ? 'shots' : i === 2 && G.ui.job ? 'progress' : first(i)}`, more = () => mainMenu([['保存与恢复版本', versions], ['本片素材', materials], ['另存一份', copyFilm]])
   const lay = LAY[step] || '', inspY = same ? $('.insp')?.scrollTop || 0 : 0
+  const unfolded = same ? [...app.querySelectorAll('main details[open]>summary')].map((e) => e.textContent) : []
   const back = holdFocus()
   const railY = $('.rail .list')?.scrollTop || 0
   // 换步骤走整页转场（见 turn）；同一步里的重画直接换，不动画
-  const turned = !same && canTurn()
+  const turned = !same && canTurn(); fresh(true)
   await turn(turned, () => {
     if (my !== token) return
-    app.replaceChildren(h('div', { class: `work ${lay}`, 'data-tall': ((w, t) => t > w)(...String(d.aspect || '16:9').split(':').map(Number)) ? '1' : null, style: `--mood:url(${small((find(G.cat.catalog.styles, d.style_id) || find(G.cat.catalog.mediums, d.medium) || {}).img || 'cover')})` }, rail(d, id, t, step, href, st2, more()), h('header', { class: 'top' }, logo(), h('span', { class: 'dim slash' }, '/'), h('input', { class: 'ptitle', value: d.title, 'aria-label': '片名', maxlength: 60, onchange: rename }), h('nav', { class: 'tabs' }, TABS.map((x, i) => h('a', { href: href(i), 'aria-current': i === t ? 'page' : null }, x[0]))), st, talkTo(true), allBtn(), more()), h('div', { class: 'steps' }, TABS[t][1]().map(([k, n]) => h('a', { href: `#/p/${id}/${k}`, 'aria-current': k === step ? 'step' : null }, n))), h('main', lay === 'scene' ? { 'data-depth': '' } : {}, h('div', { class: 'head' }, h('h1', { class: v.title[0] === '“' ? 'q' : '' }, v.title), v.head), lay === 'scene' && backdrop(step, d), v.body), foot))
+    app.replaceChildren(h('div', { class: `work ${lay}`, 'data-tall': ((w, t) => t > w)(...String(d.aspect || '16:9').split(':').map(Number)) ? '1' : null, style: `--mood:url(${small((find(G.cat.catalog.styles, d.style_id) || find(G.cat.catalog.mediums, d.medium) || {}).img || 'cover')})` }, rail(d, id, t, step, href, st2, more()), h('header', { class: 'top' }, logo(), h('span', { class: 'dim slash' }, '/'), h('input', { class: 'ptitle', value: d.title, 'aria-label': '片名', maxlength: 60, onchange: rename }), h('nav', { class: 'tabs' }, TABS.map((x, i) => h('a', { href: href(i), 'aria-current': i === t ? 'page' : null }, x[0]))), st, talkTo(true), allBtn(), more()), h('div', { class: 'steps' }, TABS[t][1]().map(([k, n]) => h('a', { href: `#/p/${id}/${k}`, 'aria-current': k === step ? 'step' : null }, n))), h('main', lay === 'scene' ? { 'data-depth': '' } : {}, h('div', { class: 'head' }, h('h1', { class: v.title[0] === '“' ? 'q' : '' }, v.title), v.head && h('div', { class: 'ops' }, v.head)), lay === 'scene' && backdrop(step, d), v.body), foot))
     const two = lay.startsWith('split') && [...$('main').children].find((e) => e.matches('.g12,.g21,.g2')); if (two) { const i = lay.endsWith('rev') ? two.firstElementChild : two.lastElementChild; i.classList.add('insp'); i.scrollTop = inspY } else if (lay.startsWith('split')) $('.work').className = 'work'
     app.className = 'hastabs'; app.dataset.step = step + id; if (!same && !turned && !matchMedia('(prefers-reduced-motion:reduce)').matches) $('main').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' })
     onStatus((s) => { for (const e of sts) if (e.isConnected || !e.dataset.on) { e.dataset.on = 1; e.dataset.s = s; e.replaceChildren(h('b', {}, s === 'saving' ? h('i', { class: 'pulse' }) : icon(s === 'ok' ? 'check' : 'alert', 14)), h('span', {}, { ok: '草稿已保存', saving: '正在保存', bad: '还没保存，正在重试' }[s])) } })
     if (lay === 'scene') $('main>.grid .on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
-    back(); scrollTo(0, y); const rn = $('.rail .list'); if (rn) { rn.scrollTop = railY; $('.rail [aria-current=step]')?.scrollIntoView({ block: 'nearest' }) } const log = $('.chatlog'); if (log) log.scrollTop = 1e9; $('.steps [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); document.title = `${v.title} · ${d.title}`
+    for (const e of app.querySelectorAll('main details>summary')) if (unfolded.includes(e.textContent)) e.parentElement.open = true // 展开着的那几处，重画以后还展开
+    back(); scrollTo(0, y); const rn = $('.rail .list'); if (rn) { rn.scrollTop = railY; $('.rail [aria-current=step]')?.scrollIntoView({ block: 'nearest' }) } const log = $('.chatlog'); if (log) log.scrollTop = logY; const bar = $('.steps'), cur = bar?.querySelector('[aria-current]'); if (cur) bar.scrollLeft += cur.getBoundingClientRect().left - bar.getBoundingClientRect().left - (bar.clientWidth - cur.offsetWidth) / 2 /* 只挪这一条，整页不动 */; document.title = `${v.title} · ${d.title}`
   })
-  if (my !== token) return
-  clearTimeout(poll); if (v.poll) poll = setTimeout(() => { if (!$('dialog[open]')) route(); else poll = setTimeout(route, 3000) }, v.poll)
+  if (my !== token) return; showMark()
+  clearTimeout(poll); if (v.poll) poll = setTimeout(() => refresh(true), v.poll)
 }
 /** 换步骤时的转场：左栏和操作坞原地不动，画布旧的退后变虚、新的从近处落定（样式见 app.css 的 view-transition）。
  *  只在电脑上、浏览器支持、没有要求减少动态效果时用；别的情况直接换 */
@@ -256,7 +273,7 @@ function backdrop(step, d) {
 }
 // 每一步要先取的数据
 const P = (x) => () => get(`/projects/${G.p.id}/${x}`)
-const NEEDS = { ending: { derive: 1 }, scenes: { derive: 1 }, fight: { derive: 1 }, lines: { derive: 1, extra: async () => ({ voices: (G.voices ||= await get('/voices').catch(() => ({ voices: [] }))) }) }, brief: { derive: 1 }, timing: { derive: 1 }, shots: { derive: 1 }, prompts: { derive: 1 }, models: { derive: 1, extra: async () => { const [m, jobs] = await Promise.all([P('models')(), P('jobs')()]); return { ...m, jobs } } }, progress: { extra: P('jobs') }, cut: { derive: 1 }, sound: { derive: 1, extra: () => get('/audio-ready').catch(() => ({})) }, export: { derive: 1, extra: P('exports') } }
+const NEEDS = { ending: { derive: 1 }, scenes: { derive: 1 }, fight: { derive: 1 }, lines: { derive: 1, extra: async () => ({ voices: await voiceList() }) }, brief: { derive: 1, extra: () => (G.p.doc.shots.length ? false : llm()) }, timing: { derive: 1 }, shots: { derive: 1 }, prompts: { derive: 1 }, models: { derive: 1, extra: async () => { const [m, jobs] = await Promise.all([P('models')(), P('jobs')()]); return { ...m, jobs } } }, progress: { extra: P('jobs') }, cut: { derive: 1 }, sound: { derive: 1, extra: () => get('/audio-ready').catch(() => ({})) }, export: { derive: 1, extra: P('exports') } }
 
 // ---------- 设置与管理 ----------
 /** 改自己的密码，或由管理员替成员重设 */
@@ -272,7 +289,7 @@ async function renameUser(u) {
 async function pickModels(title, list, val) {
   let v = [...(val || [])], q = ''; const box = h('div', { style: 'max-height:52vh;overflow:auto' })
   const many = list.length > 6
-  const draw = () => { const l = list.filter((m) => !q || (m.name + m.id).toLowerCase().includes(q)); box.replaceChildren(...(l.length ? l.map((m) => h('button', { type: 'button', role: 'checkbox', 'aria-checked': String(v.includes(m.id)), class: 'row pickm' + (v.includes(m.id) ? ' on' : ''), title: m.id, onclick: () => { v = v.includes(m.id) ? v.filter((x) => x !== m.id) : [...v, m.id]; draw() } }, h('i', { class: 'dot sq', 'aria-hidden': 'true' }), h('span', {}, m.name, h('span', { class: 'dim small' }, m.note || m.id)), m.cost > 0 && h('span', { class: 'hint' }, `基础价 ${m.cost}`))) : [h('p', { class: 'dim', style: 'margin:18px 2px' }, list.length ? '没有名字对得上的模型。' : '中转站里还没有这一类模型。')])) }
+  const draw = () => { const l = list.filter((m) => !q || (m.name + m.id).toLowerCase().includes(q)); box.replaceChildren(...(l.length ? l.map((m) => h('button', { type: 'button', role: 'checkbox', 'aria-checked': String(v.includes(m.id)), class: 'row pickm' + (v.includes(m.id) ? ' on' : ''), title: m.id, onclick: () => { v = v.includes(m.id) ? v.filter((x) => x !== m.id) : [...v, m.id]; draw() } }, h('i', { class: 'dot sq', 'aria-hidden': 'true' }), h('span', {}, m.name, h('span', { class: 'dim small' }, m.note || m.id)), m.cost && h('span', { class: 'hint' }, m.cost))) : [h('p', { class: 'dim', style: 'margin:18px 2px' }, list.length ? '没有名字对得上的模型。' : '中转站里还没有这一类模型。')])) }
   draw(); return await modal(`选${title}模型`, h('div', {}, many && h('input', { type: 'search', placeholder: '搜索模型', 'aria-label': '搜索模型', style: 'margin-bottom:10px', oninput: (e) => { q = e.target.value.trim().toLowerCase(); draw() } }), box, h('p', { class: 'dim small', style: 'margin:12px 2px 0' }, '可以选几个，生成时再从里面挑。')), [['取消', null], ['确定', () => { val.splice(0, val.length, ...v); return true }, 'p']], many)
 }
 // 工作室那几项里，按用途列的（其余是按模型名列的）
@@ -284,21 +301,24 @@ function liveBox() {
   const load = async () => { try { lv = await get('/live') } catch { return } if (was && !box.isConnected) return; was = true; tier ||= lv.tier || ''; draw(); clearTimeout(timer); const busy = lv.queued + lv.running > 0; if (busy) timer = setTimeout(load, 4000); if (busy || box.dataset.busy) get('/me').then((m) => syncLive(m.live), () => {}); box.dataset.busy = busy ? '1' : '' }
   const send = async (m, path, body) => { lv = await api(m, path, body); load() }
   const each = () => (lv.tiers.find((t) => t.id === tier) || { each: lv.each }).each
+  /** 按页面上写的这个价去做；价格刚变过的话服务端不会开始，把新价格取回来再让人看一遍 */
+  const start = (what, e, t) => send('POST', '/live', { ...what, tier: t, each: e ?? undefined }).catch((x) => { if (x.code === 'price') load(); throw x })
   // 逐张查看：每张图现在的样子（有短片的会自己放），哪张动得不满意就单独重做
-  const redo = async (it) => { const e = each(); if (await confirm(it.v ? '重做这一张？' : '做这一张？', `${e != null ? `约 ${e} 积分` : '价格以中转站结算为准'}，由中转站扣除。${it.v ? '新的做好以后才会换掉现在这一段。' : ''}`, it.v ? '重做' : '开始做')) await send('POST', '/live', { names: [it.name], tier }) }
+  const redo = async (it) => { const e = each(), t = tier; if (await confirm(it.v ? '重做这一张？' : '做这一张？', `${it.unsure ? `上一次可能已经扣了积分，${ASK()}。` : ''}${e != null ? `约 ${e} 积分` : '价格以中转站结算为准'}，由中转站扣除。${it.v ? '新的做好以后才会换掉现在这一段。' : ''}`, it.v ? '重做' : '开始做')) await start({ names: [it.name] }, e, t) }
   const fill = () => grid.replaceChildren(...lv.items.map((it) => h('div', { class: 'lv-tile' }, h('img', { src: `/img/md/${it.name}.webp`, alt: '', loading: 'lazy', 'data-live': it.v ? `/live/${it.name}.s.mp4?v=${it.v}` : null, 'data-live-loop': it.v ? '' : null }),
-    (it.st || !it.v) && h('span', { class: 'tag', title: it.error || null }, { running: '正在做', queued: '排队中', failed: '没做成' }[it.st] || '还没做'), !lv.why && !['running', 'queued'].includes(it.st) && btn(it.v ? '重做' : '做这一张', () => redo(it), 's'))))
+    (it.st || !it.v) && h('span', { class: 'tag', title: it.error || null }, { running: '正在做', queued: '排队中', failed: it.unsure ? '要先核对' : '没做成' }[it.st] || '还没做'), !lv.why && !['running', 'queued'].includes(it.st) && btn(it.v ? '重做' : '做这一张', () => redo(it), 's'))))
   const draw = () => {
     fill()
+    const bad = lv.failed.filter((x) => !x.unsure), odd = lv.failed.filter((x) => x.unsure)
     const busy = lv.queued + lv.running > 0, price = h('span', {}), cost = () => price.replaceChildren(each() != null ? `每段约 ${each()} 积分` : '以中转站结算为准')
-    const make = (which, n) => async () => { const e = each(); if (await confirm(`做 ${n} 段短片？`, `用 ${lv.model}${tier ? `（${tier}）` : ''}，照着每张图生成一段。${e != null ? `每段约 ${e} 积分，共约 ${Math.round(e * n * 100) / 100} 积分` : '价格以中转站结算为准'}，由中转站扣除。做的时候可以离开这个页面。`, '开始做')) await send('POST', '/live', { which, tier }) }
+    const make = (which, n) => async () => { const e = each(), t = tier; if (await confirm(`做 ${n} 段短片？`, `用 ${lv.model}${t ? `（${t}）` : ''}，照着每张图生成一段。${e != null ? `每段约 ${e} 积分，共约 ${Math.round(e * n * 100) / 100} 积分` : '价格以中转站结算为准'}，由中转站扣除。做的时候可以离开这个页面。`, '开始做')) await start({ which }, e, t) }
     // replaceChildren 会把 false、null 当成字写到页面上，所以先滤掉没有的那几行
     box.replaceChildren(...[h('h2', {}, '活的画面'), h('p', { class: 'dim' }, '首页的画面墙、挑类型和画风的卡片和它们铺满整屏的背景，可以各配一段几秒的短片：由中转站里的视频模型照着原图生成，做好以后这些地方就是会动的画面，所有访客都看得到。'),
       kv('已经做好', `${lv.ready} / ${lv.total} 张`), busy && kv('正在做', [lv.running && `${lv.running} 段在中转站`, lv.queued && `${lv.queued} 段排队`].filter(Boolean).join('，')), lv.model && kv('用的模型', lv.model),
       lv.model && lv.tiers.length > 1 && h('div', { class: 'kv' }, h('span', {}, '清晰度'), select(lv.tiers.map((t) => [t.id, t.id === '720p' ? '720p（铺满整屏也清楚）' : t.id]), tier, (x) => { tier = x; cost() }, '', '短片清晰度')), lv.model && (cost(), kv('价格', price)),
-      lv.why && h('p', { class: 'dim small', style: 'margin-top:12px' }, lv.why), lv.failed.length > 0 && h('p', { class: 'oops' }, `${lv.failed.length} 张没做成：${lv.failed[0].error}`),
+      lv.why && h('p', { class: 'dim small', style: 'margin-top:12px' }, lv.why), odd.length > 0 && h('p', { class: 'oops' }, `${odd.length} 张要先核对积分：${odd[0].error}成批做的时候会跳过，核对过了在“逐张查看”里单独做。`), bad.length > 0 && h('p', { class: 'oops' }, `${bad.length} 张没做成：${bad[0].error}`),
       h('div', { class: 'flex', style: 'margin-top:14px' }, !lv.why && !busy && lv.ready === 0 && lv.todo.wall > 1 && btn('先做一张看看', make('one', 1), 'p'), !lv.why && lv.todo.wall > 0 && btn(`做首页的 ${lv.todo.wall} 张`, make('wall', lv.todo.wall), !busy && lv.ready === 0 && lv.todo.wall > 1 ? '' : 'p'), !lv.why && lv.todo.all > lv.todo.wall && btn(lv.todo.wall ? `全部 ${lv.todo.all} 张` : `做剩下的 ${lv.todo.all} 张`, make('all', lv.todo.all), lv.todo.wall ? '' : 'p'),
-        !lv.why && lv.failed.length > 0 && btn('重做没成的', () => send('POST', '/live', { which: 'failed', tier })), lv.queued > 0 && btn('排队的不做了', () => send('DELETE', '/live')),
+        !lv.why && bad.length > 0 && btn('重做没成的', make('failed', bad.length)), lv.queued > 0 && btn('排队的不做了', () => send('DELETE', '/live')),
         btn('逐张查看', () => modal('逐张查看', h('div', {}, h('p', { class: 'dim small', style: 'margin:0 0 12px' }, '有短片的会自己放。哪一张动得不满意，可以单独重做。'), grid), [['关闭', null]], true)),
         lv.ready > 0 && !busy && btn('全部撤掉', async () => { if (await confirm('撤掉所有短片？', '画面会变回静态图。已经花掉的积分不会退回，以后想要得重新做。', '撤掉')) await send('DELETE', '/live?clips') }))].filter(Boolean))
   }
@@ -306,19 +326,20 @@ function liveBox() {
 }
 async function settings() {
   const at = token, [r, me] = await Promise.all([get('/relay'), get('/me')]); if (at !== token || !me.user) return; G.me = me.user; syncLive(me.live)
-  const v = { url: r.url || r.home || '', key: '', public: r.public || '', text: r.text || '', tts: r.tts || '', voices: r.voices || [], videos: r.videos || [], images: r.images || [] }, of = (k) => (r.models || []).filter((m) => m.kind === k), name = (id) => find(r.models, id)?.name || `${id}（中转站已下架）`
-  const put = async (x, m) => { const o = await api('PUT', '/relay', x); toast(m || (o.on ? `已保存，中转站里有 ${o.models.length} 个模型可用。` : '已断开中转站。')); G.voices = null; settings() }
-  const group = (t, k, kind) => h('div', { class: 'pickrow' }, h('h3', {}, t), h('span', { class: v[k].length ? '' : 'dim' }, v[k].map(name).join('、') || '还没有选'), h('button', { class: 'btn s', onclick: async () => { if (await pickModels(t, of(kind), v[k])) await put(v) } }, '更换'))
+  const v = { url: r.url || r.home || '', key: '', public: r.public || '', text: r.text ?? null, tts: r.tts ?? null, voices: r.voices || [], videos: r.videos || [], images: r.images || [] }, of = (k) => (r.models || []).filter((m) => m.kind === k), name = (id) => find(r.models, id)?.name || `${id}（中转站已下架）`
+  const priced = (m) => (m.cost ? `${m.name}　${m.cost}` : m.name)
+  const put = async (x, m) => { const o = await api('PUT', '/relay', x); G.voices = G.llm = null; const auto = [['text', '文本模型'], ['tts', '配音模型']].filter(([k]) => x[k] === null && o[k]).map(([k, n]) => { const m2 = find(o.models, o[k]); return `${n}先用了 ${m2 ? priced(m2) : o[k]}` }); toast((m || (o.on ? `已保存，中转站里有 ${o.models.length} 个模型可用。` : '已断开中转站。')) + (auto.length ? `${auto.join('，')}，不想用可以在下面改成不用。` : '')); if (at === token) settings() }
+  const group = (t, k, kind) => h('div', { class: 'pickrow' }, h('h3', {}, t), h('span', { class: v[k].length ? '' : 'dim' }, v[k].map(name).join('、') || '还没有选'), btn('更换', async () => { if (await pickModels(t, of(kind), v[k])) await put(v) }, 's'))
   const lack = (r.studio || []).filter((x) => !x[1]).map((x) => x[0])
   const account = h('div', { class: 'card' }, h('h2', {}, '账号'), kv('用户名', G.me.name), kv('身份', G.me.admin ? '管理员' : '成员'), kv('可用点数', h('a', { href: '#/points' }, `${G.me.points.toLocaleString()} 点`)), h('div', { class: 'flex', style: 'margin-top:16px' }, btn('修改用户名', () => renameUser(G.me), 's'), btn('修改密码', () => password(G.me), 's')))
   const liveCard = G.me.admin && liveBox()
   if (!G.me.admin) return shell('设置', [h('div', { class: 'head' }, h('h1', {}, '设置')), h('div', { class: 'g2' }, account, h('div', { class: 'card' }, h('h2', {}, '模型服务'), h('p', { class: 'dim' }, r.on ? '视频、生图和配音已经接通，由管理员维护。' : '还没有接通。剧本、分镜、分镜预演、剪辑和导出可以照常使用；想生成视频请联系管理员。')))])
   shell('设置', [h('div', { class: 'head' }, h('h1', {}, '设置')), h('div', { class: 'g2' },
-    h('div', { class: 'card' }, h('h2', {}, '中转站'), h('p', { class: 'dim' }, '视频、生图、配音和文本都走这里，服务器不需要显卡。'), field('中转站地址', v.url, (x) => (v.url = x.trim())), r.balance != null && kv('中转站余额', `${r.balance} 积分`, 'gold'), field(r.has_key ? '密钥（已保存，不改就留空）' : '密钥', '', (x) => (v.key = x.trim()), { type: 'password' }), field('本站公网地址', v.public, (x) => (v.public = x.trim()), { ph: 'https://film.example.com' }), h('p', { class: 'dim small' }, '中转站要从这个地址下载参考图。不填也能用，但只能靠文字生成，不能参考定妆图和分镜图。链接随机生成，三天后删除。'),
+    h('div', { class: 'card' }, h('h2', {}, '中转站'), h('p', { class: 'dim' }, '视频、生图、配音和文本都走这里，服务器不需要显卡。'), field('中转站地址', v.url, (x) => (v.url = x.trim())), r.balance != null && kv('中转站余额', `${r.balance} 积分`, 'gold'), field(r.has_key ? '密钥（已保存，不改就留空）' : '密钥', '', (x) => (v.key = x.trim()), { type: 'password' }), field('本站公网地址', v.public, (x) => (v.public = x.trim()), { ph: 'https://film.example.com' }), h('p', { class: 'dim small' }, '中转站要从这个地址下载参考图。不填也能用，但只能靠文字生成：不能参考定妆图和分镜图，同一个角色每句配音的声音也会有出入。链接随机生成，三天后删除。'),
       h('div', { class: 'flex', style: 'margin-top:14px' }, btn(r.on ? '保存并刷新模型' : '接入', () => { if (!v.url) throw new Error('请先填写中转站地址。'); return put(v) }, 'p'), r.on && btn('断开', async () => { if (await confirm('断开中转站？', '会删除保存的密钥。正在生成的任务会查不到结果，已完成的作品不受影响。', '断开')) await put({ url: '' }) }))),
     r.on ? h('div', { class: 'card' }, h('h2', {}, '选用的模型'), group('视频', 'videos', 'video'), group('生图', 'images', 'image'),
-      h('h3', {}, '文本'), select([['', '不用，按内置规则理解'], ...of('text').map((m) => [m.id, m.name])], v.text, (x) => { v.text = x; act(() => put(v))() }, '', '文本模型'), h('p', { class: 'dim small' }, '用于对话追问、结局和分镜描述。'),
-      h('h3', {}, '配音'), select([['', '不用'], ...of('audio').map((m) => [m.id, m.name])], v.tts, (x) => { v.tts = x; act(() => put(v))() }, '', '配音模型'), v.tts && [field('另外可用的音色名（用顿号分开）', v.voices.join('、'), (x) => (v.voices = x.split(/[、,，]/).map((y) => y.trim()).filter(Boolean))), h('p', { class: 'dim small' }, find(r.models, v.tts)?.voice?.length ? `模型自带：${find(r.models, v.tts).voice.join('、')}` : '中转站没有列出这个模型的音色，可以把知道的音色名填在上面。'), btn('保存音色', () => put(v), 's')]) : h('div', { class: 'card' }, h('h2', {}, '没有接入时'), h('p', { class: 'dim' }, '剧本、分镜、提示词、分镜预演、剪辑和导出都能照常使用。')),
+      h('h3', {}, '文本'), select([['', '不用，按内置规则理解'], ...of('text').map((m) => [m.id, priced(m)])], v.text || '', (x) => { v.text = x; act(() => put(v))() }, '', '文本模型'), h('p', { class: 'dim small' }, '用于对话追问、结局、分镜描述和助手。助手办一件事要调用好几次，步骤多的能到二三十次；按次收费的模型，每次都会扣。', !v.text && of('text').length > 0 && h('b', { class: 'gold' }, '现在没有选，助手用不了。')),
+      h('h3', {}, '配音'), select([['', '不用'], ...of('audio').map((m) => [m.id, priced(m)])], v.tts || '', (x) => { v.tts = x; act(() => put(v))() }, '', '配音模型'), !v.tts && of('audio').length > 0 && h('p', { class: 'dim small' }, h('b', { class: 'gold' }, '现在没有选，影片里的台词配不了音。')), v.tts && [field('另外可用的音色名（用顿号分开）', v.voices.join('、'), (x) => (v.voices = x.split(/[、,，]/).map((y) => y.trim()).filter(Boolean))), h('p', { class: 'dim small' }, find(r.models, v.tts)?.voice?.length ? `模型自带：${find(r.models, v.tts).voice.join('、')}` : '中转站没有列出这个模型的音色，可以把知道的音色名填在上面。'), btn('保存音色', () => put(v), 's')]) : h('div', { class: 'card' }, h('h2', {}, '没有接入时'), h('p', { class: 'dim' }, '剧本、分镜、提示词、分镜预演、剪辑和导出都能照常使用。')),
     account, liveCard,
     h('div', { class: 'card' }, h('h2', {}, '工作室用的模型'), !r.on && h('p', { class: 'dim' }, '接入中转站以后，这里会列出镜头、剪辑、声音、工具和助手各用哪个模型。'), r.on && [h('p', { class: 'dim small' }, '镜头、剪辑、声音、工具和助手都走中转站，用下面这些模型。扣费以中转站为准。'), kv('镜头和图片', (r.studio || []).filter((x) => x[1] && !USE.test(x[0])).map(([a, b]) => (a === b ? a : `${a}（用 ${b}）`).replace(/ /g, '\u00a0')).join('、') || '还没有'), (r.studio || []).filter((x) => x[1] && USE.test(x[0])).map(([a, b]) => kv(a, String(b).replace(/ /g, '\u00a0'))), lack.length > 0 && h('p', { class: 'dim small', style: 'margin-top:16px' }, `中转站里还没有：${lack.join('、')}。在中转站开通后，回来点“保存并刷新模型”。`)]))])
 }
@@ -327,7 +348,7 @@ async function points() {
   const now = new Date().getFullYear(), day = (t) => { const d = new Date(t); return d.toLocaleDateString('zh-CN', { ...(d.getFullYear() === now ? {} : { year: 'numeric' }), month: 'long', day: 'numeric', weekday: 'short' }) }, box = h('div')
   const draw = () => box.replaceChildren(...[...new Set(v.items.map((x) => day(x.at)))].map((d) => h('section', { class: 'ledger' }, h('h2', {}, d), v.items.filter((x) => day(x.at) === d).map((x) => h('div', {}, h('span', {}, x.reason), h('time', {}, new Date(x.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })), h('b', { class: x.delta > 0 ? 'in' : '' }, `${x.delta > 0 ? '+' : '−'}${Math.abs(x.delta).toLocaleString()}`))))), v.more ? h('p', { style: 'margin-top:26px;text-align:center' }, btn('更早的记录', async () => { const m = await get(`/ledger?before=${v.items.at(-1).id}`); v.items.push(...m.items); v.more = m.more; draw() })) : '')
   draw()
-  shell('点数', [h('div', { class: 'purse' }, h('div', {}, h('h1', {}, '可用点数'), h('strong', {}, v.points.toLocaleString())), h('dl', {}, [['累计获得', v.got], ['累计使用', v.used]].map(([k, n]) => h('div', {}, h('dt', {}, k), h('dd', {}, n.toLocaleString()))))), box, h('p', { class: 'dim small', style: 'margin-top:26px' }, '没有生成成功的镜头会自动退回点数。', G.me.admin ? '点数是本站给成员的额度；工作室里写的“积分”由中转站扣，在设置里看余额。' : '点数不够时，请联系管理员添加。')])
+  shell('点数', [h('div', { class: 'purse' }, h('div', {}, h('h1', {}, '可用点数'), h('strong', {}, v.points.toLocaleString())), h('dl', {}, [['累计获得', v.got], ['累计使用', v.used]].map(([k, n]) => h('div', {}, h('dt', {}, k), h('dd', {}, n.toLocaleString()))))), box, h('p', { class: 'dim small', style: 'margin-top:26px' }, '没有做成的会自动退回点数。', G.me.admin ? '点数是本站给成员的额度；工作室里写的“积分”由中转站扣，在设置里看余额。' : '点数不够时，请联系管理员添加。')])
 }
 /** 画风管理：改名称、画面描述、适用形式和封面，或新增自己的画风 */
 async function looks(sel) {
@@ -353,13 +374,13 @@ async function lexicon(sel) {
 // ---------- 路由 ----------
 /** 没有这个页面、没有权限、打不开：说清楚，并给出去处 */
 function nowhere(title, text, retry) {
-  const body = h('div', { class: 'lost' }, h('h1', {}, title), h('p', {}, text), h('div', { class: 'flex' }, retry && btn('再试一次', route), h('a', { class: 'btn p', href: '/#/' }, '回到首页')))
+  const body = h('div', { class: 'lost' }, h('h1', {}, title), h('p', {}, text), h('div', { class: 'flex' }, retry && btn('再试一次', route, 'p'), h('a', { class: retry ? 'btn' : 'btn p', href: '/#/' }, '回到首页')))
   studio.hide(); app.className = ''; delete app.dataset.step; if (G.me) shell(title, body); else { document.title = `${title} · 一语成影`; app.replaceChildren(body) }
 }
 /** 首页的两个去处：上面的输入框，下面的影片列表。人已经在首页时也要有反应 */
 let spot = ''
 const toHome = (at) => { spot = at; if (location.hash.length > 2) location.hash = '#/'; else land() }
-const land = () => { const at = spot; spot = ''; if (at === 'say') { scrollTo({ top: 0, behavior: 'smooth' }); $('.say input')?.focus({ preventScroll: true }) } else if (at === 'films') $('.below')?.scrollIntoView({ behavior: 'smooth' }) }
+const land = () => { const at = spot; spot = ''; if (at === 'say') { scrollTo({ top: 0, behavior: 'smooth' }); $('.say textarea')?.focus({ preventScroll: true }) } else if (at === 'films') $('.below')?.scrollIntoView({ behavior: 'smooth' }) }
 const PAGE = { points, settings, bin, lexicon }, ADMIN = ['studio', 'admin', 'members', 'lexicon']
 setupAll({ steps: () => TABS.map((t) => [t[0], t[1]()]), versions, materials, copyFilm, logout, start: () => toHome('say'), films: () => toHome('films'), load: async (id) => { if (G.p?.id !== id) { location.hash = `#/p/${id}`; for (let i = 0; i < 80 && G.p?.id !== id; i++) await new Promise((r) => setTimeout(r, 100)); if (G.p?.id !== id) throw new Error('这部影片没有打开，请再试一次。') } }, password: () => password(G.me), rename: () => renameUser(G.me), incognito: () => studio.incognito(), mate: () => (G.me.admin ? (location.hash = '#/studio/chat') : mate.toggle(true)) })
 addEventListener('keydown', (e) => { if (studio.allKey(e) && G.me) { e.preventDefault(); all() } }); addEventListener('yy:all', () => all())
@@ -368,13 +389,13 @@ let lastPage = null
 async function route() {
   const my = ++token; let slow = 0
   try {
-    curtain(); clearTimeout(poll); const p = location.hash.slice(2).split('/').filter(Boolean); if (p[0] !== 'studio') studio.hide()
+    curtain(); clearTimeout(poll); fresh(); const p = location.hash.slice(2).split('/').filter(Boolean); if (p[0] !== 'studio') studio.hide()
     if (!['/', '/index.html'].includes(location.pathname)) return nowhere('没有这个页面', '地址可能写错了，或者内容已经移走。')
     if (p[0] === 'login') { if (!G.me) mate.drop(); if (G.me) return void location.replace('#/'); return await login() }
     if (!G.me) {
       const m = await get('/me'); if (my !== token) return; syncLive(m.live)
       if (!m.user) { if (!p.length) { landing(); return void scrollTo(0, 0) } return out() }
-      if (G.uid && G.uid !== m.user.id) { forget(); studio.drop(); mate.drop() } G.cat ||= await get('/catalog'); G.uid = sessionStorage.yy_who = m.user.id; G.me = m.user; mate.wake({ render: again, logout }); if (my !== token) return
+      if (G.uid && G.uid !== m.user.id) { forget(); unpin(); studio.drop(); mate.drop() } G.cat ||= await get('/catalog'); G.uid = sessionStorage.yy_who = m.user.id; G.me = m.user; $('#toast').classList.remove('shut'); mate.wake({ render: again, logout }); if (my !== token) return
       if (dirty()) flush().catch(() => {}) // 登录过期时没存上的改动，回来接着存
     }
     if (p[0] === 'p' && p[1]) return await project(p[1], p[2])
@@ -386,7 +407,7 @@ async function route() {
     if (p[0] === 'studio') { let id = p[2]; try { id = id && decodeURIComponent(id) } catch { /* 地址里的编号写坏了，照原样去找 */ } if (!p[1]) history.replaceState(null, '', '#/studio/projects'); return await studio.open(frame, p[1] || 'projects', id) }
     if ($('main')) slow = setTimeout(() => { if (my === token) $('main')?.replaceChildren(loading()) }, 350)
     G.me = (await get('/me')).user || G.me; if (my !== token) return
-    if (!p.length && sessionStorage.yy_line) return await shoot(sessionStorage.yy_line)
+    if (!p.length && sessionStorage.yy_go) { sessionStorage.removeItem('yy_go'); if (sessionStorage.yy_line) try { return await shoot(sessionStorage.yy_line) } catch (e) { if (e.status === 401) throw e; toast(e.message, true) } } // 登录前写好的那句话，接着开拍；没成的，字还在首页的框里
     const here = p[0] === 'admin' ? p.join('/') : p[0] || '', turned = here !== lastPage; await (p[0] === 'admin' ? admin.open(p, () => my === token) : (PAGE[p[0]] || home)()); if (my === token) { if (turned || p[0] !== 'admin') scrollTo(0, 0); lastPage = here; if (spot && !p.length) land(); if (turned && p[0] && !matchMedia('(prefers-reduced-motion:reduce)').matches) $('main')?.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 360, easing: 'cubic-bezier(.2,.8,.2,1)' }) }
   } catch (e) { if (e.status !== 401 && my === token) { if (e.status !== 404 && !e.net) console.error(e); e.status === 404 ? nowhere('找不到这个内容', '它可能已经删除，或者你没有权限查看。') : nowhere('暂时打不开', e.message, true) } } finally { clearTimeout(slow) }
 }

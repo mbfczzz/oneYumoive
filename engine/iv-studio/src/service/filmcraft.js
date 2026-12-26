@@ -1,7 +1,7 @@
 // Film craft for prompts and Projects, after Slate, the prompt studio for AI filmmaking, by Sam Wasserman
 // (wassermanproductions.com, Apache-2.0), as built into Imagination Studio:
 //   - the Cinematography picker: Slate's 165 setups (film stocks, lenses, lighting, rigs, moods...) as phrases added
-//     to a prompt (resources/slate/setups.json, unchanged);
+//     to a prompt (resources/slate/setups.json, unchanged; setups.zh.json has them in Chinese, for a Chinese prompt);
 //   - coverage plans: Slate's twelve ways to cover a scene, which the storyboard planner follows shot for shot
 //     (resources/slate/coverage-plans.json, unchanged);
 //   - a film's shot list as Markdown or CSV;
@@ -19,15 +19,16 @@ const cache = new Map()
 export function loadSlate(resourcesDir) {
   if (cache.has(resourcesDir)) return cache.get(resourcesDir)
   const read = (f) => JSON.parse(fs.readFileSync(path.join(resourcesDir, 'slate', f), 'utf8'))
-  const setups = read('setups.json').categories.map((c) => ({ id: c.id, label: c.label || c.id, items: (c.setups || c.items || []).map((s) => ({ id: s.id, label: s.label, snippet: s.snippet, section: s.section || 'style', tags: s.tags || [] })) }))
+  const zh = read('setups.zh.json')
+  const setups = read('setups.json').categories.map((c) => ({ id: c.id, label: c.label || c.id, items: (c.setups || c.items || []).map((s) => ({ id: s.id, label: s.label, snippet: s.snippet, zh: zh[s.id] || s.snippet, section: s.section || 'style', tags: s.tags || [] })) }))
   const plans = read('coverage-plans.json').plans.map((p) => ({ id: p.id, label: p.label, group: p.group, description: p.description, shots: p.shots }))
   const out = { setups, plans, byId: new Map(setups.flatMap((c) => c.items.map((s) => [s.id, { ...s, category: c.id }]))) }
   cache.set(resourcesDir, out)
   return out
 }
 
-// The snippets of the chosen setups, in the order chosen; unknown ids are dropped.
-export const setupSnippets = (slate, ids = []) => ids.map((id) => slate.byId.get(id)).filter(Boolean)
+// The snippets of the chosen setups, in the order chosen; unknown ids are dropped. zh: their Chinese phrases.
+export const setupSnippets = (slate, ids = [], zh = false) => ids.map((id) => slate.byId.get(id)).filter(Boolean).map((s) => (zh ? { ...s, snippet: s.zh } : s))
 
 export { withSetups, withoutSetups } from './setuptext.js'
 

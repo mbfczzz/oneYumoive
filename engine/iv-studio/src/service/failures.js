@@ -5,9 +5,26 @@
 // (the page then shows the message itself). The window (components/Failure.jsx) handles the fix ids relay-settings,
 // free-space and try-again.
 
+// The relay may already have charged for it (server/src/relay.rs UNSURE and HELD): never sent again on its own, and never
+// told as something that is safe to do over.
+export const inDoubt = (text) => /提交结果不明|核对之前先别重做|找不到这个任务|可能已经(开始生成|扣)|先到中转站(后台)?(查看|看)|超过 \d+ 分钟(还没做完|没有完成)/.test(String(text || ''))
+// What the relay has taken it makes, and charges for, whatever is pressed here. So it is followed to its end and kept, and
+// can't be deleted before that.
+export const STILL = '中转站还在做这个，停不下来，也会照样扣积分。等它做完再删。'
+// Nothing that costs points starts without the yes given in the window, or on the assistant's card
+export const needsYes = (spend) => {
+  if (!spend?.approved) throw Object.assign(new Error('这一步要花中转站的积分，还没有确认。'), { code: 'spend_not_approved' })
+}
 const RELAY = { id: 'relay-settings', label: '打开中转站设置' }
 const AGAIN = { id: 'try-again', label: 'Try again' }
 const RULES = [
+  {
+    id: 'in-doubt',
+    test: { test: inDoubt },
+    title: '说不准有没有扣积分',
+    why: '中转站可能已经收了这一单，积分也可能先扣着。请让管理员到中转站后台核对，确认没有扣或者已经退回，再重新生成。',
+    fixes: []
+  },
   {
     id: 'missing-model',
     test: /model[_ ]not[_ ]found|model .* (not found|does not exist)|no available channel|unsupported model|模型不存在|无可用渠道|没有能用的.*模型/i,

@@ -1,10 +1,11 @@
 // The writer: every text job (prompts, scripts, storyboards, reviews, reading a picture) and the chat's model go to the
 // person's own relay (中转站), through the address the website's server gives this process (IV_STUDIO_TEXT) and its
 // own pass (YY_ENGINE_TOKEN). Which text model writes, and whether it sees pictures, is the website's 设置 (settings
-// textModel, textVision, kept by the server). Also here: reading a JSON answer, and a picture or video frame as a JPEG.
+// textModel, textVision, textRoom, kept by the server). Also here: reading a JSON answer, and a picture or video frame as a JPEG.
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 import ffmpegStatic from 'ffmpeg-ffprobe-static'
+import { whole } from './fal.js'
 import { noDashes } from './seedlint.js'
 
 const env = (k) => globalThis.process?.env?.[k] || ''
@@ -38,7 +39,7 @@ async function call(route, { body = null, signal, fetchFn = fetch }) {
     r = await fetchFn(`${env('IV_STUDIO_TEXT')}${route}`, {
       method: body ? 'POST' : 'GET',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${env('YY_ENGINE_TOKEN')}` },
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      ...(body ? { body: whole(body) } : {}),
       signal
     })
   } catch (err) {
@@ -55,11 +56,17 @@ async function call(route, { body = null, signal, fetchFn = fetch }) {
   throw Object.assign(new Error(String(j.error?.message || j.error || text || `中转站返回了 ${r.status}`).slice(0, 300)), { status: r.status })
 }
 
-// The relay's text models: [{ id, name, vision }]
+// The relay's text models: [{ id, name, vision, room }] (room: the longest conversation it takes, in characters; 0: any)
 export async function textModels({ fetchFn } = {}) {
   if (!env('IV_STUDIO_TEXT')) return []
   const j = await call('/models', { signal: AbortSignal.timeout(15000), fetchFn })
-  return (j.data || []).filter((m) => m?.id).map((m) => ({ id: m.id, name: m.name || m.id, vision: !!m.vision }))
+  return (j.data || []).filter((m) => m?.id).map((m) => ({ id: m.id, name: m.name || m.id, vision: !!m.vision, room: Number(m.room) || 0 }))
+}
+// What a text model takes, for the chat: { see, room }. The one that writes is in the settings, any other in the list.
+export async function modelTakes(model, s = source() || {}) {
+  if (model && model === s.textModel) return { see: !!s.textVision, room: Number(s.textRoom) || 0 }
+  const m = (await textModels().catch(() => [])).find((x) => x.id === model)
+  return { see: !!m?.vision, room: m?.room || 0 }
 }
 
 // One round of a conversation in OpenAI's shape, with tools: the relay's answer as it came (the chat, sitechat.js).
@@ -82,6 +89,7 @@ export async function writerChat({ system, messages, schema, temperature = 0.5, 
   }
   const stop = AbortSignal.timeout(timeoutMs)
   let last = null
+  let guessed = false
   for (let i = schema ? Math.max(0, FORMATS.indexOf(formatFor.get(model) || 'json_schema')) : 2; i < FORMATS.length; i++) {
     const f = FORMATS[i]
     const rf = schema && responseFormat(f, schema)
@@ -101,8 +109,12 @@ export async function writerChat({ system, messages, schema, temperature = 0.5, 
       return raw ? text : parseJson(text)
     } catch (err) {
       last = err
-      // a model that can't take the structured format refuses the request: try the next, plainer one
-      if (![400, 404, 415, 422, 500, 501].includes(err.status)) throw err
+      // A model that can't take the structured format refuses the request, which costs nothing: try the next, plainer one.
+      // Some say 500 to it instead, and the relay may keep that call's points, so then only once, and only while this
+      // model has never answered in a structured format
+      const perhaps = [500, 501].includes(err.status) && !guessed && !formatFor.has(model)
+      if (!perhaps && ![400, 404, 415, 422].includes(err.status)) throw err
+      guessed ||= perhaps
     }
   }
   throw last

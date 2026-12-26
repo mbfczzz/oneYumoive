@@ -5,25 +5,25 @@
 // Plain data and words only: the window (Create, Images) and the writers both use it.
 // card: { name, role, does, auto }. auto: true while it is IV Studio's guess and nobody has changed it.
 
-// What can be taken from a reference, by its kind. take: the words the writer is given.
+// What can be taken from a reference, by its kind. take: the words the writer is given; says: what the card tells the person.
 export const ROLES = {
   picture: [
-    { id: 'person', label: 'Person', take: 'their face, hair, build and clothes, not the picture’s background, light or framing' },
-    { id: 'outfit', label: 'Outfit', take: 'only the clothes and accessories, not the face or the background' },
-    { id: 'place', label: 'Place', take: 'the place itself (the setting, the light and the mood), not any people in it' },
-    { id: 'object', label: 'Object', take: 'only this object, exactly as it looks' },
-    { id: 'style', label: 'Style', take: 'only the look (colours, light, texture and style), not what is in it' }
+    { id: 'person', label: 'Person', take: 'their face, hair, build and clothes, not the picture’s background, light or framing', says: '只用长相、发型、体型和衣服，不用图里的背景、光线和构图' },
+    { id: 'outfit', label: 'Outfit', take: 'only the clothes and accessories, not the face or the background', says: '只用衣服和配饰，不用脸和背景' },
+    { id: 'place', label: 'Place', take: 'the place itself (the setting, the light and the mood), not any people in it', says: '只用这个地方（环境、光线和气氛），不用里面的人' },
+    { id: 'object', label: 'Object', take: 'only this object, exactly as it looks', says: '只用这件东西，样子完全照图' },
+    { id: 'style', label: 'Style', take: 'only the look (colours, light, texture and style), not what is in it', says: '只用画面风格（颜色、光线和质感），不用里面的内容' }
   ],
   video: [
-    { id: 'motion', label: 'Moves', take: 'only the movement and the camera, not the people or the place' },
-    { id: 'person', label: 'Person', take: 'the person in it (face, hair, build and clothes), not the clip’s background' },
-    { id: 'place', label: 'Place', take: 'the place in it, not any people in it' },
-    { id: 'style', label: 'Style', take: 'only the look (colours, light and style)' }
+    { id: 'motion', label: 'Moves', take: 'only the movement and the camera, not the people or the place', says: '只用动作和运镜，不用里面的人和地方' },
+    { id: 'person', label: 'Person', take: 'the person in it (face, hair, build and clothes), not the clip’s background', says: '用里面的人（长相、发型、体型和衣服），不用视频的背景' },
+    { id: 'place', label: 'Place', take: 'the place in it, not any people in it', says: '只用这个地方，不用里面的人' },
+    { id: 'style', label: 'Style', take: 'only the look (colours, light and style)', says: '只用画面风格（颜色和光线）' }
   ],
   audio: [
-    { id: 'voice', label: 'Voice', take: 'the voice: how they sound' },
-    { id: 'music', label: 'Music', take: 'the music, as the shot’s soundtrack' },
-    { id: 'sound', label: 'Sound', take: 'the sound effect or the room sound' }
+    { id: 'voice', label: 'Voice', take: 'the voice: how they sound', says: '用这个声音' },
+    { id: 'music', label: 'Music', take: 'the music, as the shot’s soundtrack', says: '当作这个镜头的配乐' },
+    { id: 'sound', label: 'Sound', take: 'the sound effect or the room sound', says: '当作音效或环境声' }
   ]
 }
 export const DEFAULT_ROLE = { picture: 'person', video: 'motion', audio: 'voice' }

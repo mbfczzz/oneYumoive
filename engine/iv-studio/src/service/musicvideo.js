@@ -8,6 +8,10 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeWhole } from './listfile.js'
+import { inChinese, roleLine } from './bible.js'
+import { inDoubt, STILL } from './failures.js'
+import { inTurn } from './inturn.js'
 import { findBeats } from './reel.js'
 import { applyOps } from './timeline.js'
 import { LENGTH, PAID, sceneCanUse, sceneVideo } from './filmmodels.js'
@@ -37,11 +41,6 @@ const readJson = (file, fallback) => {
   } catch {
     return fallback
   }
-}
-const writeJson = (file, value) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2))
-  fs.renameSync(`${file}.tmp`, file)
 }
 
 // Bar lines (s) from the beats: every perBar beats from the first, with 0 always the first line (a pickup before
@@ -297,7 +296,7 @@ export class MusicVideos {
   }
   write(m, { keep = false } = {}) {
     if (!keep || !m.updatedAt) m.updatedAt = now()
-    writeJson(this.file(m.id), m)
+    writeWhole(this.file(m.id), m)
     return m
   }
 
@@ -417,6 +416,7 @@ export class MusicVideos {
   }
   delete(id) {
     const m = readJson(this.file(id), null)
+    if (this.studio.going(m?.projectId)) throw new Error(STILL)
     if (m?.projectId) {
       try {
         this.studio.deleteProject(m.projectId)
@@ -452,7 +452,8 @@ export class MusicVideos {
     const who = sceneWho(m, scene)
     const chars = this.studio.characters()
     const named = (c) => chars.find((x) => x.id === c.character)
-    const first = (c) => named(c)?.name?.split(/\s+/)[0] || 'the singer'
+    const zh = inChinese(scene.prompt)
+    const first = (c) => named(c)?.name?.split(/\s+/)[0] || (zh ? '歌手' : 'the singer')
     const pictures = []
     const say = []
     const show = (file, words) => {
@@ -461,16 +462,20 @@ export class MusicVideos {
     }
     for (const c of who.others) {
       const face = named(c) && this.studio.facePicture(named(c), this.studio.resourcesDir)
-      if (face && fs.existsSync(face)) show(face, (t) => `${t} defines ${first(c)}'s face, hair and build. Do not use the image background.`)
+      if (face && fs.existsSync(face)) show(face, (t) => roleLine(t, 'face', first(c), zh))
     }
-    const kinds = { person: (n) => `defines ${n}'s face, hair and build. Do not use the image background.`, place: (n) => `defines the place: ${n}. Keep its layout, light and colours.`, product: (n) => `is the product ${n}: keep its shape, colours, label and logo exactly.` }
-    for (const r of sceneRefs(m, scene)) if (r.picture && fs.existsSync(r.picture)) show(r.picture, (t) => `${t} ${(kinds[r.kind] || ((n) => `is ${n}: keep it exactly as in the picture.`))(r.name)}`)
+    for (const r of sceneRefs(m, scene)) if (r.picture && fs.existsSync(r.picture)) show(r.picture, (t) => roleLine(t, { person: 'face', place: 'place', product: 'product' }[r.kind] || 'thing', r.name, zh))
     const opening = (scene.media || []).find((x) => x.kind === 'picture' && x.file && fs.existsSync(x.file))?.file || null
     // the song goes in when someone is there to sing or play to it
     const voiceLine = who.inIt.length ? await this.sceneAudio(m, scene, seconds) : null
     const alone = opening && !pictures.length && !voiceLine && (!who.lead || who.lead.character === 'none')
-    if (opening && !alone) show(opening, (t) => `${t} is the first frame: the shot opens exactly on this picture.`)
-    if (voiceLine) say.push(who.singer ? `@audio1 is this scene's stretch of the song. ${first(who.singer)} sings along to its words, lips in time with it; nobody else sings.` : '@audio1 is this scene\'s stretch of the song: people move to its beat and nobody sings or speaks.')
+    if (opening && !alone) show(opening, (t) => roleLine(t, 'opening', '', zh))
+    if (voiceLine) {
+      const song = who.singer
+        ? [`@audio1 is this scene's stretch of the song. ${first(who.singer)} sings along to its words, lips in time with it; nobody else sings.`, `@audio1 是这一段的歌。${first(who.singer)}跟着歌词唱，口型要对上，别人都不唱。`]
+        : ["@audio1 is this scene's stretch of the song: people move to its beat and nobody sings or speaks.", '@audio1 是这一段的歌：人物跟着节拍动，没有人唱歌，也没有人说话。']
+      say.push(song[zh ? 1 : 0])
+    }
     const media = (alone ? [opening] : pictures).map((file) => ({ kind: 'picture', file }))
     return {
       ...(m.projectId ? { projectId: m.projectId } : { projectName: `${m.name}（音乐视频）` }),
@@ -490,7 +495,11 @@ export class MusicVideos {
   // Scenes, each priced and put in the queue, waiting for the window's OK. Nothing is sent or spent here.
   // only: those scene indexes; else every scene with a prompt that isn't finished, filming or queued.
   // Returns { items, held: [{ index, label, why }] }.
-  async queuePaid(id, { only = null } = {}) {
+  // One at a time for a music video: a second press finds the scenes in the queue.
+  queuePaid(id, opts = {}) {
+    return inTurn(`mv:${id}`, () => this.queueNow(id, opts))
+  }
+  async queueNow(id, { only = null }) {
     const queue = this.queue()
     if (!queue) throw new Error('The queue isn’t running, so scenes can’t be lined up.')
     const v = await this.refresh(id)
@@ -504,6 +513,10 @@ export class MusicVideos {
       }
       if (s.state.busy) {
         out.held.push({ index: i, label, why: 'It is being filmed.' })
+        continue
+      }
+      if (!only && s.state.doubt) {
+        out.held.push({ index: i, label, why: '上一次可能已经扣了积分。请先让管理员到中转站后台核对，再单独拍这个场景。' })
         continue
       }
       try {
@@ -533,7 +546,7 @@ export class MusicVideos {
   // Where each queued scene's run went: a started run becomes the scene's take (the one before stays until then, and the
   // music video's project its project); one taken off the queue leaves the scene as it was. Then a scene's one take is
   // recorded as its final, free: every take the relay makes is final as it is.
-  async settleQueued(id) {
+  settleQueued(id) {
     const m = this.get(id)
     if (!this.queue()) return
     let changed = false
@@ -650,9 +663,9 @@ export class MusicVideos {
       const busy = (previews && !done(previews)) || (finish && !done(finish))
       // a paid scene waiting in the queue (for its OK, or its turn), or one that didn't run from there
       const it = this.queuedItem(rec)
-      const queued = it && !['failed', 'unsure', 'sent', 'done'].includes(it.status) ? { status: it.status, why: it.status === 'needs_ok' ? (it.error ? `Needs your OK again: ${it.error}` : 'Waiting for your OK') : it.status === 'sending' ? 'Starting…' : 'Waiting its turn' } : null
+      const queued = it && !['failed', 'unsure', 'sent', 'done'].includes(it.status) ? { status: it.status, why: it.status === 'needs_ok' ? (it.error ? `需要你再确认一次：${it.error}` : 'Waiting for your OK') : it.status === 'sending' ? 'Starting…' : 'Waiting its turn' } : null
       const queueError = it && ['failed', 'unsure'].includes(it.status) ? it.error || 'It didn’t run.' : null
-      return { ...s, seconds: round3(s.end - s.start), state: { previews, finish, clip, fresh, changed: !!rec.key && rec.key !== keyNow, busy: !!busy || !!queued, queued, queueError } }
+      return { ...s, seconds: round3(s.end - s.start), state: { previews, finish, clip, fresh, changed: !!rec.key && rec.key !== keyNow, busy: !!busy || !!queued, queued, queueError, doubt: inDoubt(queueError || (previews?.status === 'error' && previews.error)) } }
     })
     return { ...m, scenes, finished: scenes.filter((s) => s.state.fresh).length }
   }

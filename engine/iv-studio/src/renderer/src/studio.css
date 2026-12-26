@@ -2607,6 +2607,12 @@ body.resizing * {
   /* the rest of the editor (title, crop bar, trim bar, buttons) takes about 380 px */
   height: clamp(220px, calc(100vh - 400px), 560px);
   background: #000;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.me-stage.video {
+  /* a clip has the trim bar and its buttons below as well */
+  height: clamp(160px, calc(100vh - 484px), 560px);
 }
 .me-frame {
   position: relative;
@@ -2736,11 +2742,6 @@ body.resizing * {
   align-items: center;
   gap: 16px;
   flex-wrap: wrap;
-}
-.me-snap {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 .media.drag-over {
   outline: 2px dashed var(--red);
@@ -12276,6 +12277,7 @@ button.nav-update:hover {
 .length-marks span {
   position: absolute;
   bottom: 0;
+  white-space: nowrap;
   font-size: 10px;
   color: var(--paper-dim);
   transform: translateX(-50%);
@@ -12435,6 +12437,9 @@ button.nav-update:hover {
 .shot-card-error {
   margin: 0;
   color: var(--red);
+}
+.shot-card-lacks {
+  margin: 0;
 }
 .shot-card .go-anyway {
   justify-self: start;
@@ -24466,7 +24471,7 @@ button.bible-chip {
   position: fixed;
   right: 20px;
   top: 20px;
-  z-index: 60;
+  z-index: 45; /* under a dialog: it would cover its buttons */
   display: grid;
   gap: 10px;
   justify-items: end;
@@ -29111,8 +29116,13 @@ button.bible-chip {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
+/* the picture takes the room the other side needs, so the front has no empty foot */
 .ref-card-front {
-  align-content: start;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.ref-card-front .media-thumb {
+  aspect-ratio: auto;
+  min-height: 180px;
 }
 .ref-card-back {
   transform: rotateY(180deg);

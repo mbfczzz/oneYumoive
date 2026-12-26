@@ -9,12 +9,13 @@ const JSON_BODY = { 'content-type': 'application/json' }
 
 // One call to a local server. The Rust server takes the engine's word (its token) for who the person is, and then holds
 // them to what they may do. By node:http and not fetch, which gives up after five minutes without a word: a look book or
-// a recut takes longer. signal: aborted, the call is dropped.
+// a recut takes longer. signal: aborted, the call is dropped. What it answers when it won't (status, code, held) comes
+// with the error: 'unsure' means the last order for this may have been charged, and nothing was ordered now.
 export function sendTo(url, method, body, { token, user, what, headers = {}, signal }) {
   return new Promise((resolve, reject) => {
     const failed = (e) => reject(new Error(`${what}: ${e.message}`))
     if (signal?.aborted) return failed(new Error('stopped'))
-    const req = http.request(url, { method, headers: { 'x-engine-token': token || '', 'x-yy-user': user || '', ...headers }, timeout: 15 * 60 * 1000, signal }, (r) => {
+    const req = http.request(url, { method, headers: { 'x-engine-token': token || '', 'x-yy-user': user || '', ...headers }, timeout: 16 * 60 * 1000, signal }, (r) => {
       const got = []
       r.on('data', (d) => got.push(d)).on('error', failed).on('end', () => {
         let v = null
@@ -24,7 +25,7 @@ export function sendTo(url, method, body, { token, user, what, headers = {}, sig
           /* said below */
         }
         if (r.statusCode < 300 && v !== null) return resolve(v)
-        reject(new Error([v?.error || `${what} (${r.statusCode})`, ...(v?.issues || []).slice(0, 12).map((i) => `- ${i.text || i.title || JSON.stringify(i)}`)].join('\n')))
+        reject(Object.assign(new Error([v?.error || `${what} (${r.statusCode})`, ...(v?.issues || []).slice(0, 12).map((i) => `- ${i.text || i.title || JSON.stringify(i)}`)].join('\n')), { status: r.statusCode, code: v?.code, held: v?.held }))
       })
     })
     req.on('error', failed).on('timeout', () => req.destroy(new Error('it took too long')))

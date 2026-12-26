@@ -1,7 +1,7 @@
 import Gated from './Gated'
 import { useAgentDone } from '../agentFollow'
 import { askTool, useRelayTools } from '../relayRun'
-import { SIZES } from '../../../service/videoedits'
+import { SIZES, upscalePoints } from '../../../service/videoedits'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { setSelection } from '../selection'
 import { media } from '../media'
@@ -38,6 +38,8 @@ const aspectWords = (w, h) => {
 const MODE_NAME = { text: 'Text', reference: 'References', frames: 'First / last frame', continue: 'Continue' }
 
 export function Progress({ job }) {
+  // why it goes on all the same: the relay has it, and it is made and charged for
+  const [said, setSaid] = useState('')
   if (!job || DONE.includes(job.status)) return null
   const p = job.progress
   const pct = p ? Math.round((p.value / p.max) * 100) : null
@@ -49,9 +51,13 @@ export function Progress({ job }) {
       <span className="mono dim">
         {job.status === 'queued' ? `Queued${job.queuePosition ? ` · #${job.queuePosition}` : ''}` : p ? `Step ${p.value}/${p.max}` : 'Working…'}
       </span>
-      <button className="link-btn mono" onClick={() => window.ivstudio.jobs.cancel(job.id)}>
-        Cancel
-      </button>
+      {said ? (
+        <span className="small dim">{said}</span>
+      ) : (
+        <button className="link-btn mono" onClick={() => window.ivstudio.jobs.cancel(job.id).then((r) => setSaid(r?.going ? r.result : ''), (err) => setSaid(err.message))}>
+          Cancel
+        </button>
+      )}
     </div>
   )
 }
@@ -59,7 +65,6 @@ export function Progress({ job }) {
 // A take reviewed against its prompt (review.js): the verdict, what works, each problem at its seconds (a click
 // plays the take from there), the fix, and the revised prompt to run again.
 const VERDICT = { usable: 'Usable as it is', usable_with_fixes: 'Usable, with fixes', redo: 'Redo it' }
-const ENGINE = { claude: 'Claude', codex: 'ChatGPT', hermes: 'Hermes', local: 'the local writer' }
 function ReviewCard({ review, title, videoKey, before, onRun }) {
   const seek = (t) => {
     const v = document.querySelector(`video[data-take="${videoKey}"]`)
@@ -70,9 +75,7 @@ function ReviewCard({ review, title, videoKey, before, onRun }) {
       <div className="review-head">
         <span className="mono small">{title}</span>
         <span className="mono pink small">{VERDICT[review.verdict]}</span>
-        {(ENGINE[review.engine] || review.engine) && <span className="dim small">{`Reviewed by ${ENGINE[review.engine] || review.engine}`}</span>}
       </div>
-      {review.engine === 'local' && <p className="dim small">The local writer only reviews roughly. Claude or ChatGPT (Settings → Prompt writer) see far more.</p>}
       {review.works?.length > 0 && <p className="small"><span className="dim">Works: </span>{review.works.join(' · ')}</p>}
       {review.issues?.length > 0 && (
         <ul className="review-issues">
@@ -172,7 +175,7 @@ function VersionsCard({ run, finishes, notify, marks, onMark, onCompare, review,
   const short = Math.min(res.width || 0, res.height || 0)
   const larger = upscaler?.ready ? (upscaler.tiers || []).filter((t) => SIZES[t] > (SIZES[v.job.plan?.enhance?.resolution] || short)) : []
   async function enlarge(tier) {
-    const spend = await askTool({ title: `放大到 ${tier}？`, model: upscaler.model, points: upscaler.about, detail: '做好后作为新版本放在这个镜头里' })
+    const spend = await askTool({ title: `放大到 ${tier}？`, model: upscaler.model, points: upscalePoints(upscaler, tier, res.seconds || f.plan.request?.seconds), detail: '做好后作为新版本放在这个镜头里' })
     if (!spend) return
     try {
       await window.ivstudio.render.enhance({ jobId: v.job.id, tier, spend })
@@ -210,7 +213,7 @@ function VersionsCard({ run, finishes, notify, marks, onMark, onCompare, review,
   async function takeFrame(then) {
     setCarrying('frame')
     try {
-      const rec = await window.ivstudio.images.lastFrame({ file: { path: v.out.path || null, url: v.out.url }, name: `${project?.name || 'Shot'} · last frame` })
+      const rec = await window.ivstudio.images.lastFrame({ file: { path: v.out.path || null, url: v.out.url }, name: `${project?.name || '镜头'} · 最后一帧` })
       const file = rec.files[0]
       setFrameMenu(false)
       if (then === 'shot') shotFromVersion(run, 'frames', file)
@@ -361,9 +364,9 @@ export default function Shot({ named, missing, projectId, jobs: live, setJobs, n
       if (forContinue) {
         const asked = run.plan.asked || {}
         editRun?.({ ...run, plan: { ...run.plan, request: { ...run.plan.request, mode: 'continue' }, asked: { ...asked, mode: 'continue', media: [{ kind: 'video', file: part.path }] } } }, project)
-        notify(`The part ${part.from === 0 ? 'before' : 'after'} the cut (${part.seconds} s, ${part.frames} frames) is the source. Write what happens next.`, 'info')
+        notify(`会从切点${part.from === 0 ? '前' : '后'}的那一段（${part.seconds} 秒，${part.frames} 帧）接着拍。写下接下来发生什么。`, 'info')
       } else {
-        const e = await window.ivstudio.library.toEdit({ file: { path: part.path }, label: `${project.name} #${candidate} without the cut`, type: 'video' })
+        const e = await window.ivstudio.library.toEdit({ file: { path: part.path }, label: `${project.name} #${candidate}（去掉切点另一边）`, type: 'video' })
         openEdit?.(e.id)
       }
     } catch (err) {
@@ -478,7 +481,7 @@ export default function Shot({ named, missing, projectId, jobs: live, setJobs, n
             </button>
           )}
           <span className="run-chips mono">
-            {[run.plan?.engine === 'happywan' && `HappyWan ${run.plan.resolved?.tier || ''}`.trim(), run.plan?.engine === 'kling45' && (run.plan.resolved?.draft ? 'Kling 4.5 draft 480p' : 'Kling 4.5 1080p'), run.plan?.engine === 'seedance' && `${run.plan.resolved?.model || 'Seedance 2.5'}${run.plan.resolved?.draft ? '' : ` ${String(run.plan.resolved?.tier || '').replace(/^flash/, '').replace(/^s26_(\d+)$/, '$1p').replace(/^s26_4k$/, '4K')}${/^flash/.test(run.plan.resolved?.tier) ? 'p' : ''}`}`, MODE_NAME[req.mode] || req.mode, `${run.plan.resolved?.width}×${run.plan.resolved?.height}`, `${run.plan.resolved?.seconds} s`, ch?.name, run.seconds && `${run.seconds} s render`]
+            {[run.plan?.engine === 'happywan' && `HappyWan ${run.plan.resolved?.tier || ''}`.trim(), run.plan?.engine === 'kling45' && `Kling 4.5 ${run.plan.resolved?.draft ? '480p' : run.plan.resolved?.tier || '1080p'}`, run.plan?.engine === 'seedance' && `${run.plan.resolved?.model || 'Seedance 2.5'}${run.plan.resolved?.draft ? '' : ` ${String(run.plan.resolved?.tier || '').replace(/^flash/, '').replace(/^s26_(\d+)$/, '$1p').replace(/^s26_4k$/, '4K')}${/^flash/.test(run.plan.resolved?.tier) ? 'p' : ''}`}`, MODE_NAME[req.mode] || req.mode, `${run.plan.resolved?.width}×${run.plan.resolved?.height}`, `${run.plan.resolved?.seconds} s`, ch?.name, run.seconds && `${run.seconds} s render`]
               .filter(Boolean)
               .map((c) => (
                 <span key={c}>{c}</span>
@@ -570,7 +573,7 @@ export default function Shot({ named, missing, projectId, jobs: live, setJobs, n
                     {r.raw?.cuts?.length > 0 && r.raw.clean && (
                       <span className="take-clean" title="IV Studio looks for hard cuts in a take whose prompt asks for one shot. It doesn't catch slow dissolves.">
                         <button className="link-btn mono small" disabled={!!cleaning[`${run.id}:${o.candidate}`]} onClick={() => useClean(run, o.candidate, false)}>
-                          {cleaning[`${run.id}:${o.candidate}`] ? 'Cutting…' : `Use ${r.raw.clean.from.toFixed(1)} to ${r.raw.clean.to.toFixed(1)} s (${r.raw.clean.start === 0 ? 'before' : 'after'} the cut)`}
+                          {cleaning[`${run.id}:${o.candidate}`] ? 'Cutting…' : `只用切点${r.raw.clean.start === 0 ? '前' : '后'}的 ${r.raw.clean.from.toFixed(1)} 到 ${r.raw.clean.to.toFixed(1)} 秒`}
                         </button>
                       </span>
                     )}

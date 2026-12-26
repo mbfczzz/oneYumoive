@@ -46,9 +46,12 @@ import { Voices } from '../service/voices'
 import { monoDecoder, Music } from '../service/music'
 import { SOUND_KINDS, SOUND_LIMITS, Sounds } from '../service/sounds'
 import { landPlaced } from '../service/soundhere'
+import { picturePoints } from '../service/imagerefs'
 import { IMAGE_ASPECTS, Images } from '../service/images'
-import { ROLES, showFor } from '../service/bible'
-import { editPoints, editPrompt, filmModel, filmPoints, NO_FILM, pointsWords, relayTools, VIDEO_EDITS } from '../service/relaytools'
+import { inChinese, ROLES, showFor } from '../service/bible'
+import { LENGTH } from '../service/filmmodels'
+import { inDoubt } from '../service/failures'
+import { editPoints, editPrompt, filmModel, filmPoints, lengthsOf, NO_FILM, pointsWords, relayTools, VIDEO_EDITS } from '../service/relaytools'
 
 // Settings in BASE; what's made in DATA (BASE/incognito while the app is in Incognito; see contentDir).
 const LOCATION = dataLocation()
@@ -210,12 +213,20 @@ const tool = (name, description, shape, fn, price = null) =>
   })
 // A tool that costs points: price(args) says on the Allow card what it makes and about what it costs.
 const paid = (name, description, shape, price, fn) => tool(name, `${description} Costs points on the person's relay: an Allow card shows them the price first.`, shape, fn, price)
+// one piece of sound is one call to the relay's sound model
+const soundCost = async (what, n = 1) => cost(what, (await relayTools({ fresh: true })).audio?.points * n)
 const cost = (what, n) => (Number.isFinite(n) && n > 0 ? `${what}，${pointsWords(n)}，由中转站扣除。` : `${what}，${pointsWords(n)}。`)
 
 // ---------- the parts the tools work with ----------
+// Films, website films and voices are worked on by the studio's running app alone, so one program draws, films, says and
+// writes them however many are looking. From the chat they are asked for through the channels the page's buttons use
+// (channels: this tool's word for it -> the page's); what only reads is read here.
+const ipc = AGENT_CHAT && process.env.YY_ENGINE_PORT ? studioIpc(process.env.YY_ENGINE_PORT, WHO) : null
+const through = (group, own, channels) => (ipc ? new Proxy(own, { get: (t, k) => (Object.hasOwn(channels, k) ? (...a) => ipc(`${group}:${channels[k]}`, ...a) : t[k]) }) : own)
+const same = (...names) => Object.fromEntries(names.map((n) => [n, n]))
 const edits = new Edits({ dataDir: DATA, ffmpeg: unpacked(ffmpegStatic.ffmpegPath), ffprobe: unpacked(ffmpegStatic.ffprobePath), fontFile: path.join(resourcesDir(), 'fonts', 'BarlowCondensed-SemiBold.ttf') })
 const images = new Images({ studio, dataDir: DATA })
-const voices = new Voices({ dataDir: DATA, ffmpeg: edits.ffmpeg })
+const voices = through('voices', new Voices({ dataDir: DATA, ffmpeg: edits.ffmpeg }), same('speak', 'design', 'create', 'update', 'delete', 'deleteLine'))
 const music = new Music({ dataDir: DATA, ffmpeg: edits.ffmpeg, probe: (f) => edits.probe(f), decode: monoDecoder((a) => edits.run(a)) })
 const sounds = new Sounds({ dataDir: DATA, probe: (f) => edits.probe(f) })
 const catalog = new CharacterCatalog({ studio, voices, resourcesDir: resourcesDir() })
@@ -279,7 +290,6 @@ tool('rename_project', 'Rename a project in the library.', { projectId: z.string
 // website (as the person whose message this is: the Rust server takes the engine's word for who that is, and only for an
 // administrator), or to the studio's running app.
 if (AGENT_CHAT) {
-  const ipc = studioIpc(process.env.YY_ENGINE_PORT, WHO)
   // files the assistant may put somewhere: what is in the studio's own data folder (attachments, things made there)
   const mayRead = (f) => {
     try {
@@ -509,7 +519,18 @@ tool('cancel_edit_export', 'Stop an export started with export_edit.', { editId:
 
 // ---------- Projects: a short film from script to rough cut (the app's Projects page; "films" here, because
 // list_projects already means shots). Filming the shots is the person's: every shot waits for their OK in the window. ----------
-const films = new Productions({ dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, reviewer: () => reviewer, catalog: () => catalog, edits, localCopy: (f) => studio.localCopy(f, VIDEOS()) })
+const queue = new Queue({ dir: path.join(DATA, 'queue'), owner: false })
+const ownFilms = new Productions({ engine: false, queue: () => queue, dataDir: DATA, studio: () => studio, voices: () => voices, images: () => images, previs: () => previs, reviewer: () => reviewer, catalog: () => catalog, edits, localCopy: (f) => studio.localCopy(f, VIDEOS()) })
+const films = through('productions', ownFilms, {
+  ...same('create', 'update', 'addFiles', 'useFile', 'removeFile', 'setScript', 'writeScript', 'breakDown', 'writeOutfits', 'rewriteOutfitShots', 'editShot', 'animatic', 'useFace', 'useRecording', 'roughCut', 'sketch', 'drawFace', 'speak'),
+  view: 'get',
+  setCoverage: 'coverage',
+  reworkShot: 'rework',
+  shotVariants: 'variants',
+  restoreShotPrompt: 'restorePrompt',
+  checkContinuity: 'continuity',
+  writeShotPrompt: 'writePrompt'
+})
 const stageSchema = z
   .object({
     people: z.array(z.object({ name: z.string(), x: z.number(), y: z.number(), facing: z.number().describe('degrees on the floor: 0 into the room (away from a camera at the front), 90 to the room\'s right, 180 toward the front'), to: z.object({ x: z.number(), y: z.number() }).nullable().optional().describe('where they walk to'), lookAt: z.string().nullable().optional() })).max(4),
@@ -562,14 +583,14 @@ tool('add_cinematography', 'Add cinematography setups (ids from list_cinematogra
   prompt: z.string(),
   setups: z.array(z.string()).min(1)
 }, ({ prompt, setups }) => {
-  const picked = setupSnippets(slate(), setups)
+  const picked = setupSnippets(slate(), setups, inChinese(prompt))
   if (!picked.length) throw new Error('None of those setup ids exist. See list_cinematography.')
   return { prompt: withSetups(prompt, picked), added: picked.map((x) => x.label) }
 })
 tool('set_film_cinematography', "Set a film's cinematography: setup ids from list_cinematography, used in every shot prompt it writes (with its look notes and Lookbook). An empty list clears it.", {
   filmId: z.string(),
   setups: z.array(z.string())
-}, ({ filmId, setups }) => films.update(filmId, { look: { ...(films.get(filmId).look || {}), setups: setupSnippets(slate(), setups).map((x) => ({ id: x.id, label: x.label, snippet: x.snippet })) } }))
+}, ({ filmId, setups }) => films.update(filmId, { look: { ...(films.get(filmId).look || {}), setups: setupSnippets(slate(), setups, true).map((x) => ({ id: x.id, label: x.label, snippet: x.snippet })) } }))
 tool('set_scene_coverage', "Cover a film's scene with one of the coverage plans (plan ids from list_cinematography): the storyboard planner then makes exactly the plan's shots, in its order, each named by its slot (Master, OTS A...). plan: '' for the planner's own choice. The scene is marked to plan again (break_down_film).", {
   filmId: z.string(),
   sceneId: z.string(),
@@ -577,7 +598,7 @@ tool('set_scene_coverage', "Cover a film's scene with one of the coverage plans 
 }, ({ filmId, sceneId, plan }) => {
   const found = plan ? slate().plans.find((p) => p.id === plan) : null
   if (plan && !found) throw new Error(`No coverage plan "${plan}". See list_cinematography.`)
-  return films.setCoverage(filmId, sceneId, found)
+  return films.setCoverage(filmId, sceneId, ipc ? plan || null : found)
 })
 tool('rework_film_shot', `A director's note (tool note) or ${Object.keys(PROMPT_TOOLS).join(', ')} on a Projects shot's prompt, with the writer chosen in Settings. The old prompt goes into the shot's history (restore_film_shot_prompt puts it back).`, {
   filmId: z.string(),
@@ -616,7 +637,7 @@ tool('estimate_project_file', "What saving a film as one .ivproject file would h
   filmId: z.string(),
   previews: z.boolean().optional().describe('Also each shot\'s newest takes'),
   voices: z.boolean().optional().describe('Also its voices and spoken lines (a voice is someone\'s own)')
-}, ({ filmId, previews, voices }) => estimatePack(filmId, { dataDir: DATA, films, edits }, { previews: !!previews, voices: !!voices }))
+}, ({ filmId, previews, voices }) => estimatePack(filmId, { dataDir: DATA, films: ownFilms, edits }, { previews: !!previews, voices: !!voices }))
 tool('edit_film_shot', `Change a shot (any of action, staging, camera, ends, characters, speaker, line, seconds, prompt, character, stage), add one after it (add: true, with the new shot's fields), remove it (remove: true) or move it within its scene (move: -1 or 1). stage is the staging board's plan: its exact screen-side words become staging and camera, and lineWarnings says when two people swap sides from the scene's previous staged shot. After changing what happens, write_film_shot_prompt rewrites its prompt. A change to action, staging, camera or stage marks an existing sketch sketchStale: filming starts without it until sketch_film_shots redraws it. ${LIVE_FILM}`, {
   filmId: z.string(),
   sceneId: z.string(),
@@ -638,9 +659,20 @@ tool('use_film_face', `Use the person's own picture (a file: concept art, a refe
 tool('use_film_recording', `Use a recording (any sound file: the person's own voice, an actor, a take from elsewhere) as a shot's line, so the shot lip-syncs to it and its finish uses it; 14 s at most. Write the words that are said into the shot's line too (edit_film_shot). Film new takes to use it. ${LIVE_FILM}`, { filmId: z.string(), shotId: z.string(), file: z.string() }, ({ filmId, shotId, file }) => films.useRecording(filmId, shotId, file))
 tool('build_rough_cut', `Put every shot of a film in script order on V1 of its edit (made the first time): the finished take, else the picked or first preview. Rebuilding replaces V1 only. Returns the edit id, how many shots went in, and which are missing; get_edit and export_edit take it from there. ${LIVE}`, { filmId: z.string() }, ({ filmId }) => films.roughCut(filmId))
 // ---------- making things (each asks on a card first) ----------
+// The relay's tools, once its film model is known to make shots of these lengths; said before anything is asked
+async function filmTools(seconds) {
+  const tools = await relayTools({ fresh: true })
+  const model = filmModel(tools)
+  if (!model) throw new Error(NO_FILM)
+  const engine = await studio.filmEngine()
+  const longest = lengthsOf(tools, engine, LENGTH[engine])[1]
+  const over = Math.max(...seconds.map(Math.ceil))
+  if (over > longest) throw new Error(`${model.model} 一次最长拍 ${longest} 秒，这里要 ${over} 秒。把它分成几个镜头，或缩短一些。`)
+  return tools
+}
 tool('write_prompt', 'Write a shot prompt from a plain-words idea, without making anything. make_shot does this itself.', {
   idea: z.string(),
-  seconds: z.number().min(4).max(30).default(5),
+  seconds: z.number().min(4).max(45).default(5),
   aspect: z.enum(Object.keys(ASPECTS)).default('16:9'),
   character: z.string().default('none').describe('A character id, or "none"')
 }, async ({ idea, ...request }) => {
@@ -649,15 +681,14 @@ tool('write_prompt', 'Write a shot prompt from a plain-words idea, without makin
 paid('make_shot', "A video shot from a plain-words idea: the text model turns it into a full prompt, then the relay films it. pictures: up to 4 (the first is the opening frame when there is only one and no character). lastFrame: a picture the shot must end on, with pictures holding only the opening frame (first-and-last-frame filming: the model films the move between the two). Returns the job (follow with get_job) and the prompt.", {
   idea: z.string().describe('What happens, in plain words, with any spoken line in quotes'),
   character: z.string().default('none').describe('A character id from list_characters, or "none"'),
-  seconds: z.number().min(4).max(30).default(5),
+  seconds: z.number().min(4).max(45).default(5),
   aspect: z.enum(Object.keys(ASPECTS)).default('16:9'),
   pictures: z.array(z.string()).max(4).default([]).describe('Absolute picture paths'),
   lastFrame: z.string().optional().describe('Absolute path of the picture the shot ends on; needs exactly one picture in pictures (the opening frame) and no character'),
   name: z.string().optional().describe("The shot's name; leave it out to name it from the prompt")
 }, async ({ seconds, pictures, lastFrame, character }) => {
   if (lastFrame && (pictures.length !== 1 || character !== 'none')) throw new Error('First-and-last-frame filming takes exactly one opening picture in pictures, the closing one in lastFrame, and no character.')
-  const tools = await relayTools({ fresh: true })
-  if (!filmModel(tools)) throw new Error(NO_FILM)
+  const tools = await filmTools([seconds])
   return cost(`用 ${filmModel(tools).model} 生成一个 ${Math.ceil(seconds)} 秒的镜头${lastFrame ? '（从第一张图拍到最后一张图）' : ''}`, filmPoints(tools, [seconds]))
 }, async ({ idea, character, seconds, aspect, pictures, lastFrame, name }, spend) => {
   if (character !== 'none' && !studio.characters().some((c) => c.id === character)) throw new Error(`There's no character "${character}". Use an id from list_characters, or "none".`)
@@ -672,18 +703,16 @@ paid('make_shot', "A video shot from a plain-words idea: the text model turns it
 })
 // ---------- a batch while the person is away ----------
 const batches = new Batches({ dir: path.join(DATA, 'batches') })
-const queue = new Queue({ dir: path.join(DATA, 'queue'), owner: false })
 paid('start_batch', `Several shots at once while the person is away, like "做十个版本，每个拍两条". Write each variation as its own full prompt, varying only what they asked to vary. One card asks for all of them; then they are made a few at a time on the server, whether or not the page is open. When all are done, a report with the best takes and a reel comes into this chat by itself. At most ${MAX_BATCH} shots.`, {
   name: z.string().min(1).max(80),
-  shots: z.array(z.object({ prompt: z.string().min(1), label: z.string().max(80).describe('A few words on what this one tries'), seconds: z.number().min(4).max(30).optional(), character: z.string().optional() })).min(1).max(MAX_BATCH),
+  shots: z.array(z.object({ prompt: z.string().min(1), label: z.string().max(80).describe('A few words on what this one tries'), seconds: z.number().min(4).max(45).optional(), character: z.string().optional() })).min(1).max(MAX_BATCH),
   takes: z.number().int().min(1).max(3).default(1).describe('Takes of each shot'),
-  seconds: z.number().min(4).max(30).default(5),
+  seconds: z.number().min(4).max(45).default(5),
   aspect: z.enum(Object.keys(ASPECTS)).default('16:9'),
   character: z.string().default('none')
 }, async ({ shots, takes, seconds }) => {
-  const tools = await relayTools({ fresh: true })
-  if (!filmModel(tools)) throw new Error(NO_FILM)
   const each = shots.flatMap((s) => Array(takes).fill(Math.ceil(s.seconds || seconds)))
+  const tools = await filmTools(each)
   return cost(`用 ${filmModel(tools).model} 生成 ${shots.length} 个镜头${takes > 1 ? `，每个 ${takes} 条` : ''}，共 ${each.reduce((a, b) => a + b, 0)} 秒`, filmPoints(tools, each))
 }, async ({ name, shots, takes, seconds, aspect, character }, spend) => {
   const known = new Set(['none', ...studio.characters().map((c) => c.id)])
@@ -743,7 +772,7 @@ paid('make_image', 'Pictures from words, or a picture changed with an instructio
   name: z.string().optional()
 }, async ({ model, pictures, count }) => {
   const { f } = await pictureModel(model, pictures.length > 0)
-  return cost(`用 ${f.label} ${pictures.length ? '改' : '画'} ${count} 张图片`, f.points * count)
+  return cost(`用 ${f.label} ${pictures.length ? '改' : '画'} ${count} 张图片`, picturePoints(f, { refs: pictures.length }) * count)
 }, async ({ prompt, pictures, model, aspect, count, name }, spend) => {
   const { id } = await pictureModel(model, pictures.length > 0)
   return images.create({ mode: pictures.length ? 'edit' : 'generate', model: id, prompt, refs: pictures, aspect, count, name, spend })
@@ -753,19 +782,19 @@ paid('make_music', 'A song or a score. caption: style, mood, instruments, voice.
   lyrics: z.string().default(''),
   seconds: z.number().min(10).max(300).default(60),
   name: z.string().optional()
-}, ({ seconds }) => cost(`生成一首 ${seconds} 秒的音乐`, null), ({ caption, lyrics, seconds, name }) => music.create({ name, caption, lyrics, instrumental: !words(lyrics), seconds }))
+}, ({ seconds }) => soundCost(`生成一首 ${seconds} 秒的音乐`), ({ caption, lyrics, seconds, name }, spend) => music.create({ name, caption, lyrics, instrumental: !words(lyrics), seconds, spend }))
 paid('make_sound', `A sound effect, a room's ambience and the like (${SOUND_KINDS.map((k) => k.id).join(', ')}).`, {
   description: z.string(),
   kind: z.enum(SOUND_KINDS.map((k) => k.id)).default('sfx'),
   seconds: z.number().min(1).max(SOUND_LIMITS.seconds?.max || 30).default(5),
   name: z.string().optional()
-}, ({ seconds }) => cost(`生成一段 ${seconds} 秒的音效`, null), (a) => sounds.create(a))
+}, ({ seconds }) => soundCost(`生成一段 ${seconds} 秒的音效`), (a, spend) => sounds.create({ ...a, spend }))
 paid('speak_line', 'Say a line in a saved voice (list_voices). control: how it is said, in plain words. The line goes to Audio → Lines, ready for a shot or an edit.', {
   voiceId: z.string(),
   text: z.string().max(600),
   control: z.string().optional()
-}, ({ text }) => cost(`念一句 ${words(text).length} 个字的台词`, null), async (a) => {
-  const { seed, engine, ...line } = await voices.speak(a)
+}, ({ text }) => soundCost(`念一句 ${words(text).length} 个字的台词`), async (a, spend) => {
+  const { seed, engine, ...line } = await voices.speak({ ...a, spend })
   return line
 })
 paid('sketch_film_shots', `Draw a storyboard still for each shot of a film without one (or shotIds, or every shot with redo). A shot's faces and its place's picture are kept when the picture model can edit. ${LIVE_FILM}`, { filmId: z.string(), shotIds: z.array(z.string()).optional(), redo: z.boolean().default(false) }, ({ filmId, shotIds, redo }) => {
@@ -774,8 +803,8 @@ paid('sketch_film_shots', `Draw a storyboard still for each shot of a film witho
   return cost(`画 ${shots.length} 张分镜图（缺的人脸和场景也会各画一张）`, null)
 }, async ({ filmId, ...opts }, spend) => ({ items: await films.sketch(filmId, { ...opts, spend }) }))
 paid('draw_film_face', `Draw a face for someone in the film no saved character plays, from their description in the cast. Every sketch and shot of them uses it. ${LIVE_FILM}`, { filmId: z.string(), role: z.string(), again: z.boolean().default(false) }, ({ role }) => cost(`画 ${role} 的脸`, null), ({ filmId, role, again }, spend) => films.drawFace(filmId, role, { again, spend }))
-paid('speak_film_line', "Say a shot's line in its character's voice; the shot is then filmed lip-syncing to it.", { filmId: z.string(), shotId: z.string(), again: z.boolean().default(false) }, () => cost('念这个镜头的台词', null), async ({ filmId, shotId, again }) => {
-  await films.speak(filmId, shotId, { again })
+paid('speak_film_line', "Say a shot's line in its character's voice; the shot is then filmed lip-syncing to it.", { filmId: z.string(), shotId: z.string(), again: z.boolean().default(false) }, ({ filmId, shotId }) => soundCost(`${inDoubt(films.find(films.get(filmId), shotId).sh.voiceError) ? '上一次说不准有没有扣积分，请先到中转站后台核对。再' : ''}念这个镜头的台词`), async ({ filmId, shotId, again }, spend) => {
+  await films.speak(filmId, shotId, { again: again || inDoubt(films.find(films.get(filmId), shotId).sh.voiceError), spend })
   const { sh } = films.find(films.get(filmId), shotId)
   return { file: sh.voiceLine.file, duration: sh.voiceLine.duration }
 })
@@ -819,8 +848,8 @@ paid('design_voice', "Three candidate voices from a description of how someone s
   description: z.string().min(4).max(400).describe('How they sound, in plain words'),
   text: z.string().max(200).optional().describe('The sample line; left out, a neutral line in Chinese'),
   again: z.boolean().default(false)
-}, () => cost('按描述设计三版音色，每版念一句试听', null), async ({ description, text, again }) => {
-  const takes = await voices.design({ description, text, seed: again ? 1 + Math.floor(Math.random() * 100000) : 1, count: 3 })
+}, () => soundCost('按描述设计三版音色，每版念一句试听', 3), async ({ description, text, again }, spend) => {
+  const takes = await voices.design({ description, text, seed: again ? 1 + Math.floor(Math.random() * 100000) : 1, count: 3, spend })
   for (const t of takes) fs.writeFileSync(draftNote(t.file), JSON.stringify({ description: t.description, text: t.text }))
   return { candidates: takes.map((t, i) => ({ number: i + 1, file: t.file, seconds: t.duration })), sampleLine: takes[0]?.text || '' }
 })
@@ -843,21 +872,16 @@ tool('keep_voice', "Keep one of design_voice's candidates as a saved voice, with
 tool('remove_character_picture', "Take a picture out of a character's bible (picture id from get_character). Ask the person first.", { id: z.string(), pictureId: z.string() }, ({ id, pictureId }) => studio.removeCharacterPicture(id, pictureId))
 tool('list_ready_characters', "IV Studio's ready-made characters (Tess, Theo…): who they are, their face picture's path, and whether they're added.", {}, () => catalog.list())
 tool('install_ready_character', 'Add a ready-made character to the characters.', { id: z.string() }, async ({ id }) => (await catalog.install(id)).find((c) => c.id === id))
-tool('delete_character', 'Remove a character. Ask the person first.', { id: z.string() }, ({ id }) => {
-  const list = studio.characters()
-  if (!list.some((c) => c.id === id)) throw new Error(`No character ${id}.`)
-  return studio.saveCharacters(list.filter((c) => c.id !== id))
-})
+tool('delete_character', 'Remove a character. Ask the person first.', { id: z.string() }, ({ id }) => studio.deleteCharacter(id))
 tool('list_voices', 'Every saved voice: id, name, kind (designed, clone, ready), its description, reference recording and the words in it, and which characters use it.', {}, async () => {
-  await catalog.attachVoices().catch(() => {})
+  const all = ipc ? await ipc('voices:list') : (await catalog.attachVoices().catch(() => {}), voices.list())
   const chars = studio.characters()
-  return { items: voices.list().map(({ seed, engine, ...v }) => ({ ...v, characters: chars.filter((c) => c.voiceId === v.id).map((c) => c.id) })) }
+  return { items: all.map(({ seed, engine, ...v }) => ({ ...v, characters: chars.filter((c) => c.voiceId === v.id).map((c) => c.id) })) }
 })
 tool('list_lines', 'Lines spoken so far, newest first (optionally for one voice): text, how it was said, file and duration.', { voiceId: z.string().optional() }, ({ voiceId }) => ({ items: voices.lines(voiceId).map(({ seed, engine, ...l }) => l) }))
 tool('delete_line', 'Delete a spoken line and its file.', { id: z.string() }, ({ id }) => voices.deleteLine(id))
 tool('list_music', 'Every song made in IV Studio, newest first, with status, file (once finished), length, engine, style, lyrics, and remix (the song and strength it came from) for remixes.', {}, () => music.list())
 tool('get_music', 'One song, brought up to date: status (queued, running, success, error), progress, and its file once finished.', { songId: z.string() }, ({ songId }) => music.get(songId))
-tool('cancel_music', 'Stop a song that is still being made.', { songId: z.string() }, ({ songId }) => music.cancel(songId))
 tool('rename_music', 'Rename a song.', { songId: z.string(), name: z.string().min(1) }, ({ songId, name }) => music.rename(songId, name))
 tool('delete_music', "Delete a song and its file in IV Studio's music folder. Ask the person first.", { songId: z.string() }, ({ songId }) => music.delete(songId))
 tool('list_sounds', 'Every sound made in IV Studio, newest first: status, kind, description, length and its takes (files) once finished.', {}, async () => ({ items: await sounds.list() }))
@@ -866,7 +890,7 @@ tool('delete_sound', 'Delete a sound and its files (a sound still being made is 
 tool('last_frame', "Save the exact last frame of a video (a finished version's file from get_job, or any local video) as a picture in IV Studio's Library (Images). Returns the picture set; files[0] is the PNG. Use it as the opening frame of a new shot (make_shot with it as the only picture) or change it with make_image.", { file: z.string().describe('Absolute path to the video'), name: z.string().optional() }, ({ file, name }) => images.lastFrame({ file, name }))
 tool('list_images', 'Every picture set made in IV Studio, newest first, with status, files (once finished), model and prompt.', {}, () => images.list())
 tool('get_image', 'One picture set, brought up to date: status (queued, running, success, error), progress, and its files once finished.', { imageId: z.string() }, ({ imageId }) => images.get(imageId))
-tool('cancel_image', 'Stop a picture set that is still being made.', { imageId: z.string() }, ({ imageId }) => images.cancel(imageId))
+tool('cancel_image', "Stop a picture set that is still being made. Pictures the relay has already been given can't be called back: they are made and charged for all the same, and come in (say, when there are any, tells how many).", { imageId: z.string() }, ({ imageId }) => images.cancel(imageId))
 tool('delete_image', "Delete a picture set and its files in IV Studio's images folder. Ask the person first.", { imageId: z.string() }, ({ imageId }) => images.delete(imageId))
 
 // ---------- Shinobi: the agent-driven editor (OpenKatana engine) ----------
@@ -889,9 +913,10 @@ async function picturesOf(result, max = 4) {
   return out
 }
 // ---------- A website made into a film ----------
-const sizzles = new Sizzles({ dataDir: DATA, studio, images, music, voices, edits, reels, shinobi, browser: () => shinobi.browser() })
+const ownSizzles = new Sizzles({ dataDir: DATA, studio, images, music, voices, edits, reels, shinobi, browser: () => shinobi.browser() })
+const sizzles = through('sizzle', ownSizzles, { ...same('create', 'savePlan', 'approve'), refresh: 'get', makeAssets: 'make', firstCut: 'cut', remove: 'delete' })
 const sizzleSaid = (s) => {
-  const v = sizzles.view(s)
+  const v = s.scenes ? s : ownSizzles.view(s) // the app answers with the view itself
   return { id: v.id, name: v.name, url: v.url, format: v.format, status: v.status, plan: v.plan, scenes: v.scenes.map(({ piece, said, ...x }) => ({ ...x, status: piece?.status, error: piece?.error, file: piece?.file, voiceStatus: said?.status })), music: v.music && { caption: v.music.caption, status: v.music.piece?.status }, captures: v.captures, editId: v.editId, site: { title: v.site.title, description: v.site.description, headings: v.site.headings, ctas: v.site.ctas, paragraphs: v.site.paragraphs, colors: v.site.colors } }
 }
 tool('sizzle_capture', "A website made into a promo film, step 1: opens the address and saves its real screens, logo, pictures, words and colours. Free, about a minute. Then write the storyboard (save_sizzle_plan).", { url: z.string(), name: z.string().optional(), format: z.enum(Object.keys(SIZZLE_FORMATS)).default('16:9') }, async (a) => sizzleSaid(await sizzles.create(a)))
@@ -911,20 +936,22 @@ tool('save_sizzle_plan', "Step 2: the storyboard, scenes in order. kind: screen 
   scenes: z.array(z.object({ id: z.string().optional(), kind: z.enum(SCENE_KINDS), seconds: z.number(), prompt: z.string().optional(), capture: z.string().optional(), text: z.string().optional(), voice: z.string().optional() })).min(2),
   music: z.string().describe('The music in a sentence, instrumental'),
   voiceId: z.string().nullable().optional().describe('Who speaks (list_voices), when a scene has voice')
-}, ({ sizzleId, scenes, music: caption, voiceId }) => sizzleSaid(sizzles.savePlan(sizzleId, { scenes, music: { caption }, voiceId })))
-tool('approve_sizzle_plan', 'Record that the person approved the storyboard. Only after they said yes to it.', { sizzleId: z.string() }, ({ sizzleId }) => sizzleSaid(sizzles.approve(sizzleId)))
+}, async ({ sizzleId, scenes, music: caption, voiceId }) => sizzleSaid(await sizzles.savePlan(sizzleId, { scenes, music: { caption }, voiceId })))
+tool('approve_sizzle_plan', 'Record that the person approved the storyboard. Only after they said yes to it.', { sizzleId: z.string() }, async ({ sizzleId }) => sizzleSaid(await sizzles.approve(sizzleId)))
 paid('make_sizzle_assets', 'Step 3: makes everything the approved storyboard needs: filmed shots, pictures, music and spoken lines. Poll get_sizzle until status is ready.', { sizzleId: z.string(), model: z.string().optional().describe('A picture model from list_image_models') }, async ({ sizzleId, model }) => {
   const { todo } = sizzles.view(sizzles.get(sizzleId))
   const f = todo.images ? (await pictureModel(model, false)).f : null
-  const film = todo.shots.length ? filmPoints(await relayTools(), todo.shots, '720p') : 0
+  const tools = await relayTools({ fresh: true })
+  const film = todo.shots.length ? filmPoints(tools, todo.shots, '720p') : 0
+  const sounds = todo.voices + (todo.music ? 1 : 0)
   const what = [todo.shots.length && `${todo.shots.length} 个镜头`, todo.images && `${todo.images} 张画面`, todo.music && '1 段配乐', todo.voices && `${todo.voices} 句旁白`].filter(Boolean).join('、')
-  return cost(`制作宣传片的 ${what || '素材'}（配乐和旁白不含在估价里）`, film == null ? null : film + (f?.points || 0) * todo.images)
+  return cost(`制作宣传片的 ${what || '素材'}`, film == null ? null : film + (f?.points || 0) * todo.images + (sounds ? sounds * tools.audio?.points : 0))
 }, async ({ sizzleId, model }, spend) => {
   const { todo } = sizzles.view(sizzles.get(sizzleId))
   return sizzleSaid(await sizzles.makeAssets(sizzleId, { model: todo.images ? (await pictureModel(model, false)).id : null, spend }))
 })
 tool('sizzle_first_cut', 'Step 4: cuts the film from its pieces on the beat of the music and saves it as an edit (editId; export_edit renders it).', { sizzleId: z.string() }, async ({ sizzleId }) => sizzleSaid(await sizzles.firstCut(sizzleId)))
-tool('delete_sizzle', 'Delete a website film and its capture. Its edit, song and shots stay.', { sizzleId: z.string() }, ({ sizzleId }) => ({ deleted: sizzles.remove(sizzleId) }))
+tool('delete_sizzle', 'Delete a website film and its capture. Its edit, song and shots stay.', { sizzleId: z.string() }, async ({ sizzleId }) => ({ deleted: await sizzles.remove(sizzleId) }))
 
 tool('shinobi_status', "Is Shinobi (IV Studio's agent-driven editor) set up here, which browser it renders with, and its projects folder.", {}, () => ({ ...shinobi.status(), projects: shinobi.status().installed ? shinobi.projects() : [] }))
 tool('shinobi_setup', "Install Shinobi's engine into IV Studio's folder (about 440 MB, under a minute). Ask the person first.", {}, () => shinobi.install())

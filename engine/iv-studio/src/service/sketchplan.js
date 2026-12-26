@@ -2,13 +2,19 @@
 // too: the picture model "Best on this PC" picks, the sketch's size, which pictures go in within the model's limit, the
 // props a shot shows, and the shot's first moment.
 
-// "Best on this PC" for sketches, places and faces (productions.js pictureModels): editor keeps faces and the place
-// (Flux.2 Klein, else Flux 3 Klein), drawer draws from words. families: images.status().families.
-export const AUTO_EDITORS = ['fal-nano-banana', 'fal-seedream', 'fal-gpt-image', 'fal-flux3']
-export const AUTO_DRAWERS = ['fal-nano-banana', 'fal-seedream', 'fal-flux3', 'fal-gpt-image', 'fal-ideogram']
+// The film's own choice of picture model, or "auto", for sketches, places and faces: editor keeps faces and the place,
+// drawer draws from words. families: images.status().families.
+export const AUTO_EDITORS = ['fal-nano-banana', 'fal-nano-banana-3', 'fal-seedream', 'fal-gpt-image', 'fal-flux3']
+export const AUTO_DRAWERS = ['fal-nano-banana', 'fal-nano-banana-3', 'fal-seedream', 'fal-flux3', 'fal-gpt-image', 'fal-ideogram']
 export function autoPictureModels(families = []) {
   const ready = (ids, edit) => ids.map((f) => families.find((x) => x.id === f && x.ready && x.models?.length && (!edit || x.edit))).find(Boolean) || null
   return { editor: ready(AUTO_EDITORS, true), drawer: ready(AUTO_DRAWERS, false) }
+}
+// What a film draws with (productions.js), and what the question before it says it costs (relayRun.js): { editor, drawer }
+export function filmPictureModels(families = [], pick = null) {
+  if (!pick || pick === 'auto') return autoPictureModels(families)
+  const own = families.find((x) => x.id === pick && x.ready && x.models?.length) || null
+  return { editor: own?.edit ? own : null, drawer: own }
 }
 // The picture models that keep faces in a sketch (they can edit pictures), most room for pictures first.
 export const faceKeepers = (families = []) => families.filter((f) => f.ready && f.models?.length && f.edit).sort((a, b) => (b.maxRefs || 0) - (a.maxRefs || 0))

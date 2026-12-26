@@ -27,7 +27,7 @@ const len = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(
 const when = (iso) => {
   const d = new Date(iso)
   const days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5)
-  return days <= 0 ? 'today' : days === 1 ? 'yesterday' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  return days <= 0 ? '今天' : days === 1 ? '昨天' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
@@ -80,7 +80,7 @@ function EditRow({ e, full, openEdit, notify, onCover, reload }) {
       <div className="pk-edit-body">
         <h3 className="pk-edit-name">{e.name}</h3>
         <p className="pk-edit-meta small dim">
-          {len(e.seconds)} · {contents(e, full)} · {exported ? `exported ${last ? when(last.at) : plural(e.exports, 'time')}${last?.format ? ` · ${last.format}` : ''}` : `changed ${when(e.updatedAt)}`}
+          {len(e.seconds)} · {contents(e, full)} · {exported ? `${last ? `${when(last.at)}导出` : `导出过 ${e.exports} 次`}${last?.format ? ` · ${last.format}` : ''}` : `${when(e.updatedAt)}改过`}
         </p>
         <Strip full={full} seconds={e.seconds} />
       </div>

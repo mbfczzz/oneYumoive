@@ -11,8 +11,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import ffmpegStatic from 'ffmpeg-ffprobe-static'
 import { picturePrompt } from './bible.js'
-import { FAL_FAMILIES, falDownload as fetchTo, falFamilyOf, falImagesOf, falPicturePrice, falPictureRequests } from './fal.js'
-import { REFERENCE_FAMILIES, cardsFor, maxRefsFor, withReference } from './imagerefs.js'
+import { inDoubt, STILL } from './failures.js'
+import { changeList, readList } from './listfile.js'
+import { alive, ME } from './owner.js'
+import { FAL_FAMILIES, falDownload as fetchTo, falFamilyOf, falImagesOf, falPicturePrice, falPictureRequests, orderNo } from './fal.js'
+import { REFERENCE_FAMILIES, cardsFor, maxRefsFor, picturePoints, withReference } from './imagerefs.js'
 import { probe } from './media.js'
 import { INPAINT_WAYS, PICTURE_TOOLS, RELIGHT, TOOL_MODELS, UPSCALE_TIERS, inpaintBox, inpaintPrompt, inpaintWork, relightText, removeBgText, upscaleText } from './picturetools.js'
 import { relayTools } from './relaytools.js'
@@ -20,7 +23,10 @@ import { relayTools } from './relaytools.js'
 const FFPROBE = ffmpegStatic.ffprobePath
 const FFMPEG = ffmpegStatic.ffmpegPath
 const AT_ONCE = 2 // requests of one set at the same time
-const PATIENCE = 15 * 60000
+const PATIENCE = 45 * 60000
+const DAY = 24 * 3600000
+// a finished picture is paid for: when it won't come down it is fetched again for about a quarter of an hour
+const FETCH = [1500, 4000, 10000, 60000, 180000, 600000]
 
 export const IMAGE_ASPECTS = { '1:1': 1, '16:9': 16 / 9, '9:16': 9 / 16, '4:3': 4 / 3, '3:4': 3 / 4, '3:2': 3 / 2, '2:3': 2 / 3, '21:9': 21 / 9 }
 export const IMAGE_DEFAULTS = { aspect: '1:1', count: 1 }
@@ -28,26 +34,9 @@ const NO_KEY = '还没有接入中转站，请先到设置里填写。'
 
 const now = () => new Date().toISOString()
 const slug = (s) => String(s || 'image').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'image'
-const readJson = (file, fallback) => {
-  try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {
-    return fallback
-  }
-}
-const writeJson = (file, value) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, JSON.stringify(value, null, 2))
-}
 const DONE = ['success', 'error', 'cancelled']
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (e) {
-    return e.code === 'EPERM'
-  }
-}
+// why some of a set wasn't made: what the relay may have charged for all the same comes first
+const worst = (errors) => errors.find(inDoubt) || errors[0]
 const ffmpeg = (args, { read = false } = {}) =>
   new Promise((resolve, reject) => {
     const p = spawn(FFMPEG, ['-v', 'error', '-y', ...args], { windowsHide: true })
@@ -64,7 +53,9 @@ export function pictureFamilies(hasKey, pictures = {}) {
   return FAL_FAMILIES.map((f) => {
     const have = Object.entries(pictures || {}).find(([ep]) => f.generate.startsWith(ep))?.[1] || null
     const ready = !!hasKey && !!have
-    const tier = String(f.resolution || '1k').toLowerCase()
+    const priced = Object.entries(have?.points || {}).filter(([, n]) => Number.isFinite(n))
+    const usual = String(f.resolution || '1k').toLowerCase()
+    const [tier, points] = priced.find(([t]) => t === usual) || priced[0] || [usual, null]
     return {
       id: f.id,
       label: f.label,
@@ -73,17 +64,21 @@ export function pictureFamilies(hasKey, pictures = {}) {
       models: [f.id],
       ready,
       missing: ready ? [] : [hasKey ? `中转站里没有 ${f.label}` : NO_KEY],
-      edit: !!f.edit && ready,
+      edit: !!f.edit && ready && have?.refs !== 0,
       canEdit: !!f.edit,
-      editNote: f.edit ? null : `${f.label} 只能画新图，不能改图。`,
-      maxRefs: f.maxRefs,
+      editNote: f.edit && have?.refs !== 0 ? null : `${f.label} 只能画新图，不能改图。`,
+      // no more than the relay takes for this model, when it says
+      maxRefs: Math.min(f.maxRefs, have?.refs ?? f.maxRefs),
       note: f.note,
       tips: f.tips,
       licence: '按你的中转站扣费',
-      // points a picture costs, from the relay's own price list; null when it doesn't publish one
-      points: have?.points?.[tier] ?? Object.values(have?.points || {}).find(Number.isFinite) ?? null,
+      // points a picture costs, from the relay's own price list; null when it doesn't publish one. refPoints: by how many
+      // references go along, for the sizes where that changes it (imagerefs.js picturePoints)
+      points,
+      tier,
       tiers: have?.tiers || [],
       tierPoints: have?.points || {},
+      refPoints: have?.with || {},
       price: f.price,
       editPrice: f.editPrice || null,
       editPerRef: f.editPerRef || 0,
@@ -92,6 +87,9 @@ export function pictureFamilies(hasKey, pictures = {}) {
     }
   }).map(withReference)
 }
+
+// A picture's width and height, null when it can't be read
+const sizeOf = (file) => probe(FFPROBE, file).then((i) => (i?.width && i?.height ? { width: i.width, height: i.height } : null), () => null)
 
 // A picture at exactly this aspect: kept when it's within 3% of it, otherwise cropped evenly from the middle.
 // Always saved as PNG at out.
@@ -184,17 +182,18 @@ export class Images {
   }
 
   file = () => path.join(this.dir, 'images.json')
-  all = () => readJson(this.file(), [])
-  saveAll = (list) => writeJson(this.file(), list)
+  all = () => readList(this.file())
+  change = (fn) => changeList(this.file(), fn)
   one = (id) => this.all().find((x) => x.id === id) || null
   need(id) {
     const r = this.one(id)
     if (!r) throw new Error(`No picture set ${id}.`)
     return r
   }
+  // patch: the fields that change, or what works them out from the record as it is
   saveRec(id, patch) {
     let out = null
-    this.saveAll(this.all().map((x) => (x.id === id ? (out = { ...x, ...patch }) : x)))
+    this.change((list) => list.map((x) => (x.id === id ? (out = { ...x, ...(typeof patch === 'function' ? patch(x) : patch) }) : x)))
     return out
   }
 
@@ -222,8 +221,11 @@ export class Images {
   // the relay has), prompt, aspect, count 1-4, seed, refs [local picture paths], cards (what each reference is, in order:
   // a role word such as 'place', or { name, role, does }), name, tag (keeps the set out of the gallery), keepAspect (an
   // edit comes out at aspect, not its picture's shape), character (their face picture is shown to the model, or their
-  // look goes in words), prompts (one picture for each, all from the same refs: a turnaround's views), spend }.
-  async create({ mode = 'generate', model = null, prompt = '', aspect = IMAGE_DEFAULTS.aspect, count = IMAGE_DEFAULTS.count, seed = null, refs = [], cards = null, name, tag = null, keepAspect = false, spend = null, character = null, projectId = null, prompts = null } = {}) {
+  // look goes in words), prompts (one picture for each, all from the same refs: a turnaround's views), spend, once }.
+  // once: what the set is for (a film's place, a shot's frame). One that is still being made for it, or was made and
+  // never used because the program was stopped while a film waited, is given back instead of paying again; use() says it
+  // has been put to use.
+  async create({ mode = 'generate', model = null, prompt = '', aspect = IMAGE_DEFAULTS.aspect, count = IMAGE_DEFAULTS.count, seed = null, refs = [], cards = null, name, tag = null, keepAspect = false, spend = null, character = null, projectId = null, prompts = null, once = null } = {}) {
     let text = String(prompt || prompts?.[0] || '').trim()
     if (!text) throw new Error(mode === 'edit' ? 'Say what to change in the picture.' : mode === 'reference' ? 'Describe the new picture first.' : 'Describe the picture first.')
     if (!['generate', 'edit', 'reference'].includes(mode)) throw new Error('Mode is generate, edit or reference.')
@@ -259,24 +261,42 @@ export class Images {
     const n = prompts?.length || Math.max(1, Math.min(4, Math.round(Number(count) || 1)))
     this.agreed(spend, `${n} 张 ${fam.label} 图片`, falPicturePrice(fam, { count: n, refs: refs.length, mode }).usd)
     const title = String(name || '').trim() || text.split(/[.,\n。，]/)[0].slice(0, 48)
-    const rec = this.begin({ name: title, mode, family: fam.id, familyLabel: fam.label, model: fam.id, prompt: text, aspect, count: n, seed: Number.isInteger(seed) ? seed : null, refs, ...(kept.some(Boolean) ? { cards: kept } : {}), ...(tag ? { tag } : {}), ...(keepAspect && mode === 'edit' ? { keepAspect: true } : {}), ...(prompts ? { prompts } : {}), ...(who ? { character: who.id, characterNote } : {}), ...(projectId ? { projectId } : {}), cost: { points: st.points == null ? null : Math.round(st.points * n * 100) / 100, provider: 'fal' } })
+    const had = once && this.all().find((r) => r.once === once && !r.used && r.model === fam.id && r.prompt === text && r.aspect === aspect && String(r.refs) === String(refs) && !['error', 'cancelled'].includes(this.refresh(r).status))
+    if (had) return this.one(had.id)
+    // the last one made for this may have been charged for although it failed: not bought again until the person, having
+    // checked, takes that one out of Images
+    const last = once && this.all().find((r) => r.once === once)
+    if (last && inDoubt(last.error)) throw new Error(`${last.error.replace(/[。\s]*$/, '。')}核对过以后，到“图片”里删掉“${last.name}”，就能重新画。`)
+    const each = picturePoints(st, { refs: refs.length })
+    const rec = this.begin({ name: title, mode, family: fam.id, familyLabel: fam.label, model: fam.id, prompt: text, aspect, count: n, seed: Number.isInteger(seed) ? seed : null, refs, ...(kept.some(Boolean) ? { cards: kept } : {}), ...(tag ? { tag } : {}), ...(keepAspect && mode === 'edit' ? { keepAspect: true } : {}), ...(prompts ? { prompts } : {}), ...(who ? { character: who.id, characterNote } : {}), ...(projectId ? { projectId } : {}), ...(once ? { once } : {}), cost: { points: each == null ? null : Math.round(each * n * 100) / 100, provider: 'fal' } })
     this.run(rec, (add) => this.makeSet(rec, fam, add))
     return rec
   }
-  // A record for a set this process is making (owner); another process sees it through images.json.
+  // A record for a set this process is making (owner); another process sees it through images.json. booked: every request
+  // is written down in it before it goes out, so what isn't there was never asked for.
   begin(fields) {
-    const rec = { id: randomUUID().slice(0, 8), engine: 'fal', width: null, height: null, refs: [], ...fields, owner: process.pid, status: 'running', progress: { value: 0, max: fields.count }, files: [], requests: [], createdAt: now() }
-    this.saveAll([rec, ...this.all()])
+    const rec = { id: randomUUID().slice(0, 8), engine: 'fal', width: null, height: null, refs: [], ...fields, owner: ME, booked: true, status: 'running', progress: { value: 0, max: fields.count }, files: [], requests: [], createdAt: now() }
+    this.change((list) => [rec, ...list])
     return rec
   }
-  stopped = (id) => this.one(id)?.status === 'cancelled'
+  // The one picture of a set made for something, once it's done; throws why there is none. It is in use from then on.
+  async result(id) {
+    const rec = await this.settled(id)
+    if (!rec.files?.length) throw new Error(rec.error || '图片模型没有交回画面。')
+    this.use(id)
+    return rec.files[0]
+  }
+  use = (id) => this.saveRec(id, { used: true })
+  // Stop was pressed (or it is gone): nothing more is asked for. What the relay has been given it makes and charges for all
+  // the same, so that is watched to its end and kept.
+  stopped(id) {
+    const rec = this.one(id)
+    return !rec || rec.status === 'cancelled' || !!rec.halted
+  }
   // work(add): does the making, calls add(path) for each finished picture in images/, returns the errors it met.
   async run(rec, work) {
     const errors = []
-    const add = (file) => {
-      const cur = this.one(rec.id)
-      if (cur) this.saveRec(rec.id, { files: [...(cur.files || []), file].sort(), progress: { value: Math.min(rec.count, (cur.files?.length || 0) + 1), max: rec.count } })
-    }
+    const add = (file) => this.saveRec(rec.id, (cur) => ({ files: [...(cur.files || []), file].sort(), progress: { value: Math.min(rec.count, (cur.files?.length || 0) + 1), max: rec.count } }))
     try {
       errors.push(...((await work(add)) || []))
     } catch (err) {
@@ -287,42 +307,53 @@ export class Images {
     const files = cur.files || []
     const first = files[0] && (await probe(FFPROBE, files[0]).catch(() => null))
     const finish = { status: files.length ? 'success' : 'error', finishedAt: now(), width: first?.width || null, height: first?.height || null }
-    if (!files.length) finish.error = errors[0] || '中转站没有返回图片。'
+    if (!files.length) finish.error = worst(errors) || '中转站没有返回图片。'
     // a one-step tool keeps its one result, so what went wrong is said as it is; in a set it's how many are missing
-    else if (errors.length) finish.note = rec.mode === 'tool' ? errors[0] : `有 ${errors.length} 张没有做成：${errors[0]}`
+    else if (errors.length) finish.note = rec.mode === 'tool' ? errors[0] : `有 ${errors.length} 张没有做成：${worst(errors)}`
+    else if (cur.halted && files.length < rec.count) finish.note = `按了停止，剩下的 ${rec.count - files.length} 张没有画，也没有扣积分。`
+    // stopped before anything was asked for
+    if (cur.halted && !files.length && !errors.length) Object.assign(finish, { status: 'cancelled', error: undefined })
     this.saveRec(rec.id, { ...finish, progress: undefined })
   }
   nextFile(rec, no = null) {
     fs.mkdirSync(this.dir, { recursive: true })
     if (no) return path.join(this.dir, `${slug(rec.name)}_${rec.id}_${no}.png`)
-    const k = (this.counts ||= new Map()).get(rec.id) || 0
-    this.counts.set(rec.id, k + 1)
-    return path.join(this.dir, `${slug(rec.name)}_${rec.id}_${k + 1}.png`)
+    // never over a picture that's already there (a set taken up again after a restart has some)
+    let k = ((this.counts ||= new Map()).get(rec.id) || 0) + 1
+    while (fs.existsSync(path.join(this.dir, `${slug(rec.name)}_${rec.id}_${k}.png`))) k++
+    this.counts.set(rec.id, k)
+    return path.join(this.dir, `${slug(rec.name)}_${rec.id}_${k}.png`)
   }
-  // A picture sent up for the model to look at; anything but PNG, JPEG or WebP goes as a PNG.
-  async upload(file) {
-    if (/\.(png|jpe?g|webp)$/i.test(file)) return this.studio.fal().upload(file)
-    const tmp = path.join(this.dir, `.up_${randomUUID().slice(0, 8)}.png`)
-    fs.mkdirSync(this.dir, { recursive: true })
-    try {
-      await ffmpeg(['-i', file, '-frames:v', '1', tmp])
-      return await this.studio.fal().upload(tmp)
-    } finally {
-      fs.rmSync(tmp, { force: true })
-    }
-  }
-  // One request, watched to its end and never sent twice. Returns the pictures' local files (temporary ones), or null when stopped.
+  // One request: written down under an order number of its own, then handed over, then watched to its end. Returns the
+  // pictures' local files (temporary ones), or null when stopped.
   async ask(rec, q) {
+    const req = { order: orderNo(), endpoint: q.endpoint, input: q.input, pictures: q.pictures || 1, ...(q.no ? { no: q.no } : {}) }
+    if (this.stopped(rec.id)) return null
+    this.saveRec(rec.id, (cur) => ({ requests: [...(cur.requests || []), req] }))
+    return this.hand(rec, req)
+  }
+  // Handed over; after a restart in between, once more under the same number, which gives back the same order.
+  async hand(rec, req) {
+    const note = (found) => this.saveRec(rec.id, (cur) => ({ requests: (cur.requests || []).map((q) => (q.order === req.order ? { ...q, ...found, input: undefined } : q)) }))
+    // nobody is kept waiting here, so while the site can't be reached (it is being restarted, say) it is asked for minutes
+    const sent = await this.studio.fal().submit(req.endpoint, req.input, { order: req.order, waits: [1000, 4000, 15000, 30000, 60000, 120000] }).catch((err) => {
+      note({ done: true, error: err.message })
+      throw err
+    })
+    note(sent)
+    return this.watch(rec, sent)
+  }
+  // out.id is the request (taken() notes that its pictures are safely here), out.missed why some of its pictures weren't made
+  async watch(rec, sent) {
     const fal = this.studio.fal()
-    const sent = await fal.submit(q.endpoint, q.input)
-    this.saveRec(rec.id, { requests: [...(this.one(rec.id)?.requests || []), { ...sent, endpoint: q.endpoint }] })
     let s = { status: 'queued' }
     const t0 = Date.now()
     while (!['completed', 'failed'].includes(s.status)) {
-      if (this.stopped(rec.id)) return (await fal.cancel(sent), null)
-      if (Date.now() - t0 > PATIENCE) throw new Error('中转站超过 15 分钟没有完成。')
+      if (!this.one(rec.id)) return null
+      if (Date.now() - t0 > PATIENCE) throw new Error(`中转站超过 ${PATIENCE / 60000} 分钟没有完成。这一单还在它那里，请先到中转站后台查看，再决定要不要重做。`)
       await new Promise((r) => setTimeout(r, 2500))
-      s = await fal.status(sent)
+      // looks that got no answer aren't the end of a paid picture: the site may be starting again
+      s = await fal.status(sent).catch((err) => (err.code === 'offline' ? { status: 'in_progress' } : Promise.reject(err)))
     }
     if (s.status === 'failed') throw new Error(s.error || '中转站没有做出来。')
     const urls = falImagesOf(s.result)
@@ -331,17 +362,61 @@ export class Images {
     const out = []
     for (const u of urls) {
       const tmp = path.join(this.dir, `.${rec.id}_${randomUUID().slice(0, 6)}.part.${(/\.(png|jpe?g|webp)(\?|$)/i.exec(u)?.[1] || 'png').toLowerCase()}`)
-      await fetchTo(u, tmp)
+      await fetchTo(u, tmp, { waits: FETCH }).catch((err) => {
+        for (const f of out) fs.rmSync(f, { force: true })
+        throw new Error(`已经画好了，但图片一直取不回来（${err.message.replace(/。$/, '')}）。积分已经花了，请先到中转站后台查看这一单，图片可能还在那里。`)
+      })
       out.push(tmp)
     }
-    return out
+    return Object.assign(out, { id: sent.requestId, missed: Array.isArray(s.result.missed) ? s.result.missed : [] })
+  }
+  taken(rec, id) {
+    this.saveRec(rec.id, (cur) => ({ requests: (cur.requests || []).map((q) => (q.requestId === id ? { ...q, done: true } : q)) }))
+  }
+  // A request's pictures into the set, in the set's shape.
+  async keep(rec, made, no, add) {
+    // the set was deleted meanwhile: nobody is left to see them
+    if (!this.one(rec.id)) return made.forEach((f) => fs.rmSync(f, { force: true }))
+    const shaped = rec.mode === 'generate' || rec.mode === 'reference' || (rec.mode === 'edit' && rec.keepAspect)
+    for (const tmp of made) {
+      const file = this.nextFile(rec, no)
+      await fitAspect(tmp, file, shaped ? rec.aspect : null)
+      fs.rmSync(tmp, { force: true })
+      add(file)
+    }
+    this.taken(rec, made.id)
+  }
+  // The rest of a set whose program closed while it was being made (the site was restarted): what the relay had been given
+  // is watched to its end, so a paid picture isn't lost, and one that was on its way out goes again under its own number,
+  // unless that's long ago. What hadn't got that far is counted as not made.
+  async takeUp(rec, add) {
+    const errors = []
+    const asked = rec.requests.reduce((n, q) => n + (q.pictures || rec.count), 0)
+    const late = Date.now() - Date.parse(rec.createdAt) > DAY
+    await Promise.all(
+      rec.requests.map(async (q) => {
+        if (q.done) return q.error && errors.push(q.error)
+        try {
+          if (!q.requestId && late) throw new Error('提交的时候服务停了，隔了一天多才恢复，说不准中转站有没有收单。请先到中转站后台查看，再决定要不要重做。')
+          const made = await (q.requestId ? this.watch(rec, q) : this.hand(rec, q))
+          if (!made) return
+          await this.keep(rec, made, q.no || null, add)
+          errors.push(...made.missed)
+          if (rec.mode === 'tool' && ['inpaint', 'removebg'].includes(rec.tool)) errors.push('制作中途服务重启过，这是中转站返回的原图，没有再做后面的处理。')
+        } catch (err) {
+          errors.push(err.message)
+        }
+      })
+    )
+    if (!rec.halted) for (let i = asked; i < rec.count; i++) errors.push('服务重启时还没有交出去，没有扣费。')
+    return errors
   }
   async makeSet(rec, fam, add) {
     const refUrls = []
-    for (const r of rec.refs) refUrls.push(await this.upload(r))
+    for (const r of rec.refs) refUrls.push(await this.studio.fal().upload(r))
     // an edit follows its picture's shape, unless it's kept to the shape asked for
     const shaped = rec.mode !== 'edit' || rec.keepAspect
-    const ask = { mode: rec.mode === 'edit' && shaped ? 'reference' : rec.mode, aspect: rec.aspect, refUrls, seed: rec.seed }
+    const ask = { mode: rec.mode === 'edit' && shaped ? 'reference' : rec.mode, aspect: rec.aspect, refUrls, seed: rec.seed, from: shaped ? null : await sizeOf(rec.refs[0]) }
     const reqs = rec.prompts ? rec.prompts.flatMap((prompt, i) => falPictureRequests(fam, { ...ask, prompt, count: 1 }).map((q) => ({ ...q, no: i + 1 }))) : falPictureRequests(fam, { ...ask, prompt: rec.prompt, count: rec.count })
     const errors = []
     let next = 0
@@ -349,12 +424,10 @@ export class Images {
       while (next < reqs.length && !this.stopped(rec.id)) {
         const q = reqs[next++]
         try {
-          for (const tmp of (await this.ask(rec, q)) || []) {
-            const file = this.nextFile(rec, q.no)
-            await fitAspect(tmp, file, shaped ? rec.aspect : null)
-            fs.rmSync(tmp, { force: true })
-            add(file)
-          }
+          const made = await this.ask(rec, q)
+          if (!made) continue
+          await this.keep(rec, made, q.no || null, add)
+          errors.push(...made.missed)
         } catch (err) {
           errors.push(err.message)
         }
@@ -364,11 +437,22 @@ export class Images {
     return errors
   }
 
-  // A set as it is now. One whose process closed before it finished keeps what it had made.
+  // A set as it is now. One whose process closed before it finished is taken up again from what the relay was given; one
+  // that hadn't been handed over keeps what it had made.
   refresh(rec) {
-    if (DONE.includes(rec.status) || (rec.owner && alive(rec.owner))) return rec
-    return this.saveRec(rec.id, rec.files?.length ? { status: 'success', finishedAt: now(), note: 'IV Studio closed before every picture was made.', progress: undefined } : { status: 'error', error: '还没做完程序就关闭了。请先到中转站查看这次有没有扣费，再决定要不要重做。', finishedAt: now(), progress: undefined })
+    if (DONE.includes(rec.status) || alive(rec.owner)) return rec
+    // records from before requests were ticked off (their owner is only a number): which pictures are here can't be told
+    if ((rec.requests || []).some((q) => !q.done) && !(typeof rec.owner === 'number' && rec.files?.length)) {
+      const cur = this.saveRec(rec.id, { owner: ME })
+      this.run(cur, (add) => this.takeUp(cur, add))
+      return cur
+    }
+    const why = worst((rec.requests || []).map((q) => q.error).filter(Boolean)) || (rec.booked && !rec.requests?.length ? '服务重启时这一次还没有交出去，没有扣费，重新生成就好。' : '还没做完程序就关闭了。请先到中转站查看这次有没有扣费，再决定要不要重做。')
+    return this.saveRec(rec.id, rec.files?.length ? { status: 'success', finishedAt: now(), note: '还没全部画完服务就重启了，这里是已经画好的。', progress: undefined } : { status: 'error', error: why, finishedAt: now(), progress: undefined })
   }
+
+  // Whether the relay is still drawing for this page (the tag its sets carry)
+  going = (tag) => this.all().some((r) => r.tag === tag && !DONE.includes(this.refresh(r).status))
 
   // Waits for a set to be done (a turnaround, a film's stills), looking every second.
   async settled(id) {
@@ -398,7 +482,7 @@ export class Images {
     const info = await probe(FFPROBE, out).catch(() => null)
     const t = now()
     const record = { id, name: title, mode: 'frame', family: 'frame', familyLabel: 'Last frame', model: null, prompt: '', width: info?.width || null, height: info?.height || null, count: 1, seed: null, source: key, status: 'success', files: [out], createdAt: t, finishedAt: t }
-    this.saveAll([record, ...this.all()])
+    this.change((list) => [record, ...list])
     return record
   }
 
@@ -443,7 +527,7 @@ export class Images {
     const spot = tool === 'inpaint' ? await paintedPart(mask, image) : null
     const words = tool === 'inpaint' ? inpaintPrompt({ text: said, way }) : tool === 'relight' ? relightText({ light, direction, quality, brightness, color, details }) : tool === 'removebg' ? removeBgText(key) : upscaleText()
     const title = String(name || '').trim() || `${t.label} · ${path.basename(image).replace(/\.[^.]+$/, '')}`.slice(0, 60)
-    const points = tool === 'upscale' ? st.tierPoints[tier] : st.points
+    const points = picturePoints(st, { refs: 1, tier: tool === 'upscale' ? tier : null })
     const rec = this.begin({ name: title, mode: 'tool', tool, family: `tool-${tool}`, familyLabel: t.label, model: fam.id, prompt: tool === 'inpaint' ? said : tool === 'relight' ? words : '', request: { tool, model: fam.id, ...(tool === 'inpaint' ? { way } : {}), ...(tool === 'upscale' ? { tier } : {}) }, refs: [image], ...(mask ? { mask } : {}), count: 1, seed: Number.isInteger(seed) ? seed : null, cost: { points: points ?? null, provider: 'fal' } })
     this.run(rec, (add) => this.runTool(rec, fam, { tool, image, mask, way, tier, key, spot, words }, add))
     return rec
@@ -463,7 +547,7 @@ export class Images {
         send = temp()
         await closeUp({ image, mask, size: spot.size, box, work: inpaintWork(box), way, out: send })
       }
-      const [q] = falPictureRequests(fam, { mode: box?.aspect ? 'reference' : 'edit', prompt: words, aspect: box?.aspect || '1:1', count: 1, refUrls: [await this.upload(send)], seed: rec.seed })
+      const [q] = falPictureRequests(fam, { mode: box?.aspect ? 'reference' : 'edit', prompt: words, aspect: box?.aspect || '1:1', count: 1, refUrls: [await this.studio.fal().upload(send)], seed: rec.seed, from: await sizeOf(send) })
       if (tool === 'upscale') q.input.resolution = tier
       const made = await this.ask(rec, q)
       if (!made) return []
@@ -498,24 +582,27 @@ export class Images {
     return file
   }
 
-  // tagged sets (a film's storyboard sketches) belong to their page and stay out of the gallery
-  list = async ({ all = false } = {}) => this.all().filter((r) => all || !r.tag).map((r) => this.refresh(r))
+  // tagged sets (a film's storyboard sketches) belong to their page and stay out of the gallery, except one that has to be
+  // looked into and taken off by hand (create); one that a restart cut short is taken up all the same
+  list = async ({ all = false } = {}) => this.all().map((r) => this.refresh(r)).filter((r) => all || !r.tag || (r.once && r.status === 'error' && inDoubt(r.error)))
   get = async (id) => this.refresh(this.need(id))
 
+  // Nothing more is asked for. going: how many pictures the relay is making already; they come in when they are done.
   async cancel(id) {
     const rec = this.need(id)
-    if (!DONE.includes(rec.status)) this.saveRec(id, { status: 'cancelled', finishedAt: now(), progress: undefined })
-    for (const q of rec.requests || []) this.studio.fal?.().cancel(q).catch(() => {})
-    return { ...this.one(id), result: 'stopped' }
+    if (DONE.includes(rec.status)) return { ...rec, going: 0 }
+    const going = (rec.requests || []).filter((q) => !q.done).reduce((n, q) => n + (q.pictures || 1), 0)
+    this.saveRec(id, going ? { halted: true } : { status: 'cancelled', finishedAt: now(), progress: undefined })
+    return { ...this.one(id), going, ...(going ? { say: `有 ${going} 张已经交给中转站，停不下来，也会照样扣积分，画好了会自己放进来。没交出去的不再画了。` } : {}) }
   }
 
   // Removes the set and its files. files: false leaves the files to the caller (Select, then Delete, sends them to the
   // Recycle Bin first: bulkdelete.js).
   async delete(id, { files = true } = {}) {
     const r = this.need(id)
-    if (!DONE.includes(r.status)) await this.cancel(id)
+    if (!DONE.includes(this.refresh(r).status)) throw new Error(STILL)
     if (files) for (const f of r.files || []) fs.rmSync(f, { force: true })
-    this.saveAll(this.all().filter((x) => x.id !== id))
+    this.change((list) => list.filter((x) => x.id !== id))
     return { deleted: id }
   }
 
@@ -527,7 +614,7 @@ export class Images {
     if (r.files.length === 1) return this.delete(id)
     if (!DONE.includes(r.status)) throw new Error('Wait for this set to finish, then delete the picture.')
     fs.rmSync(file, { force: true })
-    this.saveAll(this.all().map((x) => (x.id === id ? { ...x, files: x.files.filter((f) => f !== file) } : x)))
+    this.saveRec(id, (cur) => ({ files: cur.files.filter((f) => f !== file) }))
     return { deleted: id, file }
   }
 }

@@ -1,19 +1,21 @@
 // The queue the online models answer on. In 一语成影 every address below is the app's own server (IV_STUDIO_FAL_QUEUE and
 // IV_STUDIO_FAL_REST), which passes each request to the same model on the person's own relay; nothing goes anywhere else.
 //
-//   POST <queue>/<endpoint>      the input as JSON -> { request_id, status_url, response_url, cancel_url }
+//   POST <queue>/<endpoint>      the input as JSON -> { request_id, status_url, response_url }
 //   GET  status_url              IN_QUEUE | IN_PROGRESS | COMPLETED
 //   GET  response_url            the result ({ video: { url } } / { images: [{ url }] }), or the error when it failed
-//   PUT  cancel_url              only while queued
 //   POST <rest>/storage/upload/initiate  { content_type, file_name } -> { upload_url, file_url }: a reference goes up
 //                                with a PUT, and the request names it by file_url
 //
 // Prices below are the makers' published ones, used for limits and totals; the relay's own price is what's charged.
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
+import { inDoubt } from './failures.js'
 import { picturePrice } from './imagerefs.js'
+import { sendable } from './sendable.js'
 
 const MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.wav': 'audio/wav', '.mp3': 'audio/mpeg' }
 export const mimeOf = (file) => MIME[path.extname(String(file || '')).toLowerCase()] || null
@@ -34,6 +36,13 @@ function problem(status, body) {
   return say('http', detail || `中转站返回了 ${status}。`)
 }
 
+// The number an order goes by, made here and written down before the order goes out. The site gives the same order back
+// for the same number, however often it comes, so an answer that got lost can be asked for again and nothing is bought twice.
+export const orderNo = () => randomUUID().replace(/-/g, '').slice(0, 24)
+
+// A text cut in the middle of an emoji is no valid JSON for the site: the half that is left is written as �.
+export const whole = (body) => JSON.stringify(body, (_, v) => (typeof v === 'string' ? v.toWellFormed() : v))
+
 export class Fal {
   // key: () => the key (read when needed, so a key changed in Settings is used at once)
   constructor(key, { fetchImpl = fetch, timeout = 60000 } = {}) {
@@ -42,15 +51,15 @@ export class Fal {
     this.timeout = timeout
   }
 
-  async req(url, { method = 'GET', body, timeout } = {}) {
+  async req(url, { method = 'GET', body, timeout, headers = {} } = {}) {
     const key = this.key()
     if (!key) throw Object.assign(new Error('还没有接入中转站，请先到设置里填写。'), { code: 'no_key' })
     let res
     try {
       res = await this.fetch(url, {
         method,
-        headers: { Authorization: `Key ${key}`, 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        headers: { Authorization: `Key ${key}`, 'Content-Type': 'application/json', Accept: 'application/json', ...headers },
+        body: body === undefined ? undefined : whole(body),
         signal: AbortSignal.timeout(timeout || this.timeout)
       })
     } catch (err) {
@@ -65,11 +74,20 @@ export class Fal {
     return json ?? {}
   }
 
-  // A local file up to fal's storage; returns the address a request names it by.
-  async upload(file) {
+  // A local file up to fal's storage, in a form every model takes (sendable.js); returns the address a request names it by.
+  // longest: a clip's longest side, when more than the usual is wanted.
+  async upload(file, { longest } = {}) {
+    if (!fs.existsSync(file)) throw new Error(`找不到文件 ${path.basename(String(file))}，可能已经删掉了。`)
+    const ready = await sendable(file, { longest })
+    try {
+      return await this.put(ready.file)
+    } finally {
+      ready.done()
+    }
+  }
+  async put(file) {
     const type = mimeOf(file)
-    if (!type) throw new Error(`只能用 PNG、JPEG、WebP 图片，MP4、MOV 视频，WAV、MP3 声音，不能用 ${path.basename(file)}。`)
-    if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`)
+    if (!type) throw new Error(`只能用图片、视频和声音，不能用 ${path.basename(file)}。`)
     const link = await this.req(`${REST()}/storage/upload/initiate?storage_type=fal-cdn-v3`, { method: 'POST', body: { content_type: type, file_name: path.basename(file) } })
     if (!link?.upload_url || !link?.file_url) throw new Error('主站没有给出上传地址。')
     let res
@@ -82,17 +100,29 @@ export class Fal {
     return link.file_url
   }
 
-  // Starts a request; returns { requestId, statusUrl, responseUrl, cancelUrl } (fal's own addresses: its status and
-  // result live under the model's owner/app, not the full endpoint, so they're kept rather than rebuilt). Nothing is
-  // retried: a second try could be a second charge. A failure that isn't fal refusing the request may still have
-  // started it: err.sendState = 'maybe'.
-  async submit(endpoint, input) {
-    const r = await this.req(`${QUEUE()}/${String(endpoint).replace(/^\/+/, '')}`, { method: 'POST', body: input }).catch((err) => {
-      if (!(err.status >= 400 && err.status < 500) && err.code !== 'no_key') err.sendState = 'maybe'
-      throw err
-    })
+  // Starts a request; returns { requestId, statusUrl, responseUrl } (fal's own addresses: its status and
+  // result live under the model's owner/app, not the full endpoint, so they're kept rather than rebuilt). order: its
+  // number (orderNo); with one, an answer that didn't arrive is asked for again. Without one nothing is retried: a second
+  // try could be a second charge. A failure that isn't the relay refusing the request may still have started it:
+  // err.sendState = 'maybe'.
+  async submit(endpoint, input, { order = null, waits = [1000, 4000] } = {}) {
+    const send = () => this.req(`${QUEUE()}/${String(endpoint).replace(/^\/+/, '')}`, { method: 'POST', body: input, ...(order ? { headers: { 'x-order': order } } : {}) })
+    let r
+    for (let n = 0; !r; n++) {
+      try {
+        r = await send()
+      } catch (err) {
+        if (order && err.code === 'offline' && n < waits.length) {
+          await new Promise((done) => setTimeout(done, waits[n]))
+          continue
+        }
+        if ((err.status >= 400 && err.status < 500) || err.code === 'no_key') throw err
+        if (!inDoubt(err.message)) err.message = `${err.message.replace(/。$/, '')}。说不准这一单有没有送到，请先到中转站后台查看，再决定要不要重做。`
+        throw Object.assign(err, { sendState: 'maybe' })
+      }
+    }
     if (!r?.request_id) throw Object.assign(new Error('中转站没有返回任务编号，请先到中转站查看有没有扣费。'), { sendState: 'maybe' })
-    return { requestId: r.request_id, statusUrl: r.status_url || null, responseUrl: r.response_url || null, cancelUrl: r.cancel_url || null }
+    return { requestId: r.request_id, statusUrl: r.status_url || null, responseUrl: r.response_url || null }
   }
 
   // A take's state as IV Studio's jobs see it: { status: queued | in_progress | completed | failed, result, error }.
@@ -108,18 +138,9 @@ export class Fal {
       return { status: 'completed', result }
     } catch (err) {
       if (err.code === 'offline') throw err
+      // the site looks once more before it answers: 503 is "still being made" after all, so it is asked again
+      if (err.status === 503) return { status: 'in_progress' }
       return { status: 'failed', error: err.message }
-    }
-  }
-
-  // true when fal took it off its queue; false when it was already running (it may still finish and be billed).
-  async cancel(t) {
-    if (!t.cancelUrl) return false
-    try {
-      const r = await this.req(here(t.cancelUrl), { method: 'PUT' })
-      return String(r?.status || '').toUpperCase() === 'OK'
-    } catch {
-      return false
     }
   }
 }
@@ -172,7 +193,7 @@ export function seedanceFalInput(plan, n = 1, urls = { pictures: [], videos: [],
   const prompt = String(r.prompt).replace(/@(image|video|audio)(\d+)/gi, (_, k, d) => `@${k[0].toUpperCase()}${k.slice(1).toLowerCase()}${d}`)
   const base = { prompt, resolution, duration: String(resolved.seconds), generate_audio: r.audio !== false }
   if (node.cls === 'frames') {
-    return { endpoint: EP ? EP.frames : SEEDANCE_FAL.frames, input: { ...base, image_url: urls.pictures[0], ...(urls.pictures[1] ? { end_image_url: urls.pictures[1] } : {}) } }
+    return { endpoint: EP ? EP.frames : SEEDANCE_FAL.frames, input: { ...base, aspect_ratio: ASPECTS.includes(r.aspect) ? r.aspect : '16:9', image_url: urls.pictures[0], ...(urls.pictures[1] ? { end_image_url: urls.pictures[1] } : {}) } }
   }
   if (node.cls === 'reference') {
     const input = { ...base, aspect_ratio: ASPECTS.includes(r.aspect) ? r.aspect : '16:9', task: node.task === 'extend' ? 'extension' : 'reference' }
@@ -223,7 +244,7 @@ export const FAL_FAMILIES = [
     price: 0.05,
     about: true,
     note: 'Google’s newest picture model (December 2026): up to 14 references, and lettering it reads before it draws.',
-    tips: 'Write it as a description, not a list of words: what it’s for, the subject, the place, the light and the camera. Name each reference by its order. Say what you want, not what you don’t.'
+    tips: '写成一段描述，不要堆词：用在哪、主体是什么、在什么地方、光线和镜头怎样。参考图按顺序称呼（图 1、图 2）。只说想要什么，不说不要什么。'
   },
   {
     id: 'fal-seedream',
@@ -241,7 +262,7 @@ export const FAL_FAMILIES = [
     // Reference asks for its 2K too (about 4 MP; fal takes 0.92 to 8.3 MP as width and height), at the edit price
     refMp: 4,
     note: 'ByteDance’s picture model: sharp 2K pictures, good with several references at once.',
-    tips: 'Describe the picture in a sentence or two, then the style. To edit, name what changes; the references keep the rest.'
+    tips: '先用一两句话写画面，再写风格。改图时只说改哪里，其余会照参考图保留。'
   },
   {
     id: 'fal-flux3',
@@ -255,7 +276,7 @@ export const FAL_FAMILIES = [
     count: 1,
     price: 0.041,
     note: 'Black Forest Labs’ newest FLUX: photographic detail and natural light.',
-    tips: 'Lead with the subject, then the setting, camera and light. To edit, say what to change.'
+    tips: '先写主体，再写环境、镜头和光线。改图时说清要改什么。'
   },
   {
     id: 'fal-gpt-image',
@@ -270,7 +291,7 @@ export const FAL_FAMILIES = [
     about: true,
     refMp: 1,
     note: 'OpenAI’s picture model. Good at layouts and lettering.',
-    tips: 'Write it the way you’d ask ChatGPT, in full sentences. Put exact words in quotes.'
+    tips: '像平时提要求那样，用完整的句子写。要印在画面里的字用引号括起来。'
   },
   {
     id: 'fal-ideogram',
@@ -283,7 +304,7 @@ export const FAL_FAMILIES = [
     count: 4,
     price: 0.06,
     note: 'Ideogram: posters, logos and anything with words in it.',
-    tips: 'Say the words to print in quotes, then the layout and style.'
+    tips: '把要印在画面里的字放进引号，再写版式和风格。'
   }
 ]
 export const falFamilyOf = (id) => FAL_FAMILIES.find((f) => f.id === id) || null
@@ -306,15 +327,17 @@ const sizeAt = (aspect, mp) => {
 
 // The requests for a picture set: [{ endpoint, input, pictures }] (one per request; a model that makes several at
 // once gets one request for all of them). refUrls: the references' fal addresses (Edit and Reference).
-// Edit follows picture 1: an aspect model gets aspect_ratio auto (fal: "auto uses the first reference image") and a
-// size model no image_size. Reference makes the shape picked: aspect_ratio, or image_size as width and height (refMp).
-export function falPictureRequests(fam, { mode = 'generate', prompt, aspect = '1:1', count = 1, refUrls = [], seed = null }) {
+// Edit follows picture 1: an aspect model gets aspect_ratio auto and a size model no image_size; from, that picture's
+// { width, height }, lets the server name the nearest shape the relay's model makes (some make a square when none is
+// named). The others make the shape picked: aspect_ratio, or image_size by its name or as width and height.
+export function falPictureRequests(fam, { mode = 'generate', prompt, aspect = '1:1', count = 1, refUrls = [], seed = null, from = null }) {
   const n = Math.max(1, Math.min(4, Math.round(Number(count) || 1)))
   const withRefs = mode === 'edit' || mode === 'reference'
   const input = { prompt }
   if (fam.shape === 'aspect') input.aspect_ratio = mode === 'edit' ? 'auto' : FAL_ASPECTS.includes(aspect) ? aspect : '1:1'
   else if (mode === 'reference') input.image_size = sizeAt(FAL_ASPECTS.includes(aspect) ? aspect : '1:1', fam.refMp || 1)
-  else if (mode !== 'edit') input.image_size = SIZES[aspect] || 'square_hd'
+  else if (mode !== 'edit') input.image_size = SIZES[aspect] || (FAL_ASPECTS.includes(aspect) ? sizeAt(aspect, fam.refMp || 1) : 'square_hd')
+  if (mode === 'edit' && from?.width && from?.height) input.source_size = { width: from.width, height: from.height }
   if (fam.resolution) input.resolution = fam.resolution
   if (fam.extra) Object.assign(input, fam.extra)
   if (Number.isInteger(seed)) input.seed = seed
@@ -323,14 +346,27 @@ export function falPictureRequests(fam, { mode = 'generate', prompt, aspect = '1
   if (fam.count > 1) return [{ endpoint, input: { ...input, num_images: n }, pictures: n }]
   return Array.from({ length: n }, (_, i) => ({ endpoint, input: { ...input, ...(Number.isInteger(seed) ? { seed: seed + i } : {}) }, pictures: 1 }))
 }
-// A finished file from fal's storage into IV Studio's data folder (its .part renamed into place once whole).
-export async function falDownload(url, file, { fetchImpl = fetch } = {}) {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  const res = await fetchImpl(url, { signal: AbortSignal.timeout(600000) })
-  if (!res.ok || !res.body) throw new Error(`没有下载下来（${res.status}）。`)
-  const part = `${file}.part`
-  await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(part))
-  fs.renameSync(part, file)
-  return file
+// A finished file from the relay's storage into IV Studio's data folder (its .part renamed into place once whole). It's
+// made and paid for by now, so a download that breaks off is tried again before it counts as lost.
+export async function falDownload(url, file, { fetchImpl = fetch, waits = [1500, 4000, 10000] } = {}) {
+  const dir = path.dirname(file)
+  fs.mkdirSync(dir, { recursive: true })
+  // each download has a .part of its own (two programs can be after the same file); ones left by a program that was
+  // stopped are cleared
+  const part = `${file}.${randomUUID().slice(0, 6)}.part`
+  for (const f of fs.readdirSync(dir)) if (f.startsWith(`${path.basename(file)}.`) && f.endsWith('.part') && Date.now() - (fs.statSync(path.join(dir, f), { throwIfNoEntry: false })?.mtimeMs ?? Infinity) > 900000) fs.rmSync(path.join(dir, f), { force: true })
+  for (let n = 0; ; n++) {
+    try {
+      const res = await fetchImpl(url, { signal: AbortSignal.timeout(600000) })
+      if (!res.ok || !res.body) throw Object.assign(new Error(`没有下载下来（${res.status}）。`), { status: res.status })
+      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(part))
+      fs.renameSync(part, file)
+      return file
+    } catch (err) {
+      fs.rmSync(part, { force: true })
+      if (n >= waits.length) throw err
+      await new Promise((r) => setTimeout(r, waits[n]))
+    }
+  }
 }
 export const falImagesOf = (result) => (Array.isArray(result?.images) ? result.images.map((i) => i?.url).filter(Boolean) : result?.image?.url ? [result.image.url] : [])

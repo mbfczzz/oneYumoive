@@ -5,6 +5,7 @@ import FrameRepair from './edit/FrameRepair'
 import Stage from './Stage'
 import ModelPicker from './ModelPicker'
 import { modelCover } from '../modelCovers'
+import { picturePoints } from '../../../service/imagerefs'
 import { pointsWords } from '../../../service/videoedits'
 
 // Repair frames as a workflow (Workflows → Repair frames): pick a video, pick who redraws, and the same frame repair
@@ -50,7 +51,7 @@ export default function FrameRepairPage({ notify, openEdit, go }) {
     }
   }
   const now = pics?.find((m) => m.id === model) || pics?.[0]
-  const rows = (pics || []).map((f) => ({ id: f.id, name: f.label, tag: f.maker, line: f.note, good: 'Redraws only the patch you mark, and keeps the rest of the frame', group: 'online', runs: 'paid', cost: pointsWords(f.points), sample: modelCover(f.id), facts: [] }))
+  const rows = (pics || []).map((f) => ({ id: f.id, name: f.label, tag: f.maker, line: f.note, good: 'Redraws only the patch you mark, and keeps the rest of the frame', group: 'online', runs: 'paid', cost: pointsWords(picturePoints(f, { refs: 1 })), sample: modelCover(f.id), facts: [] }))
   const facts = [
     ['Video', file ? base(file) : 'none yet'],
     ['Redraws with', now?.label || '中转站里没有能改图的模型'],

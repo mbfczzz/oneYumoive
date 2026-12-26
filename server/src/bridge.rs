@@ -6,14 +6,10 @@ use axum::extract::{Json, Path as P, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post, put};
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
 
 type O = (StatusCode, Json<Value>);
 fn no(c: u16, m: impl Into<String>) -> O { (StatusCode::from_u16(c).unwrap(), Json(json!({"detail": m.into()}))) }
 fn yes(v: Value) -> O { (StatusCode::OK, Json(v)) }
-/// 生图提交会一直等到中转站画完，超过工作室的 60 秒限制，所以先登记再在后台提交
-static DRAW: LazyLock<Mutex<HashMap<String, Option<Result<Vec<String>, String>>>>> = LazyLock::new(Default::default);
 fn auth(a: &App, h: &HeaderMap) -> bool { h.get("authorization").and_then(|v| v.to_str().ok()) == Some(&format!("Key {}", a.engine.token)) }
 fn urls(v: &Value, k: &[&str]) -> Vec<String> { k.iter().flat_map(|k| match &v[*k] { Value::String(x) => vec![x.clone()], Value::Array(l) => l.iter().filter_map(|x| x.as_str().map(String::from)).collect(), _ => vec![] }).collect() }
 
@@ -22,12 +18,17 @@ pub fn body(model: &Value, ep: &str, i: &Value) -> Result<(&'static str, Value, 
     let ratio = match &i["image_size"] { Value::String(z) => match z.as_str() { "landscape_16_9" => "16:9", "portrait_16_9" => "9:16", "landscape_4_3" => "4:3", "portrait_4_3" => "3:4", _ => "1:1" }.to_string(), Value::Object(o) => { let r = o.get("width").and_then(Value::as_f64).unwrap_or(1.0) / o.get("height").and_then(Value::as_f64).unwrap_or(1.0).max(1.0); [("21:9", 21.0 / 9.0), ("16:9", 16.0 / 9.0), ("3:2", 1.5), ("4:3", 4.0 / 3.0), ("1:1", 1.0), ("3:4", 0.75), ("2:3", 2.0 / 3.0), ("9:16", 0.5625)].into_iter().min_by(|a, b| (a.1 - r).abs().total_cmp(&(b.1 - r).abs())).unwrap().0.into() } _ => s(i, "aspect_ratio").to_string() };
     let auto = ["", "auto", "adaptive"].contains(&ratio.as_str()); let res = s(i, "resolution").to_lowercase();
     if model["modality"] == "image" {
-        let refs = urls(i, &["image_urls"]); if !auto { b["aspect_ratio"] = json!(ratio) } let have = |r: &str| model["params_schema"]["resolution"].as_array().is_none_or(|l| l.is_empty() || l.iter().any(|x| x == r)); if !res.is_empty() && have(&res) { b["resolution"] = json!(res) }
+        let refs = urls(i, &["image_urls"]);
+        // 画幅只能写模型目录里有的，没有就写最接近的。改一张图时没说画幅，跟着原图走：不写的话，有的模型会一律出成正方形
+        let near = if auto { let z = |k: &str| i["source_size"][k].as_f64().unwrap_or(0.0); relay::shape(model, z("width"), z("height")) } else { Some(relay::part(&ratio).and_then(|(w, h)| relay::shape(model, w, h)).unwrap_or(ratio)) }; if let Some(r) = near { b["aspect_ratio"] = json!(r) } let have = |r: &str| model["params_schema"]["resolution"].as_array().is_none_or(|l| l.is_empty() || l.iter().any(|x| x == r)); if !res.is_empty() && have(&res) { b["resolution"] = json!(res) } if let Some(q) = relay::drawn(model, s(&b, "resolution"), refs.len()).0 { b["quality"] = json!(q) }
         let edit = !refs.is_empty(); if edit { b["image_urls"] = json!(refs) } return Ok((if edit { "/v1/images/edits" } else { "/v1/images/generations" }, b, i["num_images"].as_u64().unwrap_or(1).clamp(1, 4) as usize))
     }
     if ep == EDIT {
         let Some(v) = urls(i, &["video_url", "video_urls"]).into_iter().next() else { return Err("没有收到要改的视频".into()) };
-        b["mode"] = json!("video_edit"); b["video_urls"] = json!([v]); let pics = urls(i, &["image_urls"]); if !pics.is_empty() { b["image_urls"] = json!(pics) } if !res.is_empty() { b["resolution"] = json!(res) } return Ok(("/openapi/v1/generations", b, 1))
+        b["mode"] = json!("video_edit"); b["video_urls"] = json!([v]); let pics = urls(i, &["image_urls"]);
+        // 点名说清哪个是原片、哪些是参考图，免得模型把它们当成一回事
+        let named = if pics.is_empty() { String::new() } else { format!("，参考图是 {}", (1..=pics.len()).map(|n| format!("@图{n}")).collect::<Vec<_>>().join("、")) }; b["prompt"] = json!(format!("要修改的视频是 @视频1{named}。{}", s(i, "prompt")));
+        if !pics.is_empty() { b["image_urls"] = json!(pics) } if !res.is_empty() { b["resolution"] = json!(res) } return Ok(("/openapi/v1/generations", b, 1))
     }
     if ep == UPSCALE {
         let Some(v) = urls(i, &["video_url"]).into_iter().next() else { return Err("没有收到要放大的视频".into()) };
@@ -35,9 +36,12 @@ pub fn body(model: &Value, ep: &str, i: &Value) -> Result<(&'static str, Value, 
     }
     if ep.contains("draft") || i["draft"] == true { return Err("中转站不支持先出草稿再精修，请直接选成片清晰度".into()) }
     let (first, last) = (urls(i, &["start_image_url", "image_url"]), urls(i, &["end_image_url"])); let (pics, clips, sounds) = (urls(i, &["reference_image_urls", "image_urls"]), urls(i, &["reference_video_urls", "video_urls", "video_url"]), urls(i, &["reference_audio_urls", "audio_urls"]));
-    if let Some(d) = i["duration"].as_i64().or_else(|| i["duration"].as_str()?.parse().ok()) { b["duration"] = json!(d) } if !res.is_empty() { b["resolution"] = json!(res) } if !auto { b["ratio"] = json!(ratio) }
+    if let Some(d) = i["duration"].as_i64().or_else(|| i["duration"].as_str()?.parse().ok()) { b["duration"] = json!(d) } if !res.is_empty() { b["resolution"] = json!(res) }
+    // 从一张图拍起的，画幅跟着图走：模型没有这一种，就用最接近的。不写的话，有的上游一律拍成横屏
+    let listed = model["params_schema"]["aspect"].as_array().is_some_and(|l| !l.is_empty()); let near = relay::part(&ratio).and_then(|(w, h)| relay::shape(model, w, h));
+    if !auto && let Some(r) = if first.is_empty() || !listed { Some(ratio) } else { near } { b["ratio"] = json!(r) }
     if let (Some(f), Some(l)) = (first.first(), last.first()) { b["mode"] = json!("first_last_frame"); b["image_urls"] = json!([f, l]) } else if let Some(f) = first.first() { b["mode"] = json!("image_to_video"); b["image_url"] = json!(f) }
-    else if !(pics.is_empty() && clips.is_empty() && sounds.is_empty()) { b["mode"] = json!("multi_ref"); if i["task"] == "extension" { b["prompt"] = json!(format!("接着参考视频的最后一帧往下拍，人物、光线和运动保持连续。{}", s(i, "prompt"))); if s(model, "id").to_lowercase().contains("happywan") { b["extras"] = json!({"omni_reference_task_type": "extend"}) } } for (k, l) in [("image_urls", pics), ("video_urls", clips), ("audio_urls", sounds)] { if !l.is_empty() { b[k] = json!(l) } } } else { b["mode"] = json!("text_to_video") }
+    else if !(pics.is_empty() && clips.is_empty() && sounds.is_empty()) { b["mode"] = json!("multi_ref"); if i["task"] == "extension" { b["prompt"] = json!(format!("接着 @视频1 的最后一帧往下拍，人物、光线和运动保持连续。{}", s(i, "prompt"))); } for (k, l) in [("image_urls", pics), ("video_urls", clips), ("audio_urls", sounds)] { if !l.is_empty() { b[k] = json!(l) } } } else { b["mode"] = json!("text_to_video") }
     Ok(("/openapi/v1/generations", b, 1))
 }
 /// 改一段现成的视频；放大和补帧
@@ -47,41 +51,54 @@ const UPSCALE: &str = "yy/upscale";
 const AUDIO: &str = "yy/audio";
 pub const NO_AUDIO: &str = "中转站里没有可用的 Seed Audio 模型。请先在中转站上架，再回设置里点“保存并刷新模型”";
 pub fn audio(model: &str, i: &Value) -> Value {
-    let mode = match s(i, "mode") { m @ ("audio_separation" | "video_translation") => m, _ => "omni_dubbing" }; let clip = urls(i, &["video_url"]); let mut b = json!({"model": model, "mode": mode}); if !s(i, "prompt").is_empty() { b["prompt"] = json!(s(i, "prompt")) }
+    let mode = if s(i, "mode") == "video_translation" { "video_translation" } else { "omni_dubbing" }; let clip = urls(i, &["video_url"]); let mut b = json!({"model": model, "mode": mode}); if !s(i, "prompt").is_empty() { b["prompt"] = json!(s(i, "prompt")) }
     // 带原片时长度跟着原片，中转站不收时长
     if let Some(v) = clip.first() { b["video_file_1"] = json!(v) } else if mode == "omni_dubbing" { b["max_duration_seconds"] = json!(i["max_duration_seconds"].as_i64().unwrap_or(60).clamp(1, 360)) } if mode == "video_translation" { b["target_language"] = i["target_language"].clone() }
     for (n, u) in urls(i, &["audio_urls"]).iter().take(6).enumerate() { b[format!("audio_file_{}", n + 1)] = json!(u) } b
 }
 async fn tools(State(a): State<S>, h: HeaderMap) -> O { if !auth(&a, &h) { return no(401, "口令不对") } let mut t = relay::tools(&relay::catalog(&a).await, &relay::conf(&a)); if !relay::on(&a) { for k in ["edit", "upscale"] { t[k]["detail"] = json!("还没有接入中转站，请先到设置里填写。") } } yes(t) }
 async fn audio_ready(State(a): State<S>, h: HeaderMap) -> O { if !auth(&a, &h) { return no(401, "口令不对") } if !relay::on(&a) { return yes(json!({"ready": false, "detail": "还没有接入中转站，请先到设置里填写。"})) } let ok = relay::studio_audio(&a).await.is_some(); yes(json!({"ready": ok, "detail": if ok { "" } else { NO_AUDIO }})) }
-fn ticket(a: &App, rid: &str) -> Value { let u = a.engine.bridge_url(&format!("/req/{rid}")); json!({"request_id": rid, "status_url": format!("{u}/status"), "response_url": u, "cancel_url": format!("{u}/cancel")}) }
+fn ticket(a: &App, rid: &str) -> Value { let u = a.engine.bridge_url(&format!("/req/{rid}")); json!({"request_id": rid, "status_url": format!("{u}/status"), "response_url": u}) }
+/// 这个号的单子已经收过：把原来那一单还回去。当场就被拒了的，把原因再说一遍
+fn again(a: &App, id: &str) -> O { match relay::answers(a, id).into_iter().next() { Some(Some(Err(e))) if !id.starts_with("i_") => no(if relay::in_doubt(&e) { 502 } else { 422 }, e), _ => yes(ticket(a, id)) } }
+/// 收单一次一个，免得同一个号同时来两次，两边都以为自己是头一个
+static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// 工作室一分钟没听到回话就断开，中转站的画图、声音和放大却要等做完才回，最多三分钟。所以先存底、先给单号，再在后台交；断了、重启了，下文都问得到。
+/// 工作室给每一单起了号（x-order），先记在它自己那边再交。同一个号再来，说明上一次的回话它没有收到：还给它原来那一单，不会做第二份
 async fn queue(State(a): State<S>, P(ep): P<String>, h: HeaderMap, Json(i): Json<Value>) -> O {
-    if !auth(&a, &h) { return no(401, "口令不对") } if !relay::on(&a) { return no(403, "还没有接入中转站") }
-    if ep == AUDIO { let Some(m) = relay::studio_audio(&a).await else { return no(422, NO_AUDIO) }; let k = token(16); return match relay::submit(&a, "/v1/audio/generations", &audio(&m, &i), &k).await { Ok(t) => { let id = format!("a_{t}"); note(&a, &id, "s_audio", &m, &i); yes(ticket(&a, &id)) } Err(e) => { lost(&a, &k, "s_audio", &m, &i, &e); no(if e == relay::UNSURE { 502 } else { 422 }, e) } } }
-    let m = match ep.as_str() { EDIT => relay::studio_edit(&a).await, UPSCALE => relay::studio_upscale(&a).await, _ => relay::studio_model(&a, &ep).await };
-    let Some(m) = m else { return no(403, "你的中转站里没有这个模型，请在工作室换一个，或先在中转站上架") };
-    let (path, b, n) = match body(&m, &ep, &i) { Ok(x) => x, Err(e) => return no(422, e) };
-    let (kind, model) = (match ep.as_str() { EDIT => "s_edit", UPSCALE => "s_upscale", _ if m["modality"] == "image" => "s_image", _ => "s_video" }, m["id"].as_str().unwrap_or(""));
-    let rid = if m["modality"] == "image" {
-        let id = format!("i_{}", token(12)); DRAW.lock().unwrap().insert(id.clone(), None); let (a, k) = (a.clone(), id.clone());
-        tokio::spawn(async move { let r = futures_util::future::join_all((0..n).map(|x| { let (a, b, k) = (&a, &b, format!("{k}-{x}")); async move { relay::submit(a, path, b, &k).await } })).await; let ok: Vec<String> = r.iter().filter_map(|x| x.clone().ok()).collect(); let r = if ok.is_empty() { Err(r[0].clone().unwrap_err()) } else { Ok(ok) }; DRAW.lock().unwrap().insert(k, Some(r)); }); id
-    } else { let k = token(16); match relay::submit(&a, path, &b, &k).await { Ok(t) => format!("v_{t}"), Err(e) => { lost(&a, &k, kind, model, &i, &e); return no(if e == relay::UNSURE { 502 } else { 422 }, e) } } };
-    note(&a, &rid, kind, model, &i); yes(ticket(&a, &rid))
+    if !auth(&a, &h) { return no(401, "口令不对") }
+    let own = h.get("x-order").and_then(|v| v.to_str().ok()).filter(|x| (12..=40).contains(&x.len()) && x.bytes().all(|b| b.is_ascii_alphanumeric())).map(String::from); let had = |a: &App| own.as_ref().and_then(|o| ["v", "i", "a"].iter().map(|k| format!("{k}_{o}")).find(|id| !relay::answers(a, id).is_empty()));
+    if let Some(id) = had(&a) { return again(&a, &id) } if !relay::on(&a) { return no(403, "还没有接入中转站") }
+    let (kind, model, path, b, n) = if ep == AUDIO { let Some(m) = relay::studio_audio(&a).await else { return no(422, NO_AUDIO) }; let b = audio(&m, &i); ("s_audio", m, "/v1/audio/generations", b, 1) } else {
+        let m = match ep.as_str() { EDIT => relay::studio_edit(&a).await, UPSCALE => relay::studio_upscale(&a).await, _ => relay::studio_model(&a, &ep).await };
+        let Some(m) = m else { return no(403, "你的中转站里没有这个模型，请在工作室换一个，或先在中转站上架") };
+        let (path, b, n) = match body(&m, &ep, &i) { Ok(x) => x, Err(e) => return no(422, e) };
+        (match ep.as_str() { EDIT => "s_edit", UPSCALE => "s_upscale", _ if m["modality"] == "image" => "s_image", _ => "s_video" }, s(&m, "id").to_string(), path, b, n)
+    };
+    let pic = kind == "s_image"; let id = format!("{}_{}", match kind { "s_image" => "i", "s_audio" => "a", _ => "v" }, own.clone().unwrap_or_else(|| token(12)));
+    let l = { let _g = ONE.lock().unwrap_or_else(|e| e.into_inner()); if let Some(id) = had(&a) { return again(&a, &id) } relay::book_all(&a, path, &b, &(0..n).map(|x| if pic { format!("{id}-{x}") } else { id.clone() }).collect::<Vec<_>>(), "") };
+    let l = match l { Ok(l) => l, Err(e) => return no(422, e) };
+    note(&a, &id, kind, &model, &i); let run = { let a = a.clone(); tokio::spawn(async move { futures_util::future::join_all(l.into_iter().map(|o| relay::place(&a, o))).await }) };
+    // 当场就被拒的当场说。图片总要画一阵子，不等
+    if !pic && let Ok(Ok(r)) = tokio::time::timeout(std::time::Duration::from_secs(35), run).await && let Some(Err(e)) = r.first() { crate::admin::ended(&a, &id, Err(e)); return no(if relay::in_doubt(e) { 502 } else { 422 }, e) }
+    yes(ticket(&a, &id))
 }
 /// 工作室的生成也进后台的生成记录
 fn note(a: &App, id: &str, kind: &str, model: &str, i: &Value) { crate::admin::began(a, crate::admin::Call { id, user: "", project: "", kind, model, title: ["prompt", "text"].iter().find_map(|k| i[*k].as_str()).unwrap_or(""), points: 0 }) }
-/// 中转站没收下的也留一条，失败的原因和发出去的内容都查得到
-fn lost(a: &App, key: &str, kind: &str, model: &str, i: &Value, e: &str) { let id = format!("x_{key}"); note(a, &id, kind, model, i); crate::admin::ended(a, &id, Err(e)) }
 /// None：还在做
 pub async fn state(a: &App, rid: &str) -> Option<Result<Value, String>> { let r = look(a, rid).await?; crate::admin::ended(a, rid, r.as_ref().map(|_| ()).map_err(|e| e.as_str())); Some(r) }
 async fn look(a: &App, rid: &str) -> Option<Result<Value, String>> {
-    let pic = rid.starts_with("i_"); let ids = if pic { match DRAW.lock().unwrap().get(rid) { None => return Some(Err(relay::UNSURE.into())), Some(None) => return None, Some(Some(Err(e))) => return Some(Err(e.clone())), Some(Some(Ok(l))) => l.clone() } } else { vec![rid.strip_prefix("v_").or(rid.strip_prefix("a_"))?.to_string()] };
-    let (mut out, mut bad) = (vec![], None); for i in ids { match relay::check(a, &i).await { Task::Wait => return None, Task::Bad(e) => bad = Some(e), Task::Done { urls, .. } => out.extend(urls) } }
-    if out.is_empty() { return Some(Err(bad.unwrap_or_default())) }
-    Some(Ok(if pic { json!({"images": out.iter().map(|u| json!({"url": u})).collect::<Vec<_>>()}) } else if rid.starts_with("a_") { json!({"audio": out.iter().map(|u| json!({"url": u})).collect::<Vec<_>>()}) } else { json!({"video": {"url": out[0]}}) }))
+    let l = relay::answers(a, rid); let pic = rid.starts_with("i_");
+    let l: Vec<Result<String, String>> = if !l.is_empty() { l.into_iter().collect::<Option<_>>()? }
+        // 旧版本的单号里直接写着中转站的任务号；它的图片没有存底，重启过就问不到了
+        else { match rid.strip_prefix("v_").or(rid.strip_prefix("a_")) { Some(t) => vec![Ok(t.into())], None => return Some(Err(relay::UNSURE.into())) } };
+    let (mut out, mut bad) = (vec![], vec![]); for x in l { match x { Err(e) => bad.push(e), Ok(t) => match relay::check(a, &t).await { Task::Wait | Task::Away => return None, Task::Bad(e) => bad.push(e), Task::Done { urls, .. } => out.extend(urls) } } }
+    // 几张都没成：里面有一张“可能已经扣了钱”，就说那一张的原因，别让人以为可以放心重做
+    if out.is_empty() { let i = bad.iter().position(|e| relay::in_doubt(e)).unwrap_or(0); return Some(Err(bad.into_iter().nth(i).unwrap_or_default())) }
+    Some(Ok(if pic { json!({"images": out.iter().map(|u| json!({"url": u})).collect::<Vec<_>>(), "missed": bad}) } else if rid.starts_with("a_") { json!({"audio": out.iter().map(|u| json!({"url": u})).collect::<Vec<_>>()}) } else { json!({"video": {"url": out[0]}}) }))
 }
 async fn status(State(a): State<S>, P(r): P<String>, h: HeaderMap) -> O { if !auth(&a, &h) { return no(401, "口令不对") } yes(json!({"status": if state(&a, &r).await.is_some() { "COMPLETED" } else { "IN_PROGRESS" }})) }
-async fn result(State(a): State<S>, P(r): P<String>, h: HeaderMap) -> O { if !auth(&a, &h) { return no(401, "口令不对") } match state(&a, &r).await { Some(Ok(v)) => yes(v), Some(Err(e)) => no(422, e), None => no(503, "还在生成") } }
+async fn result(State(a): State<S>, P(r): P<String>, h: HeaderMap) -> O { if !auth(&a, &h) { return no(401, "口令不对") } match state(&a, &r).await { Some(Ok(v)) => yes(v), Some(Err(e)) => no(if relay::in_doubt(&e) { 502 } else { 422 }, e), None => no(503, "还在生成") } }
 async fn initiate(State(a): State<S>, h: HeaderMap, Json(b): Json<Value>) -> O {
     if !auth(&a, &h) { return no(401, "口令不对") } let Some(p) = relay::public(&a) else { return no(422, "还没有填本站的公网地址，中转站下载不到参考素材。请在“一语成影”的设置里填写") };
     let ext = s(&b, "file_name").rsplit('.').next().unwrap_or("").to_lowercase(); if !["png", "jpg", "jpeg", "webp", "mp4", "mov", "wav", "mp3"].contains(&ext.as_str()) { return no(422, "素材格式不支持") }
@@ -94,11 +111,11 @@ fn bearer(a: &App, h: &HeaderMap) -> bool { h.get("authorization").and_then(|v| 
 fn oops(c: u16, m: impl Into<String>) -> O { (StatusCode::from_u16(c).unwrap_or(StatusCode::BAD_GATEWAY), Json(json!({"error": {"message": m.into(), "code": c}}))) }
 async fn text_models(State(a): State<S>, h: HeaderMap) -> O {
     if !bearer(&a, &h) { return oops(401, "口令不对") } if !relay::on(&a) { return oops(403, "还没有接入中转站，请先到设置里填写。") }
-    let l: Vec<Value> = relay::catalog(&a).await.iter().filter(|m| m["modality"] == "text").map(|m| json!({"id": m["id"], "name": m["name"], "vision": relay::sees(s(m, "id"))})).collect(); yes(json!({"data": l}))
+    let l: Vec<Value> = relay::catalog(&a).await.iter().filter(|m| m["modality"] == "text").map(|m| json!({"id": m["id"], "name": m["name"], "vision": relay::sees(&a, m), "room": relay::text_room(m).0})).collect(); yes(json!({"data": l}))
 }
 async fn text_chat(State(a): State<S>, h: HeaderMap, Json(mut b): Json<Value>) -> O {
     if !bearer(&a, &h) { return oops(401, "口令不对") } if !relay::on(&a) { return oops(403, "还没有接入中转站，请先到设置里填写。") }
-    if let Some(o) = b.as_object_mut() { o.insert("stream".into(), json!(false)); } match relay::complete(&a, &b).await { Ok(v) => yes(v), Err((c, m)) => oops(c, m) }
+    if let Some(o) = b.as_object_mut() { o.insert("stream".into(), json!(false)); } match relay::complete(&a, &mut b).await { Ok(v) => yes(v), Err((c, m)) => oops(c, m) }
 }
 
 /// 助手在网站上办事：口令对得上，才认它报的是谁；那个人必须还能用。之后就按这个人自己的权限来：成员只碰得到自己的东西
@@ -130,18 +147,44 @@ mod tests {
         assert_eq!(go("GET", "/assistant", &t, &other, "").await.0, 404); a.db().execute("UPDATE users SET off=1 WHERE id=?", [&other]).unwrap(); assert_eq!(go("GET", "/projects", &t, &other, "").await.0, 403);
         assert!(go("GET", "/me", &t, &boss, "").await.1.contains("老板")); std::fs::remove_dir_all(d).unwrap();
     }
+    /// 工作室拿同一个号再来，还给它原来那一单：不做第二份；被拒的把原因再说一遍；底没有存全的一张都不发
+    #[tokio::test] async fn one_number_is_one_order() {
+        use crate::app::tests::{app, relay, until}; use tower::ServiceExt; let (a, d) = app();
+        let got = relay(&a, json!([{"id": "happywan", "name": "HappyWan", "modality": "video", "params_schema": {"duration": ["5s"]}, "managed_pricing": {"base_points": 1}}, {"id": "nano-banana-3", "name": "N", "modality": "image", "params_schema": {}, "managed_pricing": {"base_points": 1}}]),
+            |k, _| if k.contains("refused") { (400, json!({"error": {"code": 5003, "message": "bad ratio"}})) } else if k.contains("unsure") { (502, json!({"error": {"code": 5011, "message": "提交结果待确认"}})) } else { (200, json!({"id": format!("t_{k}"), "status": "processing"})) }).await;
+        let r = router(a.clone()); let go = async |ep: &str, no: &str, b: Value| { let mut q = axum::http::Request::builder().method("POST").uri(format!("/queue/{ep}")).header("authorization", format!("Key {}", a.engine.token)).header("content-type", "application/json"); if !no.is_empty() { q = q.header("x-order", no) } let o = r.clone().oneshot(q.body(axum::body::Body::from(b.to_string())).unwrap()).await.unwrap(); let c = o.status().as_u16(); (c, serde_json::from_slice::<Value>(&axum::body::to_bytes(o.into_body(), 1 << 20).await.unwrap()).unwrap()) };
+        const V: &str = "alibaba/happy-wan/text-to-video"; let v = || json!({"prompt": "p", "duration": 5}); let n = |k: &str| got.lock().unwrap().iter().filter(|x| x.0 == k).count(); let id = |x: &(u16, Value)| s(&x.1, "request_id").to_string();
+        // 同时来两次、过后再来一次
+        let (x, y) = tokio::join!(go(V, "order0000001", v()), go(V, "order0000001", v())); let z = go(V, "order0000001", v()).await; assert_eq!([id(&x), id(&y), id(&z)], ["v_order0000001", "v_order0000001", "v_order0000001"]); assert_eq!(n("v_order0000001"), 1); assert!(s(&z.1, "status_url").ends_with("/req/v_order0000001/status"));
+        for (no, c, why) in [("refused00001", 422, "bad ratio"), ("unsure000001", 502, "可能已经收单")] { for _ in 0..2 { let x = go(V, no, v()).await; assert!(x.0 == c && s(&x.1, "detail").contains(why), "{x:?}") } assert_eq!(n(&format!("v_{no}")), 1) }
+        // 没有起号的、号不像样的，各是各的一单
+        let l = [id(&go(V, "", v()).await), id(&go(V, "", v()).await), id(&go(V, "short", v()).await), id(&go(V, "has-dash-0001", v()).await)]; assert_eq!(l.iter().collect::<std::collections::HashSet<_>>().len(), 4);
+        // 一次三张图：三单，再来还是这三单
+        const I: &str = "google/nano-banana-3"; let p = || json!({"prompt": "p", "num_images": 3}); for _ in 0..2 { let x = go(I, "pictures0001", p()).await; assert_eq!((x.0, id(&x)), (200, "i_pictures0001".into())) } until(5, || relay::answers(&a, "i_pictures0001").iter().all(Option::is_some)).await; assert_eq!([0, 1, 2].map(|x| n(&format!("i_pictures0001-{x}"))), [1, 1, 1]);
+        // 第二张没存上底：说没有发出去，就真的一张也不发，第一张也不留底，重启时不会补交。磁盘满了连删都删不掉，所以不能靠事后去划
+        a.db().execute_batch("CREATE TRIGGER full BEFORE INSERT ON sent WHEN NEW.key LIKE '%-1' BEGIN SELECT RAISE(ABORT,'disk is full'); END; CREATE TRIGGER stuck BEFORE DELETE ON sent BEGIN SELECT RAISE(ABORT,'disk is full'); END;").unwrap(); let x = go(I, "nospace00001", p()).await; assert!(x.0 == 422 && s(&x.1, "detail").contains("没有发出去"), "{x:?}"); assert!(relay::answers(&a, "i_nospace00001").is_empty()); a.db().execute_batch("DROP TRIGGER full; DROP TRIGGER stuck").unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await; assert!(!got.lock().unwrap().iter().any(|x| x.0.contains("nospace"))); assert_eq!(id(&go(I, "nospace00001", p()).await), "i_nospace00001"); let _ = std::fs::remove_dir_all(d);
+    }
     #[test] fn audio_names_its_references() { assert_eq!(audio("m", &json!({"prompt": "p", "max_duration_seconds": 999, "audio_urls": ["a"]})), json!({"model": "m", "mode": "omni_dubbing", "prompt": "p", "max_duration_seconds": 360, "audio_file_1": "a"})) }
-    #[test] fn edits_upscales_and_splits() {
-        let m = json!({"id": "happywan-edit", "modality": "video"}); assert_eq!(body(&m, EDIT, &json!({"video_url": "v", "prompt": "p", "image_urls": ["a"], "resolution": "720P"})).unwrap(), ("/openapi/v1/generations", json!({"model": "happywan-edit", "prompt": "p", "mode": "video_edit", "video_urls": ["v"], "image_urls": ["a"], "resolution": "720p"}), 1)); assert!(body(&m, EDIT, &json!({"prompt": "p"})).is_err());
+    #[test] fn edits_upscales_and_translates() {
+        let m = json!({"id": "happywan-edit", "modality": "video"}); assert_eq!(body(&m, EDIT, &json!({"video_url": "v", "prompt": "p", "image_urls": ["a"], "resolution": "720P"})).unwrap(), ("/openapi/v1/generations", json!({"model": "happywan-edit", "prompt": "要修改的视频是 @视频1，参考图是 @图1。p", "mode": "video_edit", "video_urls": ["v"], "image_urls": ["a"], "resolution": "720p"}), 1)); assert!(body(&m, EDIT, &json!({"prompt": "p"})).is_err());
         assert_eq!(body(&json!({"id": "rh-upscale", "modality": "upscale"}), UPSCALE, &json!({"video_url": "v", "resolution": "4k", "output_fps": "2x"})).unwrap(), ("/v1/video/upscale", json!({"model": "rh-upscale", "video": "v", "target_resolution": "4k", "output_fps": "2x"}), 1));
-        assert_eq!(audio("m", &json!({"mode": "audio_separation", "prompt": "人声", "audio_urls": ["a"]})), json!({"model": "m", "mode": "audio_separation", "prompt": "人声", "audio_file_1": "a"})); assert_eq!(audio("m", &json!({"mode": "video_translation", "video_url": "v", "target_language": "en"})), json!({"model": "m", "mode": "video_translation", "video_file_1": "v", "target_language": "en"}));
-        let e = body(&json!({"id": "happywan", "modality": "video"}), "alibaba/happy-wan/x", &json!({"video_urls": ["v"], "prompt": "p", "task": "extension"})).unwrap().1; assert_eq!(e["extras"]["omni_reference_task_type"], "extend");
+        assert_eq!(audio("m", &json!({"mode": "video_translation", "video_url": "v", "target_language": "en"})), json!({"model": "m", "mode": "video_translation", "video_file_1": "v", "target_language": "en"}));
+        let e = body(&json!({"id": "happywan", "modality": "video"}), "alibaba/happy-wan/x", &json!({"video_urls": ["v"], "prompt": "p", "task": "extension"})).unwrap().1; assert_eq!((&e["mode"], &e["extras"]), (&json!("multi_ref"), &Value::Null)); assert!(e["prompt"].as_str().unwrap().starts_with("接着 @视频1 的最后一帧往下拍"));
     }
     #[test] fn translates_studio_requests() {
         let v = json!({"id": "happywan", "modality": "video"}); let b = |e: &str, i: Value| body(&v, e, &i).map(|x| x.1);
         assert_eq!(b("alibaba/happy-wan/image-to-video", json!({"prompt": "p", "duration": 5, "resolution": "720p", "aspect_ratio": "adaptive", "start_image_url": "a", "end_image_url": "b"})).unwrap(), json!({"model": "happywan", "prompt": "p", "duration": 5, "resolution": "720p", "mode": "first_last_frame", "image_urls": ["a", "b"]}));
+        // 首帧图拍的镜头：选的画幅要写上；模型没有的写最接近的；只会跟着图走的模型不写
+        let f = |list: Value, r: &str| body(&json!({"id": "m", "modality": "video", "params_schema": {"aspect": list}}), "alibaba/happy-wan/image-to-video", &json!({"prompt": "p", "aspect_ratio": r, "start_image_url": "a"})).unwrap().1["ratio"].clone();
+        assert_eq!((f(json!(["auto", "16:9", "9:16"]), "9:16"), f(json!(["16:9", "9:16"]), "21:9"), f(json!(["adaptive"]), "9:16"), f(json!([]), "3:4")), (json!("9:16"), json!("16:9"), Value::Null, json!("3:4")));
         assert_eq!(b("x", json!({"prompt": "p", "duration": "8", "aspect_ratio": "9:16", "image_urls": ["a"], "audio_urls": ["c"]})).unwrap(), json!({"model": "happywan", "prompt": "p", "duration": 8, "ratio": "9:16", "mode": "multi_ref", "image_urls": ["a"], "audio_urls": ["c"]}));
         assert!(b("kling/v4.5-preview/draft-to-video", json!({"draft_id": "1"})).is_err());
         let i = json!({"id": "seedream-5.5", "modality": "image", "params_schema": {"resolution": ["2k"]}}); let r = body(&i, "x", &json!({"prompt": "p", "image_size": {"width": 1344, "height": 768}, "resolution": "1K", "num_images": 3, "image_urls": ["a"]})).unwrap(); assert_eq!((r.0, r.2, r.1), ("/v1/images/edits", 3, json!({"model": "seedream-5.5", "prompt": "p", "aspect_ratio": "16:9", "image_urls": ["a"]})));
+        // 画幅：能出的照写，不能出的写最接近的；改图没说画幅时跟着原图；目录没写能出哪些时，有就照写，没有就不写
+        let m = json!({"id": "g", "modality": "image", "params_schema": {"aspect": ["auto", "1:1", "16:9", "9:16", "3:2", "2:3"]}}); let r = |m: &Value, i: Value| body(m, "x", &i).unwrap().1["aspect_ratio"].clone();
+        assert_eq!(r(&m, json!({"prompt": "p", "image_size": {"width": 1248, "height": 832}})), json!("3:2")); assert_eq!(r(&m, json!({"prompt": "p", "aspect_ratio": "21:9"})), json!("16:9")); assert_eq!(r(&m, json!({"prompt": "p", "image_size": "portrait_4_3"})), json!("2:3"));
+        assert_eq!(r(&m, json!({"prompt": "p", "image_urls": ["a"], "source_size": {"width": 1920, "height": 1080}})), json!("16:9")); assert_eq!(r(&m, json!({"prompt": "p", "aspect_ratio": "auto", "image_urls": ["a"], "source_size": {"width": 900, "height": 1600}})), json!("9:16")); assert_eq!(r(&m, json!({"prompt": "p", "image_urls": ["a"]})), Value::Null);
+        assert_eq!(r(&i, json!({"prompt": "p", "aspect_ratio": "21:9"})), json!("21:9")); assert_eq!(r(&i, json!({"prompt": "p", "image_urls": ["a"], "source_size": {"width": 1920, "height": 1080}})), Value::Null);
     }
 }

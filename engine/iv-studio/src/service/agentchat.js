@@ -152,7 +152,7 @@ export function contextLine(ctx = {}) {
 // One message's turn. dir: the chat's own folder, where the conversation is kept. model: the relay's text model; see:
 // it takes pictures. system and connect: another assistant's own words and tools (memberchat.js). onEvent(e) gets the turn's events plus { type: 'ask', ask } and { type: 'asked', id, allow }.
 // Resolves { ok, error, jobs } when the turn ends.
-export function startChatTurn({ dir, message, context = null, mcp = {}, model, see = false, system = null, connect = null, names = {}, extraEnv = {}, onEvent = () => {}, watch = null, answer = false, limitMs = TURN_LIMIT_MS, pollMs = 400 }) {
+export function startChatTurn({ dir, message, context = null, mcp = {}, model, see = false, room = 0, system = null, connect = null, names = {}, extraEnv = {}, onEvent = () => {}, watch = null, answer = false, limitMs = TURN_LIMIT_MS, pollMs = 400 }) {
   const askDir = path.join(dir, 'asks')
   const undoDir = path.join(dir, 'undo')
   const jobsFile = path.join(dir, 'jobs.txt')
@@ -279,7 +279,7 @@ export function startChatTurn({ dir, message, context = null, mcp = {}, model, s
       return false
     }
   }
-  const turn = siteTurn({ server, connect, dir, system: system || chatPrompt() + namesNote(names), text, model, see, watch, asking, answer, emit: (e) => emit(e.type === 'step' ? { ...e, label: e.box ? `拿来了“${e.box}”的工具` : e.unknown ? '想用一个这里没有的功能' : actionLabel(e.action) || stepLabel(e.tool) } : e.type === 'act' ? { ...e, label: stepLabel(e.tool) } : e) })
+  const turn = siteTurn({ server, connect, dir, system: system || chatPrompt() + namesNote(names), text, model, see, room, watch, asking, answer, emit: (e) => emit(e.type === 'step' ? { ...e, label: e.box ? `拿来了“${e.box}”的工具` : e.unknown ? '想用一个这里没有的功能' : actionLabel(e.action) || stepLabel(e.tool) } : e.type === 'act' ? { ...e, label: stepLabel(e.tool) } : e) })
   turn.done.then((r) => finish(r.ok, r.ok ? null : outOfTime || r.error))
 
   return {

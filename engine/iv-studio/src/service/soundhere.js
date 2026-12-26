@@ -108,13 +108,13 @@ export function placeSound(edit, media, { at, length, soundId, kind = 'sfx' }) {
 // The sound for a stretch, asked of the sound engine (sounds.js create) as one take the stretch's length, with where
 // it lands kept on its record. kind both is one sound with the place's bed and what happens over it, kept as an
 // ambience on the Sounds page. release: frees the voice engine's GPU first, where there is one (the window, the MCP).
-export async function soundForStretch({ sounds, edits, release }, { editId, from, to, description, kind = 'sfx', name } = {}) {
+export async function soundForStretch({ sounds, edits, release }, { editId, from, to, description, kind = 'sfx', name, spend } = {}) {
   if (!STRETCH_KINDS.includes(kind)) throw new Error('Pick sound effects, ambience or both.')
   edits.get(editId)
   const { from: at, length } = checkStretch(from, to)
   const title = stretchName({ kind, words: String(name || '').trim() || description, from: at })
   await release?.()
-  return sounds.create({ description, kind: kind === 'both' ? 'ambience' : kind, seconds: length, takes: 1, name: title, place: { editId, at, length, kind } })
+  return sounds.create({ description, kind: kind === 'both' ? 'ambience' : kind, seconds: length, takes: 1, name: title, place: { editId, at, length, kind }, spend })
 }
 
 // A finished sound onto the edit it was asked for, once: { sound, clip?, media? }. A sound that stopped notes why

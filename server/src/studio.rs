@@ -42,7 +42,7 @@ pub async fn to_edit(Admin(u): Admin, State(a): State<S>, P(id): P<String>, Json
     let mut shots = vec![]; for c in &d.timeline { if c.asset.is_empty() { return Err(bad(format!("“{}”还没有画面，补齐后再送进剪辑台。", c.title))) } shots.push(add(file(&c.asset, &format!("“{}”", c.title))?, &c.title).await?) }
     let mut dubs = vec![];
     if d.audio.source != "orig" { for l in d.lines.iter().filter(|l| !l.audio.is_empty() && !(l.actor_id == "narrator" && d.language.narrator == "off")) {
-        let Some(t) = d.audio.subs.iter().find(|s| s.line_id == l.id).map(|s| s.start_ms).or(media::map_time(&d, l.start_ms)) else { continue };
+        let Some(t) = d.audio.subs.iter().find(|s| s.line_id == l.id).map(|s| s.start_ms).or(media::line_at(&d, l)) else { continue };
         dubs.push((t, add(file(&l.audio, "配音")?, &l.text.chars().take(16).collect::<String>()).await?));
     } }
     let music = if d.audio.music.is_empty() { None } else { Some(add(file(&d.audio.music, "配乐")?, "配乐").await?) };

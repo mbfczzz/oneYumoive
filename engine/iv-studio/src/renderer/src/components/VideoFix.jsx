@@ -5,11 +5,11 @@ import Stage from './Stage'
 import TileDelete from './TileDelete'
 import ChangeFields, { changeReady } from './ChangeFields'
 import { track } from '../renders'
-import { askFilm, askTool, filmModel, NO_FILM, relayApi, useRelayTools } from '../relayRun'
+import { askFilm, askTool, filmModel, NO_FILM, relayApi, soundPoints, useRelayTools } from '../relayRun'
 
 // 2k, 4k read as 2K, 4K
 const big = (t) => (/^\d+k$/.test(t || '') ? t.toUpperCase() : t)
-import { editPoints, editPrompt, PHOTO_MOVES, VIDEO_EDITS } from '../../../service/videoedits'
+import { editPoints, editPrompt, PHOTO_MOVES, upscalePoints, VIDEO_EDITS } from '../../../service/videoedits'
 
 // 改视频: a video (or a photo) you have, changed by the relay's models. Four jobs on one page: change what's in it,
 // make it larger or smoother, give it new sound, or bring a photo to life. Results are kept below, in Shots and in the
@@ -133,7 +133,7 @@ export default function VideoFix({ notify, go, openEdit, openShot, characters = 
         call = relayApi().photo({ projectName: `照片动起来 · ${base(photos[0]).replace(/\.[^.]+$/, '').slice(0, 30)}`, prompt, pictures: photos, seconds, aspect, spend })
       } else {
         const title = job === 'change' ? `${VIDEO_EDITS[kind].label}？` : job === 'upscale' ? `放大到 ${big(at)}？` : way === 'translate' ? '翻译配音？' : '换成新的声音？'
-        const spend = await askTool({ title, model: job === 'change' ? e.model : job === 'upscale' ? u.model : 'Seed Audio 1.5', detail: `${base(file)}，${len.toFixed(1)} 秒`, points: job === 'change' ? editPoints(tools, at, len) : job === 'upscale' ? u.about : null })
+        const spend = await askTool({ title, model: job === 'change' ? e.model : job === 'upscale' ? u.model : 'Seed Audio 1.5', detail: `${base(file)}，${len.toFixed(1)} 秒`, points: job === 'change' ? editPoints(tools, at, len) : job === 'upscale' ? upscalePoints(u, at, len) : soundPoints(tools) })
         if (!spend) return
         const cut = { file, from: Number(from), to: Number(to), spend }
         call =

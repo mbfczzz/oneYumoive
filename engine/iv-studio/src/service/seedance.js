@@ -7,7 +7,7 @@
 //   continue   the clip carries on for `seconds`
 //
 // Prompts name references as @image1, @video1, @audio1, in the order they're attached.
-import { seedanceRole, wordsFor } from './bible.js'
+import { inChinese, roleLine, someone, wordsFor } from './bible.js'
 
 export const SEEDANCE = 'seedance'
 export const SEEDANCE_LABEL = 'Seedance 2.5'
@@ -27,6 +27,12 @@ export const SEEDANCE_26_ON = false
 export const SEEDANCE_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
 export const SEEDANCE_SECONDS = { min: 4, max: 30 }
 export const SEEDANCE_LIMITS = { picture: 30, video: 10, audio: 10 }
+// What a plan says about a character or a voice line the model can't take along (Seedance, HappyWan and Kling alike)
+export const noPictures = (c, model) => `${c.name} 还没有图片，${model} 只能按${wordsFor(c) ? '文字描述' : '名字'}来拍。加一张照片会更像。`
+export const namedOnly = (c) => `首尾帧不收别的图片，${c.name} 只按${wordsFor(c) ? '文字描述' : '名字'}来拍。`
+export const noRoom = (c, most) => `参考图已经放满 ${most} 张，${c.name} 的图片放不进去，只按${wordsFor(c) ? '文字描述' : '名字'}来拍。想长得像，请先去掉一张自己放的图。`
+export const NO_VOICE = '首尾帧不收声音，这段台词录音不会带上。'
+
 // How a request goes out: from words, from references, or from frames (fal.js SEEDANCE_FAL has the same names).
 export const NODES = { text: 'text', reference: 'reference', frames: 'frames' }
 export const TAGS = { picture: 'image', video: 'video', audio: 'audio' }
@@ -51,8 +57,10 @@ export function nodeFor(mode, { extraRefs = false } = {}) {
 // request (Create's form, with engine: 'seedance'): mode, prompt, character, aspect, seconds, previews, seed, media,
 // voiceLine, tier (a SEEDANCE_TIERS key), audio (true). face: the picked character's face picture (a path), if it has
 // one; pictures: the character's pictures from their bible ([{ file, role }], bible.js seedancePictures), used in place
-// of face. Returns { request, refs, node, resolved } or throws with every problem.
-export function planSeedance(request, characters = [], { face = null, pictures: own = null } = {}) {
+// of face; most: how many references the relay's model takes ({ picture, video, audio }, relaytools.js relayMost), when
+// known. Returns { request, refs, node, resolved } or throws with every problem.
+export function planSeedance(request, characters = [], { face = null, pictures: own = null, most = null } = {}) {
+  const LIMITS = Object.fromEntries(Object.entries(SEEDANCE_LIMITS).map(([k, n]) => [k, Math.min(n, most?.[k] ?? n)]))
   const r = { mode: 'text', prompt: '', character: 'none', aspect: '16:9', seconds: 5, previews: 2, seed: 4242, media: [], voiceLine: null, tier: '720p', audio: true, ...request }
   r.tier = seedanceTier(r.tier)
   const errors = []
@@ -76,20 +84,22 @@ export function planSeedance(request, characters = [], { face = null, pictures: 
   const charTags = []
   if (character && theirs.length && r.mode !== 'frames') {
     for (const p of theirs) {
+      if (pictures.length >= LIMITS.picture) break
       if (!pictures.includes(p.file)) pictures.push(p.file)
       charTags.push({ tag: tagOf('picture', pictures.indexOf(p.file) + 1), role: p.role })
     }
-  } else if (character && r.mode !== 'frames') notes.push(`${character.name} has no pictures, so Seedance only reads ${wordsFor(character) ? 'their description' : 'the name'}.`)
-  else if (character) notes.push('First / last frame takes no other pictures, so the character is only named.')
+    if (!charTags.length) notes.push(noRoom(character, LIMITS.picture))
+  } else if (character && r.mode !== 'frames') notes.push(noPictures(character, 'Seedance'))
+  else if (character) notes.push(namedOnly(character))
   const faceTag = charTags[0]?.tag || null
   if (r.voiceLine && r.mode !== 'frames') audios.push(r.voiceLine)
-  else if (r.voiceLine) notes.push('First / last frame takes no sound, so the voice line is left out.')
+  else if (r.voiceLine) notes.push(NO_VOICE)
 
   if (r.mode === 'frames' && (pictures.length < 1 || pictures.length > 2)) errors.push('先放一张首帧图片，也可以再加一张尾帧。')
   if (r.mode === 'frames' && (videos.length || audios.length)) errors.push('首尾帧只能放图片。')
   if (r.mode === 'continue' && videos.length !== 1) errors.push('续拍需要一段原视频。')
   if (r.mode === 'reference' && !pictures.length && !videos.length && !audios.length) errors.push('先放一份参考素材，或选一个有图片的角色。')
-  for (const [kind, list] of [['picture', pictures], ['video', videos], ['audio', audios]]) if (list.length > SEEDANCE_LIMITS[kind]) errors.push(`Seedance 最多放 ${SEEDANCE_LIMITS[kind]} ${{ picture: '张图片', video: '段视频', audio: '段声音' }[kind]}。`)
+  for (const [kind, list] of [['picture', pictures], ['video', videos], ['audio', audios]]) if (list.length > LIMITS[kind]) errors.push(`Seedance 最多放 ${LIMITS[kind]} ${{ picture: '张图片', video: '段视频', audio: '段声音' }[kind]}。`)
   if (errors.length) throw Object.assign(new Error(errors.join(' ')), { errors })
 
   const extraRefs = r.mode === 'text' && (pictures.length || audios.length)
@@ -98,14 +108,15 @@ export function planSeedance(request, characters = [], { face = null, pictures: 
   const size = sizeOf(tier.short, r.aspect)
   // Seedance doesn't infer what a reference is for, so the character's face and the voice line get their role
   // written in when the prompt doesn't name them itself.
-  const who = character?.name?.split(/\s+/)[0] || 'The person'
+  const zh = inChinese(r.prompt)
+  const who = character?.name?.split(/\s+/)[0] || someone(zh)
   const roles = []
-  for (const t of charTags) if (!r.prompt.includes(t.tag)) roles.push(seedanceRole(t.tag, t.role, who))
+  for (const t of charTags) if (!r.prompt.includes(t.tag)) roles.push(roleLine(t.tag, t.role, who, zh))
   // their look in words (the bible), when the prompt doesn't already carry it
   const words = character ? wordsFor(character) : ''
   if (words && !r.prompt.includes(words)) roles.push(words)
   const voiceTag = r.voiceLine && r.mode !== 'frames' ? tagOf('audio', audios.length) : null
-  if (voiceTag && !r.prompt.includes(voiceTag)) roles.push(`${voiceTag} is ${who}'s voice: ${who} says exactly these words, in this voice.`)
+  if (voiceTag && !r.prompt.includes(voiceTag)) roles.push(roleLine(voiceTag, 'voice', who, zh))
   const prompt = (roles.length ? `${roles.join('\n')}\n\n` : '') + withName(r.prompt, character)
   return {
     engine: SEEDANCE,
@@ -129,41 +140,72 @@ export function planSeedance(request, characters = [], { face = null, pictures: 
 }
 
 // {char} becomes the character's name (Seedance has no trigger words).
-export const withName = (prompt, character) => String(prompt || '').replace(/\{char\}/g, character?.name?.split(/\s+/)[0] || 'the person')
+export const withName = (prompt, character) => String(prompt || '').replace(/\{char\}/g, character?.name?.split(/\s+/)[0] || (inChinese(prompt) ? '这个人' : 'the person'))
 
-// @ mentions for Seedance: a cast member or place with a picture is attached as the next @imageN, with a role line
-// first; one without a picture is written as their name. Seedance's own tags (@image1 …) aren't mentions.
+// Who and what a prompt names with an @, in the order they come: [{ text, member, at }], text as it was typed after the
+// @, at every place it stands. Chinese runs on without spaces, so the longest known name it starts with is the one meant
+// ("@阿木走进来" is 阿木). A name nobody has keeps a null member; the models' own tags (@image1 …) aren't names.
 export const OWN_TAG = /^(image|video|audio|asset)_?\d+$/i
-export function seedanceMentions(request, members) {
-  const handles = [...new Set([...String(request.prompt || '').matchAll(/(^|[^\w@<])@([A-Za-z][\w-]*)/g)].map((m) => m[2]))].filter((h) => !OWN_TAG.test(h))
-  if (!handles.length) return { request, notes: [] }
+const OWN_TAG_ZH = /^(图片?|视频|音频|声音)\d/ // the relay side writes these the way each model takes them (relay.rs tokens)
+const LATIN = /[\w-]/
+export function mentionsIn(prompt, members = []) {
+  const text = String(prompt || '')
+  const known = members.filter((m) => m.handle).sort((a, b) => b.handle.length - a.handle.length)
+  const out = new Map()
+  for (const m of text.matchAll(/@(\p{L}[\p{L}\p{N}_-]*)/gu)) {
+    if (/[\w@<]/.test(text[m.index - 1] || ' ')) continue
+    const latin = /^[A-Za-z][\w-]*/.exec(m[1])?.[0]
+    if ((latin && OWN_TAG.test(latin)) || OWN_TAG_ZH.test(m[1])) continue
+    const low = m[1].toLowerCase()
+    const member = known.find(({ handle: h }) => low.startsWith(h.toLowerCase()) && !(LATIN.test(h.at(-1)) && LATIN.test(low[h.length] || ' '))) || null
+    const said = member ? m[1].slice(0, member.handle.length) : latin || m[1]
+    const key = said.toLowerCase()
+    if (out.has(key)) out.get(key).at.push(m.index)
+    else out.set(key, { text: said, member, at: [m.index] })
+  }
+  return [...out.values()]
+}
+
+// @ mentions: a cast member or place with a picture is attached as the next @imageN, with a role line first. Without a
+// picture, or for a model that takes none, it is written as their name and what is known of their look, in words.
+// room: how many pictures the model takes (null: not known, 0: none); name: what the model is called in the notes.
+export function seedanceMentions(request, members, { room = null, name = 'Seedance' } = {}) {
+  const said = mentionsIn(request.prompt, members)
+  if (!said.length) return { request, notes: [] }
+  const zh = inChinese(request.prompt)
   const notes = []
-  let prompt = request.prompt
   const media = [...(request.media || [])]
   const roles = []
-  const replace = (text, h, by) => text.replace(new RegExp(`(^|[^\\w@<])@${h}\\b`, 'gi'), `$1${by}`)
-  for (const h of handles) {
-    const m = members.find((x) => x.handle.toLowerCase() === h.toLowerCase())
+  const looks = []
+  const swaps = [] // [where, how long, what goes there]
+  for (const { text: h, member: m, at } of said) {
+    const write = (by) => swaps.push(...at.map((i) => [i, h.length + 1, by]))
     if (!m) {
-      notes.push({ level: 'error', message: `@${h} isn't in your cast or places.` })
+      notes.push({ level: 'error', message: `你的角色和地点里没有“@${h.slice(0, 20)}”。` })
       continue
     }
     const word = m.kind === 'character' ? m.name.split(/\s+/)[0] : m.name
     if (m.kind === 'character' && m.id === request.character) {
-      prompt = replace(prompt, h, '{char}')
+      write('{char}')
       continue
     }
-    if (!m.picture || request.mode === 'frames') {
-      prompt = replace(prompt, h, word)
-      if (m.picture) notes.push({ level: 'warning', message: `First / last frame takes no other pictures, so @${h} is written as "${word}".` })
+    if (!m.picture || request.mode === 'frames' || room === 0) {
+      write(word)
+      const look = String(m.description || '').trim()
+      if (look && !request.prompt.includes(look)) looks.push(m.kind === 'character' ? look : `${m.name}${inChinese(look) ? '：' : ': '}${look}`)
+      if (m.picture) notes.push({ level: 'warning', message: `${request.mode === 'frames' ? '首尾帧不收别的图片' : `中转站里的 ${name} 不收参考图`}，@${h} 只按${look ? '文字描述' : '名字'}来拍。` })
       continue
     }
     if (!media.some((x) => (x.file || x.path) === m.picture)) media.push({ kind: 'picture', file: m.picture })
     const n = media.filter((x) => x.kind === 'picture').findIndex((x) => (x.file || x.path) === m.picture) + 1
-    prompt = replace(prompt, h, word)
-    roles.push(m.kind === 'character' ? `@image${n} defines ${word}'s face, hair and build. Do not use the image background.` : `@image${n} defines the place: ${m.name}. Keep its layout, light and colours.`)
+    write(word)
+    roles.push(roleLine(`@image${n}`, m.kind === 'character' ? 'face' : 'place', word, zh))
   }
-  if (roles.length) prompt = `${roles.join('\n')}\n\n${prompt}`
+  let prompt = ''
+  let from = 0
+  for (const [i, long, by] of swaps.sort((a, b) => a[0] - b[0])) (prompt += request.prompt.slice(from, i) + by), (from = i + long)
+  prompt += request.prompt.slice(from)
+  if (roles.length || looks.length) prompt = `${[...roles, ...looks].join('\n')}\n\n${prompt}`
   const mode = roles.length && request.mode === 'text' ? 'reference' : request.mode
   return { request: { ...request, prompt, media, mode }, notes }
 }

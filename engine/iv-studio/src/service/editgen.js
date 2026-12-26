@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { needsYes } from './failures.js'
 import { ASPECTS } from './plan.js'
 import { editPrompt, relayTools, VIDEO_EDITS } from './relaytools.js'
 import { shotName } from './studio.js'
@@ -127,13 +128,13 @@ export class EditGen {
     const e = this.edits.get(editId)
     const studio = this.studio()
     if (!GEN_KINDS.includes(spec.kind)) throw new Error(`kind must be ${GEN_KINDS.join(', ')}.`)
-    if (!spec.spend?.approved) throw Object.assign(new Error('这一步要花中转站的积分，还没有确认。'), { code: 'spend_not_approved' })
+    needsYes(spec.spend)
     const wanted = spec.kind === 'change' ? editPrompt(spec.change, spec.prompt) : spec.prompt
     if (!wanted?.trim()) throw new Error('Describe what should happen.')
     const id = randomUUID().slice(0, 8)
     const character = spec.character || 'none'
     const spend = { ...spec.spend, approvedUsd: Number.MAX_SAFE_INTEGER }
-    let gen
+    let gen, film
 
     if (spec.kind === 'extend' || spec.kind === 'bridge') {
       let first, last, track, at, length, insert, anchor
@@ -164,8 +165,8 @@ export class EditGen {
         if (!(length >= 1 && length <= 30)) throw new Error('新镜头是 1 到 30 秒。')
         insert = true
       }
-      const job = await studio.generatePreviews({
-        projectName: `${e.name}: ${spec.kind === 'extend' ? 'extend' : spec.gap ? 'fill' : 'bridge'}`,
+      const request = {
+        projectName: `${e.name} · ${spec.kind === 'extend' ? '接着拍' : spec.gap ? '补空隙' : '过渡镜头'}`,
         mode: 'frames',
         prompt: spec.kind === 'extend' ? `紧接着第一帧往下拍，人物、光线、镜头运动保持连续。${wanted}` : wanted,
         character,
@@ -173,9 +174,10 @@ export class EditGen {
         aspect: spec.aspect || nearestAspect(first.width, first.height),
         spend,
         media: [{ kind: 'picture', file: first.file, width: first.width, height: first.height }, ...(last ? [{ kind: 'picture', file: last.file, width: last.width, height: last.height }] : [])]
-      })
+      }
+      film = (onJob) => studio.generatePreviews({ ...request, onJob })
       // the first frame repeats the clip before it, so it is left out
-      gen = { kind: spec.kind, track, at, anchor, pos: 'end', rel: 0, length, insert, gap: !!spec.gap, trimStart: 1 / FPS, job: job.id }
+      gen = { kind: spec.kind, track, at, anchor, pos: 'end', rel: 0, length, insert, gap: !!spec.gap, trimStart: 1 / FPS }
     } else {
       const c = this.clip(e, spec.clip)
       const m = this.video(e, c)
@@ -199,15 +201,24 @@ export class EditGen {
       }
       const part = srcTo - srcFrom > b - a + 0.05 ? `只修改视频第 ${(a - srcFrom).toFixed(1)} 秒到第 ${(b - srcFrom).toFixed(1)} 秒，前后保持原样。` : ''
       const label = whole ? VIDEO_EDITS[spec.change].label : '重拍一段'
-      const job = await studio.relayVideo({ tool: 'edit', file: m.path, from: round(srcFrom), to: round(srcTo), prompt: part + (whole ? wanted : `重拍这一段：${wanted}。人物长相、服装、场景和光线跟原来一致，开头和结尾的画面跟原片接得上。`), pictures: spec.pictures || [], sound: spec.newSound ? 'new' : 'keep', projectName: `${e.name}: ${label}`, label, spend: spec.spend })
-      gen = { kind: spec.kind, track: c.track, at: round(from), anchor: c.id, pos: 'start', rel: round(from - c.start), length: round(to - from), clip: c.id, insert: false, trimStart: round(a - srcFrom), change: spec.change || null, job: job.id }
+      const request = { tool: 'edit', file: m.path, from: round(srcFrom), to: round(srcTo), prompt: part + (whole ? wanted : `重拍这一段：${wanted}。人物长相、服装、场景和光线跟原来一致，开头和结尾的画面跟原片接得上。`), pictures: spec.pictures || [], sound: spec.newSound ? 'new' : 'keep', projectName: `${e.name}: ${label}`, label, spend: spec.spend }
+      film = (onJob) => studio.relayVideo({ ...request, onJob })
+      gen = { kind: spec.kind, track: c.track, at: round(from), anchor: c.id, pos: 'start', rel: round(from - c.start), length: round(to - from), clip: c.id, insert: false, trimStart: round(a - srcFrom), change: spec.change || null }
     }
 
     // named from the idea the person typed, else from the shot's own words (not the prompt's field names)
     const idea = String(spec.idea || '').replace(/\s+/g, ' ').trim()
     const words = idea ? (idea.length > 40 ? `${idea.slice(0, 40).replace(/\s+\S*$/, '')}…` : idea) : shotName(spec.prompt, studio.characters().find((x) => x.id === character))
+    // on the edit before it goes out, so a restart doesn't lose sight of it. Refused, it comes off again; one that may have
+    // been charged for stays, failed, and says so (advance)
+    const put = (job) => this.saveGens(editId, (gens) => [...gens, (gen = { ...gen, job: job.id })])
     gen = { id, ...gen, status: 'rendering', prompt: wanted, character, name: spec.name || `${{ extend: '接着拍', bridge: spec.gap ? '补空隙' : '过渡镜头', retake: '重拍', change: VIDEO_EDITS[spec.change]?.label }[spec.kind]}: ${words}`, createdAt: new Date().toISOString() }
-    this.saveGens(editId, (gens) => [...gens, gen])
+    try {
+      await film(put)
+    } catch (err) {
+      if (gen.job && !err.job) this.saveGens(editId, (gens) => gens.filter((g) => g.id !== id))
+      throw err
+    }
     return gen
   }
 
@@ -299,7 +310,8 @@ export class EditGen {
     this.onChange(editId)
   }
 
-  // Stops a gen: its job is cancelled (if IV Studio's and still running) and the placeholder goes away.
+  // Takes a gen off the edit: its placeholder goes, and takes that haven't gone out aren't sent. What the relay is making
+  // already is made all the same and stays with its own shot.
   async cancel(editId, genId) {
     const g = (this.edits.get(editId).gens || []).find((x) => x.id === genId)
     if (!g) throw new Error('No such generation.')

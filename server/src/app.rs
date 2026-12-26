@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub struct App { pub db: Mutex<Connection>, pub dir: PathBuf, pub engine: Engine, pub http: reqwest::Client, pub secret: [u8; 32], pub wake: tokio::sync::Notify, pub fails: Mutex<std::collections::HashMap<String, (u32, i64)>>, pub setup_code: String, pub logs: Mutex<Vec<(crate::admin::Log, String, String)>> }
+pub struct App { pub db: Mutex<Connection>, pub dir: PathBuf, pub engine: Engine, pub http: reqwest::Client, pub secret: [u8; 32], pub wake: tokio::sync::Notify, pub fails: Mutex<std::collections::HashMap<String, (u32, i64)>>, pub setup_code: String, pub logs: Mutex<Vec<(crate::admin::Log, String, String)>>,
+    /// 最近存上的那些改动的编号：页面没等到回应的，回头来问一声存上没有
+    pub saved: Mutex<std::collections::VecDeque<String>> }
 pub type S = Arc<App>;
 
 #[derive(Debug)]
@@ -49,6 +51,8 @@ CREATE TABLE IF NOT EXISTS terms(id TEXT PRIMARY KEY, draft TEXT, published TEXT
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS seg_status ON segments(status);
 CREATE INDEX IF NOT EXISTS proj_owner ON projects(owner, deleted, updated);
+CREATE INDEX IF NOT EXISTS jobs_project ON jobs(project, created);
+CREATE INDEX IF NOT EXISTS exports_project ON exports(project, created);
 ";
 
 fn private(p: &Path, make: impl FnOnce() -> String) -> Result<String> {
@@ -63,7 +67,7 @@ impl App {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         let db = Connection::open(dir.join("yiyu.db")).context("打开数据库")?;
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL;")?;
-        db.execute_batch(SCHEMA)?; db.execute_batch(crate::admin::SCHEMA)?;
+        db.execute_batch(SCHEMA)?; db.execute_batch(crate::admin::SCHEMA)?; db.execute_batch(crate::relay::SCHEMA)?;
         // 旧库没有这一列；停用的成员登不进来，作品都留着
         if db.prepare("SELECT off FROM users").is_err() { db.execute_batch("ALTER TABLE users ADD COLUMN off INT NOT NULL DEFAULT 0")? }
         // 上次来是什么时候，后台的用户列表里看
@@ -73,7 +77,7 @@ impl App {
         if let Ok(t) = db.query_row("SELECT v FROM kv WHERE k='styles'", [], |r| r.get::<_, String>(0)) { for v in serde_json::from_str::<Vec<Value>>(&t).unwrap_or_default() { crate::lexicon::put_style(v) } }
         { let mut o = crate::lexicon::OVERRIDES.write().unwrap(); let mut q = db.prepare("SELECT published FROM terms WHERE published IS NOT NULL")?; for t in q.query_map([], |r| r.get::<_, String>(0))? { let t: crate::lexicon::Term = serde_json::from_str(&t?)?; o.insert(t.id.clone(), t); } }
         let http = reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(15)).build()?;
-        Ok(Arc::new(App { db: Mutex::new(db), dir, engine, http, secret, wake: Default::default(), fails: Default::default(), setup_code, logs: Default::default() }))
+        Ok(Arc::new(App { db: Mutex::new(db), dir, engine, http, secret, wake: Default::default(), fails: Default::default(), setup_code, logs: Default::default(), saved: Default::default() }))
     }
     pub fn db(&self) -> MutexGuard<'_, Connection> { self.db.lock().unwrap_or_else(|e| e.into_inner()) }
     pub fn seal(&self, t: &str) -> String { let mut n = [0u8; 12]; rand::rng().fill_bytes(&mut n); let c = Aes256Gcm::new(&self.secret.into()).encrypt(&n.into(), t.as_bytes()).unwrap(); base64::prelude::BASE64_STANDARD.encode([&n[..], &c].concat()) }
@@ -85,16 +89,18 @@ impl App {
     /// 服务端自己改项目（采用新片、粗剪）：读改写在一次锁内完成
     pub fn edit(&self, owner: &str, id: &str, f: impl FnOnce(&mut Doc)) -> R<Project> {
         let mut db = self.db(); let tx = db.transaction()?;
-        let mut p = project_in(&tx, owner, id)?.ok_or_else(gone)?; f(&mut p.doc); save_in(&tx, &mut p)?; tx.commit()?; Ok(p)
+        let mut p = project_in(&tx, owner, id)?.ok_or_else(gone)?; let was = p.doc.clone(); f(&mut p.doc); doc::keep_names(&was.actors, &mut p.doc); crate::plan::echo(&was, &mut p.doc, false); save_in(&tx, &mut p)?; tx.commit()?; Ok(p)
     }
 }
 
 #[derive(Clone)]
 pub struct Project { pub id: String, pub seq: i64, pub version: i64, pub updated: i64, pub doc: Doc }
 impl Project { pub fn view(&self) -> Value { json!({"id": self.id, "seq": self.seq, "version": self.version, "updated": self.updated, "doc": self.doc}) } }
-pub fn project_in(db: &Connection, owner: &str, id: &str) -> Result<Option<Project>> {
-    let r = db.query_row("SELECT seq,version,updated,doc FROM projects WHERE id=? AND owner=? AND deleted=0", [id, owner], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, String>(3)?))).optional()?;
-    Ok(match r { Some((seq, version, updated, d)) => Some(Project { id: id.into(), seq, version, updated, doc: serde_json::from_str(&d)? }), None => None })
+pub fn project_in(db: &Connection, owner: &str, id: &str) -> Result<Option<Project>> { film_in(db, owner, id, false) }
+/// bin：移到回收站的也算。做的时候影片移走了，做好的东西照样挂上去，恢复的时候就在那里了
+pub fn film_in(db: &Connection, owner: &str, id: &str, bin: bool) -> Result<Option<Project>> {
+    let r = db.query_row("SELECT seq,version,updated,doc FROM projects WHERE id=? AND owner=? AND (deleted=0 OR ?)", params![id, owner, bin], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, String>(3)?))).optional()?;
+    Ok(match r { Some((seq, version, updated, d)) => Some(Project { id: id.into(), seq, version, updated, doc: Doc::read(&d)? }), None => None })
 }
 pub fn save_in(db: &Connection, p: &mut Project) -> Result<()> {
     p.seq += 1; p.updated = now(); let d = serde_json::to_string(&p.doc)?;
@@ -109,33 +115,28 @@ pub fn new_project(db: &Connection, owner: &str, d: &Doc) -> Result<Project> {
     db.execute("INSERT INTO projects(id,owner,title,seq,version,doc,created,updated) VALUES(?,?,?,0,1,'{}',?,?)", params![id, owner, d.title, t, t])?;
     let mut p = Project { id, seq: 0, version: 1, updated: t, doc: d.clone() }; save_in(db, &mut p)?; Ok(p)
 }
-fn set_path(root: &mut Value, path: &str, v: Value) {
-    let mut at = root;
-    for k in path.split('/').skip(1) { at = match at { Value::Array(l) => { let Some(i) = l.iter().position(|x| x["id"] == k) else { return }; &mut l[i] } o => &mut o[k] } }
-    *at = v;
-}
-/// 保存一次修改。旧版本号对不上时做三方合并；同一处两边都改了才算冲突。
-pub fn patch(db: &mut Connection, owner: &str, id: &str, base: i64, fields: &Value, choices: &Value) -> R<(Project, bool)> {
+/// 保存一次修改。旧版本号对不上时做三方合并；同一处两边都改了才算冲突。返回 (存好的, 合过没有, 有没有别处跟着变)
+pub fn patch(db: &mut Connection, owner: &str, id: &str, base: i64, fields: &Value, choices: &Value) -> R<(Project, bool, bool)> {
     let tx = db.transaction()?;
     let mut p = project_in(&tx, owner, id)?.ok_or_else(gone)?;
     let cur = serde_json::to_value(&p.doc)?;
     let f = fields.as_object().ok_or_else(|| bad("patch 应当是对象"))?;
-    for k in f.keys() { if cur.get(k).is_none() { return Err(bad(format!("未知字段 {k}"))) } }
+    for k in f.keys() { if cur.get(k).is_none() && !doc::LATER.contains(&k.as_str()) { return Err(bad(format!("未知字段 {k}"))) } }
     let mut merged = false;
     let next = if base == p.seq { let mut n = cur.clone(); for (k, v) in f { n[k] = v.clone() } n } else {
         let old: Option<String> = tx.query_row("SELECT doc FROM snapshots WHERE project=? AND seq=?", params![id, base], |r| r.get(0)).optional()?;
-        let old: Value = old.map(|s| serde_json::from_str::<Doc>(&s).and_then(serde_json::to_value)).transpose()?.ok_or_else(|| err(409, "too_old", "这份草稿离开太久，请刷新后再改。", json!({"project": p.view()})))?;
-        let mut mine = old.clone(); for (k, v) in f { mine[k] = v.clone() }
-        let mut c = vec![]; let mut m = doc::merge3(&old, &cur, &mine, "", &mut c); merged = true;
-        // 用户在冲突窗口里逐处选过的，按选择写入
-        c.retain(|x| match choices[&x.path].as_str() { Some("mine") => { set_path(&mut m, &x.path, x.mine.clone()); false } Some("server") => false, _ => true });
+        let old: Value = old.map(|s| Doc::read(&s).and_then(serde_json::to_value)).transpose()?.ok_or_else(|| err(409, "too_old", "这份草稿离开太久，请刷新后再改。", json!({"project": p.view()})))?;
+        let mut mine = old.clone(); for (k, v) in f { mine[k] = v.clone() } let mine = Doc::from_value(mine).and_then(serde_json::to_value).map_err(|e| bad(format!("内容格式不对：{e}")))?; // 页面上新加的几条没写全，补成一样的再比
+        // 用户逐处选过的，按选择写入；停在哪一步、用的什么设备，这次没有带上就不算选过
+        let mut pick = choices.clone(); if let Some(m) = pick.as_object_mut() { m.retain(|k, _| !k.starts_with("/last_") || f.contains_key(&k[1..])) }
+        let mut c = vec![]; let m = doc::merge3(&old, &cur, &mine, &pick, &mut c); merged = true;
         if !c.is_empty() { return Err(err(409, "conflict", "另一台设备改过同一处内容，请选择保留哪一份。", json!({"conflicts": c, "project": p.view()}))) }
         m
     };
-    let next = Doc::from_value(next).map_err(|e| bad(format!("内容格式不对：{e}")))?;
+    let mut next = Doc::from_value(next).map_err(|e| bad(format!("内容格式不对：{e}")))?; let sent = next.clone(); doc::keep_names(&p.doc.actors, &mut next); crate::plan::echo(&p.doc, &mut next, true); let more = next != sent;
     if !(1000..=3_600_000).contains(&next.duration_ms) { return Err(bad("时长需要在 1 秒到 60 分钟之间。")) }
     if next != p.doc { p.doc = next; save_in(&tx, &mut p)?; }
-    tx.commit()?; Ok((p, merged))
+    tx.commit()?; Ok((p, merged, more))
 }
 
 // ---------------------------------------------------------------- 登录
@@ -237,15 +238,15 @@ pub async fn edit_user(me: User, State(a): State<S>, axum::extract::Path(id): ax
 pub async fn del_user(Admin(me): Admin, State(a): State<S>, axum::extract::Path(id): axum::extract::Path<String>) -> R {
     if id == me.id { return Err(bad("不能删除自己。")) } let name = name_of(&a, &id)?;
     let list: Vec<String> = { let db = a.db(); if db.query_row("SELECT 1 FROM users WHERE id=?", [&id], |_| Ok(())).optional()?.is_none() { return Err(gone()) } let mut q = db.prepare("SELECT id FROM projects WHERE owner=?")?; q.query_map([&id], |r| r.get(0))?.collect::<std::result::Result<_, _>>()? };
-    busy(&a, "SELECT count(*) FROM segments s JOIN jobs j ON j.id=s.job WHERE j.user=? AND s.status IN ('queued','submitting','running','unknown')", &id)?; busy(&a, "SELECT count(*) FROM exports WHERE user=? AND status IN ('queued','running')", &id)?;
+    busy(&a, "SELECT count(*) FROM segments s JOIN jobs j ON j.id=s.job WHERE j.user=? AND s.status IN ('queued','submitting','running','unknown')", &id)?; busy(&a, "SELECT count(*) FROM calls WHERE user=? AND status='running' AND kind IN ('voice','music','fx')", &id)?; busy(&a, "SELECT count(*) FROM exports WHERE user=? AND status IN ('queued','running')", &id)?;
     for p in &list { purge(&a, &id, p)? }
     { let mut db = a.db(); let tx = db.transaction()?; for q in ["DELETE FROM ledger WHERE user=?", "DELETE FROM quotes WHERE user=?", "DELETE FROM calls WHERE user=?", "DELETE FROM users WHERE id=?"] { tx.execute(q, [&id])?; } tx.commit()?; } a.did_to(&me, &id, "删除用户", format!("{name}，连同 {} 部影片", list.len()));
     let _ = tokio::spawn(crate::engine::mate_forget(a.clone(), id)).await; Ok(Json(json!({"ok": true})))
 }
-fn busy(a: &App, q: &str, id: &str) -> R<()> { if a.db().query_row(q, [id], |r| r.get::<_, i64>(0))? > 0 { Err(bad("还有镜头或成片正在生成，等它做完再删。")) } else { Ok(()) } }
+fn busy(a: &App, q: &str, id: &str) -> R<()> { if a.db().query_row(q, [id], |r| r.get::<_, i64>(0))? > 0 { Err(bad("还有镜头、声音或成片正在生成，等它做完再删。")) } else { Ok(()) } }
 /// 把一部影片彻底删掉：记录、版本、素材和导出文件。别的影片还在用的素材留下
 pub fn purge(a: &App, owner: &str, id: &str) -> R<()> {
-    busy(a, "SELECT count(*) FROM segments s JOIN jobs j ON j.id=s.job WHERE j.project=? AND s.status IN ('queued','submitting','running','unknown')", id)?; busy(a, "SELECT count(*) FROM exports WHERE project=? AND status IN ('queued','running')", id)?;
+    busy(a, "SELECT count(*) FROM segments s JOIN jobs j ON j.id=s.job WHERE j.project=? AND s.status IN ('queued','submitting','running','unknown')", id)?; busy(a, "SELECT count(*) FROM calls WHERE project=? AND status='running' AND kind IN ('voice','music','fx')", id)?; busy(a, "SELECT count(*) FROM exports WHERE project=? AND status IN ('queued','running')", id)?;
     let (files, dirs) = {
         let mut db = a.db(); let tx = db.transaction()?;
         if tx.query_row("SELECT 1 FROM projects WHERE id=? AND owner=?", [id, owner], |_| Ok(())).optional()?.is_none() { return Err(gone()) }
@@ -286,6 +287,81 @@ pub async fn ledger(u: User, State(a): State<S>, axum::extract::Query(q): axum::
 pub(crate) mod tests {
     use super::*;
     pub(crate) fn app() -> (S, PathBuf) { let d = std::env::temp_dir().join(format!("yy-{}", token(6))); std::fs::create_dir_all(&d).unwrap(); let e = Engine::new(d.clone(), d.join("engine"), true).unwrap(); (App::open(d.clone(), e).unwrap(), d) }
+    /// 样例对照。testdata 里每个“▸”后面是一句话，下面是当时跑出来的结果，和现在的比一遍，不一样就报出来。
+    /// 改规则以后先看差别对不对，对的就 `REWRITE=1 cargo test samples_` 重写一遍，差别留在提交里给人看。
+    /// 想试别的句子：一行一句写进文件（⏎ 表示换行），`CASES=文件 cargo test samples_ -- --nocapture`
+    pub(crate) fn samples(file: &str, work: impl Fn(&str) -> String) {
+        let run = |q: &str| work(&q.replace('⏎', "\n")).trim_end().to_string();
+        if let Ok(f) = std::env::var("CASES") { for q in std::fs::read_to_string(f).unwrap().lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) { println!("\n▸ {q}\n{}", run(q)) } return }
+        let path = format!("{}/testdata/{file}", env!("CARGO_MANIFEST_DIR")); let old = std::fs::read_to_string(&path).unwrap(); let (mut new, mut bad) = (String::new(), vec![]);
+        for b in old.split("▸ ").skip(1) { let (q, was) = b.split_once('\n').unwrap_or((b, "")); let (was, now) = (was.trim_end(), run(q)); if now != was { bad.push(format!("▸ {q}\n—— 原来\n{was}\n—— 现在\n{now}")) } new += &format!("▸ {q}\n{now}\n\n") }
+        if std::env::var("REWRITE").is_ok() { return std::fs::write(&path, new).unwrap() } assert!(bad.is_empty(), "{} 句和 {file} 里的不一样：\n\n{}", bad.len(), bad[..bad.len().min(6)].join("\n\n"))
+    }
+    /// 假的中转站收到的每一次提交：编号和内容
+    pub(crate) type Got = Arc<std::sync::Mutex<Vec<(String, String)>>>;
+    /// 编号、这个编号第几次来 → 回什么。回一段文字的，当成网关自己的错误页
+    pub(crate) type Say = fn(&str, usize) -> (u16, Value);
+    pub(crate) fn relay_up(l: tokio::net::TcpListener, say: Say) -> Got {
+        async fn one(State((g, say)): State<(Got, Say)>, u: axum::http::Uri, h: HeaderMap, b: String) -> Response {
+            // 成品放在 /f/ 下面，编号就是它的路径；回 200 就给出一个真的文件
+            let file = u.path().starts_with("/f/"); let k = if file { u.path().to_string() } else { h.get("idempotency-key").and_then(|x| x.to_str().ok()).unwrap_or("").to_string() }; let n = { let mut g = g.lock().unwrap(); g.push((k.clone(), b)); g.iter().filter(|x| x.0 == k).count() };
+            let (c, v) = say(&k, n); if file && c == 200 { return if k.ends_with(".wav") { wav() } else { include_bytes!("../testdata/tiny.png").to_vec() }.into_response() } let c = StatusCode::from_u16(c).unwrap(); match v { Value::String(t) => (c, t).into_response(), v => (c, Json(v)).into_response() }
+        }
+        let got = Got::default(); let r = axum::Router::new().route("/{*p}", axum::routing::any(one)).with_state((got.clone(), say)); tokio::spawn(axum::serve(l, r).into_future()); got
+    }
+    /// 一秒钟的无声录音
+    fn wav() -> Vec<u8> { let n = 8000u32 * 2; let mut v = b"RIFF".to_vec(); v.extend((36 + n).to_le_bytes()); v.extend(b"WAVEfmt "); for x in [16u32, 0x0001_0001, 8000, 16000, 0x0010_0002] { v.extend(x.to_le_bytes()) } v.extend(b"data"); v.extend(n.to_le_bytes()); v.resize(44 + n as usize, 0); v }
+    /// 要用到 ffprobe 的测试：构建机上没有它，就跳过
+    pub(crate) fn has(tool: &str) -> bool { std::process::Command::new(tool).arg("-version").output().is_ok() }
+    /// 在设置里填好中转站和它的模型
+    pub(crate) fn relay_set(a: &App, at: std::net::SocketAddr, list: Value) {
+        let ids = |k: &str| list.as_array().unwrap().iter().filter(|m| m["modality"] == k).map(|m| m["id"].clone()).collect::<Vec<_>>();
+        a.set_kv("relay", &json!({"url": format!("http://{at}"), "key": a.seal("k"), "public": "https://film.example.com", "videos": ids("video"), "images": ids("image")})).unwrap(); a.set_kv("relay_models", &json!({"at": now(), "list": list})).unwrap()
+    }
+    pub(crate) async fn relay(a: &App, list: Value, say: Say) -> Got { let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(); relay_set(a, l.local_addr().unwrap(), list); relay_up(l, say) }
+    /// 等到 ok 为止，最多 secs 秒
+    pub(crate) async fn until(secs: u64, ok: impl Fn() -> bool) { for _ in 0..secs * 20 { if ok() { return } tokio::time::sleep(std::time::Duration::from_millis(50)).await } panic!("等了 {secs} 秒还没有等到") }
+    /// 一边删、一边改同一条，在冲突框里选哪边就是哪边；选“我的”要留着的，回到原来的位置
+    #[test] fn a_whole_line_can_be_chosen_either_way() {
+        let (a, d) = app(); let me = create_user(&a, "a", "12345678", true, true).unwrap(); let line = |id: &str, t: &str| json!({"id": id, "actor_id": "narrator", "text": t, "start_ms": 0, "end_ms": 1000});
+        let film = |l: Value| { let p = new_project(&a.db(), &me, &Doc::blank()).unwrap(); patch(&mut a.db(), &me, &p.id, p.seq, &json!({"lines": l}), &json!({})).unwrap().0 }; let three = || json!([line("D01", "一"), line("D02", "二"), line("D03", "三")]);
+        let said = |p: &Project| p.doc.lines.iter().map(|l| format!("{}{}", l.id, l.text)).collect::<Vec<_>>().join(" ");
+        for (his, mine, at, on_mine, on_his) in [
+            (json!([line("D01", "一"), line("D02", "他改的"), line("D03", "三")]), json!([line("D01", "一"), line("D03", "三")]), "D02", "D01一 D03三", "D01一 D02他改的 D03三"),
+            (json!([line("D01", "一"), line("D03", "三")]), json!([line("D01", "一"), line("D02", "我改的"), line("D03", "三")]), "D02", "D01一 D02我改的 D03三", "D01一 D03三"),
+            (json!([line("D02", "二"), line("D03", "三")]), json!([line("D01", "我改的"), line("D02", "二"), line("D03", "三")]), "D01", "D01我改的 D02二 D03三", "D02二 D03三"),
+        ] { for (who, want) in [("mine", on_mine), ("server", on_his)] {
+            let p = film(three()); let _ = patch(&mut a.db(), &me, &p.id, p.seq, &json!({"lines": his}), &json!({})).unwrap(); let path = format!("/lines/{at}"); let go = |c: Value| patch(&mut a.db(), &me, &p.id, p.seq, &json!({"lines": mine}), &c);
+            assert_eq!(go(json!({})).err().unwrap().0, StatusCode::CONFLICT); assert_eq!(said(&go(json!({path: who})).unwrap().0), want, "{at} 选 {who}");
+        } } let _ = std::fs::remove_dir_all(d);
+    }
+    /// 存上了、页面却没等到回应的那几次，回头能问出来；没送到的、撞上了没存的，不会说成存上了
+    #[tokio::test] async fn a_page_can_ask_which_saves_arrived() {
+        use {crate::api, axum::extract::{Path as P, Query}};
+        let (a, d) = app(); let me = create_user(&a, "a", "12345678", true, true).unwrap(); let u = || user_of(&a, &me).unwrap(); let p = new_project(&a.db(), &me, &Doc::blank()).unwrap();
+        let save = async |id: &str, t: &str| api::patch(u(), State(a.clone()), P(p.id.clone()), Json(json!({"id": id, "base": p.seq, "patch": {"title": t}}))).await;
+        let ask = async |q: &[(&str, &str)]| api::get(u(), State(a.clone()), P(p.id.clone()), Query(q.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())).await.unwrap().0;
+        assert!(save("k1", "一").await.is_ok()); assert_eq!(save("k2", "二").await.unwrap_err().0, StatusCode::CONFLICT);
+        let v = ask(&[("tried", "k0,k1,k2")]).await; assert_eq!((&v["saved"], &v["doc"]["title"]), (&json!(["k1"]), &json!("一"))); assert!(ask(&[]).await.get("saved").is_none()); let _ = std::fs::remove_dir_all(d);
+    }
+    /// 影片列表可以只要最近的一部、只要点名的几部；别人的、回收站里的点了名也不给
+    #[tokio::test] async fn the_list_can_be_asked_for_a_few_films() {
+        use {crate::api, axum::extract::Query};
+        let (a, d) = app(); let [me, other] = ["a", "b"].map(|n| create_user(&a, n, "12345678", n == "a", n == "a").unwrap()); let film = |who: &str, t: &str| { let mut x = Doc::blank(); x.title = t.into(); new_project(&a.db(), who, &x).unwrap().id };
+        let ids = [film(&me, "一"), film(&me, "二"), film(&me, "三"), film(&other, "别人的")]; for (i, x) in ids.iter().enumerate() { a.db().execute("UPDATE projects SET updated=?2, deleted=?3 WHERE id=?1", params![x, i as i64, i == 2]).unwrap(); }
+        let ask = async |q: &[(&str, &str)]| { let v = api::projects(user_of(&a, &me).unwrap(), State(a.clone()), Query(q.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect())).await.unwrap().0; v.as_array().unwrap().iter().map(|x| x["title"].as_str().unwrap().to_string()).collect::<Vec<_>>() };
+        assert_eq!(ask(&[]).await, ["二", "一"]); assert_eq!(ask(&[("last", "")]).await, ["二"]); assert_eq!(ask(&[("deleted", "")]).await, ["三"]); assert_eq!(ask(&[("only", &ids.join(","))]).await, ["二", "一"]); assert_eq!(ask(&[("only", &ids[0])]).await, ["一"]); let _ = std::fs::remove_dir_all(d);
+    }
+    /// 一句的声音和它的长短、来历算一处：选了哪一边，几栏都用那一边的，只有一边改过的也是
+    #[test] fn fields_that_go_together_follow_one_side() {
+        let (a, d) = app(); let me = create_user(&a, "a", "12345678", true, true).unwrap(); let line = |audio: &str, ms: i64, own: bool| json!([{"id": "D01", "actor_id": "narrator", "text": "一", "start_ms": 0, "end_ms": 1000, "audio": audio, "audio_ms": ms, "original_voice": own}]);
+        for (side, want) in [("mine", ("mine", 700, true)), ("server", ("his", 900, false))] {
+            let p = new_project(&a.db(), &me, &Doc::blank()).unwrap(); let p = patch(&mut a.db(), &me, &p.id, p.seq, &json!({"lines": line("", 0, false)}), &json!({})).unwrap().0;
+            let _ = patch(&mut a.db(), &me, &p.id, p.seq, &json!({"lines": line("his", 900, false)}), &json!({})).unwrap();
+            let c = ["audio", "audio_ms", "original_voice"].map(|k| (format!("/lines/D01/{k}"), json!(side))).into_iter().chain([("/last_step".to_string(), json!("mine")), ("/lines/D09/audio".to_string(), json!(side))]).collect::<serde_json::Map<_, _>>();
+            let n = patch(&mut a.db(), &me, &p.id, p.seq, &json!({"lines": line("mine", 700, true)}), &Value::Object(c)).unwrap().0; let l = &n.doc.lines[0]; assert_eq!((l.audio.as_str(), l.audio_ms, l.original_voice), want, "{side}");
+        } let _ = std::fs::remove_dir_all(d);
+    }
     #[tokio::test] async fn members_come_and_go() {
         let (a, d) = app(); let me = create_user(&a, "a", "12345678", true, true).unwrap(); let id = create_user(&a, "b", "12345678", false, false).unwrap(); let boss = || Admin(User { id: me.clone(), name: "a".into(), admin: true, points: 0 });
         let p = |x: &str| axum::extract::Path(x.to_string());
@@ -300,5 +376,11 @@ pub(crate) mod tests {
         let (a, d) = app(); let id = create_user(&a, "a", "12345678", true, true).unwrap(); let p = new_project(&a.db(), &id, &Doc::blank()).unwrap(); let mut two = Doc::blank(); two.audio.music = "ast_keep".into(); new_project(&a.db(), &id, &two).unwrap();
         for x in ["ast_keep", "ast_drop"] { std::fs::write(d.join("assets").join(format!("{x}.png")), "x").unwrap(); a.db().execute("INSERT INTO assets VALUES(?,?,?,'image','n','png',1,'{}',0)", [x, &id, &p.id]).unwrap(); }
         assert!(purge(&a, "usr_other", &p.id).is_err()); purge(&a, &id, &p.id).unwrap(); assert!(d.join("assets/ast_keep.png").exists()); assert!(!d.join("assets/ast_drop.png").exists()); assert!(project_in(&a.db(), &id, &p.id).unwrap().is_none()); std::fs::remove_dir_all(d).unwrap();
+    }
+    /// 正在做声音的影片和它的主人删不掉：删了的话，做好的没有地方放，点数也退不回去
+    #[tokio::test] async fn nothing_is_deleted_while_a_sound_is_being_made() {
+        let (a, d) = app(); let me = create_user(&a, "a", "12345678", true, true).unwrap(); let id = create_user(&a, "b", "12345678", false, false).unwrap(); let p = new_project(&a.db(), &id, &Doc::blank()).unwrap().id; let boss = || Admin(User { id: me.clone(), name: "a".into(), admin: true, points: 0 });
+        crate::admin::began(&a, crate::admin::Call { id: "ast_1", user: &id, project: &p, kind: "music", model: "m", title: "钢琴", points: 1 }); assert!(purge(&a, &id, &p).unwrap_err().1["error"].as_str().unwrap().contains("等它做完再删")); assert!(del_user(boss(), State(a.clone()), axum::extract::Path(id.clone())).await.is_err());
+        crate::admin::ended(&a, "ast_1", Ok(())); purge(&a, &id, &p).unwrap(); del_user(boss(), State(a.clone()), axum::extract::Path(id.clone())).await.map(|_| ()).unwrap(); let _ = std::fs::remove_dir_all(d);
     }
 }

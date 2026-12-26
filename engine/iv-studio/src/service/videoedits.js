@@ -1,5 +1,7 @@
 // What the relay can change in a video, how it is asked, and what it costs. No node modules here: the windows use it too.
 // relaytools.js does the work.
+import { seedanceTier } from './seedance.js'
+
 // ---------- what can be changed in a video ----------
 // ask: what the person fills in (words, picture); prompt(said): what the model is told. Each says what stays, or the
 // model redraws the whole clip.
@@ -48,6 +50,17 @@ export function editPoints(tools, tier, seconds) {
   const s = Math.max(e.min, Math.min(e.max, Math.ceil(seconds)))
   return e.points?.[tier]?.[s - e.min] ?? null
 }
+// 放大一段要多少积分。中转站按次收的是一个数；按秒收的照它的算法：原片的长度（取整、最少、最多几秒）乘这一档的单价
+export function upscalePoints(u, tier, seconds) {
+  const each = Number(u?.rates?.[tier] ?? u?.rates?.['*'])
+  if (!(each > 0)) return u?.about ?? null
+  if (!(seconds > 0)) return null
+  const { roundUpSeconds, minimumSeconds, maximumSeconds } = u.bill || {}
+  let s = roundUpSeconds ? Math.ceil(seconds) : seconds
+  s = Math.max(s, Number(minimumSeconds) || 0)
+  if (Number(maximumSeconds) > 0) s = Math.min(s, Number(maximumSeconds))
+  return Math.ceil(each * s * 100 - 1e-6) / 100
+}
 export const pointsWords = (n) => (Number.isFinite(n) && n > 0 ? `约 ${Math.round(n * 100) / 100} 积分` : '按中转站的价格扣费')
 export const SIZES = { '720p': 720, '1080p': 1080, '2k': 1440, '4k': 2160 }
 
@@ -55,10 +68,41 @@ export const SIZES = { '720p': 720, '1080p': 1080, '2k': 1440, '4k': 2160 }
 // The model a new shot runs on, as Studio.filmEngine picks it
 export const filmModel = (tools) => tools?.film?.happywan || tools?.film?.seedance || null
 export const NO_FILM = '中转站里没有 HappyWan 或 Seedance 2.5。请先在中转站上架，再到设置里点“保存并刷新模型”。'
+// The shortest and longest take of a model on this relay, in seconds. usual: what the model does when the relay hasn't
+// said yet (filmmodels.js LENGTH). A relay that makes only some of the lengths between lists them, third.
+export function lengthsOf(tools, engine, usual) {
+  const s = tools?.film?.[engine]?.secs
+  if (!s?.length) return usual
+  const [min, max] = [Math.max(usual[0], s[0]), Math.max(usual[0], Math.min(usual[1], s.at(-1)))]
+  const made = s.filter((n) => n >= min && n <= max)
+  return made.length && made.length < max - min + 1 ? [min, max, made] : [min, max]
+}
+// Another model may not make the length or the quality the person chose. Theirs moves to the nearest it does make, and
+// comes back with a model that can: now is what the form shows, was what they had chosen before a move (null: nothing
+// moved). -> [what to show, what to remember]
+const LADDER = ['480p', '720p', '1080p', '2k', '4k']
+export function fitLength(now, was, [min, max, made]) {
+  const want = was ?? now
+  let s = Math.min(max, Math.max(min, Math.round(Number(want)) || min))
+  if (made) s = made.reduce((a, b) => (Math.abs(b - s) <= Math.abs(a - s) ? b : a))
+  return [s, s === want ? null : want]
+}
+// the lowest quality that is at least the one chosen, else the best there is
+export function fitTier(now, was, list) {
+  const want = seedanceTier(was ?? now)
+  if (!list?.length || list.includes(want)) return [want, null]
+  const at = LADDER.indexOf(want)
+  return [list.find((t) => LADDER.indexOf(t) >= at) || list.at(-1), want]
+}
 // points for shots of these lengths at a size, from the relay's price list; null when it doesn't publish one
 export const filmPoints = (tools, seconds, tier) => pointsOf(filmModel(tools), seconds, tier)
 // the same for one model: 'seedance' or 'happywan'
 export const enginePoints = (tools, engine, seconds, tier) => pointsOf(tools?.film?.[engine], seconds, tier)
+// the price beside a model in a picker: five seconds, at the quality it would run in
+export function priceAt(tools, engine, tier) {
+  const n = enginePoints(tools, engine, [5], tier)
+  return n > 0 ? `${tier} 5 秒${pointsWords(n)}` : pointsWords(n)
+}
 function pointsOf(m, seconds, tier = '720p') {
   if (!m || !seconds.length) return null
   const list = m.points?.[tier] || Object.values(m.points || {})[0] || []

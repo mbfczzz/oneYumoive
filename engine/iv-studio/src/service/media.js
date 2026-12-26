@@ -1,4 +1,4 @@
-// Preparing a reference before it goes to H3: crop a picture, trim and crop a video, trim a sound.
+// Preparing a reference before it goes to a model: crop a picture, trim and crop a video, trim a sound.
 // The original is never touched; the result is a new file in the data folder's media/ (named from the
 // source and the settings, so applying the same settings again reuses it).
 import { spawn } from 'node:child_process'
@@ -10,10 +10,12 @@ const IMAGE = /\.(png|jpe?g|webp|bmp)$/i
 const AUDIO = /\.(wav|mp3|m4a|flac|ogg|aac)$/i
 const even = (v) => Math.max(2, Math.floor(v / 2) * 2)
 
-// What a file is: kind, duration, size and whether it has sound, from ffprobe.
+// What a file is: kind, duration, size and whether it has sound, from ffprobe. The size is the one it's seen at: a phone
+// keeps an upright photo or clip lying down in the file, with a note to turn it (turned: true), and ffmpeg and the
+// window both do. A photo's note comes with its one frame, a clip's with its stream.
 export function probe(ffprobe, file) {
   return new Promise((resolve, reject) => {
-    const p = spawn(ffprobe, ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,channels,sample_rate:stream_tags=alpha_mode', '-of', 'json', file], { windowsHide: true })
+    const p = spawn(ffprobe, ['-v', 'error', '-show_entries', `format=duration:stream=codec_type,codec_name,width,height,r_frame_rate,channels,sample_rate:stream_tags=alpha_mode:stream_side_data=rotation${IMAGE.test(file) ? ':frame_side_data=rotation' : ''}`, '-of', 'json', file], { windowsHide: true })
     let out = ''
     p.stdout.on('data', (d) => (out += d))
     p.on('error', reject)
@@ -24,11 +26,15 @@ export function probe(ffprobe, file) {
       const audio = info.streams?.find((s) => s.codec_type === 'audio')
       const kind = IMAGE.test(file) ? 'image' : video && !AUDIO.test(file) ? 'video' : 'audio'
       const [n, d] = String(video?.r_frame_rate || '0/1').split('/').map(Number)
+      const notes = [...(video?.side_data_list || []), ...(info.frames?.[0]?.side_data_list || [])].map((x) => Number(x.rotation)).filter(Number.isFinite)
+      const turned = notes.some((r) => r % 360)
+      const [w, h] = notes.some((r) => Math.abs(Math.round(r)) % 180 === 90) ? [video?.height, video?.width] : [video?.width, video?.height]
       resolve({
         kind,
         duration: kind === 'image' ? null : Number(info.format?.duration) || 0,
-        width: video?.width || null,
-        height: video?.height || null,
+        width: w || null,
+        height: h || null,
+        ...(turned ? { turned } : {}),
         fps: kind === 'video' && d ? +(n / d).toFixed(3) : null,
         hasAudio: info.streams?.some((s) => s.codec_type === 'audio') || false,
         ...(audio ? { audioChannels: Number(audio.channels) || null, audioRate: Number(audio.sample_rate) || null } : {}),
@@ -39,11 +45,11 @@ export function probe(ffprobe, file) {
   })
 }
 
-// H3's own sizes: about `megapixels`, both sides on a 32-pixel grid (Retake and Continue need it), same shape.
-export function h3Size(width, height, megapixels) {
+// About `megapixels`, same shape, even sides (what H.264 takes).
+export function fitSize(width, height, megapixels) {
   const s = Math.sqrt((megapixels * 1024 * 1024) / (width * height))
-  const grid = (x) => Math.max(256, Math.round((x * s) / 32) * 32)
-  return { width: grid(width), height: grid(height) }
+  const side = (x) => Math.max(2, Math.round((x * s) / 2) * 2)
+  return { width: side(width), height: side(height) }
 }
 
 export class MediaTools {
@@ -56,7 +62,7 @@ export class MediaTools {
   probe = (file) => probe(this.ffprobe, file)
 
   // crop: {x, y, w, h} in source pixels (pictures and videos). start/end: seconds (videos and sounds).
-  // fitH3: megapixels; resizes (after the crop) to H3's own sizes, and a video to 24 fps.
+  // fitH3: megapixels; resizes (after the crop) to about that many, same shape. The name is an old one: saved shots carry it.
   // Returns the new file's path and what it is.
   async prepare({ file, crop = null, start = null, end = null, fitH3 = null }) {
     if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`)
@@ -77,7 +83,7 @@ export class MediaTools {
       filter = `crop=${w}:${h}:${x}:${y}`
     }
     if (fitH3) {
-      const size = h3Size(crop ? even(Math.min(crop.w, info.width)) : info.width, crop ? even(Math.min(crop.h, info.height)) : info.height, fitH3)
+      const size = fitSize(crop ? even(Math.min(crop.w, info.width)) : info.width, crop ? even(Math.min(crop.h, info.height)) : info.height, fitH3)
       filter = [filter, `scale=${size.width}:${size.height}:flags=lanczos`].filter(Boolean).join(',')
     }
     const s = Math.max(0, start ?? 0)
@@ -93,9 +99,9 @@ export class MediaTools {
     else {
       args.push('-ss', s.toFixed(3), '-i', file)
       if (Number.isFinite(e)) args.push('-t', (e - s).toFixed(3))
-      // An exact frame count: -t alone can keep one frame too many, and H3 lengths are counted in frames.
-      if (kind === 'video' && Number.isFinite(e) && info.fps) args.push('-frames:v', String(Math.round((e - s) * (fitH3 ? 24 : info.fps))))
-      if (kind === 'video') args.push(...(filter ? ['-vf', filter] : []), ...(fitH3 ? ['-r', '24'] : []), '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out)
+      // An exact frame count: -t alone can keep one frame too many.
+      if (kind === 'video' && Number.isFinite(e) && info.fps) args.push('-frames:v', String(Math.round((e - s) * info.fps)))
+      if (kind === 'video') args.push(...(filter ? ['-vf', filter] : []), '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', out)
       else args.push('-vn', '-c:a', 'pcm_s16le', out)
     }
     await new Promise((resolve, reject) => {

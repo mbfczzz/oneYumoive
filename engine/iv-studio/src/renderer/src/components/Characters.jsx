@@ -274,7 +274,7 @@ export function CharacterList({ openShot, notify, characters, setCharacters, go,
           startTab={editTab}
           remove={async () => {
             setEditing(null)
-            setCharacters(await C.save(characters.filter((x) => x.id !== open.id)))
+            setCharacters(await C.delete(open.id))
           }}
           onBack={() => setEditing(null)}
         />

@@ -68,12 +68,14 @@ export function normalize(c) {
 // An old characters.json (every entry a preset) needs moving over when any entry isn't version 2.
 export const needsMove = (list) => Array.isArray(list) && list.some((c) => c && c.version !== 2)
 
-// How a shot shows a character: { way: 'pictures' | 'words', label, pictures?, words, note? }.
-export function showFor(c) {
+// How a shot shows a character: { way: 'pictures' | 'words', label, pictures?, words, note? }. takes: whether the model
+// takes their pictures at all.
+export function showFor(c, takes = true) {
   if (!c) return null
   const words = wordsFor(c)
   const first = c.name.split(/\s+/)[0]
   const pictures = seedancePictures(c)
+  if (!takes) return { way: 'words', label: `${first} · 仅文字`, words }
   if (pictures.length) return { way: 'pictures', label: `${first} · ${pictures.length} 张图片`, pictures, words }
   return { way: 'words', label: `${first} · 仅文字`, words, note: `${c.name} 还没有图片，模型只能参考${words ? '文字描述' : '名字'}。加一张照片，长相才会一致。` }
 }
@@ -81,13 +83,23 @@ export function showFor(c) {
 // A picture prompt with the character in it: {char} becomes their name, and their look in words is added, once.
 export function picturePrompt(prompt, c, { words = wordsFor(c) } = {}) {
   const text = String(prompt || '').trim().replace(/\{char\}/g, c.name.split(/\s+/)[0])
-  return words && !text.includes(words) ? `${text}${/[.!?。！？]$/.test(text) ? '' : '.'} ${words}` : text
+  return words && !text.includes(words) ? `${text}${/[.!?。！？]$/.test(text) ? '' : inChinese(text) ? '。' : '.'}${inChinese(words) ? '' : ' '}${words}` : text
+}
+
+// Written in Chinese? What IV Studio adds to a shot follows the shot's own language: the one most of it is in, so a
+// Chinese name in an English shot (or an English word in a Chinese one) doesn't turn it.
+export const inChinese = (text) => {
+  const t = String(text || '').replace(/@(image|video|audio)_?\d+|\{char\}/gi, ' ')
+  const zh = (t.match(/[\u3400-\u9fff]/g) || []).length
+  return zh > 0 && zh >= (t.match(/[A-Za-z]+(['’][A-Za-z]+)?/g) || []).length
 }
 
 // Their look in one prompt sentence: "Tess: a woman in her thirties; shoulder-length auburn hair, freckles."
 export function wordsFor(c) {
-  const parts = [c.about, c.look].map(clean).filter(Boolean).map((s) => s.replace(/[.\s]+$/, ''))
-  return parts.length ? `${c.name.split(/\s+/)[0]}: ${parts.join('; ')}.` : ''
+  const parts = [c.about, c.look].map(clean).filter(Boolean).map((s) => s.replace(/[.。\s]+$/, ''))
+  const name = c.name.split(/\s+/)[0]
+  if (!parts.length) return ''
+  return inChinese(parts.join('')) ? `${name}：${parts.join('；')}。` : `${name}: ${parts.join('; ')}.`
 }
 
 // The pictures Seedance gets: by SEEDANCE_ORDER, one per role first, then the rest, up to `max`.
@@ -102,11 +114,20 @@ export function seedancePictures(c, max = SEEDANCE_PICTURES) {
   return out.slice(0, max)
 }
 
-// What a Seedance shot writes for each of a character's pictures, so the model knows what it's for.
-export function seedanceRole(tag, role, first) {
-  if (role === 'full body') return `${tag} shows ${first}'s full body, build and clothes. Do not use the image background.`
-  if (role === 'outfit') return `${tag} shows ${first}'s outfit. Do not use the image background.`
-  if (role === 'expression') return `${tag} is ${first} with a different expression; keep the face.`
-  if (role === 'profile') return `${tag} is ${first} in profile; keep the face.`
-  return `${tag} defines ${first}'s face, hair and build. Do not use the image background.`
+// The line that tells the model what a reference is for, in the shot's language (zh). role: one of ROLES for a
+// character's picture, or place, product, thing, opening (the first frame) and voice; anything else is a face.
+const ROLE_LINES = {
+  face: [(t, n) => `${t} defines ${n}'s face, hair and build. Do not use the image background.`, (t, n) => `${t} 是${n}的长相、发型和体型，不要用图里的背景。`],
+  'full body': [(t, n) => `${t} shows ${n}'s full body, build and clothes. Do not use the image background.`, (t, n) => `${t} 是${n}的全身、体型和穿着，不要用图里的背景。`],
+  outfit: [(t, n) => `${t} shows ${n}'s outfit. Do not use the image background.`, (t, n) => `${t} 是${n}的服装，不要用图里的背景。`],
+  expression: [(t, n) => `${t} is ${n} with a different expression; keep the face.`, (t, n) => `${t} 是${n}的另一种表情，脸保持一样。`],
+  profile: [(t, n) => `${t} is ${n} in profile; keep the face.`, (t, n) => `${t} 是${n}的侧脸，脸保持一样。`],
+  place: [(t, n) => `${t} defines the place: ${n}. Keep its layout, light and colours.`, (t, n) => `${t} 是地点“${n}”，布局、光线和颜色照它来。`],
+  product: [(t, n) => `${t} is the product ${n}: keep its shape, colours, label and logo exactly.`, (t, n) => `${t} 是产品“${n}”，外形、颜色、标签和商标都要一模一样。`],
+  thing: [(t, n) => `${t} is ${n}: keep it exactly as in the picture.`, (t, n) => `${t} 是“${n}”，要和图里一模一样。`],
+  opening: [(t) => `${t} is the first frame: the shot opens exactly on this picture.`, (t) => `${t} 是首帧，镜头就从这张图开始。`],
+  voice: [(t, n) => `${t} is ${n}'s voice: ${n} says exactly these words, in this voice.`, (t, n) => `${t} 是${n}的声音：${n}就用这个声音，一字不差地说出里面的话。`]
 }
+export const roleLine = (tag, role, name, zh = false) => (ROLE_LINES[role] || ROLE_LINES.face)[zh ? 1 : 0](tag, name)
+// Whoever a line is about when nobody is picked.
+export const someone = (zh) => (zh ? '画面里的人' : 'The person')

@@ -384,7 +384,7 @@ export function ImageWriter({ family, familyLabel, model, mode, aspect, refs = [
       </div>
       {edit && refs.length > 0 && !blocker && (
         <p className={`small writer-note ${sees ? 'dim' : 'pink'}`}>
-          {sees ? `Looks at your ${refs.length === 1 ? 'picture' : `${refs.length} pictures`} and writes ${reference ? 'the new picture from them, each named the way the model reads it' : 'the change for them'}.` : `${status?.model || '现在的文本模型'} 看不了图片，会只按文字来写。`}
+          {sees ? (reference ? `会先看你的${refs.length === 1 ? '图片' : ` ${refs.length} 张图片`}，再写出新画面，并按模型认得的方式称呼${refs.length === 1 ? '它' : '每一张'}。` : `会先看你的${refs.length === 1 ? '图片' : ` ${refs.length} 张图片`}，再写要改什么。`) : `${status?.model || '现在的文本模型'} 看不了图片，会只按文字来写。`}
         </p>
       )}
       {blocker && <WriterNote />}

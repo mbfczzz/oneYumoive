@@ -622,7 +622,7 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
     const ok = await ask(
       g.status === 'error'
         ? { title: 'This generation failed', message: g.error || 'The render stopped with an error.', confirm: 'Remove it' }
-        : { title: 'Stop this generation?', message: `${g.name} stops and its placeholder goes away.`, confirm: 'Stop it' }
+        : { title: '从时间线上拿掉？', message: `“${g.name}”已经交给中转站，停不下来，也会照样扣积分。拿掉以后，做好的片子不会放进这条时间线，可以到“${g.kind === 'extend' || g.kind === 'bridge' ? '全部镜头' : '改视频'}”里找到它。`, confirm: '拿掉' }
     )
     if (ok) await window.ivstudio.edits.cancelGen(edit.id, g.id).then(() => setGens((all) => all.filter((x) => x.id !== g.id)), (err) => notify(err.message))
   }
@@ -948,7 +948,7 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
           setRepair(null)
           notify('Repair applied to this clip. Undo restores the original.', 'info')
         }} />}
-        {soundSpec && <SoundDialog edit={edit} spec={soundSpec} notify={notify} onStart={startSound} onClose={() => setSoundSpec(null)} go={go} />}
+        {soundSpec && <SoundDialog edit={edit} spec={soundSpec} notify={notify} onStart={startSound} onClose={() => setSoundSpec(null)} />}
         {genSpec && <GenDialog edit={edit} spec={genSpec} characters={characters} notify={notify} onStart={startGen} onClose={() => setGenSpec(null)} />}
       </div>
     </div>

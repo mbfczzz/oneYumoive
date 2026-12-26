@@ -12,7 +12,7 @@ const SOUND = [['音色', '挑声音、克隆声音', 'voices', '配音 克隆']
 const RUN = [['概览', '用量、成功率、系统状态', 'overview', '统计'], ['用户', '添加、停用、改点数、重设密码', 'users', '成员 权限 充值'], ['生成记录', '谁在什么时候生成了什么', 'records', '失败'], ['模型统计', '每个模型用了几次、成功率、点数', 'models', '调用 用量 模型管理'], ['点数流水', '每一笔增减', 'points', ''], ['日志', '登录和操作记录', 'logs', '审计']].map(([a, b, c, d]) => [a, b, `#/admin/${c}`, d])
 /** 全部条目，按组。没有影片可做时，那一组变灰并说原因 */
 async function groups() {
-  const boss = G.me.admin, last = G.p ? { id: G.p.id, title: G.p.doc.title } : (await get('/projects').catch(() => []))[0], here = !!G.p, no = !last && '先拍一部影片，再来用这些。', at = (f) => async () => { if (!here) await M.load(last.id); return f() }
+  const boss = G.me.admin, last = G.p ? { id: G.p.id, title: G.p.doc.title } : (await get('/projects?last').catch(() => []))[0], here = !!G.p, no = !last && '先拍一部影片，再来用这些。', at = (f) => async () => { if (!here) await M.load(last.id); return f() }
   const film = M.steps().map(([stage, l]) => [stage, l.map(([k, n]) => [n, ABOUT[k] || '', last ? `#/p/${last.id}/${k}` : '', `${stage} ${ALSO[k] || ''}`, no])])
   const kit = ['影片管理', [['保存与恢复版本', '回到以前的样子', at(M.versions), '历史 撤销', no], ['本片素材', '这部片用到的图、视频和声音', at(M.materials), '文件 上传', no], ['另存一份', '复制一份再改，比如做竖屏版', at(M.copyFilm), '复制', no]]]
   return [['开始', [...HOME, ['助手', '用说的，让助手替你做', M.mate, '聊天 对话 帮忙']]],

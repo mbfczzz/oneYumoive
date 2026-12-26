@@ -5,11 +5,13 @@ import { Step, Summary, SummaryDock, SummaryFrame, ToolFlow } from './FlowKit'
 import ModelPicker from './ModelPicker'
 import PromptWriter from './PromptWriter'
 import { openProviders, useRelayKey } from './Providers'
-import { modelOf, PROVIDERS, pickRoute, readyRoutes, routeLine, stillChecking } from '../providers'
+import { modelOf, PROVIDERS, pickRoute, readyRoutes, routeLine, stillChecking, takesPictures } from '../providers'
 import { renderPopupOn, startRender } from '../renders'
 import { useRelayTools } from '../relayRun'
-import { enginePoints, pointsWords } from '../../../service/videoedits'
+import { enginePoints, fitLength, fitTier, lengthsOf, pointsWords, priceAt } from '../../../service/videoedits'
+import { LENGTH } from '../../../service/filmmodels'
 import { fileUrl } from './edit/model'
+import { inChinese, wordsFor } from '../../../service/bible'
 import { ANIME_DEFAULT_LOOK, ANIME_DRAWINGS, ANIME_ENGINES, ANIME_LANGUAGES, ANIME_PALETTES, ANIME_STYLES, ANIME_TEMPOS, animeLookLines } from '../../../service/anime'
 
 // Anime (anime.js): one look for every scene, on the relay's video models. A scene runs like any other paid take:
@@ -23,10 +25,20 @@ const KEEP = 'iv-anime'
 // each style's sample picture (assets/anime/<style>.webp: the same original heroine drawn in that style, by Codex,
 // docs/iv-studio-anime/art)
 const STYLE_ART = Object.fromEntries(Object.entries(import.meta.glob('../assets/anime/*.webp', { eager: true, import: 'default' })).map(([f, url]) => [f.split('/').pop().replace('.webp', ''), url]))
-// each model's lengths and how many pictures it takes
-const LIMITS = { kling45: { min: 3, max: 45, pictures: 6 }, seedance: { min: 4, max: 30, pictures: 9 }, happywan: { min: 2, max: 45, pictures: 9 } }
+// each model's lengths, its qualities and how many pictures it takes on this relay. framesOnly: it takes no reference
+// pictures there, so its two are the first and the last frame
+const TIERS = { seedance: ['480p', '720p', '1080p'], happywan: ['480p', '720p', '1080p'], kling45: ['480p', '1080p'] }
+function limitsOf(id, tools) {
+  const [min, max] = lengthsOf(tools, id, LENGTH[id])
+  const made = tools?.film?.[id]?.tiers
+  const tiers = made?.length ? TIERS[id].filter((t) => made.includes(t)) : TIERS[id]
+  const framesOnly = !takesPictures(id, tools)
+  return { min, max, tiers, framesOnly, pictures: framesOnly ? 2 : Math.min(9, tools?.film?.[id]?.most?.picture ?? 9) }
+}
 const SHAPES = ['16:9', '9:16', '1:1']
-const START = { look: ANIME_DEFAULT_LOOK, engine: 'seedance', payer: null, seconds: 8, aspect: '16:9', previews: 1, tier: '720p', character: 'none', pictures: [], opening: false, prompt: '', projectName: '' }
+// pictures: what is in the scene; frames: the first and the last frame, for a model that takes nothing else (null: none
+// chosen yet). seconds and tier are what the person chose, whatever the model picked now can do.
+const START = { look: ANIME_DEFAULT_LOOK, engine: 'seedance', payer: null, seconds: 8, aspect: '16:9', previews: 1, tier: '720p', character: 'none', pictures: [], frames: null, opening: false, prompt: '', projectName: '' }
 
 function load() {
   try {
@@ -59,39 +71,44 @@ export default function Anime({ characters = [], notify, openShot, go }) {
   }, [missing])
   const route = missing ? null : route0
   const payer = route?.payer || null
-  const lim = LIMITS[form.engine]
+  const lim = limitsOf(form.engine, tools)
 
-  // a model's own limits: its lengths, its pictures, and the qualities its provider makes
-  useEffect(() => {
-    const seconds = Math.min(lim.max, Math.max(lim.min, Math.round(form.seconds)))
-    const pictures = form.pictures.slice(0, lim.pictures)
-    const tier = form.engine === 'kling45' ? '1080p' : form.engine === 'seedance' ? (['480p', '720p', '1080p'].includes(form.tier) ? form.tier : '720p') : form.tier
-    if (seconds !== form.seconds || pictures.length !== form.pictures.length || tier !== form.tier) set({ seconds, pictures, tier })
-  }, [form.engine, payer])
+  // The scene as this model takes it: its own lengths, qualities and pictures. What it can't use stays in the form, so
+  // picking another model brings it back.
+  const [seconds] = fitLength(form.seconds, null, [lim.min, lim.max])
+  const [tier] = fitTier(form.tier, null, lim.tiers)
+  const opening = form.opening && form.pictures.length <= 2
+  const pictures = (lim.framesOnly ? form.frames || (opening ? form.pictures : []) : form.pictures).slice(0, lim.pictures)
+  const unused = lim.framesOnly ? (form.frames || !opening ? form.pictures.length : 0) : form.pictures.length - pictures.length
+  const setPictures = (list) => set(lim.framesOnly ? { frames: list } : { pictures: [...list, ...form.pictures.slice(lim.pictures)] })
 
-  const mode = form.pictures.length && form.opening && form.pictures.length <= 2 ? 'frames' : form.pictures.length ? 'reference' : 'text'
-  const media = form.pictures.map((file) => ({ kind: 'picture', file }))
+  const mode = !pictures.length ? 'text' : lim.framesOnly || opening ? 'frames' : 'reference'
+  const media = pictures.map((file) => ({ kind: 'picture', file }))
   const request = useMemo(
     () => ({
       engine: form.engine,
       mode,
       prompt: form.prompt,
-      seconds: form.seconds,
+      seconds,
       aspect: form.aspect,
       previews: form.previews,
       character: form.character,
       media,
       payer: payer || undefined,
-      ...(['kling45', 'seedance'].includes(form.engine) ? { tier: form.tier } : {}),
+      tier,
       anime: form.look
     }),
-    [form, mode, payer]
+    [form, mode, payer, seconds, tier, pictures.join('\n')]
   )
 
   const [busy, setBusy] = useState(false)
+  const [typing, setTyping] = useState(null) // the length while it is being typed: "1" on the way to "12" stays as it is
   async function addPictures() {
     const files = await window.ivstudio.files.pick('picture')
-    if (files?.length) set({ pictures: [...form.pictures, ...files].slice(0, lim.pictures) })
+    if (!files?.length) return
+    const room = lim.pictures - pictures.length
+    setPictures([...pictures, ...files.slice(0, room)])
+    if (files.length > room) notify(`${modelOf(form.engine).name} ${lim.framesOnly ? '只收首帧和尾帧两张图' : `最多收 ${lim.pictures} 张图片`}，多出来的 ${files.length - room} 张没有放进来。`)
   }
   async function hunt() {
     if (!form.prompt.trim()) return notify('Write the scene first (or let Write it for me write it).')
@@ -119,22 +136,22 @@ export default function Anime({ characters = [], notify, openShot, go }) {
   const language = ANIME_LANGUAGES.find(([c]) => c === form.look.language)
   const engineModels = ANIME_ENGINES.map((id) => {
     const m = modelOf(id)
-    const l = LIMITS[id]
+    const l = limitsOf(id, tools)
     const none = (!readyRoutes(id, status).length && !stillChecking(id, status)) || !!(tools && !tools.film?.[id])
     return {
       id,
       name: m.name,
       tag: id === START.engine ? 'Default' : null,
-      line: `${l.min} to ${l.max} s, up to ${l.pictures} pictures`,
+      line: l.framesOnly ? `${l.min} 到 ${l.max} 秒，图片只能当首帧和尾帧` : `${l.min} to ${l.max} s, up to ${l.pictures} pictures`,
       good: m.good,
       group: 'online',
       runs: 'paid',
-      cost: none ? '中转站里还没有这个模型' : pointsWords(enginePoints(tools, id, [5], id === 'kling45' ? '1080p' : '720p')) + ' / 5 秒',
+      cost: none ? '中转站里还没有这个模型' : priceAt(tools, id, fitTier(form.tier, null, l.tiers)[0]),
       sample: m.sample,
       facts: [
         ['Length', `${l.min} to ${l.max} s`],
-        ['Pictures', `Up to ${l.pictures}`],
-        ['Quality', id === 'kling45' ? '1080p' : m.note],
+        ['Pictures', l.framesOnly ? '首帧和尾帧' : `Up to ${l.pictures}`],
+        ['Quality', l.tiers.join('、')],
         ['Runs on', routeLine(id, status)]
       ],
       unset: none,
@@ -149,8 +166,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
     }
   })
   const takes = `${form.previews} take${form.previews > 1 ? 's' : ''}`
-  const quality = ['kling45', 'seedance'].includes(form.engine) ? form.tier : null
-  const cost = pointsWords(enginePoints(tools, form.engine, Array(form.previews).fill(form.seconds), quality || undefined))
+  const cost = pointsWords(enginePoints(tools, form.engine, Array(form.previews).fill(seconds), tier))
   const facts = [
     ['Look', style?.name || form.look.style],
     ['Drawn by', modelOf(form.engine).name],
@@ -159,8 +175,8 @@ export default function Anime({ characters = [], notify, openShot, go }) {
     ['Then', 'Pick a take on the shot page']
   ]
   const inout = {
-    input: [style?.name || 'A look', char ? char.name : null, form.pictures.length ? `${form.pictures.length} picture${form.pictures.length > 1 ? 's' : ''}` : null].filter(Boolean).join(', '),
-    output: `${form.previews} 条备选，${form.seconds} 秒，${form.aspect}${quality ? `，${quality}` : ''}`
+    input: [window.yyZh?.(style?.name || 'A look') ?? style?.name, char ? char.name : null, pictures.length ? `${pictures.length} 张图片` : null].filter(Boolean).join('、'),
+    output: `${form.previews} 条备选，${seconds} 秒，${form.aspect}，${tier}`
   }
   const action = {
     label: busy ? 'Pricing…' : !route ? (checking ? '正在检查中转站…' : '中转站里没有这个模型') : !form.prompt.trim() ? 'Write the scene first' : `Make ${takes}`,
@@ -255,7 +271,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
                 </div>
                 <details className="anime-words small dim">
                   <summary>What every scene’s prompt says about the look</summary>
-                  <p>{animeLookLines(form.look)}</p>
+                  <p>{animeLookLines(form.look, !form.prompt.trim() || inChinese(form.prompt))}</p>
                 </details>
               </div>
             </details>
@@ -274,37 +290,45 @@ export default function Anime({ characters = [], notify, openShot, go }) {
                   </button>
                 ))}
               </div>
+              {char && (lim.framesOnly || mode === 'frames') && (
+                <span className="dim small">{lim.framesOnly ? `你的中转站里，${modelOf(form.engine).name} 不收参考图` : '从首帧开始拍时不收别的图片'}，{char.name} 只按{wordsFor(char) ? '外貌描述' : '名字'}来画。{lim.framesOnly ? '想要长得像，换 HappyWan 或 Seedance。' : ''}</span>
+              )}
             </div>
             <div className="create-field">
               <span className="create-label mono">
-                Pictures <span className="dim">{`· up to ${lim.pictures} for ${modelOf(form.engine).name}`}</span>
+                Pictures <span className="dim">{lim.framesOnly ? `· ${modelOf(form.engine).name} 只收首帧和尾帧` : `· up to ${lim.pictures} for ${modelOf(form.engine).name}`}</span>
               </span>
               <div className="anime-pictures">
-                {form.pictures.map((f) => (
+                {pictures.map((f) => (
                   <span key={f} className="anime-picture">
                     <img src={fileUrl(f)} alt="" />
-                    <button className="link-btn small" aria-label="Remove picture" onClick={() => set({ pictures: form.pictures.filter((x) => x !== f) })}>
+                    <button className="link-btn small" aria-label="Remove picture" onClick={() => setPictures(pictures.filter((x) => x !== f))}>
                       ×
                     </button>
                   </span>
                 ))}
-                {form.pictures.length < lim.pictures && (
+                {pictures.length < lim.pictures && (
                   <button className="btn btn-small" onClick={addPictures}>
                     + Add pictures
                   </button>
                 )}
               </div>
-              {form.pictures.length > 0 && form.pictures.length <= 2 && (
+              {unused > 0 && (
+                <span className="small pink">
+                  {lim.framesOnly ? `前面放的 ${unused} 张参考图 ${modelOf(form.engine).name} 用不上，这次不会发送。` : `${modelOf(form.engine).name} 只收前 ${lim.pictures} 张，后面 ${unused} 张这次不会发送。`}先给你留着，换个模型还在。
+                </span>
+              )}
+              {form.pictures.length > 0 && form.pictures.length <= 2 && !lim.framesOnly && (
                 <label className="anime-check small">
                   <input type="checkbox" checked={form.opening} onChange={(e) => set({ opening: e.target.checked })} /> Open on the first picture{form.pictures.length === 2 ? ' and end on the second' : ''}
                 </label>
               )}
-              <span className="dim small">{mode === 'frames' ? 'The scene opens on that frame, redrawn in the look.' : form.pictures.length ? 'Characters, things or places to draw in the look.' : 'Optional: characters, things or places to draw in the look.'}</span>
+              <span className="dim small">{mode === 'frames' ? 'The scene opens on that frame, redrawn in the look.' : pictures.length ? 'Characters, things or places to draw in the look.' : lim.framesOnly ? '可选：放一张图当开头的画面，再放一张当结尾的画面。' : 'Optional: characters, things or places to draw in the look.'}</span>
             </div>
 
             <PromptWriter
               keep="anime:writer"
-              context={{ engine: form.engine, mode, seconds: form.seconds, aspect: form.aspect, character: form.character, with: [], media, voiceLine: null, anime: form.look }}
+              context={{ engine: form.engine, mode, seconds, aspect: form.aspect, character: form.character, with: [], media, voiceLine: null, anime: form.look }}
               current={form.prompt}
               names={char ? [char.name, 'Someone'] : ['Someone', ...characters.map((c) => c.name)]}
               onWritten={(prompt) => set({ prompt })}
@@ -342,7 +366,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
                 中转站里还没有 {modelOf(form.engine).name}。<button className="link-btn" onClick={() => openProviders(go)}>去设置</button>
               </p>
             ) : (
-              <p className="small dim">On your Higgsfield plan, a fal.ai key or Comfy credits, where each model is offered.</p>
+              <p className="small dim">费用由你的中转站扣，开始前会先报价。</p>
             )}
           </Step>
 
@@ -352,7 +376,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
                 <label className="create-label mono" htmlFor="anime-seconds">
                   {`Length · ${lim.min} to ${lim.max} s`}
                 </label>
-                <input id="anime-seconds" type="number" min={lim.min} max={lim.max} value={form.seconds} onChange={(e) => set({ seconds: Number(e.target.value) })} onBlur={() => set({ seconds: Math.min(lim.max, Math.max(lim.min, Math.round(form.seconds) || lim.min)) })} />
+                <input id="anime-seconds" type="number" min={lim.min} max={lim.max} value={typing ?? seconds} onChange={(e) => (setTyping(e.target.value), Number(e.target.value) >= lim.min && set({ seconds: Number(e.target.value) }))} onBlur={() => (Number(typing) > 0 && set({ seconds: Number(typing) }), setTyping(null))} />
               </div>
               <div className="create-field">
                 <span className="create-label mono">Shape</span>
@@ -364,12 +388,12 @@ export default function Anime({ characters = [], notify, openShot, go }) {
                   ))}
                 </div>
               </div>
-              {form.engine === 'seedance' && (
+              {lim.tiers.length > 1 && (
                 <div className="create-field">
                   <span className="create-label mono">Quality</span>
                   <div className="segmented">
-                    {['480p', '720p', '1080p'].map((t) => (
-                      <button key={t} className={form.tier === t ? 'on' : ''} onClick={() => set({ tier: t })}>
+                    {lim.tiers.map((t) => (
+                      <button key={t} className={tier === t ? 'on' : ''} onClick={() => set({ tier: t })}>
                         {t}
                       </button>
                     ))}

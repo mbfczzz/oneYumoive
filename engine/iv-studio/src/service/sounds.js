@@ -1,9 +1,9 @@
 // Audio -> Sounds: sound effects, ambiences, one-shots and short loops from a description, made by the relay's Seed
 // Audio 1.5 (relayaudio.js), one to four takes each; the finished files go to the data folder's sounds/.
-import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { AUDIO_MODEL, audioProblem, begin, cancelled, now, refreshed } from './relayaudio.js'
+import { changeList, readList } from './listfile.js'
+import { AUDIO_MODEL, audioProblem, begin, deletable, refreshed } from './relayaudio.js'
 import { askWriter } from './writer.js'
 
 export const SOUND_KINDS = [
@@ -27,14 +27,6 @@ const WRITE_RULES = {
 }
 const WRITE_SCHEMA = { type: 'object', properties: { description: { type: 'string' }, seconds: { type: 'integer' } }, required: ['description', 'seconds'] }
 
-const readJson = (f, fallback) => {
-  try {
-    return JSON.parse(fs.readFileSync(f, 'utf8'))
-  } catch {
-    return fallback
-  }
-}
-
 export class Sounds {
   constructor({ dataDir, probe }) {
     this.dir = path.join(dataDir, 'sounds')
@@ -42,8 +34,8 @@ export class Sounds {
   }
 
   file = () => path.join(this.dir, 'sounds.json')
-  all = () => readJson(this.file(), [])
-  saveAll = (list) => (fs.mkdirSync(this.dir, { recursive: true }), fs.writeFileSync(this.file(), JSON.stringify(list, null, 1)))
+  all = () => readList(this.file())
+  change = (fn) => changeList(this.file(), fn)
 
   async status() {
     const error = await audioProblem()
@@ -66,16 +58,13 @@ export class Sounds {
 
   // place: where in an edit it lands when it's done (Edit's "Sound for this stretch", soundhere.js), kept on the record so
   // it lands after a restart.
-  async create({ description, kind = 'sfx', seconds = 5, takes = 1, name, place = null } = {}) {
+  async create({ description, kind = 'sfx', seconds = 5, takes = 1, name, place = null, spend } = {}) {
     const text = String(description || '').trim()
     if (!text) throw new Error('先描述这个声音：什么发出的、什么材质、在哪里。')
     const secs = Math.round(Number(seconds) * 10) / 10
     if (!(secs >= SOUND_LIMITS.min && secs <= SOUND_LIMITS.max)) throw new Error(`长度是 ${SOUND_LIMITS.min} 到 ${SOUND_LIMITS.max} 秒。`)
     const n = Math.min(SOUND_LIMITS.takes, Math.max(1, Math.round(Number(takes) || 1)))
-    const requests = await begin(`${KIND[kind] || KIND.sfx}，约 ${secs} 秒，没有人说话。${text}`, secs, n)
-    const sound = { id: randomUUID().slice(0, 8), name: String(name || '').trim() || text.split(/[.,;，。；\n]/)[0].slice(0, 48), kind, description: text, seconds: secs, takes: requests.length, status: 'running', requests, files: [], createdAt: now(), ...(place && { place }) }
-    this.saveAll([sound, ...this.all()])
-    return sound
+    return begin(this, { name: String(name || '').trim() || text.split(/[.,;，。；\n]/)[0].slice(0, 48), kind, description: text, seconds: secs, takes: n, files: [], ...(place && { place }) }, { prompt: `${KIND[kind] || KIND.sfx}，约 ${secs} 秒，没有人说话。${text}`, seconds: secs, n, spend })
   }
   refresh = async (sound) => refreshed(this, sound)
 
@@ -91,33 +80,21 @@ export class Sounds {
 
   rename(id, name) {
     if (!String(name || '').trim()) throw new Error('Give the sound a name.')
-    const list = this.all()
-    const s = list.find((x) => x.id === id)
-    if (!s) throw new Error(`No sound ${id}.`)
-    s.name = String(name).trim()
-    this.saveAll(list)
-    return s
+    if (!this.all().some((x) => x.id === id)) throw new Error(`No sound ${id}.`)
+    return this.change((list) => list.map((x) => (x.id === id ? { ...x, name: String(name).trim() } : x))).find((x) => x.id === id)
   }
 
   // Notes on a sound's place in an edit: { landed: clipId } or { error }.
   setPlace(id, patch) {
-    const list = this.all()
-    const s = list.find((x) => x.id === id)
-    if (!s?.place) return null
-    s.place = { ...s.place, ...patch }
-    this.saveAll(list)
-    return s
+    return this.change((list) => list.map((x) => (x.id === id && x.place ? { ...x, place: { ...x.place, ...patch } } : x))).find((x) => x.id === id && x.place) || null
   }
 
-  cancel = async (id) => cancelled(this, id)
-
-  // Removes the sound and its files (one still being made is only forgotten).
+  // Removes the sound and its files.
   // files: false leaves the files to the caller (Select, then Delete, sends them to the Recycle Bin first: bulkdelete.js).
   async delete(id, { files = true } = {}) {
-    const s = this.all().find((x) => x.id === id)
-    if (!s) throw new Error(`No sound ${id}.`)
+    const s = deletable(this, id)
     if (files) for (const f of s.files || []) fs.rmSync(f.file, { force: true })
-    this.saveAll(this.all().filter((x) => x.id !== id))
+    this.change((list) => list.filter((x) => x.id !== id))
     return { deleted: id }
   }
 }

@@ -2,7 +2,7 @@
 // Seedance, HappyWan and Kling 4.5 each have rules of their own, from what their makers publish.
 import fs from 'node:fs'
 import { jpegOf, writerChat, writerModel } from './writer.js'
-import { lintSeedance, toSeedanceTags, noDashes, missingWords, requote } from './seedlint.js'
+import { lintSeedance, toSeedanceTags, noDashes, missingWords, requote, wordCount } from './seedlint.js'
 
 // Matthew Hollis's playbook, distilled from ByteDance/Dreamina's public guides: its core.
 export const CORE_RULES = `Seedance (2.6 and 2.5) executes what is written, literally. Under-specified prompts fail, not the model.
@@ -95,8 +95,9 @@ export function referenceLabels({ mode, media = [], face = null, character = nul
 }
 
 // target: seedance, happywan or kling45. References are written @image1, @audio1; each engine sends its own form.
-// variant: Kling 4.5's prompt mode (director or precision), for its rules; other targets have one set.
-export function seedanceSystem({ mode = 'text', seconds = 5, character = null, labels = [], target = 'seedance', variant = null }) {
+// variant: Kling 4.5's prompt mode (director or precision), for its rules; other targets have one set. looks: the
+// character's look in words (bible.js wordsFor), for when no picture of them goes along.
+export function seedanceSystem({ mode = 'text', seconds = 5, character = null, looks = '', labels = [], target = 'seedance', variant = null }) {
   const who = character?.name?.split(/\s+/)[0]
   const t = TARGETS[target] || TARGETS.seedance
   const seedance = t === TARGETS.seedance
@@ -109,7 +110,7 @@ export function seedanceSystem({ mode = 'text', seconds = 5, character = null, l
     t.variants?.[variant] || t.rules,
     `This shot: ${seconds} seconds. ${unnamedFrames ? FRAMES_UNNAMED : MODE_RULES[mode] || MODE_RULES.text} ${seedance ? 'Size and length are set outside the prompt: don’t write them.' : `The shape is set outside the prompt; any time ranges run from 0 to ${seconds} seconds.`}`,
     named.length ? `Attached references, in order (name each one in the prompt with its role and exclusion):\n${named.map((l) => `${l.tag}: ${l.what}`).join('\n')}${carded ? '\nThese are the person’s own words for each reference: follow them over your own reading of the pictures, call each one by the name given, and write what each one does into the action, in order.' : ''}` : unnamedFrames ? '' : 'No references are attached: do not write @image, @video or @audio.',
-    who ? `The character is ${who}: write their name, never "{char}". ${named.some((l) => /face/.test(l.what)) ? 'Their face comes from their reference; describe their clothes and actions, not their face.' : ''}` : '',
+    who ? `The character is ${who}: write their name, never "{char}". ${named.some((l) => /face/.test(l.what)) ? 'Their face comes from their reference; describe their clothes and actions, not their face.' : looks && mode !== 'frames' ? `No picture of them goes along, so the words have to carry them. They look exactly like this: ${looks} Say so in the prompt, change nothing about it, and add what they wear and do.` : ''}` : '',
     `Names in these rules are examples only. Name people as the idea${carded ? ' or their reference' : ''} does, or by what they are (the fisherman, the man), never with a name ${carded ? 'neither gives' : 'the idea doesn’t give'}.`,
     'Write in English, except spoken words, which stay in the language they are spoken in. Use commas and full stops, not dashes. No markdown, no notes to the reader.'
   ]
@@ -131,11 +132,11 @@ async function shown(labels) {
 
 // { idea, mode, seconds, character, face, media, voiceLine, target: seedance | happywan | kling45, variant: Kling's prompt
 // mode } -> the prompt. One more try when the checker finds an error in the first draft.
-export async function writeVideoPrompt({ idea, mode = 'text', seconds = 5, character = null, face = null, media = [], voiceLine = null, target = 'seedance', variant = null }) {
+export async function writeVideoPrompt({ idea, mode = 'text', seconds = 5, character = null, face = null, looks = '', media = [], voiceLine = null, target = 'seedance', variant = null }) {
   if (!idea?.trim()) throw new Error('Describe the idea first.')
   const { vision } = writerModel()
   const labels = referenceLabels({ mode, media, face, character, voiceLine })
-  const system = seedanceSystem({ mode, seconds, character, labels, target, variant })
+  const system = seedanceSystem({ mode, seconds, character, looks, labels, target, variant })
   const pictures = vision ? await shown(labels) : []
   const look = pictures.length ? `\n\nThe images attached show the references, in this order:\n${pictures.map((p, i) => `Image ${i + 1}: ${p.label}`).join('\n')}\nWrite what you actually see (people, clothes, objects, place) into their reference lines.` : ''
   const user = `Idea: ${idea.replace(/\{char\}/g, character?.name?.split(/\s+/)[0] || 'the person')}${look}\n\nAnswer with the JSON object only.`
@@ -150,7 +151,7 @@ export async function writeVideoPrompt({ idea, mode = 'text', seconds = 5, chara
     const out = lintSeedance(p, { mode, seconds, refs, model: target }).filter((f) => f.level === 'error' || f.code === 'ref-unused' || f.code === 'frame-named')
     const lost = missingWords(p, said)
     if (lost.length) out.push({ level: 'error', code: 'words-lost', message: `Keep the spoken words exactly as given, in double quotes: ${lost.map((w) => `"${w}"`).join(', ')}.` })
-    if (p.split(/\s+/).filter(Boolean).length < 30) out.push({ level: 'error', code: 'no-story', message: 'Beyond the reference lines, write what happens: the action, the place, the camera and the sound.' })
+    if (wordCount(p) < 30) out.push({ level: 'error', code: 'no-story', message: 'Beyond the reference lines, write what happens: the action, the place, the camera and the sound.' })
     return out
   }
   let prompt = clean((await ask()).prompt)

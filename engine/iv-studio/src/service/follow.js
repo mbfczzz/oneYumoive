@@ -80,7 +80,7 @@ export function placeOf(tool, args = {}, result = null) {
   if (tool === 'make_image') return done && has(r.id) ? { page: 'image', id: r.id, things: [`image:${r.id}`] } : null
   if (tool === 'make_music') return done ? { page: 'music', id: null, things: has(r.id) ? [`song:${r.id}`] : [] } : null
   if (tool === 'make_sound') return done ? { page: 'sounds', id: null, things: has(r.id) ? [`sound:${r.id}`] : [] } : null
-  if (['delete_music', 'rename_music', 'get_music', 'cancel_music'].includes(tool)) return { page: 'music', id: null, things: has(a.songId) ? [`song:${a.songId}`] : [] }
+  if (['delete_music', 'rename_music', 'get_music'].includes(tool)) return { page: 'music', id: null, things: has(a.songId) ? [`song:${a.songId}`] : [] }
   if (['delete_sound', 'get_sound'].includes(tool)) return { page: 'sounds', id: null, things: has(a.soundId) ? [`sound:${a.soundId}`] : [] }
   if (tool === 'rename_project' && has(a.projectId)) return { page: 'shot', id: a.projectId, things: [] }
   if (tool === 'delete_project') return { page: 'library', id: null, things: has(a.projectId) ? [`shot:${a.projectId}`] : [] }

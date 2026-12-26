@@ -100,7 +100,7 @@ export function IncognitoCard({ n, settings, setSettings, notify, incognito }) {
                 <li key={t.path} className={t.refused ? 'refused' : ''}>
                   <b>{t.label}</b>
                   <SetPath path={t.path} />
-                  <span className="small dim">{t.refused ? `Left alone: ${t.refused}` : t.exists ? `${t.files} file${t.files === 1 ? '' : 's'}, ${size(t.bytes)}${t.links ? `, ${t.links} shared link${t.links === 1 ? '' : 's'} (only the link goes)` : ''}` : 'Nothing there'}</span>
+                  <span className="small dim">{t.refused ? `没有动：${t.refused}` : t.exists ? `${t.files} 个文件，${size(t.bytes)}${t.links ? `，其中 ${t.links} 个是共用文件的链接，只删链接` : ''}` : '这里没有东西'}</span>
                 </li>
               ))}
             </ul>

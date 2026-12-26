@@ -5,6 +5,9 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeWhole } from './listfile.js'
+import { inDoubt, STILL } from './failures.js'
+import { inTurn } from './inturn.js'
 import { applyOps } from './timeline.js'
 
 export const KF_SOUNDS = ['song', 'h3', 'silent'] // h3: the moves' own sound
@@ -23,11 +26,6 @@ const readJson = (file, fallback) => {
   } catch {
     return fallback
   }
-}
-const writeJson = (file, value) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2))
-  fs.renameSync(`${file}.tmp`, file)
 }
 
 // The moves: picture n -> n+1, and with loop the last back to the first. Each keeps its own seconds and line
@@ -93,7 +91,7 @@ export class Keyframes {
   }
   write(k) {
     k.updatedAt = now()
-    writeJson(this.file(k.id), clean(k))
+    writeWhole(this.file(k.id), clean(k))
     return k
   }
 
@@ -156,6 +154,7 @@ export class Keyframes {
   }
   delete(id) {
     const k = readJson(this.file(id), null)
+    if (this.studio.going(k?.projectId)) throw new Error(STILL)
     if (k?.projectId) {
       try {
         this.studio.deleteProject(k.projectId)
@@ -171,23 +170,42 @@ export class Keyframes {
     return k.projectId
   }
 
-  // Films one move, or with index null every move that isn't filmed from its current pictures. spend: agreed in the
-  // window, which showed the price of just these moves.
-  async film(id, index = null, { spend = null } = {}) {
+  // Films one move, or with index null every move that isn't filmed from its current pictures (one the relay may have
+  // charged for although it failed is only filmed when it is asked for by itself). spend: agreed in the
+  // window, which showed the price of just these moves. One filming of a video at a time: a second press (another tab,
+  // the assistant) waits for the first and films only what that one left.
+  film(id, index = null, opts = {}) {
+    return inTurn(`keyframes:${id}`, () => this.filmNow(id, index, opts))
+  }
+  async filmNow(id, index, { spend = null } = {}) {
     const v = this.view(id)
     if (v.pictures.length < 2) throw new Error('Add at least two pictures.')
     if (index != null && !v.moves[index]) throw new Error(`No move ${Number(index) + 1}.`)
-    const want = index != null ? [v.moves[index]] : v.moves.filter((m) => !m.state.fresh && !m.state.busy)
+    if (index != null && v.moves[index].state.busy) throw new Error('这一段正在生成，做完再重拍。')
+    const want = index != null ? [v.moves[index]] : v.moves.filter((m) => !m.state.fresh && !m.state.busy && !m.state.doubt)
     const started = []
     for (const move of want) {
       const k = this.get(id)
-      const projectId = this.project(k)
-      const j = await this.studio.generatePreviews({ projectId, aspect: k.aspect, character: 'none', mode: 'frames', prompt: movePrompt(k, move), seconds: move.seconds, previews: 1, media: [{ kind: 'picture', file: move.from.file }, { kind: 'picture', file: move.to.file }], audio: k.sound === 'h3', spend })
+      if (!k.projectId) this.write((this.project(k), k))
       const was = k.jobs[move.key]
-      k.jobs[move.key] = { previews: j.id, finish: null, key: moveKey(k, move), ...(was?.finish ? { before: { finish: was.finish, key: was.key } } : {}) }
-      k.jobLog = [...(k.jobLog || []), j.id]
-      this.write(k)
-      started.push({ index: move.index, jobId: j.id })
+      // noted before it goes out: a restart, or an answer that never came, doesn't leave it looking unfilmed
+      let mine = null
+      const note = (job, entry) => {
+        const now = this.get(id)
+        if (entry) now.jobs[move.key] = entry
+        else delete now.jobs[move.key]
+        now.jobLog = [...(now.jobLog || []).filter((x) => x !== job), ...(entry === was ? [] : [job])]
+        this.write(now)
+      }
+      const onJob = (j) => note((mine = j.id), { previews: j.id, finish: null, key: moveKey(k, move), ...(was?.finish ? { before: { finish: was.finish, key: was.key } } : {}) })
+      try {
+        await this.studio.generatePreviews({ projectId: k.projectId, aspect: k.aspect, character: 'none', mode: 'frames', prompt: movePrompt(k, move), seconds: move.seconds, previews: 1, media: [{ kind: 'picture', file: move.from.file }, { kind: 'picture', file: move.to.file }], audio: k.sound === 'h3', spend, onJob })
+      } catch (err) {
+        // refused: the move is as it was. One that may have been charged for stays on it, failed, and says so
+        if (mine && !err.job && this.get(id).jobs[move.key]?.previews === mine) note(mine, was)
+        throw err
+      }
+      started.push({ index: move.index, jobId: mine })
     }
     return { started }
   }
@@ -211,7 +229,7 @@ export class Keyframes {
       const used = failed && rec.before ? rec.before : rec
       const clip = job(used?.finish)?.outputs?.find((o) => o.kind === 'final') || null
       const keyNow = moveKey(k, m)
-      return { ...m, state: { take, clip, fresh: !!(clip && used.key === keyNow), changed: !!used?.key && used.key !== keyNow, busy: !!(take && !['success', 'error', 'cancelled'].includes(take.status)), error: failed ? take.error || '这一段没有生成成功。' : null } }
+      return { ...m, state: { take, clip, fresh: !!(clip && used.key === keyNow), changed: !!used?.key && used.key !== keyNow, busy: !!(take && !['success', 'error', 'cancelled'].includes(take.status)), error: failed ? take.error || '这一段没有生成成功。' : null, doubt: !!failed && inDoubt(take.error) } }
     })
     return { ...k, moves, seconds: totalSeconds(moves), finished: moves.filter((m) => m.state.fresh).length, parts: moves.length }
   }
@@ -240,7 +258,7 @@ export class Keyframes {
     const v = await this.refresh(id)
     if (!v.moves.length) throw new Error('Add at least two pictures.')
     const missing = v.moves.filter((m) => !m.state.fresh).map((m) => m.index + 1)
-    if (missing.length) throw new Error(`Finish move${missing.length === 1 ? '' : 's'} ${missing.join(', ')} first.`)
+    if (missing.length) throw new Error(`第 ${missing.join('、')} 段还没拍好，先把它拍完。`)
     const files = v.moves.map((m) => m.state.clip.path)
     const e = this.edits.create(name || `${v.name}（关键帧）`)
     e.settings = { ...e.settings, format: v.aspect === '9:16' ? 'vertical' : v.aspect === '1:1' ? 'square' : '1080p', loudness: 'web' }

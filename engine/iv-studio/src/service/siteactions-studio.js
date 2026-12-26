@@ -4,7 +4,8 @@
 import { editPoints, editPrompt, enginePoints, filmModel, filmPoints, NO_FILM, PHOTO_MOVES, pointsWords, VIDEO_EDITS } from './videoedits.js'
 import { modelWords, shortLabel, statusWords, takesOf } from './queuemath.js'
 import { RELIGHT, TOOL_MODELS, UPSCALE_TIERS } from './picturetools.js'
-import { autoPictureModels } from './sketchplan.js'
+import { filmPicturePoints, picturePoints } from './imagerefs.js'
+import { filmPictureModels } from './sketchplan.js'
 
 // ---------- small things ----------
 const SPEND = { approved: true, approvedUsd: 1e9 }
@@ -75,8 +76,8 @@ async function painterOf(c, { model = null, edit = false, tier = null } = {}) {
   if (!f) throw new Error(model ? `“${model}”现在不能用来做这一步。list_image_models 里有能用的图片模型。` : '中转站里还没有能做这一步的图片模型。')
   return f
 }
-// Before n pictures are drawn
-async function agreePictures(c, n, what, f, { points = f?.points, name = '' } = {}) {
+// Before n pictures are drawn, refs reference pictures going along with each
+async function agreePictures(c, n, what, f, { refs = 1, tier = null, points = picturePoints(f, { refs, tier }), name = '' } = {}) {
   const price = pointsWords(Number.isFinite(points) ? points * n : null)
   await c.ok(`${what}，共 ${n} 张图片，${taken(price)}。`, { ...(name && { 作品: text(name, 60) }), 图片模型: f?.label || '自动', 张数: `${n} 张`, 价格: price })
   return SPEND
@@ -115,6 +116,13 @@ async function agreeTool(c, title, model, points, show = {}) {
 // Before something the relay prices only afterwards
 async function agreeCost(c, title, show = {}) {
   await c.ok(`${title}，按中转站的价格扣费。`, show)
+}
+// Before a piece of sound: one call to the relay's sound model. Returns the yes to pass on.
+async function agreeSound(c, title, show) {
+  const each = (await c.ipc('relay:tools').catch(() => null))?.audio?.points
+  if (each > 0) await c.ok(`${title}，${pointsWords(each)}，由中转站扣除。`, show)
+  else await agreeCost(c, title, show)
+  return { approved: true, approvedUsd: 1e9 }
 }
 
 // ---------- what the model gets of each thing ----------
@@ -165,16 +173,15 @@ const film = (c, id) => c.ipc('productions:get', id)
 // the picture model a film draws with (productions.js pictureModels)
 async function filmPainter(c, v, edit) {
   const { families = [] } = await c.ipc('images:status')
-  const own = v.settings?.picture && v.settings.picture !== 'auto' ? families.find((f) => f.id === v.settings.picture) : null
-  const auto = autoPictureModels(families)
-  return own || (edit ? auto.editor : auto.drawer)
+  const { editor, drawer } = filmPictureModels(families, v.settings?.picture)
+  return edit ? editor : drawer
 }
 const agreeLook = async (c, v, title, redo) => {
   const f = await filmPainter(c, v)
   const has = (x) => x.pictures?.length
   const used = (v.locations || []).filter((l) => (v.scenes || []).some((s) => (s.location || '').toLowerCase() === l.name.toLowerCase()))
   const n = used.filter((l) => redo || !has(l)).length + (v.props || []).filter((x) => redo || !has(x)).length
-  const each = pointsWords(f?.points)
+  const each = pointsWords(filmPicturePoints(f))
   await c.ok(`${title}。场景和道具各画一张图，目前要画约 ${n} 张，每张${taken(each)}。实际张数以剧本里的场景和道具为准。`, { 影片: text(v.name, 60), 图片模型: f?.label || '自动', 每张: each })
   return SPEND
 }
@@ -218,7 +225,7 @@ const musicvideo = {
     },
     {
       id: 'change_music_video_scene', label: '修改音乐视频的场景', does: 'Split a scene, merge it with the next, move the cut after it, or set what is in it.',
-      args: { id: 'the music video', scene: 'scene number', op: 'split, merge, move (by steps bars), cut (at a time) or set', 'at?': 'split and cut: seconds into the song', 'steps?': 'move: bars, negative is earlier', 'prompt?': 'set: what happens', 'sings?': 'set: true or false', 'cast?': 'set: character ids in it, or null for everyone', 'refs?': 'set: reference ids shown (up to 4)', 'engine?': "set: seedance, happywan or kling45 for this scene, '' for the video's own" }, asks: null,
+      args: { id: 'the music video', scene: 'scene number', op: 'split, merge, move (by steps bars), cut (at a time) or set', 'at?': 'split and cut: seconds into the song', 'steps?': 'move: bars, negative is earlier', 'prompt?': 'set: what happens', 'sings?': 'set: true or false', 'cast?': 'set: character ids in it, or null for everyone', 'refs?': 'set: reference ids shown (up to 4)', 'engine?': "set: seedance or happywan for this scene, '' for the video's own" }, asks: null,
       run: async (a, c) => {
         const m = await c.ipc('mv:get', a.id)
         const index = nth(a.scene, m.scenes.length, 'scene')
@@ -299,8 +306,9 @@ const keyframes = {
       run: async (a, c) => {
         const k = await c.ipc('kf:get', a.id)
         const index = a.move == null ? null : nth(a.move, k.moves.length, 'move')
-        const want = index == null ? k.moves.filter((m) => !m.state.fresh && !m.state.busy) : [k.moves[index]]
-        if (!want.length) return nothing('Every move is finished or being filmed.')
+        const want = index == null ? k.moves.filter((m) => !m.state.fresh && !m.state.busy && !m.state.doubt) : [k.moves[index]]
+        const doubts = k.moves.filter((m) => m.state.doubt).map((m) => m.index + 1)
+        if (!want.length) return nothing(doubts.length ? `Move ${doubts.join(', ')} failed, but the relay may have charged for it: the relay’s records have to be checked first. Then film it by its number.` : 'Every move is finished or being filmed.')
         const spend = await agreeFilm(c, want.map((m) => m.seconds), '镜头', k.name)
         const r = await c.ipc('kf:film', a.id, index, { spend })
         return { started: (r.started || []).map((x) => ({ move: x.index + 1, jobId: x.jobId })) }
@@ -336,7 +344,7 @@ const animalcam = {
         if (!v.animal.photo && !v.animal.describe) throw new Error('Add a photo of the animal, or describe it, first.')
         const f = await painterOf(c, { model: a.model, edit: !!v.animal.photo })
         const count = Math.max(1, Math.min(4, Math.round(Number(a.count)) || 2))
-        const spend = await agreePictures(c, count, '画动物参考图', f, { name: v.name })
+        const spend = await agreePictures(c, count, '画动物参考图', f, { name: v.name, refs: v.animal.photo ? 1 : 0 })
         return picture(await c.ipc('ac:makeSheet', a.id, { model: f.id, count, spend }))
       }
     },
@@ -395,7 +403,7 @@ const rebuild = {
         // frames with nothing to change are taken from the video, free
         if (!r.toPaint) return { ...rebuildView(await c.ipc('rebuild:makeFrames', a.id, {})), noCard: true }
         const f = await painterOf(c, { model: a.model, edit: true })
-        const spend = await agreePictures(c, r.toPaint, '画重制的首尾帧', f, { name: r.name })
+        const spend = await agreePictures(c, r.toPaint, '画重制的首尾帧', f, { name: r.name, refs: r.swap?.picture ? 2 : 1 })
         return rebuildView(await c.ipc('rebuild:makeFrames', a.id, { model: f.id, spend }))
       }
     },
@@ -511,7 +519,7 @@ const framerepair = {
       id: 'redraw_frame_repair', label: '重画要修的画面', does: 'Redraw the grid as asked. Returns a picture set; its file goes to apply_frame_repair.', args: { session: 'from open_frame_repair', grid: 'from prepare_frame_repair', prompt: 'what to fix', 'reference?': "a picture's path showing how it should look", 'model?': 'a list_image_models id' }, asks: 'paid',
       run: async (a, c) => {
         const f = await painterOf(c, { model: a.model, edit: true })
-        const spend = await agreePictures(c, 1, '重画这组画面', f)
+        const spend = await agreePictures(c, 1, '重画这组画面', f, { refs: a.reference ? 3 : 2 })
         return picture(await c.ipc('frameRepair:redraw', a.session, { grid: a.grid, prompt: a.prompt, reference: a.reference || null, neighbour: true, model: f.id, spend }))
       }
     },
@@ -621,7 +629,7 @@ const film_more = {
     { id: 'set_film_shot_prompt', label: '改镜头的提示词', does: "Replace a shot's prompt with these words. The old one can be restored.", args: { filmId: 'the film', shotId: 'the shot', prompt: 'the whole new prompt' }, asks: null, run: async (a, c) => (await c.ipc('productions:setPrompt', a.filmId, shotIn(await film(c, a.filmId), a.shotId).sc.id, a.shotId, a.prompt, 'the assistant'), { saved: true }) },
     { id: 'rewrite_outfit_shots', label: '按新造型重写提示词', does: 'Write again the prompts made for old outfits or another video model.', args: { filmId: 'the film' }, asks: null, run: async (a, c) => c.ipc('productions:rewriteOutfitShots', a.filmId) },
     {
-      id: 'set_shot_models', label: '选镜头用的视频模型', does: "Pick the video model of some shots, or put them back on the film's own.", args: { filmId: 'the film', shotIds: 'the shots', 'engine?': "seedance, happywan or kling45; leave out for the film's own" }, asks: null,
+      id: 'set_shot_models', label: '选镜头用的视频模型', does: "Pick the video model of some shots, or put them back on the film's own.", args: { filmId: 'the film', shotIds: 'the shots', 'engine?': "seedance or happywan; leave out for the film's own" }, asks: null,
       run: async (a, c) => {
         const v = await film(c, a.filmId)
         const r = await c.ipc('productions:setVideos', a.filmId, listOf(a.shotIds).map((id) => ({ sceneId: shotIn(v, id).sc.id, shotId: id, video: a.engine ? { engine: a.engine, payer: 'fal' } : null })))
@@ -721,7 +729,9 @@ const shots_more = {
         if (!up?.ready) throw new Error(up?.detail || '中转站里没有能放大视频的模型。')
         const tier = a.tier || '1080p'
         if (up.tiers && !up.tiers.includes(tier)) throw new Error(`tier: ${up.tiers.join(', ')}.`)
-        const spend = await agreeTool(c, `把成片放大到 ${tier}`, up.model, up.about, { 大小: tier })
+        // billed by the second on some relays: how long this take is isn't known here, so the price of a second is said
+        const each = up.rates?.[tier] ?? up.rates?.['*']
+        const spend = each ? (await c.ok(`把成片放大到 ${tier}，按成片的长度算，每秒约 ${each} 积分。`, { 大小: tier, 模型: up.model, 价格: `每秒约 ${each} 积分` }), SPEND) : await agreeTool(c, `把成片放大到 ${tier}`, up.model, up.about, { 大小: tier })
         return job(await c.ipc('render:enhance', { jobId: a.jobId, tier, spend }))
       }
     },
@@ -842,28 +852,27 @@ const audio_more = {
     {
       id: 'remix_song', label: '改编歌曲', does: 'Play a song again in another style.', args: { file: "the sound file's path (5 seconds or more)", style: 'the new style: kind, mood, instruments, pace', 'name?': 'its name', 'strength?': 'how freely, 0.4 to 0.9 (0.65)', 'bpm?': 'tempo', 'key?': 'such as A minor' }, asks: 'paid',
       run: async (a, c) => {
-        await agreeCost(c, `把“${text(base(a.file), 60)}”改编成新的风格`, { 歌曲: base(a.file), 风格: text(a.style, 120) })
-        return pick(await c.ipc('music:remix', { source: a.file, caption: a.style, strength: a.strength == null ? 0.65 : Number(a.strength), name: a.name || '', bpm: a.bpm ? Number(a.bpm) : null, key: a.key || null }), ['id', 'name', 'status'])
+        const spend = await agreeSound(c, `把“${text(base(a.file), 60)}”改编成新的风格`, { 歌曲: base(a.file), 风格: text(a.style, 120) })
+        return pick(await c.ipc('music:remix', { spend, source: a.file, caption: a.style, strength: a.strength == null ? 0.65 : Number(a.strength), name: a.name || '', bpm: a.bpm ? Number(a.bpm) : null, key: a.key || null }), ['id', 'name', 'status'])
       }
     },
     { id: 'song_to_edit', label: '把歌放进剪辑', does: 'Put a song at the end of an edit, or in a new one.', args: { id: 'the song', 'editId?': 'the edit' }, asks: null, run: async (a, c) => editOf(await c.ipc('music:toEdit', a.id, a.editId || null)) },
     { id: 'rename_sound', label: '重命名音效', does: 'Rename a sound.', args: { id: 'the sound', name: 'new name' }, asks: null, run: async (a, c) => pick(await c.ipc('sounds:rename', a.id, a.name), ['id', 'name']) },
-    { id: 'cancel_sound', label: '取消音效', does: 'Stop a sound being made.', args: { id: 'the sound' }, asks: null, run: async (a, c) => pick((await c.ipc('sounds:cancel', a.id)) || {}, ['id', 'status']) },
     { id: 'sound_to_edit', label: '把音效放进剪辑', does: 'Put a sound at the end of an edit, or in a new one.', args: { id: 'the sound', 'take?': 'the take number (1)', 'editId?': 'the edit' }, asks: null, run: async (a, c) => editOf(await c.ipc('sounds:toEdit', a.id, Math.max(0, (Number(a.take) || 1) - 1), a.editId || null)) },
     { id: 'describe_sound', label: '写音效描述', does: 'Turn a few words into a full description and a length for make_sound.', args: { idea: 'a few words', 'kind?': 'sfx, ambience or both' }, asks: null, reads: true, run: async (a, c) => c.ipc('sounds:write', { idea: a.idea, kind: a.kind || 'sfx' }) },
     {
       id: 'sound_for_edit', label: '给剪辑配一段音效', does: 'Make a sound for a stretch of an edit (1 to 30 seconds). It lands there when done.', args: { editId: 'the edit', from: 'start second on the timeline', to: 'end second', description: 'what is heard', 'kind?': 'sfx, ambience or both', 'name?': 'its name' }, asks: 'paid',
       run: async (a, c) => {
         const e = await c.ipc('edits:get', a.editId)
-        await agreeCost(c, `给剪辑“${text(e.name, 60)}”的 ${a.from} 到 ${a.to} 秒配音效`, { 剪辑: e.name, 声音: text(a.description, 120) })
-        return pick(await c.ipc('sounds:forEdit', { editId: a.editId, from: Number(a.from), to: Number(a.to), description: a.description, kind: a.kind || 'sfx', ...given(a, ['name']) }), ['id', 'name', 'status'])
+        const spend = await agreeSound(c, `给剪辑“${text(e.name, 60)}”的 ${a.from} 到 ${a.to} 秒配音效`, { 剪辑: e.name, 声音: text(a.description, 120) })
+        return pick(await c.ipc('sounds:forEdit', { spend, editId: a.editId, from: Number(a.from), to: Number(a.to), description: a.description, kind: a.kind || 'sfx', ...given(a, ['name']) }), ['id', 'name', 'status'])
       }
     },
     {
       id: 'sound_for_video', label: '给视频配一段音效', does: 'Make a sound for a stretch of a video file (1 to 30 seconds), in a new edit.', args: { file: "the video's path", from: 'start second', to: 'end second', description: 'what is heard', 'kind?': 'sfx, ambience or both', 'name?': 'its name' }, asks: 'paid',
       run: async (a, c) => {
-        await agreeCost(c, `给“${text(base(a.file), 60)}”的 ${a.from} 到 ${a.to} 秒配音效`, { 视频: base(a.file), 声音: text(a.description, 120) })
-        const r = await c.ipc('sounds:forVideo', { file: a.file, from: Number(a.from), to: Number(a.to), description: a.description, kind: a.kind || 'sfx', ...given(a, ['name']) })
+        const spend = await agreeSound(c, `给“${text(base(a.file), 60)}”的 ${a.from} 到 ${a.to} 秒配音效`, { 视频: base(a.file), 声音: text(a.description, 120) })
+        const r = await c.ipc('sounds:forVideo', { spend, file: a.file, from: Number(a.from), to: Number(a.to), description: a.description, kind: a.kind || 'sfx', ...given(a, ['name']) })
         return { edit: r.edit, sound: pick(r.sound, ['id', 'name', 'status']) }
       }
     }
@@ -951,7 +960,7 @@ const media_more = {
         const tier = a.tier || '2k'
         if (!UPSCALE_TIERS.includes(tier)) throw new Error(`tier: ${UPSCALE_TIERS.join(' or ')}.`)
         const f = await painterOf(c, { model: a.model, edit: true, tier })
-        const spend = await agreePictures(c, 1, `把“${text(base(a.picture), 60)}”放大到 ${tier.toUpperCase()}`, f, { points: f.tierPoints?.[tier] })
+        const spend = await agreePictures(c, 1, `把“${text(base(a.picture), 60)}”放大到 ${tier.toUpperCase()}`, f, { tier })
         return picture(await c.ipc('images:tool', { tool: 'upscale', image: a.picture, tier, model: f.id, spend }))
       }
     },
@@ -1032,7 +1041,7 @@ const queue = {
       }
     },
     { id: 'move_in_queue', label: '调整队列顺序', does: 'Move a waiting run up or down by one.', args: { id: 'the queue item', direction: 'up or down' }, asks: null, run: async (a, c) => queueView(await c.ipc('runqueue:move', a.id, a.direction === 'up' ? -1 : 1)) },
-    { id: 'clear_finished_queue', label: '清掉跑完的队列', does: 'Take finished, failed and unsure runs off the list. Their shots stay.', args: {}, asks: null, run: async (a, c) => queueView(await c.ipc('runqueue:clear')) },
+    { id: 'clear_finished_queue', label: '清掉跑完的队列', does: 'Take finished and failed runs off the list. Their shots stay. One that may have been charged for all the same stays until the person has checked it: remove_from_queue.', args: {}, asks: null, run: async (a, c) => queueView(await c.ipc('runqueue:clear')) },
     { id: 'resume_queue', label: '继续队列', does: 'Let held runs start again, after the relay was fixed or topped up.', args: {}, asks: null, run: async (a, c) => queueView(await c.ipc('runqueue:resume')) }
   ]
 }

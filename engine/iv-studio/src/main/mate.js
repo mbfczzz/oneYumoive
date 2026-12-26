@@ -8,7 +8,7 @@ import { applyChatEvent, attachmentOf, listChats, loadChat, MAX_ATTACH, MAX_TEXT
 import { openChoice } from '../service/chatsteps.js'
 import { answerWords } from '../service/sitechat.js'
 import { memberFile, memberLine, memberPrompt, memberTools } from '../service/memberchat.js'
-import { textModels } from '../service/writer.js'
+import { modelTakes } from '../service/writer.js'
 
 // how many members' turns run at the same time on the whole site
 export const AT_ONCE = 4
@@ -125,8 +125,7 @@ export function setupMates({ handle, person, tell, root, settings, site = proces
     let current
     let turn
     try {
-      const s = settings()
-      const see = model === s.textModel ? !!s.textVision : !!(await textModels().catch(() => [])).find((m) => m.id === model)?.vision
+      const { see, room } = await modelTakes(model, settings())
       if (r.gone || r.turn !== claim) throw new Error('已停止。')
       r.chat ||= newChat({ id: `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}` })
       current = r.chat
@@ -140,6 +139,7 @@ export function setupMates({ handle, person, tell, root, settings, site = proces
         answer: !!asked,
         model,
         see,
+        room,
         system: memberPrompt(),
         connect: async () =>
           memberTools({

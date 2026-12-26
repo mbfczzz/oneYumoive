@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { STRETCH, checkStretch } from '../../../../service/soundhere'
+import { askSound } from '../../relayRun'
 
 // Edit → right-click a clip → Sound for this stretch… (issue #60): sound effects, an ambience or both for 1 to 30 s
-// of a clip, made by Stable Audio 3 on this PC's ComfyUI. The main process makes it and lands it on a free audio
-// track at the stretch's start (src/service/soundhere.js), even if the person has left Edit by then. The Sounds page
+// of a clip, made by the relay's sound model. The main process makes it and lands it on a free audio track at the stretch's start (src/service/soundhere.js), even if the person has left Edit by then. The Sounds page
 // opens the same dialog for part of a video file; that sound lands in a new edit with the video.
 
 const KINDS = [
@@ -17,20 +17,10 @@ const EXAMPLE = {
   both: 'Steady rain on a tin roof with distant thunder; halfway through, a heavy wooden door slams shut close by.'
 }
 
-// the same words the Sounds page uses when Stable Audio 3 isn't set up, with the way to its setup
-export const notReadyText = (st) =>
-  !st || st.ready
-    ? null
-    : st.error
-      ? `ComfyUI isn't answering: ${st.error}`
-      : st.missingNodes?.length
-        ? `This ComfyUI has no ${st.missingNodes.join(', ')}. Update ComfyUI first.`
-        : `Sounds need ${st.missing.map((m) => m.label).join(' and ')}. Download ${st.missing.length === 1 ? 'it' : 'them'} on the Sounds page first.`
-
 const fileName = (f) => String(f || '').split(/[\\/]/).pop()
 
 // spec: { clip, from, to } (times on the timeline), or { file, from, to } (times in a video file, from the Sounds page)
-export function SoundDialog({ edit, spec, notify, onStart, onClose, go }) {
+export function SoundDialog({ edit, spec, notify, onStart, onClose }) {
   const c = edit?.clips.find((x) => x.id === spec.clip)
   const onFile = !!spec.file
   const [kind, setKind] = useState('sfx')
@@ -53,7 +43,7 @@ export function SoundDialog({ edit, spec, notify, onStart, onClose, go }) {
         else if (w?.idea) setIdea((i) => i || w.idea), setFilled('prompt')
       })
       .catch(() => {})
-    const esc = (e) => e.key === 'Escape' && (e.stopImmediatePropagation(), onClose())
+    const esc = (e) => e.key === 'Escape' && !document.querySelector('.modal-backdrop') && (e.stopImmediatePropagation(), onClose())
     window.addEventListener('keydown', esc, true)
     return () => window.removeEventListener('keydown', esc, true)
   }, [])
@@ -65,8 +55,7 @@ export function SoundDialog({ edit, spec, notify, onStart, onClose, go }) {
   } catch (err) {
     problem = err.message
   }
-  const notReady = notReadyText(status)
-  const needsModels = !!status && !status.ready && !status.error && !status.missingNodes?.length && status.missing?.length > 0
+  const notReady = status && !status.ready ? status.error : null
 
   // "Write it for me": the person's writer (Settings → Prompt writer) turns a few words into a full description
   async function write() {
@@ -82,9 +71,11 @@ export function SoundDialog({ edit, spec, notify, onStart, onClose, go }) {
   }
 
   async function goMake() {
-    setBusy('Starting…')
     try {
-      await onStart({ from: Number(from), to: Number(to), kind, description: description.trim(), name: idea.trim() || undefined })
+      const spend = await askSound({ title: '给这一段配上声音？', detail: `约 ${length.toFixed(1)} 秒` })
+      if (!spend) return
+      setBusy('Starting…')
+      await onStart({ spend, from: Number(from), to: Number(to), kind, description: description.trim(), name: idea.trim() || undefined })
       onClose()
     } catch (err) {
       notify(err.message)
@@ -103,8 +94,8 @@ export function SoundDialog({ edit, spec, notify, onStart, onClose, go }) {
         </div>
         <p className="small dim">
           {onFile
-            ? `For part of ${fileName(spec.file)}. Made on this PC with Stable Audio 3, the length of the stretch. The video goes into a new edit and the sound lands under the stretch on its own audio track; the video's own sound stays as it is.`
-            : "Made on this PC with Stable Audio 3, the length of the stretch. It lands on a free audio track at the start of the stretch; the clip's own sound stays as it is."}
+            ? `给“${fileName(spec.file)}”的一段配声音，长短和这一段一样。视频会放进一个新剪辑，声音单独占一条音轨，对准这一段；视频原来的声音不动。`
+            : '声音的长短和这一段一样，做好后放在这一段开头的空音轨上；片段原来的声音不动。'}
         </p>
 
         <div className="gen-modes">
@@ -138,14 +129,7 @@ export function SoundDialog({ edit, spec, notify, onStart, onClose, go }) {
         {filled === 'prompt' && <p className="small dim">The few words are from the shot's prompt. Write it for me turns them into a sound, or write your own.</p>}
 
         {notReady && (
-          <p className="small error-text">
-            {notReady}{' '}
-            {needsModels && go && (
-              <button className="link-btn" onClick={() => (onClose(), go('sounds'))}>
-                Open Sounds
-              </button>
-            )}
-          </p>
+          <p className="small error-text">{notReady}</p>
         )}
         <div className="gen-foot">
           <span className="small dim">

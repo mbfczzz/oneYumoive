@@ -5,6 +5,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { wordsFor } from './bible.js'
 
 const readJson = (file, fallback) => {
   try {
@@ -14,7 +15,8 @@ const readJson = (file, fallback) => {
   }
 }
 // The name a member is mentioned by: a character's first name, a place's name without spaces ("Bus Stop" -> BusStop).
-export const handleOf = (name, kind) => (kind === 'character' ? String(name).split(/\s+/)[0] : String(name).replace(/[^A-Za-z0-9-]+(.)?/g, (_, c) => (c ? c.toUpperCase() : ''))).replace(/^[^A-Za-z]+/, '')
+// Letters of any script: 阿木 is @阿木.
+export const handleOf = (name, kind) => (kind === 'character' ? String(name).trim().split(/\s+/)[0].replace(/[^\p{L}\p{N}_-]/gu, '') : String(name).replace(/[^\p{L}\p{N}-]+(.)?/gu, (_, c) => (c ? c.toUpperCase() : ''))).replace(/^[^\p{L}]+/u, '')
 
 export class Cast {
   // characters: () => presets; facePicture: (preset) => a face picture file or null (Projects' lookup, with the catalogue)
@@ -61,7 +63,8 @@ export class Cast {
     }
     return out
   }
-  // Everyone and everywhere that can be mentioned: [{ handle, kind, id, name, picture, description, film? }].
+  // Everyone and everywhere that can be mentioned: [{ handle, kind, id, name, picture, description, film? }]. description:
+  // what a place is, or how a character looks, in words.
   members() {
     const seen = new Set()
     const out = []
@@ -71,7 +74,7 @@ export class Cast {
       seen.add(key)
       out.push(m)
     }
-    for (const c of this.characters()) push({ handle: handleOf(c.name, 'character'), kind: 'character', id: c.id, name: c.name, picture: this.facePicture(c) })
+    for (const c of this.characters()) push({ handle: handleOf(c.name, 'character'), kind: 'character', id: c.id, name: c.name, picture: this.facePicture(c), description: wordsFor(c) })
     for (const p of this.places()) push({ handle: handleOf(p.name, 'place'), kind: 'place', id: p.id, name: p.name, picture: p.picture, description: p.description })
     for (const p of this.filmPlaces()) push({ handle: handleOf(p.name, 'place'), kind: 'place', id: p.id, name: p.name, picture: p.picture, description: p.description, film: p.film })
     return out

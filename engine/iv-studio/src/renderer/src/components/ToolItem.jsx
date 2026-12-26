@@ -1,5 +1,6 @@
 import { useAgentDone } from '../agentFollow'
 import { useEffect, useRef, useState } from 'react'
+import { picturePoints } from '../../../service/imagerefs'
 import { fileUrl } from './edit/model'
 import './toolitem.css'
 
@@ -77,6 +78,8 @@ export function useItem({ get, isIt, busyOf, notify, id, every = 5000 }) {
       return r
     } catch (err) {
       notify(err.message)
+      // some of it may have gone through (two of five shots, say)
+      if (had.current) load()
     } finally {
       setBusy('')
     }
@@ -99,7 +102,7 @@ export function PainterSelect({ list, value, onChange, edit = false }) {
       {(list || []).map((f) => (
         <option key={f.id} value={f.id}>
           {f.label}
-          {f.points ? ` · 每张约 ${f.points} 积分` : ''}
+          {picturePoints(f, { refs: edit ? 1 : 0 }) ? ` · 每张约 ${picturePoints(f, { refs: edit ? 1 : 0 })} 积分` : ''}
         </option>
       ))}
     </select>

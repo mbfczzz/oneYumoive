@@ -7,7 +7,7 @@ import { applyChatEvent, attachmentOf, listChats, loadChat, MAX_ATTACH, newChat,
 import { ASSISTANT, openChoice } from '../service/chatsteps'
 import { answerWords } from '../service/sitechat'
 import { jobInFlight } from '../service/studio'
-import { NO_WRITER, textModels } from '../service/writer'
+import { modelTakes, NO_WRITER, textModels } from '../service/writer'
 
 const RUNNING = ['queued', 'running']
 
@@ -26,11 +26,6 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
     const s = settings()
     return s.chatModel || s.textModel || ''
   }
-  const seesPictures = async (model) => {
-    const s = settings()
-    if (model === s.textModel) return !!s.textVision
-    return !!(await textModels().catch(() => [])).find((m) => m.id === model)?.vision
-  }
   // what's being made now, for the chat's context
   const openJobs = () =>
     [...pending].flatMap((id) => {
@@ -43,7 +38,10 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
     })
   const view = () => (chat ? { ...chat, busy: !!turnNow, renders } : null)
   const push = () => send('chat:changed', view())
-  const refreshRenders = async () => {
+  // one look at a time: one that fetches a finished file takes longer than the time to the next
+  let looking = null
+  const refreshRenders = () => (looking ||= lookAtRenders().finally(() => (looking = null)))
+  const lookAtRenders = async () => {
     const out = []
     for (const id of [...new Set([...(chat?.jobs || []), ...(turnNow?.jobs() || [])])].slice(-4)) {
       try {
@@ -164,7 +162,7 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
     let turn
     let current
     try {
-      const see = await seesPictures(model)
+      const { see, room } = await modelTakes(model, settings())
       if (!chat) chat = fresh()
       current = chat
       const said = typeof shown === 'string' && shown.trim() ? shown.trim().slice(0, 2000) : message
@@ -190,6 +188,7 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
         mcp: mcp(),
         model,
         see,
+        room,
         names: { agentName: s.agentName, userName: s.userName },
         extraEnv,
         watch,
@@ -268,12 +267,13 @@ export function setupChat({ handle, send, dataDir, settings, saveSettings, mcp, 
     return true
   }
 
-  // A reply read aloud in one of the person's voices, not kept in Lines.
+  // A reply read aloud in one of the person's voices, not kept in Lines. Picking that voice, which says what each reply
+  // costs, was the yes.
   handle('chat:say', async ({ text, voiceId } = {}) => {
     const list = voices().list()
     const v = list.find((x) => x.id === voiceId) || list[0]
     if (!v) throw new Error('先在「音频 → 声音」里做一个声音，再用它来读回答。')
-    return voices().speak({ voiceId: v.id, text: spokenText(text), keep: false })
+    return voices().speak({ voiceId: v.id, text: spokenText(text), keep: false, spend: { approved: true } })
   })
   return { post }
 }

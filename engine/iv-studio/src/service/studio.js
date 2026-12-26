@@ -6,20 +6,23 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import ffmpegStatic from 'ffmpeg-ffprobe-static'
+import { changeFile, writeWhole } from './listfile.js'
 import { ANIME_ENGINES, animeFfmpegArgs, animeFileOf, animeIdea, animeLook, animePrompt } from './anime.js'
-import { faceOf, needsMove, normalize, pictureId, seedancePictures } from './bible.js'
+import { faceOf, needsMove, normalize, pictureId, seedancePictures, wordsFor } from './bible.js'
 import { runFamily } from './bulkrules.js'
 import { Cast } from './cast.js'
 import { newPartArgs, newPartPath, newPartStart } from './contonly.js'
 import { checkCover } from './covers.js'
-import { explainFailure } from './failures.js'
-import { Fal, falDownload, falVideoOf, seedanceFalInput, seedanceFalPrice } from './fal.js'
+import { explainFailure, STILL } from './failures.js'
+import { LENGTH } from './filmmodels.js'
+import { Fal, falDownload, falVideoOf, orderNo, seedanceFalInput, seedanceFalPrice } from './fal.js'
 import { HAPPYWAN, HAPPYWAN_LABEL, happyWanFalInput, happyWanQuote, planHappyWan } from './happywan.js'
-import { KLING, KLING_LABEL, klingFalInput, klingQuote, planKling } from './kling.js'
+import { KLING, KLING_LABEL, klingFalInput, klingQuote, klingRoom, planKling } from './kling.js'
 import { probe } from './media.js'
+import { alive, ME } from './owner.js'
 import { writeStory } from './writer.js'
 import { cardText, hasCard } from './refcards.js'
-import { AUDIO_ENDPOINT, clipForRelay, EDIT_ENDPOINT, RELAY, relayTools, settleClip, UPSCALE_ENDPOINT } from './relaytools.js'
+import { AUDIO_ENDPOINT, clipForRelay, EDIT_ENDPOINT, partOf, RELAY, relayLength, relayMost, relayTools, settleClip, silence, UPSCALE_ENDPOINT } from './relaytools.js'
 import { planSeedance, SEEDANCE, SEEDANCE_LABEL, seedanceMentions } from './seedance.js'
 import { writeVideoPrompt } from './seedwriter.js'
 
@@ -59,11 +62,6 @@ const readJson = (file, fallback) => {
     return fallback
   }
 }
-const writeJson = (file, value) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2))
-  fs.renameSync(`${file}.tmp`, file)
-}
 const slug = (s) => (s || 'shot').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'shot'
 const now = () => new Date().toISOString()
 // a file in IV Studio's own data folder, as the window plays it (main's ivfile:// protocol; edit/model.js fileUrl)
@@ -85,8 +83,15 @@ export const ENGINES = {
   [KLING]: { label: KLING_LABEL, folder: 'kling', plan: planKling, take: (plan, n, urls) => klingFalInput(plan, urls), quote: (plan) => klingQuote(plan) }
 }
 const engineOf = (id) => ENGINES[id] || ENGINES[SEEDANCE]
+// how many reference pictures a model takes on the relay; null when that isn't known yet
+const roomFor = (id) => (id === KLING ? klingRoom(relayMost(KLING)) : relayMost(id)?.picture ?? null)
 const FREE = { paid: false, label: 'Free', min: 0, max: 0, nodes: [], unknown: [] }
 const ENDED = ['success', 'error', 'cancelled']
+const DAY = 24 * 3600 * 1000
+// a finished file that wouldn't come down is fetched again after this long, not at every look
+const GAP = 60 * 1000
+const HANDING = new Set() // the jobs whose takes are going out from here now, by their file
+const LOOKING = new Map() // the jobs being looked at from here now, and the look
 const agreed = (spend, usd) => spend?.approved || Number(spend?.approvedUsd) + 1e-9 >= usd
 const notAgreed = () => Object.assign(new Error('这一步要花中转站的积分，还没有确认。'), { code: 'spend_not_approved' })
 
@@ -144,14 +149,17 @@ export function jobInFlight(job, nowMs = Date.now()) {
 }
 
 // Retry failed shots: the request that sends a failed run again exactly as it was asked: its words, pictures and clips,
-// character, voice line, size, takes and seed. null for a run that didn't keep what was asked.
+// character, voice line, size, takes and seed. A length its model no longer makes goes to the nearest it does. null for
+// a run that didn't keep what was asked.
 const RETRY_KEEPS = ['engine', 'tier', 'aspect', 'seconds', 'previews', 'audio', 'anime', 'writtenBy', 'seed']
 export function retryRequest(job) {
   const q = job?.plan?.request
   const a = job?.plan?.asked
   if (job?.kind !== 'previews' || !q || !a || !ENGINES[job.plan.engine]) return null
+  const [least, longest] = LENGTH[job.plan.engine]
   return {
     ...Object.fromEntries(RETRY_KEEPS.filter((k) => q[k] !== undefined && q[k] !== null).map((k) => [k, q[k]])),
+    ...(Number(q.seconds) ? { seconds: Math.min(longest, Math.max(least, Math.round(q.seconds))) } : {}),
     engine: job.plan.engine, prompt: a.prompt ?? q.prompt, mode: a.mode || q.mode, character: a.character ?? q.character ?? 'none',
     media: (a.media || []).map((m) => ({ kind: m.kind, file: m.file })), voiceLine: a.voiceLine || null, projectId: job.projectId
   }
@@ -186,24 +194,32 @@ export class Studio {
     const list = readJson(path.join(this.dataDir, 'characters.json'), null)
     return (Array.isArray(list) ? list : DEFAULT_CHARACTERS).map(normalize)
   }
+  // list: all of them, or what to make of the ones there are now (list -> list)
   saveCharacters(list) {
     const file = path.join(this.dataDir, 'characters.json')
-    const stored = readJson(file, null)
-    if (needsMove(stored)) fs.copyFileSync(file, path.join(this.dataDir, `characters.v1-${new Date().toISOString().replace(/[:.]/g, '-')}.json`))
-    const out = list.map(normalize)
-    writeJson(file, out)
-    return out
+    return changeFile(file, () => this.characters(), (now) => {
+      if (needsMove(readJson(file, null))) fs.copyFileSync(file, path.join(this.dataDir, `characters.v1-${new Date().toISOString().replace(/[:.]/g, '-')}.json`))
+      return (typeof list === 'function' ? list(now) : list).map(normalize)
+    })
   }
   // One character, changed (a bible patch) or new (no id). Returns the saved character.
   saveCharacter(patch) {
-    const list = this.characters()
     if (!patch.id) {
       if (!String(patch.name || '').trim()) throw new Error('Give the character a name.')
       const id = `char${Date.now().toString(36)}`
-      return this.saveCharacters([...list, { trigger: '', strength: 0.8, ...patch, id }]).find((c) => c.id === id)
+      return this.saveCharacters((list) => [...list, { trigger: '', strength: 0.8, ...patch, id }]).find((c) => c.id === id)
     }
-    if (!list.some((c) => c.id === patch.id)) throw new Error(`No character ${patch.id}.`)
-    return this.saveCharacters(list.map((c) => (c.id === patch.id ? { ...c, ...patch } : c))).find((c) => c.id === patch.id)
+    if (!this.characters().some((c) => c.id === patch.id)) throw new Error(`No character ${patch.id}.`)
+    return this.saveCharacters((list) => list.map((c) => (c.id === patch.id ? { ...c, ...patch } : c))).find((c) => c.id === patch.id)
+  }
+  // A character out of the list, with the pictures copied in for it (its own folder; pictures elsewhere are left alone).
+  // Returns the ones that are left.
+  deleteCharacter(id) {
+    if (!this.characters().some((c) => c.id === id)) throw new Error(`No character ${id}.`)
+    const left = this.saveCharacters((list) => list.filter((c) => c.id !== id))
+    const home = path.resolve(this.dataDir, 'characters'), dir = path.resolve(home, String(id))
+    if (path.dirname(dir) === home) fs.rmSync(dir, { recursive: true, force: true })
+    return left
   }
   // Pictures into a character's own folder in the data folder (characters/<id>/), so moving or deleting the
   // originals doesn't lose them. files: paths; role: one of bible.js ROLES for all of them (else 'face' for the first
@@ -257,19 +273,26 @@ export class Studio {
   // workflow's runs (tool 'replace'), and stays out of Shots.
   createProject(name, sequenceId = null, trainingId = null, tool = null) {
     const p = { id: randomUUID().slice(0, 8), name: name || 'Untitled shot', createdAt: now(), updatedAt: now(), jobs: [], sequenceId, ...(trainingId && { trainingId }), ...(tool && { tool }) }
-    writeJson(this.projectFile(p.id), p)
+    writeWhole(this.projectFile(p.id), p)
     return p
   }
   touchProject(id, jobId) {
-    const p = this.getProject(id)
-    if (jobId && !p.jobs.includes(jobId)) p.jobs.push(jobId)
-    p.updatedAt = now()
-    writeJson(this.projectFile(id), p)
-    return p
+    return this.changeProject(id, (p) => {
+      if (jobId && !p.jobs.includes(jobId)) p.jobs.push(jobId)
+      p.updatedAt = now()
+    })
   }
-  // A shot and its run history. The rendered videos stay in ComfyUI's output folder.
+  changeProject(id, fn) {
+    return changeFile(this.projectFile(id), () => this.getProject(id), (p) => (fn(p), p))
+  }
+  // Whether the relay is still making something for it: made and charged for whatever happens here, so it isn't deleted
+  going(id) {
+    return !!id && !!readJson(this.projectFile(id), null)?.jobs.some((j) => jobInFlight(readJson(this.jobFile(j), null)))
+  }
+  // A shot and its run history. The videos stay in the data folder.
   deleteProject(id) {
     const p = this.getProject(id)
+    if (this.going(id)) throw new Error(STILL)
     for (const j of p.jobs) fs.rmSync(this.jobFile(j), { force: true })
     fs.rmSync(this.projectFile(id), { force: true })
     return true
@@ -281,25 +304,17 @@ export class Studio {
     const jobs = p.jobs.map((id) => readJson(this.jobFile(id), null)).filter(Boolean)
     const gone = runFamily(jobs, (jobIds || []).filter((id) => p.jobs.includes(id)))
     for (const id of gone) fs.rmSync(this.jobFile(id), { force: true })
-    p.jobs = p.jobs.filter((id) => !gone.includes(id))
-    p.updatedAt = now()
-    writeJson(this.projectFile(projectId), p)
+    this.changeProject(projectId, (x) => Object.assign(x, { jobs: x.jobs.filter((id) => !gone.includes(id)), updatedAt: now() }))
     return gone
   }
   // The cover the person picked for a shot (Shots' Continue row): a picture on this PC, or null for its take. A new
   // cover isn't work on the shot, so it keeps its place in the row.
   setProjectCover(id, file = null) {
     checkCover(file)
-    const p = this.getProject(id)
-    p.cover = file || null
-    writeJson(this.projectFile(id), p)
-    return p
+    return this.changeProject(id, (p) => (p.cover = file || null))
   }
   renameProject(id, name) {
-    const p = this.getProject(id)
-    p.name = name
-    writeJson(this.projectFile(id), p)
-    return p
+    return this.changeProject(id, (p) => (p.name = name))
   }
 
   fal() {
@@ -326,7 +341,8 @@ export class Studio {
   // tool: 'edit' (prompt, pictures), 'upscale' (tier, fps) or 'dub' (prompt, sounds, language). from, to: the stretch of
   // the file it works on. sound: 'keep' puts the file's own sound back over the new picture. spend.approved: the window
   // asked first. The result is a job like any other, so it shows in Shots, the render tray and the Library.
-  async relayVideo({ tool = 'edit', file, prompt = '', pictures = [], sounds = [], tier = null, fps = null, language = null, from = 0, to = null, sound = 'keep', projectId = null, projectName = null, parent = null, kind = null, label = null, spend = null, meta = {} }) {
+  // onJob: told the job as soon as it is written down, before it is handed over (order).
+  async relayVideo({ tool = 'edit', file, prompt = '', pictures = [], sounds = [], tier = null, fps = null, language = null, from = 0, to = null, sound = 'keep', projectId = null, projectName = null, parent = null, kind = null, label = null, spend = null, meta = {}, onJob = null }) {
     if (!spend?.approved) throw Object.assign(new Error('这一步要花中转站的积分，还没有确认。'), { code: 'spend_not_approved' })
     if (!file || !fs.existsSync(file)) throw new Error('找不到这段视频。')
     const info = await probe(FFPROBE, file)
@@ -336,47 +352,57 @@ export class Studio {
     if (!need.ready) throw new Error(need.detail)
     const length = (to ?? info.duration) - from
     if (tool === 'edit' && length > need.max + 0.05) throw new Error(`${need.model} 一次最多改 ${need.max} 秒，这一段有 ${length.toFixed(1)} 秒。先剪短，或在剪辑里分段改。`)
-    const project = projectId ? this.getProject(projectId) : this.createProject(projectName || `${label || '改视频'} · ${path.basename(file).replace(/\.[^.]+$/, '').slice(0, 40)}`, null, null, 'videoedit')
-    const name = `${slug(project.name)}_${project.id}_${tool}${project.jobs.length + 1}`
+    if (projectId) this.getProject(projectId)
     const dir = path.join(this.dataDir, 'relay')
-    const sent = await clipForRelay(FFMPEG, file, path.join(dir, 'sent', `${name}.mp4`), { info, from, to, least: tool === 'edit' ? need.min : 0, longest: tool === 'upscale' ? 4096 : 1920 })
+    const longest = tool === 'upscale' ? 4096 : 1920
+    const sent = await clipForRelay(FFMPEG, file, path.join(dir, 'sent', `${tool}_${randomUUID().slice(0, 12)}.mp4`), { info, from, to, least: tool === 'edit' ? need.min : 0, longest })
     const fal = this.fal()
-    let started
-    let endpoint
     try {
-      const video_url = await fal.upload(sent.file)
+      const video_url = await fal.upload(sent.file, { longest })
       const image_urls = []
       for (const p of pictures) image_urls.push(await fal.upload(p))
       const audio_urls = []
       for (const s of sounds) audio_urls.push(await fal.upload(s))
       const size = tier && need.tiers?.includes(tier) ? tier : need.tiers?.includes('720p') && tool === 'edit' ? '720p' : need.tiers?.includes('1080p') ? '1080p' : need.tiers?.[0]
-      endpoint = { edit: EDIT_ENDPOINT, upscale: UPSCALE_ENDPOINT, dub: AUDIO_ENDPOINT }[tool]
+      const endpoint = { edit: EDIT_ENDPOINT, upscale: UPSCALE_ENDPOINT, dub: AUDIO_ENDPOINT }[tool]
       const input = tool === 'edit' ? { video_url, prompt, ...(image_urls.length ? { image_urls } : {}), resolution: size } : tool === 'upscale' ? { video_url, resolution: size, ...(fps && need.fps ? { output_fps: String(fps) } : {}) } : { video_url, ...(language ? { mode: 'video_translation', target_language: language } : { prompt, ...(audio_urls.length ? { audio_urls } : {}) }) }
-      started = await fal.submit(endpoint, input)
       meta = { ...meta, tier: size }
+      const resolved = { seconds: Math.round(sent.seconds * 100) / 100, width: info.width, height: info.height, fps: fps && need.fps ? Number(fps) || info.fps : info.fps || 24, model: need.model || 'Seed Audio 1.5' }
+      const project = projectId ? this.getProject(projectId) : this.createProject(projectName || `${label || '改视频'} · ${path.basename(file).replace(/\.[^.]+$/, '').slice(0, 40)}`, null, null, 'videoedit')
+      return await this.order(
+        {
+          kind: kind || (tool === 'upscale' ? 'enhance' : 'edit'), projectId: project.id, name: this.runName(project, tool, 'relay'), parent,
+          plan: { engine: RELAY, payer: 'fal', relay: { tool, label, file, from, sound, sent: sent.file, seconds: sent.seconds, ...meta }, ...(tool === 'upscale' ? { enhance: { engine: RELAY, resolution: meta.tier, from: file } } : {}), request: { prompt, mode: tool, media: pictures.map((p) => ({ kind: 'picture', file: p })) }, resolved, takes: [{ candidate: 1, endpoint, input }] }
+        },
+        { fresh: !projectId, onJob }
+      )
     } catch (err) {
-      if (!projectId && !this.getProject(project.id).jobs.length) this.deleteProject(project.id)
+      if (!err.job) fs.rmSync(sent.file, { force: true })
       throw err
     }
-    const resolved = { seconds: Math.round(sent.seconds * 100) / 100, width: info.width, height: info.height, fps: fps && need.fps ? Number(fps) || info.fps : info.fps || 24, model: need.model || 'Seed Audio 1.5' }
-    return this.recordJob({
-      kind: kind || (tool === 'upscale' ? 'enhance' : 'edit'), projectId: project.id, name, parent, promptId: null,
-      plan: { engine: RELAY, payer: 'fal', relay: { tool, label, file, from, sound, sent: sent.file, seconds: sent.seconds, ...meta }, ...(tool === 'upscale' ? { enhance: { engine: RELAY, resolution: meta.tier, from: file } } : {}), request: { prompt, mode: tool, media: pictures.map((p) => ({ kind: 'picture', file: p })) }, resolved, takes: [{ candidate: 1, endpoint, ...started, status: 'queued' }] }
-    })
   }
   // The relay's answer as the finished file: the length of what was sent in, with the sound that was asked for.
-  async relayFile(job, take, url) {
+  async relayFile(job, take, url, waits) {
     const { tool, file, from, sound, seconds } = job.plan.relay
     const dir = path.join(this.dataDir, 'relay')
     const raw = path.join(dir, `${job.name}_raw${tool === 'dub' ? `.${(/\.(mp3|wav|m4a|ogg|flac|aac|mp4)(?:$|\?)/i.exec(url)?.[1] || 'mp3').toLowerCase()}` : '.mp4'}`)
     const out = path.join(dir, `${job.name}.mp4`)
     if (fs.existsSync(out)) return out
-    if (!fs.existsSync(raw)) await falDownload(url, raw)
+    if (!fs.existsSync(raw)) await falDownload(url, raw, { waits })
     const had = (await probe(FFPROBE, file).catch(() => null))?.hasAudio
-    const part = path.join(dir, `${job.name}.part.mp4`)
-    if (tool === 'dub') await settleClip(FFMPEG, job.plan.relay.sent, part, { seconds, sound: raw })
-    else await settleClip(FFMPEG, raw, part, { seconds, ...(sound === 'keep' && had ? { sound: file, from } : {}) })
-    fs.renameSync(part, out)
+    const part = partOf(out)
+    try {
+      if (tool === 'dub') await settleClip(FFMPEG, job.plan.relay.sent, part, { seconds, sound: raw })
+      else await settleClip(FFMPEG, raw, part, { seconds, ...(sound === 'keep' && had ? { sound: file, from } : {}) })
+      fs.renameSync(part, out)
+    } catch (err) {
+      fs.rmSync(part, { force: true })
+      // the assistant's tools, a program of their own, were at the same job and got there first
+      if (fs.existsSync(out)) return out
+      // it may have come down broken: fetched afresh next time
+      fs.rmSync(raw, { force: true })
+      throw err
+    }
     fs.rmSync(raw, { force: true })
     fs.rmSync(job.plan.relay.sent, { force: true })
     return out
@@ -386,12 +412,15 @@ export class Studio {
   // The request as its model takes it: @ mentions resolved, the character's pictures from their bible attached.
   requestPlan(asked, durations = {}, extra = []) {
     // extra: members only this shot can mention (a music video's references: people, products, places, things)
-    const { request, notes } = seedanceMentions(asked, [...this.cast.members(), ...extra.filter((m) => m?.handle && m.picture)])
+    const model = engineOf(asked.engine)
+    const { request, notes } = seedanceMentions(asked, [...this.cast.members(), ...extra.filter((m) => m?.handle && m.picture)], { room: roomFor(asked.engine || SEEDANCE), name: model.label })
     const unknown = notes.filter((n) => n.level === 'error')
     if (unknown.length) throw new Error(unknown.map((n) => n.message).join(' '))
     const character = request.character && request.character !== 'none' ? this.characters().find((c) => c.id === request.character) : null
     const own = character ? seedancePictures(character).filter((p) => fs.existsSync(p.file)) : []
-    const plan = engineOf(request.engine).plan({ ...request, payer: 'fal' }, this.characters(), { face: character ? this.facePicture(character, this.resourcesDir) : null, pictures: own, durations })
+    const seconds = relayLength(request.engine || SEEDANCE, request.seconds)
+    if (seconds !== request.seconds) notes.push({ level: 'warning', message: `中转站里的 ${model.label} 没有 ${request.seconds} 秒这一档，这条按 ${seconds} 秒拍。` })
+    const plan = model.plan({ ...request, ...(request.seconds === undefined ? {} : { seconds }), payer: 'fal' }, this.characters(), { face: character ? this.facePicture(character, this.resourcesDir) : null, pictures: own, durations, most: relayMost(request.engine || SEEDANCE) })
     plan.notes = [...notes.map((n) => n.message), ...plan.notes]
     return plan
   }
@@ -422,6 +451,7 @@ export class Studio {
   // What a request (Create's form) is likely to cost: { paid, min, max, label, nodes, unknown }.
   async priceRender(given) {
     const asked = this.withAnime(given)
+    await relayTools() // what the relay's model takes (requestPlan reads it)
     const plan = this.requestPlan({ ...asked, prompt: asked.prompt || 'x' })
     const q = engineOf(asked.engine).quote(plan, await this.refClipSeconds(plan))
     return { ...q, run: { engine: asked.engine || SEEDANCE, tier: plan.request?.tier || plan.resolved.tier || '720p', seconds: plan.resolved.seconds, takes: plan.resolved.previews } }
@@ -429,44 +459,113 @@ export class Studio {
 
   // Films a shot. spend: the window's confirm; without it nothing is sent. The references go up to the relay once and
   // every take names them; a take that won't start is recorded as failed, the ones already started go on. Nothing is
-  // ever sent again on its own (that could be a second charge).
-  async generatePreviews(sent) {
+  // ever sent again on its own (that could be a second charge). onJob: told the job as soon as it is written down,
+  // before anything is handed over, so whoever asked can note it (order says what is thrown when it doesn't go).
+  async generatePreviews({ onJob = null, ...sent }) {
     // an Anime scene (anime.js): the look goes into the prompt, and each take is re-timed to its drawings per second
     const { projectId, projectName, spend, members = [], ...given } = this.withAnime(await this.viaRelay(sent))
     const asked = withSeed(given)
     const model = engineOf(asked.engine)
     if (!this.falKey?.()) throw Object.assign(new Error('还没有填中转站密钥，请在网站的“设置 → 中转站与账号”里填写。'), { code: 'no_key' })
+    await relayTools()
     const plan = this.requestPlan(asked, await this.refDurations(asked), members)
     const quote = model.quote(plan, await this.refClipSeconds(plan))
     if (!agreed(spend, quote.max)) throw notAgreed()
     const character = this.characters().find((c) => c.id === plan.request.character)
-    // an existing shot is checked first; a new one is made only once a take has started (no empty shots)
+    // an existing shot is checked first; a new one goes again when no take of it starts (no empty shots)
     if (projectId) this.getProject(projectId)
     const fal = this.fal()
     const urls = { ...urlsNone, pictures: [], videos: [], audios: [] }
     for (const k of Object.keys(urls)) for (const f of plan.refs[k] || []) urls[k].push(await fal.upload(f))
-    const takes = []
-    for (let n = 1; n <= plan.resolved.previews; n++) {
-      const seed = plan.resolved.seeds?.[n - 1]
-      const { endpoint, input } = model.take(plan, n, urls)
-      try {
-        takes.push({ candidate: n, endpoint, ...(await fal.submit(endpoint, input)), status: 'queued', seed })
-      } catch (err) {
-        if (!takes.some((t) => t.requestId)) throw err
-        takes.push({ candidate: n, endpoint, requestId: null, status: 'failed', error: err.message, seed })
-      }
-    }
-    const started = takes.filter((t) => t.requestId).length
+    const takes = Array.from({ length: plan.resolved.previews }, (_, i) => ({ candidate: i + 1, seed: plan.resolved.seeds?.[i], ...model.take(plan, i + 1, urls) }))
     const project = projectId ? this.getProject(projectId) : this.createProject(projectName || shotName(String(asked.prompt || '').replace(/@(image|video|audio)\d+/gi, ''), character))
-    return this.recordJob({
-      kind: 'previews', projectId: project.id, name: `${slug(project.name)}_${project.id}_r${project.jobs.length + 1}`,
+    const rec = {
+      kind: 'previews', projectId: project.id, name: this.runName(project, 'r', model.folder),
       plan: {
         engine: asked.engine, payer: 'fal', route: plan.route, request: { ...plan.request, ...(asked.anime ? { anime: asked.anime } : {}) }, resolved: plan.resolved, refs: plan.refs, notes: plan.notes, takes,
         // the run keeps what was asked as written (mentions and all), for "Edit and run again"
         asked: { prompt: asked.prompt, mode: asked.mode, character: asked.character ?? 'none', media: (asked.media || []).map((m) => ({ kind: m.kind, file: m.file || m.path })), voiceLine: asked.voiceLine || null, engine: asked.engine, tier: plan.request.tier, audio: asked.audio, payer: 'fal' },
-        cost: { usd: Math.round(quote.perTake * started * 100) / 100, provider: 'fal', about: true }
+        cost: { usd: Math.round(quote.perTake * takes.length * 100) / 100, each: quote.perTake, provider: 'fal', about: true }
       }
-    })
+    }
+    return this.order(rec, { fresh: !projectId, onJob })
+  }
+
+  // ---------- handing over ----------
+  // A job is written down before anything is bought, each take under an order number of its own (fal.js orderNo), and only
+  // then handed over. The site gives the same order back for the same number, so whatever stops the program in between,
+  // nothing is bought twice and nothing that was paid for is lost: lookAt carries on. Refused outright before any take
+  // started, the job goes again (fresh: and the shot that was made for it) and the reason is thrown. One that may have
+  // been charged for all the same stays on record as failed, and is thrown with it (err.job).
+  async order(rec, { fresh = false, onJob = null } = {}) {
+    const takes = rec.plan.takes.map((t) => ({ ...t, order: orderNo(), requestId: null, status: 'sending' }))
+    const job = this.recordJob({ ...rec, owner: ME, plan: { ...rec.plan, takes } })
+    let err = null
+    try {
+      await onJob?.(job)
+    } catch (e) {
+      err = e // it couldn't be noted, so nothing goes out
+    }
+    // broken off while handing over (a full disk, say): the record stays, and lookAt carries on under the same numbers
+    if (!err) err = await this.handOver(job.id).catch((e) => (fs.existsSync(this.jobFile(job.id)) ? null : e))
+    const now = () => this.publicJob(this.getJob(job.id))
+    if (!err) return now()
+    if (err.sendState === 'maybe') throw Object.assign(err, { job: now() })
+    fs.rmSync(this.jobFile(job.id), { force: true })
+    const p = readJson(this.projectFile(rec.projectId), null)
+    if (p && fresh && p.jobs.every((id) => id === job.id)) this.deleteProject(p.id)
+    else if (p) this.changeProject(p.id, (x) => (x.jobs = x.jobs.filter((id) => id !== job.id)))
+    throw err
+  }
+  // The takes that haven't gone yet, one after another; what comes back is written down at once. Returns why, when the
+  // first one didn't go and so none did (the others aren't tried). While the site can't be reached they stay as they
+  // are, and the next look hands them over under the same numbers.
+  async handOver(id) {
+    const file = this.jobFile(id)
+    HANDING.add(file)
+    try {
+      const fal = this.fal()
+      for (const n of this.getJob(id).plan.takes.filter((t) => t.status === 'sending').map((t) => t.candidate)) {
+        const going = this.getJob(id)
+        const at = going.plan.takes.find((t) => t.candidate === n)
+        if (at.status !== 'sending') continue // stopped meanwhile
+        // on its way from here on: it can't be called back any more (cancelFal)
+        if (!at.out) (at.out = true), writeWhole(file, going)
+        const got = await fal.submit(at.endpoint, at.input, { order: at.order }).then(
+          (r) => ({ ...r, status: 'queued' }),
+          (err) => ({ status: 'failed', error: err.message, err })
+        )
+        const { err, ...now } = got
+        if (err?.code === 'offline') return null
+        const job = this.getJob(id)
+        const t = job.plan.takes.find((x) => x.candidate === n)
+        if (t.status === 'sending') Object.assign(t, now)
+        delete t.input
+        delete t.out
+        const none = !!err && !job.plan.takes.some((x) => x.requestId)
+        if (none) job.plan.takes = job.plan.takes.filter((x) => x.status !== 'sending')
+        if (!job.plan.takes.some((x) => x.status === 'sending')) delete job.owner
+        if (job.plan.cost?.each) job.plan.cost.usd = Math.round(job.plan.cost.each * job.plan.takes.filter((x) => x.requestId || x.status === 'sending').length * 100) / 100
+        writeWhole(file, this.stand(job))
+        if (none) return err
+      }
+      return null
+    } finally {
+      HANDING.delete(file)
+    }
+  }
+  // A new run's name, which its files go by: never one a file or another run here has (a run taken off a shot leaves its
+  // videos where they are, and the next one must not be taken for it).
+  runName(project, tail, folder) {
+    const names = new Set(project.jobs.map((id) => readJson(this.jobFile(id), null)?.name))
+    let files = []
+    try {
+      files = fs.readdirSync(path.join(this.dataDir, folder))
+    } catch {}
+    for (let n = project.jobs.length + 1; ; n++) {
+      const name = `${slug(project.name)}_${project.id}_${tail}${n}`
+      if (!names.has(name) && !files.some((f) => f.startsWith(`${name}_`) || f.startsWith(`${name}.`))) return name
+    }
   }
 
   // The take a person picks becomes the shot's final, as it is and free. (The relay takes no draft-then-finish.)
@@ -520,7 +619,8 @@ export class Studio {
   async animeTake(file, look) {
     if (!look || !file) return file
     const out = animeFileOf(file)
-    const args = animeFfmpegArgs(file, out, look)
+    const part = partOf(out)
+    const args = animeFfmpegArgs(file, part, look)
     if (!args) return file
     if (fs.existsSync(out)) return out
     try {
@@ -531,13 +631,31 @@ export class Studio {
         p.on('error', fail)
         p.on('close', (code) => (code === 0 ? done() : fail(new Error(err.trim().split('\n').pop() || String(code)))))
       })
+      fs.renameSync(part, out)
       return out
     } catch (err) {
-      fs.rmSync(out, { force: true })
+      fs.rmSync(part, { force: true })
       // the take stays as the model made it; the anime look is only missing its held drawings
       void err
       return file
     }
+  }
+
+  // A finished take's file in the data folder: whole and in its place at once, without sound when it was asked for so,
+  // and re-timed for an anime look.
+  async takeFile(job, t, url, waits) {
+    const file = path.join(this.dataDir, engineOf(job.plan.engine).folder, `${job.name}_${job.kind === 'finish' ? 'final' : `c${t.candidate}`}.mp4`)
+    if (!fs.existsSync(file)) {
+      const came = partOf(file)
+      try {
+        await falDownload(url, came, { waits })
+        if (job.plan.request?.audio === false) await silence(FFMPEG, came)
+        fs.renameSync(came, file)
+      } finally {
+        fs.rmSync(came, { force: true })
+      }
+    }
+    return this.animeTake(file, this.animeOf(job))
   }
 
   // Asks the relay about each take still going; a finished one is downloaded into the data folder, with
@@ -548,64 +666,83 @@ export class Studio {
     let note = null
     for (const t of takes) {
       if (!t.requestId || ['completed', 'failed', 'cancelled'].includes(t.status)) continue
+      // made, but its file wouldn't come down just now: the others aren't kept waiting for it
+      if (t.again > Date.now()) {
+        note = t.why
+        continue
+      }
+      const waits = t.again ? [] : undefined
       try {
         const s = await fal.status(t)
         t.status = s.status
         if (s.error) t.error = String(s.error).slice(0, 500)
+        if (!['completed', 'failed', 'cancelled'].includes(s.status) && Date.now() - Date.parse(job.createdAt) > DAY) Object.assign(t, { status: 'failed', error: '过了一天中转站还没有做完，不再等了。积分可能已经扣了，请先到中转站后台查看这一单，再决定要不要重做。' })
         if (s.status === 'completed') {
           const v = job.plan.relay?.tool === 'dub' ? { url: s.result?.audio?.[0]?.url || null } : falVideoOf(s.result)
-          if (v.url && job.plan.relay) {
-            t.file = await this.relayFile(job, t, v.url)
-            continue
-          }
           if (!v.url) throw new Error('中转站说做好了，但没有给出文件地址。')
-          const file = path.join(this.dataDir, engineOf(job.plan.engine).folder, `${job.name}_${job.kind === 'finish' ? 'final' : `c${t.candidate}`}.mp4`)
-          if (!fs.existsSync(file)) await falDownload(v.url, file)
-          t.file = await this.animeTake(file, this.animeOf(job))
+          if (job.plan.relay) t.file = await this.relayFile(job, t, v.url, waits)
+          else t.file = await this.takeFile(job, t, v.url, waits)
           if (v.draftId) t.draftId = v.draftId
+          for (const k of ['again', 'why', 'since']) delete t[k]
         }
       } catch (err) {
-        if (t.status === 'completed' && !t.file) t.status = 'in_progress'
         note = err.message
+        // paid for and made: its file is fetched again for a day, then it is said where to look for it
+        if (t.status === 'completed' && !t.file) {
+          t.since ||= Date.now()
+          if (Date.now() - t.since > DAY) Object.assign(t, { status: 'failed', error: `已经做好了，但成品一直取不回来（${err.message.replace(/。$/, '')}）。积分已经花了，请先到中转站后台查看这一单，成品可能还在那里。` })
+          else Object.assign(t, { status: 'in_progress', again: Date.now() + GAP, why: (note = `已经做好了，成品暂时取不回来，过一会儿会自动再取（${err.message.replace(/。$/, '')}）。`) })
+        }
       }
     }
+    // the assistant's tools look from a program of their own: a job that one of them has finished stays finished, and one
+    // that was deleted meanwhile isn't written again
+    const cur = readJson(this.jobFile(job.id), null)
+    if (cur && ENDED.includes(cur.status)) return this.publicJob(cur)
+    const out = this.stand({ ...(cur || job), plan: { ...(cur || job).plan, takes } })
+    if (cur) writeWhole(this.jobFile(job.id), out)
+    return this.publicJob(note && !ENDED.includes(out.status) ? { ...out, note } : out)
+  }
+  // A job as its takes stand: its state, its files, and once it has ended how long it took and what went wrong (a job that
+  // was stopped while it went out can turn out to be going after all).
+  stand({ finishedAt, seconds, note, error, ...job }) {
+    const takes = job.plan.takes || []
     const status = jobStatusOf(takes)
-    const out = { ...job, plan: { ...job.plan, takes }, status }
+    const out = { ...job, status }
     out.outputs =
       job.kind === 'finish' || job.plan.relay
         ? takes.filter((t) => t.file).map((t) => ({ kind: 'final', path: t.file, filename: path.basename(t.file), url: localFileUrl(t.file) }))
         : takes.filter((t) => t.file).map((t) => ({ kind: 'preview', candidate: t.candidate, seed: t.seed, path: t.file, filename: path.basename(t.file), url: localFileUrl(t.file), draftTaskId: t.draftId || null }))
     if (ENDED.includes(status)) {
+      // the copy that was sent in (改视频, 放大) has done its work
+      if (job.plan.relay?.sent && !HANDING.has(this.jobFile(job.id))) fs.rmSync(job.plan.relay.sent, { force: true })
       out.finishedAt = now()
       out.seconds = Math.max(1, Math.round((Date.parse(out.finishedAt) - Date.parse(job.createdAt)) / 1000))
-      const problems = takes.map((t) => (t.status === 'failed' ? `第 ${t.candidate} 条没有做成${t.error ? `：${t.error.slice(0, 300)}` : ''}。` : t.status === 'cancelled' ? `第 ${t.candidate} 条已取消。` : null)).filter(Boolean)
+      const problems = takes.map((t) => (t.status === 'failed' ? `第 ${t.candidate} 条没有做成${t.error ? `：${t.error.slice(0, 300).replace(/。$/, '')}` : ''}。` : t.status === 'cancelled' ? `第 ${t.candidate} 条已取消。` : null)).filter(Boolean)
       if (problems.length) out[status === 'success' ? 'note' : 'error'] = problems.join(' ')
     }
-    writeJson(this.jobFile(job.id), out)
-    return this.publicJob(note && !ENDED.includes(status) ? { ...out, note } : out)
+    return out
   }
 
-  // The relay takes a take off its queue while it waits; one already rendering may still finish (and be billed).
-  async cancelFal(job) {
-    const fal = this.fal()
-    let stopped = 0
-    let going = 0
-    for (const t of job.plan.takes || []) {
-      if (!t.requestId || !['queued', 'in_progress'].includes(t.status)) continue
-      if (await fal.cancel(t)) (t.status = 'cancelled'), stopped++
-      else going++
+  // Takes that haven't gone out aren't sent any more. The relay can't take back what it has been given: that is made and
+  // charged for all the same, so it is followed to its end and kept. going: how many those are.
+  async cancelFal(id) {
+    const job = this.getJob(id)
+    const off = job.plan.takes.filter((t) => t.status === 'sending' && !t.out)
+    const going = job.plan.takes.filter((t) => !off.includes(t) && ['sending', 'queued', 'in_progress'].includes(t.status)).length
+    if (off.length && !ENDED.includes(job.status)) {
+      for (const t of off) t.status = 'cancelled'
+      writeWhole(this.jobFile(id), this.stand(job))
     }
-    job.status = jobStatusOf(job.plan.takes || [])
-    if (job.status === 'cancelled') job.finishedAt = now()
-    writeJson(this.jobFile(job.id), job)
-    const result = !going ? 'removed from queue' : stopped ? `cancelled ${stopped}; ${going} already rendering may finish` : 'already rendering: it may still finish'
-    return { job: going ? await this.refreshFal(job).catch(() => this.publicJob(job)) : this.publicJob(job), result }
+    const result = !going ? '已经停下，没有扣积分。' : `有 ${going} 条已经交给中转站，停不下来，也会照样扣积分，做好了会自己放进来。${off.length ? '没交出去的不再拍了。' : ''}`
+    const shown = () => this.publicJob(this.getJob(id))
+    return { job: going ? await this.refreshJob(id).catch(shown) : shown(), result, going }
   }
 
   // Saves a job record and returns it as the window sees it.
-  recordJob({ kind, projectId, name, plan, parent = null, status = 'queued', outputs = [] }) {
-    const job = { id: randomUUID().slice(0, 12), kind, projectId, parent, name, status, createdAt: now(), where: 'relay', plan, outputs, ...(status === 'success' ? { finishedAt: now() } : {}) }
-    writeJson(this.jobFile(job.id), job)
+  recordJob({ kind, projectId, name, plan, parent = null, status = 'queued', outputs = [], owner = null }) {
+    const job = { id: randomUUID().slice(0, 12), kind, projectId, parent, name, status, createdAt: now(), where: 'relay', plan, outputs, ...(owner ? { owner } : {}), ...(status === 'success' ? { finishedAt: now() } : {}) }
+    writeWhole(this.jobFile(job.id), job)
     if (projectId) this.touchProject(projectId, job.id)
     return this.publicJob(job)
   }
@@ -722,11 +859,14 @@ export class Studio {
     if (!idea?.trim()) throw new Error('Describe the idea first.')
     const target = ENGINES[request.engine] ? request.engine : HAPPYWAN
     const character = charId === 'none' ? null : this.characters().find((c) => c.id === charId) || null
-    const files = media.map((m) => ({ kind: m.kind, file: m.file || m.path, ...(mode === 'reference' && hasCard(m.card) ? { what: cardText(m.kind, m.card) } : {}) }))
+    // a model that takes no reference pictures gets the character in words, and the writer must know that
+    await relayTools()
+    const seen = mode === 'frames' || roomFor(target) !== 0
+    const files = media.filter((m) => seen || m.kind !== 'picture').map((m) => ({ kind: m.kind, file: m.file || m.path, ...(mode === 'reference' && hasCard(m.card) ? { what: cardText(m.kind, m.card) } : {}) }))
     // an Anime scene: the writer is told the look and weaves it into the model's own form; the look is checked after
     const look = request.anime ? animeLook(request.anime) : null
     if (look) idea = animeIdea(idea, look)
-    const written = await writeVideoPrompt({ idea, mode, seconds, character, face: character ? this.facePicture(character, this.resourcesDir) : null, media: files, voiceLine: request.voiceLine || null, target, variant: target === KLING ? request.promptMode || 'director' : null })
+    const written = await writeVideoPrompt({ idea, mode, seconds, character, face: character && seen ? this.facePicture(character, this.resourcesDir) : null, looks: character ? wordsFor(character) : '', media: files, voiceLine: target === KLING ? null : request.voiceLine || null, target, variant: target === KLING ? request.promptMode || 'director' : null })
     return look && typeof written === 'string' ? animePrompt(written, look) : written
   }
 
@@ -750,12 +890,13 @@ export class Studio {
   }
   saveSequence(seq) {
     const out = { ...seq, updatedAt: now() }
-    writeJson(this.sequenceFile(seq.id), out)
+    writeWhole(this.sequenceFile(seq.id), out)
     return out
   }
   // The sequence and its hidden shot; the videos stay in the data folder.
   deleteSequence(id) {
     const s = this.getSequence(id)
+    if (this.going(s.projectId)) throw new Error(STILL)
     for (const p of this.listProjects()) if (p.sequenceId === id) this.deleteProject(p.id)
     fs.rmSync(this.sequenceFile(id), { force: true })
     return s
@@ -791,16 +932,39 @@ export class Studio {
   // Adds fields to a saved job (its take ranking); returns the job as the window sees it.
   updateJob(id, patch) {
     const job = { ...this.getJob(id), ...patch }
-    writeJson(this.jobFile(id), job)
+    writeWhole(this.jobFile(id), job)
     return this.publicJob(job)
   }
 
-  async refreshJob(id) {
-    const job = this.getJob(id)
+  // One look at a job at a time: two at once (the tray, the chat and a page all ask) would each fetch and cut its file.
+  refreshJob(id) {
+    const file = this.jobFile(id)
+    if (!LOOKING.has(file)) LOOKING.set(file, this.lookAt(id).finally(() => LOOKING.delete(file)))
+    return LOOKING.get(file)
+  }
+  // The same, for a page that keeps a job's id: one whose record was deleted has failed, one that couldn't be asked about
+  // just now is null.
+  async followJob(id) {
+    return this.refreshJob(id).catch((err) => (/^No job/.test(err.message) ? { status: 'error', error: '这一条的拍摄记录已经删掉了。' } : null))
+  }
+  async lookAt(id) {
+    let job = this.getJob(id)
     if (ENDED.includes(job.status)) return this.publicJob(job)
-    if (job.plan?.takes) return this.refreshFal(job)
     // a record from before the relay, left waiting for a renderer that is gone
-    return this.updateJob(id, { status: 'error', error: '这条任务是旧版本留下的，已经没有机器在做它。重新生成一次就好。', finishedAt: now() })
+    if (!job.plan?.takes) return this.updateJob(id, { status: 'error', error: '这条任务是旧版本留下的，已经没有机器在做它。重新生成一次就好。', finishedAt: now() })
+    if (job.plan.takes.some((t) => t.status === 'sending')) {
+      // still being handed over, from here or by the program that wrote it down
+      if (HANDING.has(this.jobFile(id)) || (job.owner !== ME && alive(job.owner))) return this.publicJob(job)
+      // that program was stopped in between: the rest goes out under the same numbers, unless it's long ago
+      if (Date.now() - Date.parse(job.createdAt) < DAY) await this.handOver(id)
+      else {
+        for (const t of job.plan.takes) if (t.status === 'sending') Object.assign(t, { status: 'failed', error: '提交的时候服务停了，隔了一天多才恢复，说不准中转站有没有收单。请先到中转站后台查看，再决定要不要重做。', input: undefined })
+        writeWhole(this.jobFile(id), this.stand(job))
+      }
+      job = this.getJob(id)
+      if (ENDED.includes(job.status)) return this.publicJob(job)
+    }
+    return this.refreshFal(job)
   }
 
   // Why a failed run can't be sent again (null when it can). It is paid again, so the window asks first.
@@ -829,10 +993,12 @@ export class Studio {
   }
 
   async cancelJob(id) {
+    // a look that is under way writes down what it found first
+    await LOOKING.get(this.jobFile(id))?.catch(() => {})
     const job = this.getJob(id)
-    if (ENDED.includes(job.status)) return { job: this.publicJob(job), result: 'already finished' }
-    if (job.plan?.takes) return this.cancelFal(job)
-    return { job: this.updateJob(id, { status: 'cancelled', finishedAt: now() }), result: 'removed from queue' }
+    if (ENDED.includes(job.status)) return { job: this.publicJob(job), result: '已经做完了。' }
+    if (job.plan?.takes) return this.cancelFal(id)
+    return { job: this.updateJob(id, { status: 'cancelled', finishedAt: now() }), result: '已经停下，没有扣积分。' }
   }
 
   publicJob(job) {

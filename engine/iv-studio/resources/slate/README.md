@@ -6,4 +6,7 @@ shipped in github.com/drowzeys/Imagination-Studio-by-keys-Wasserman at commit `e
 They are copied unchanged; Slate's NOTICE is beside them. IV Studio's own code (`src/service/filmcraft.js`) reads
 them: the Cinematography picker in Create and Projects, and coverage plans on the storyboard.
 
+`setups.zh.json` is not Slate's: it is this site's Chinese version of the 165 snippets (by id), used when the prompt they
+go into is Chinese.
+
 Licence: `resources/licenses/Slate-Apache-2.0.txt`, notice `resources/licenses/Slate-NOTICE.txt`.

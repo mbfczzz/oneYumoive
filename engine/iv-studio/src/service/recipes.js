@@ -4,6 +4,7 @@
 // recipes.json in the data folder.
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeWhole } from './listfile.js'
 
 export const MAX_RECIPES = 24
 const FILE = 'recipes.json'
@@ -18,10 +19,7 @@ export function listRecipes(dataDir) {
   }
 }
 function write(dataDir, recipes) {
-  fs.mkdirSync(dataDir, { recursive: true })
-  const file = path.join(dataDir, FILE)
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify({ recipes }, null, 1))
-  fs.renameSync(`${file}.tmp`, file)
+  writeWhole(path.join(dataDir, FILE), { recipes })
   return recipes
 }
 

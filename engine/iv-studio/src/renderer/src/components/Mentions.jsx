@@ -11,11 +11,13 @@ export function MentionBox({ value, onChange, members = [], onNewPlace, classNam
 
   function look(el) {
     const caret = el.selectionStart
-    const m = /(^|[^\w@<])@([A-Za-z][\w-]*)?$/.exec(el.value.slice(0, caret))
+    const m = /(^|[^\w@<])@(\p{L}[\p{L}\p{N}_-]*)?$/u.exec(el.value.slice(0, caret))
     setMenu(m ? { query: (m[2] || '').toLowerCase(), start: caret - (m[2] || '').length - 1, index: 0 } : null)
   }
   const options = menu ? members.filter((m) => m.handle.toLowerCase().startsWith(menu.query) || m.name.toLowerCase().includes(menu.query)).slice(0, MAX) : []
-  const rowsShown = [...options, ...(onNewPlace ? [{ newPlace: true }] : [])]
+  // Chinese runs on without a space, so once no name fits what follows the @, the person is writing on, not looking for one
+  const writingOn = menu && !options.length && /[^\x00-\x7f]/.test(menu.query)
+  const rowsShown = writingOn ? [] : [...options, ...(onNewPlace ? [{ newPlace: true }] : [])]
 
   function pick(opt) {
     if (opt.newPlace) {
@@ -37,7 +39,8 @@ export function MentionBox({ value, onChange, members = [], onNewPlace, classNam
     })
   }
   function keys(e) {
-    if (!menu || !rowsShown.length) return
+    // Enter that ends an input method's word isn't a pick
+    if (!menu || !rowsShown.length || e.nativeEvent.isComposing) return
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       const d = e.key === 'ArrowDown' ? 1 : -1
@@ -64,8 +67,8 @@ export function MentionBox({ value, onChange, members = [], onNewPlace, classNam
                 {o.picture ? <img className="mention-thumb" src={fileUrl(o.picture)} alt="" /> : <span className="mention-thumb">{o.name[0]}</span>}
                 <span className="mono">@{o.handle}</span>
                 <span className="dim small">
-                  {o.kind === 'character' ? 'character' : o.film ? `place · ${o.film}` : 'place'}
-                  {o.picture ? '' : ' · no picture'}
+                  {o.kind === 'character' ? '角色' : o.film ? `地点 · ${o.film}` : '地点'}
+                  {o.picture ? '' : ' · 没有图片'}
                 </span>
               </li>
             )

@@ -23,8 +23,7 @@ export class CharacterCatalog {
   async install(id) {
     const c = this.entries().find((x) => x.id === id)
     if (!c) throw new Error(`No ready-made character ${id}.`)
-    const list = this.studio.characters()
-    if (!list.some((p) => p.id === c.id)) this.studio.saveCharacters([...list, { id: c.id, name: c.name, about: c.who || '', look: c.look || '', voiceNote: c.voice?.description || '', picture: path.join(this.dir, c.picture), catalog: true }])
+    this.studio.saveCharacters((all) => all.some((p) => p.id === c.id) ? all : [...all, { id: c.id, name: c.name, about: c.who || '', look: c.look || '', voiceNote: c.voice?.description || '', picture: path.join(this.dir, c.picture), catalog: true }])
     await this.attachVoices()
     return this.list()
   }
@@ -38,10 +37,8 @@ export class CharacterCatalog {
   async attachVoicesOnce() {
     if (!this.voices) return
     const have = this.voices.list()
-    let list = this.studio.characters()
-    let changed = false
     for (const c of this.entries()) {
-      const p = list.find((x) => x.id === c.id)
+      const p = this.studio.characters().find((x) => x.id === c.id)
       if (!c.voice || !p || p.voiceId || p.voiceDeclined) continue
       let v = have.find((x) => x.catalogId === c.id)
       if (!v) {
@@ -49,9 +46,7 @@ export class CharacterCatalog {
         if (!v) continue
         v = this.voices.write({ ...v, catalogId: c.id })
       }
-      list = list.map((x) => (x.id === c.id ? { ...x, voiceId: v.id } : x))
-      changed = true
+      this.studio.saveCharacters((all) => all.map((x) => (x.id === c.id ? { ...x, voiceId: v.id } : x)))
     }
-    if (changed) this.studio.saveCharacters(list)
   }
 }

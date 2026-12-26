@@ -3,30 +3,31 @@
 // relay's request), and confirmed in the window first.
 //
 //   text       just the words (a character's pictures or a voice line make it a references take)
-//   reference  up to 50 pictures, 10 clips and 10 sounds (each clip and sound 2 to 45 s, 45 s in all per kind)
+//   reference  up to 50 pictures, 10 clips and 10 sounds (each clip and sound 2 to 45 s, 45 s in all per kind); a sound
+//              needs a picture or a clip beside it
 //   frames     a first frame, and optionally a last (no other references)
 //
 //   continue   one clip, carried on from its last moment
 //
-// 480p, 720p or 1080p, 2 to 45 seconds, six shapes, with or without sound. A take is final as it is: there is no draft
+// 480p, 720p or 1080p, 4 to 45 seconds, six shapes, with or without sound. A take is final as it is: there is no draft
 // to finish.
 //
 // Prompts name references the way Create's Seedance and MAGI-2 shots do (@image1, @video1, @audio1, in the order they're
 // attached). Alibaba's own wording is "Image 1", "Video 1", "Audio 1", so wanPrompt writes them that way before a take goes out.
-import { seedanceRole, wordsFor } from './bible.js'
-import { sizeOf, tagOf, withName } from './seedance.js'
+import { inChinese, roleLine, someone, wordsFor } from './bible.js'
+import { namedOnly, NO_VOICE, noPictures, noRoom, sizeOf, tagOf, withName } from './seedance.js'
 
 export const HAPPYWAN = 'happywan'
 export const HAPPYWAN_LABEL = 'HappyWan'
 export const HAPPYWAN_MODES = ['text', 'reference', 'frames', 'continue']
 export const HAPPYWAN_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9']
-export const HAPPYWAN_SECONDS = { min: 2, max: 45 }
+export const HAPPYWAN_SECONDS = { min: 4, max: 45 }
 export const HAPPYWAN_LIMITS = { picture: 50, video: 10, audio: 10 }
 export const HAPPYWAN_REF_SECONDS = { min: 2, max: 45, total: 45 }
 export const HAPPYWAN_TIERS = ['480p', '720p', '1080p']
 export const HAPPYWAN_TAKES = { min: 1, max: 3 }
 const SHORT = { '480p': 480, '720p': 720, '1080p': 1080 }
-const PROMPT_MAX = 25000
+const PROMPT_MAX = 20000
 
 // A list price a second of video, by quality, for limits and totals; what a run really costs is the relay's own price.
 // Reference clips are billed too, at the take's rate a second.
@@ -41,7 +42,9 @@ export const wanPrompt = (prompt) => String(prompt || '').replace(/@(image|video
 // request: Create's form, as studio.js passes it (media as { kind, file }, voiceLine a file or null). tier: 480p,
 // 720p or 1080p. own: the character's pictures from their bible, face first ({ file, role }); face: their face picture
 // when there are none. durations: seconds of each video and sound reference, by file (from ffprobe), when known.
-export function planHappyWan(request, characters = [], { face = null, pictures: own = null, durations = {} } = {}) {
+// most: how many references the relay's model takes ({ picture, video, audio }, relaytools.js relayMost), when known.
+export function planHappyWan(request, characters = [], { face = null, pictures: own = null, durations = {}, most = null } = {}) {
+  const LIMITS = Object.fromEntries(Object.entries(HAPPYWAN_LIMITS).map(([k, n]) => [k, Math.min(n, most?.[k] ?? n)]))
   const r = { mode: 'text', prompt: '', character: 'none', aspect: '16:9', seconds: 5, previews: 1, seed: 4242, media: [], voiceLine: null, audio: true, tier: '720p', ...request }
   r.payer = 'fal'
   const errors = []
@@ -64,21 +67,23 @@ export function planHappyWan(request, characters = [], { face = null, pictures: 
   const charTags = []
   if (character && theirs.length && r.mode !== 'frames') {
     for (const p of theirs) {
-      if (pictures.length >= HAPPYWAN_LIMITS.picture) break
+      if (pictures.length >= LIMITS.picture) break
       if (!pictures.includes(p.file)) pictures.push(p.file)
       charTags.push({ tag: tagOf('picture', pictures.indexOf(p.file) + 1), role: p.role })
     }
-  } else if (character && r.mode !== 'frames') notes.push(`${character.name} has no pictures, so HappyWan only reads ${wordsFor(character) ? 'their description' : 'the name'}.`)
-  else if (character) notes.push('First / last frame takes no other pictures, so the character is only named.')
+    if (!charTags.length) notes.push(noRoom(character, LIMITS.picture))
+  } else if (character && r.mode !== 'frames') notes.push(noPictures(character, 'HappyWan'))
+  else if (character) notes.push(namedOnly(character))
   if (r.voiceLine && r.mode !== 'frames') audios.push(r.voiceLine)
-  else if (r.voiceLine) notes.push('First / last frame takes no sound, so the voice line is left out.')
+  else if (r.voiceLine) notes.push(NO_VOICE)
 
   if (r.mode === 'frames' && (pictures.length < 1 || pictures.length > 2)) errors.push('先放一张首帧图片，也可以再加一张尾帧。')
   if (r.mode === 'frames' && (videos.length || audios.length)) errors.push('首尾帧只能放图片。')
   if (r.mode === 'continue' && videos.length !== 1) errors.push('续拍需要一段原视频。')
   if (r.mode === 'reference' && !pictures.length && !videos.length && !audios.length) errors.push('先放一份参考素材，或选一个有图片的角色。')
-  for (const [kind, list] of [['picture', pictures], ['video', videos], ['audio', audios]]) if (list.length > HAPPYWAN_LIMITS[kind]) errors.push(`HappyWan 最多放 ${HAPPYWAN_LIMITS[kind]} ${{ picture: '张图片', video: '段视频', audio: '段声音' }[kind]}。`)
-  for (const [kind, list] of [['clip', videos], ['sound', audios]]) {
+  for (const [kind, list] of [['picture', pictures], ['video', videos], ['audio', audios]]) if (list.length > LIMITS[kind]) errors.push(`HappyWan 最多放 ${LIMITS[kind]} ${{ picture: '张图片', video: '段视频', audio: '段声音' }[kind]}。`)
+  if (audios.length && !pictures.length && !videos.length) errors.push('HappyWan 要有一张图片或一段视频，才能带上声音。请放一张参考图，或选一个有图片的角色。')
+  for (const [kind, list] of [['clip', videos], ['audio', audios]]) {
     const known = list.map((f) => durations[f]).filter((d) => Number.isFinite(d))
     if (known.some((d) => d < HAPPYWAN_REF_SECONDS.min - 0.05 || d > HAPPYWAN_REF_SECONDS.max + 0.05)) errors.push(`每段参考${kind === 'audio' ? '声音' : '视频'}要在 ${HAPPYWAN_REF_SECONDS.min} 到 ${HAPPYWAN_REF_SECONDS.max} 秒之间。`)
     else if (known.reduce((a, b) => a + b, 0) > HAPPYWAN_REF_SECONDS.total + 0.05) errors.push(`参考${kind === 'audio' ? '声音' : '视频'}加起来不能超过 ${HAPPYWAN_REF_SECONDS.total} 秒。`)
@@ -86,18 +91,19 @@ export function planHappyWan(request, characters = [], { face = null, pictures: 
   if (errors.length) throw Object.assign(new Error(errors.join(' ')), { errors })
 
   // their pictures, their look in words and the voice line get their job written in when the prompt doesn't say it
-  const who = character?.name?.split(/\s+/)[0] || 'The person'
+  const zh = inChinese(r.prompt)
+  const who = character?.name?.split(/\s+/)[0] || someone(zh)
   const roles = []
-  for (const t of charTags) if (!r.prompt.includes(t.tag)) roles.push(seedanceRole(t.tag, t.role, who))
+  for (const t of charTags) if (!r.prompt.includes(t.tag)) roles.push(roleLine(t.tag, t.role, who, zh))
   const words = character ? wordsFor(character) : ''
   if (words && !r.prompt.includes(words)) roles.push(words)
   const voiceTag = r.voiceLine && r.mode !== 'frames' ? tagOf('audio', audios.length) : null
-  if (voiceTag && !r.prompt.includes(voiceTag)) roles.push(`${voiceTag} is ${who}'s voice: ${who} says exactly these words, in this voice.`)
+  if (voiceTag && !r.prompt.includes(voiceTag)) roles.push(roleLine(voiceTag, 'voice', who, zh))
   const prompt = ((roles.length ? `${roles.join('\n')}\n\n` : '') + withName(r.prompt, character)).trim()
-  if (prompt.length > PROMPT_MAX) throw new Error(`HappyWan takes a prompt of at most ${PROMPT_MAX} characters.`)
+  if (prompt.length > PROMPT_MAX) throw new Error(`HappyWan 的提示词最多 ${PROMPT_MAX} 个字，这一段有 ${prompt.length} 个。`)
 
   const route = r.mode === 'frames' ? 'frames' : r.mode === 'continue' || r.mode === 'reference' || pictures.length || videos.length || audios.length ? 'reference' : 'text'
-  const previews = Math.min(HAPPYWAN_TAKES.max, Math.max(HAPPYWAN_TAKES.min, Math.round(Number(r.previews) || 1)))
+  const previews = r.mode === 'continue' ? 1 : Math.min(HAPPYWAN_TAKES.max, Math.max(HAPPYWAN_TAKES.min, Math.round(Number(r.previews) || 1)))
   const seed = Number.isInteger(Number(r.seed)) ? Number(r.seed) : 4242
   return {
     engine: HAPPYWAN,
@@ -130,7 +136,7 @@ export function happyWanCost(tier, seconds, takes = 1, refSeconds = 0) {
 export function happyWanFalInput(plan, urls = { pictures: [], videos: [], audios: [] }) {
   const { request: q, resolved } = plan
   const base = { prompt: wanPrompt(q.prompt), resolution: q.tier, duration: resolved.seconds, audio: q.audio !== false }
-  if (plan.route === 'frames') return { endpoint: HAPPYWAN_FAL.frames, input: { ...base, aspect_ratio: 'adaptive', start_image_url: urls.pictures[0], ...(urls.pictures[1] ? { end_image_url: urls.pictures[1] } : {}) } }
+  if (plan.route === 'frames') return { endpoint: HAPPYWAN_FAL.frames, input: { ...base, aspect_ratio: q.aspect, start_image_url: urls.pictures[0], ...(urls.pictures[1] ? { end_image_url: urls.pictures[1] } : {}) } }
   if (plan.route === 'reference') {
     const input = { ...base, aspect_ratio: q.aspect, ...(q.mode === 'continue' ? { task: 'extension' } : {}) }
     if (urls.pictures?.length) input.reference_image_urls = urls.pictures

@@ -5,7 +5,7 @@ import Stage from './Stage'
 import { DropZone, ToolShelf, ShelfTile, Step, Summary, SummaryDock, SummaryFrame, ToolFlow } from './FlowKit'
 import TileDelete from './TileDelete'
 import { rebuildProgress, startRender } from '../renders'
-import { askFilm, askTool } from '../relayRun'
+import { askFilm, askPictures } from '../relayRun'
 import { Cover, PainterSelect, pick, SaveText, Segments, useItem, useOpenItem, usePainters } from './ToolItem'
 
 // Rebuild (src/service/rebuild.js): a video you may rework, read into shots and made again. The text model looks at each
@@ -95,7 +95,7 @@ function List({ openOne, notify, go }) {
 }
 
 function Project({ id, back, notify, openEdit }) {
-  const { v: r, busy, run } = useItem({ id, notify, get: api().get, isIt: (x) => Array.isArray(x?.shots), busyOf: (x) => x.status === 'rendering', every: 8000 })
+  const { v: r, busy, run } = useItem({ id, notify, get: api().get, isIt: (x) => Array.isArray(x?.shots), busyOf: (x) => x.filming > 0, every: 8000 })
   const [said, setSaid] = useState('')
   const [model, setModel] = useState('')
   const painters = usePainters()?.filter((f) => f.edit)
@@ -114,7 +114,7 @@ function Project({ id, back, notify, openEdit }) {
     run('paint', async () => {
       if (!r.toPaint) return api().makeFrames(id, {})
       if (!painter) throw new Error('中转站里还没有能改图的图片模型。先在设置里勾选一个。')
-      const spend = await askTool({ title: `画 ${r.toPaint} 张首尾帧？`, model: painter.label, points: painter.points ? painter.points * r.toPaint : null })
+      const spend = await askPictures({ title: `画 ${r.toPaint} 张首尾帧？`, model: painter, n: r.toPaint, refs: r.swap?.picture ? 2 : 1 })
       return spend ? api().makeFrames(id, { model: painter.id, spend }) : null
     })
   const film = () =>

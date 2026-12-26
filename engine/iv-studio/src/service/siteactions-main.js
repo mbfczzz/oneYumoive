@@ -196,7 +196,7 @@ const settings = {
         return { ok: true }
       }
     },
-    { id: 'get_live_pictures', label: '看了活的画面', does: 'The live pictures (short clips behind the site’s own pictures): how many are done, being made or failed, model, price each.', args: {}, reads: true, run: async (_a, c) => { const { items, ...r } = await c.api('GET', '/live'); return { ...r, names: items.map((i) => `${i.name}${i.v ? ' ✓' : i.st ? ` (${i.st})` : ''}`) } } },
+    { id: 'get_live_pictures', label: '看了活的画面', does: 'The live pictures (short clips behind the site’s own pictures): how many are done, being made or failed, model, price each.', args: {}, reads: true, run: async (_a, c) => { const { items, ...r } = await c.api('GET', '/live'); return { ...r, names: items.map((i) => `${i.name}${i.v ? ' ✓' : ''}${i.st ? ` (${i.st}${i.unsure ? ', may have been charged' : ''})` : ''}`) } } },
     {
       id: 'make_live_pictures', label: '制作活的画面', does: 'Make clips for the site’s pictures: which = one (try one), wall (the front page), all, failed; or names (from get_live_pictures) to make or remake those.', args: { 'which?': 'one | wall | all | failed', 'names?': 'list of picture names', 'tier?': 'resolution, e.g. 720p' }, asks: 'paid',
       run: async (a, c) => {
@@ -204,13 +204,15 @@ const settings = {
         if (l.why) throw new Error(l.why)
         if (a.tier && !l.tiers.some((t) => t.id === a.tier)) throw new Error(`tier is one of: ${l.tiers.map((t) => t.id).join(', ') || 'none for this model'}.`)
         // the same ones the site will take: not those in line or being made already
-        const names = Array.isArray(a.names) ? l.items.filter((i) => a.names.includes(i.name) && !['queued', 'running'].includes(i.st)).map((i) => i.name) : null
-        const n = names ? names.length : { one: Math.min(1, l.todo.wall), wall: l.todo.wall, all: l.todo.all, failed: l.items.filter((i) => i.st === 'failed' && !i.v).length }[a.which]
+        const picked = Array.isArray(a.names) ? l.items.filter((i) => a.names.includes(i.name) && !['queued', 'running'].includes(i.st)) : null
+        const names = picked?.map((i) => i.name)
+        const odd = (picked || []).filter((i) => i.unsure).length
+        const n = names ? names.length : { one: Math.min(1, l.todo.wall), wall: l.todo.wall, all: l.todo.all, failed: l.items.filter((i) => i.st === 'failed' && !i.unsure).length }[a.which]
         if (n === undefined) throw new Error('which must be one, wall, all or failed (or give names).')
         if (!n) return nothing('There is nothing left to make with that.')
         const each = (a.tier ? l.tiers.find((t) => t.id === a.tier) : l)?.each
-        await c.ok(`用 ${l.model} 做 ${n} 段短片，${each != null ? `每段约 ${each} 积分，共约 ${Math.round(each * n * 100) / 100} 积分` : '价格以中转站结算为准'}，由中转站扣除。`)
-        const { items, ...r } = await c.api('POST', '/live', { ...(names ? { names } : { which: a.which }), ...(a.tier ? { tier: a.tier } : {}) })
+        await c.ok(`${odd ? `其中 ${odd} 张上一次可能已经扣了积分，请先到中转站后台核对。` : ''}用 ${l.model} 做 ${n} 段短片，${each != null ? `每段约 ${each} 积分，共约 ${Math.round(each * n * 100) / 100} 积分` : '价格以中转站结算为准'}，由中转站扣除。`)
+        const { items, ...r } = await c.api('POST', '/live', { ...(names ? { names } : { which: a.which }), ...(a.tier ? { tier: a.tier } : {}), ...(each != null ? { each } : {}) })
         return r
       }
     },
@@ -262,6 +264,7 @@ const step = (at, k) => (Array.isArray(at) ? at.find((x) => x?.id === k) ?? (/^\
 export function applyChanges(doc, changes) {
   const d = structuredClone(doc)
   const tops = new Set()
+  const placed = new Set() // lines given a time of their own in these changes
   for (const ch of changes) {
     const path = String(ch?.path || '').split('/').filter(Boolean)
     const top = path[0]
@@ -302,36 +305,100 @@ export function applyChanges(doc, changes) {
     // changed by hand: a new plan of the shots leaves it as it is, as it does with the person's own changes
     const item = trail.find((x) => x && typeof x === 'object' && !Array.isArray(x) && 'edited' in x)
     if (item && (top === 'shots' || top === 'scenes')) item.edited = true
+    if (top === 'lines' && ch.value !== undefined && (/^(start|end)_ms$/.test(last) || 'start_ms' in Object(ch.value))) placed.add(path[1])
     tops.add(top)
   }
+  if (tops.has('shots') || tops.has('scenes')) for (const k of retime(doc, d, placed)) tops.add(k)
   return Object.fromEntries([...tops].map((k) => [k, d[k]]))
 }
+// Shots lie end to end, scenes follow their shots, a line keeps its place in its own shot, and an opening that only went
+// on from the shot before goes on from the new one: the page’s own rules (web/js/core.js along, relink; create.js resize).
+const span = (x) => (x.end_ms - x.start_ms > 0 ? x.end_ms - x.start_ms : 0)
+const endOf = (l) => l.at(-1)?.end_ms || 0
+function along(lines, was, now) {
+  const to = new Map()
+  for (const o of was) {
+    const own = lines.filter((l) => l.start_ms >= o.start_ms && l.start_ms < o.end_ms).sort((a, b) => a.start_ms - b.start_ms)
+    if (!own.length) continue
+    const by = own.map((l) => l.start_ms - o.start_ms)
+    const n = now.find((x) => x.id === o.id)
+    // its shot is gone: it stays after what came before
+    const before = n ? null : was.slice(0, was.indexOf(o)).reverse().map((x) => now.find((y) => y.id === x.id)).find(Boolean)
+    let at = by
+    if (n) {
+      // a shot made shorter pulls up only the lines that would no longer fit
+      let limit = span(n)
+      at = []
+      for (let i = own.length - 1; i >= 0; i--) limit = at[i] = Math.min(by[i], limit - Math.min(span(own[i]), (by[i + 1] ?? span(o)) - by[i]))
+      if (at[0] < 0) at = at.map((x) => x - at[0])
+      if (at.at(-1) >= span(n)) at = by.map((x) => Math.floor((x * span(n)) / span(o) / 100) * 100)
+    }
+    own.forEach((l, i) => to.set(l, (n ? n.start_ms : before?.end_ms || 0) + at[i]))
+  }
+  if (was.length) for (const l of lines) if (l.start_ms >= endOf(was)) to.set(l, endOf(now) + l.start_ms - endOf(was))
+  return lines.map((l) => { const a = to.get(l) ?? l.start_ms; return a === l.start_ms ? l : { ...l, start_ms: a, end_ms: a + span(l) } })
+}
+function retime(was, d, placed) {
+  const shape = (x) => JSON.stringify([x.scenes, x.shots].map((l) => (l || []).map((y) => [y.id, y.scene_id, y.start_ms, y.end_ms])))
+  const before = JSON.stringify([d.shots, d.scenes, d.lines].map((l) => l || []))
+  const same = (x, y) => y && span(x) === span(y)
+  if (shape(was) !== shape(d)) {
+    const len = new Map(d.shots.map((s) => [s.id, span(s) || 3000]))
+    for (const s of d.scenes) {
+      const old = was.scenes.find((x) => x.id === s.id)
+      const own = d.shots.filter((x) => x.scene_id === s.id)
+      // a scene given a new length: its shots, unless they were changed too, stretch or shrink with it
+      if (!old || !own.length || !span(s) || !span(old) || same(s, old) || !own.every((x) => same(x, was.shots.find((y) => y.id === x.id)))) continue
+      const want = Math.max(span(s), own.length * 500)
+      const l = own.map((x) => Math.max(500, Math.round((span(x) * want) / span(old) / 100) * 100))
+      let over = l.reduce((a, x) => a + x, 0) - want
+      const trim = (k) => { const by = over > 0 ? Math.min(over, Math.max(0, l[k] - 500)) : over; l[k] -= by; over -= by; return by }
+      if (over) { trim(l.length - 1); while (over > 0 && trim(l.indexOf(Math.max(...l))) > 0); }
+      own.forEach((x, i) => len.set(x.id, l[i]))
+    }
+    const nth = (l, s) => l.findIndex((x) => x.id === s.scene_id)
+    if (was.shots.every((s, i) => !i || nth(was.scenes, was.shots[i - 1]) <= nth(was.scenes, s))) d.shots.sort((a, b) => nth(d.scenes, a) - nth(d.scenes, b))
+    let t = 0
+    for (const s of d.shots) (s.start_ms = t), (t += len.get(s.id)), (s.end_ms = t)
+    let e = 0
+    for (const s of d.scenes) {
+      const own = d.shots.filter((x) => x.scene_id === s.id)
+      const l = span(s)
+      s.start_ms = own.length ? own[0].start_ms : e
+      s.end_ms = e = own.length ? endOf(own) : e + l
+    }
+    const moved = along(d.lines.filter((l) => !placed.has(l.id) && (was.lines || []).some((x) => x.id === l.id)), was.shots, d.shots)
+    d.lines = d.lines.map((l) => moved.find((x) => x.id === l.id) || l)
+  }
+  d.shots.forEach((s, i) => {
+    const k = was.shots.findIndex((x) => x.id === s.id)
+    const auto = k ? was.shots[k - 1]?.state_out || '' : ''
+    const now = i ? d.shots[i - 1].state_out || '' : ''
+    if (k >= 0 && (was.shots[k].state_in || '') === auto && (s.state_in || '') === auto && now !== auto) s.state_in = now
+  })
+  const after = [d.shots, d.scenes, d.lines].map((l) => l || [])
+  return ['shots', 'scenes', 'lines'].filter((_, i) => JSON.stringify(after[i]) !== JSON.stringify(JSON.parse(before)[i]))
+}
 // What goes with a thing taken out of the film, the way the page's own delete does it: a person leaves the shots, lines
-// and props; a scene takes its shots and lines along and the later ones move up; a shot's time closes.
+// and props; a scene takes its shots and lines along. The times close up afterwards (retime).
 function leave(d, top, x) {
-  const by = (len, from) => (y) => { if (y.start_ms >= from) (y.start_ms -= len), (y.end_ms -= len) }
   if (top === 'actors') {
     d.props = (d.props || []).filter((p) => p.owner !== x.id)
     d.lines = d.lines.filter((l) => l.actor_id !== x.id)
     for (const s of d.shots) (s.actors = (s.actors || []).filter((a) => a !== x.id)), (s.acting = (s.acting || []).filter((a) => a.actor_id !== x.id))
     for (const s of d.scenes) (s.changes = (s.changes || []).filter((a) => a.actor_id !== x.id)), (s.knows = (s.knows || []).filter((a) => a.who !== x.id))
+    // a move they made or took, an effect that came from them
+    for (const p of [...d.shots, ...d.scenes].flatMap((s) => s.picks || [])) for (const k of ['by', 'to']) if (p[k] === x.id) p[k] = ''
+    for (const a of d.actors) if (a.fx_source === x.id) a.fx_source = ''
     return ['props', 'lines', 'shots', 'scenes']
   }
   if (top === 'scenes') {
-    const move = by(x.end_ms - x.start_ms, x.end_ms)
     d.shots = d.shots.filter((s) => s.scene_id !== x.id)
     d.lines = d.lines.filter((l) => !(l.start_ms >= x.start_ms && l.start_ms < x.end_ms))
-    for (const y of [...d.scenes, ...d.shots, ...d.lines]) move(y)
     return ['shots', 'lines']
   }
   if (top === 'shots') {
     if (!d.shots.length) throw new Error('A film keeps at least one shot.')
-    const len = x.end_ms - x.start_ms
-    for (const y of [...d.shots, ...d.lines]) by(len, x.end_ms)(y)
-    for (const s of d.scenes) {
-      if (s.id === x.scene_id) s.end_ms -= len
-      else by(len, x.end_ms)(s)
-    }
     return ['scenes', 'lines']
   }
   return []
@@ -383,16 +450,42 @@ const brief = (p) => {
     lastQuestion: d.chat.filter((m) => m.role === 'ai').at(-1)?.text
   }
 }
-const jobView = (j) => ({ jobId: j.id, kind: j.kind, model: j.model, status: j.status, done: j.done, failed: j.failed, running: j.active, segments: j.segments.map((s) => ({ n: s.idx, title: s.title, status: s.status, error: s.error || undefined, asset: s.asset, newVersion: s.candidate || undefined, older: s.takes })) })
-// price first (free), then the card, then the job: what runs is exactly what was priced
-async function order(c, body, words) {
-  const quotes = await Promise.all([].concat(body).map((b) => c.api('POST', '/quotes', b)))
+const jobView = (j) => ({ jobId: j.id, kind: j.kind, model: j.model, status: j.status, done: j.done, failed: j.failed, running: j.active, segments: j.segments.map((s) => ({ n: s.idx, title: s.title, status: s.status, error: s.error || undefined, ...(s.unsure ? { mayHaveBeenCharged: true } : {}), asset: s.asset, newVersion: s.candidate || undefined, older: s.takes })) })
+// price first (free), then the card, then the job: what runs is exactly what was priced. When the last order for a picture
+// may have been charged, the site leaves it out of a batch (held). again: they looked at the relay and want it anyway;
+// the card says so in either case, so it is theirs to allow. When nothing else was asked for, it is asked at once.
+// a member can't get into the relay's own pages: an administrator looks for them
+const checked = (c) => `点允许，表示${c.member ? '管理员' : '你'}已经到中转站后台核对过，照样做。`
+async function order(c, body, words, again = false) {
+  const list = [].concat(body)
+  const price = (l) => Promise.all(l.map((b) => c.api('POST', '/quotes', b)))
+  let quotes = null
+  let held = []
+  try {
+    quotes = await price(list)
+    held = quotes.flatMap((x) => x.held || [])
+  } catch (e) {
+    if (e.code !== 'unsure' || !e.held) throw e
+    held = e.held
+  }
+  let told = held.length ? `另外 ${held.length} 张上次说不准扣没扣积分，这次先不画。` : ''
+  if (held.length && (again || !quotes)) {
+    told = `其中 ${held.length} 张上次说不准扣没扣积分。${checked(c)}`
+    quotes = await price(list.map((b) => ({ ...b, again: true })))
+    held = []
+  }
+  told += quotes.filter((x) => x.unsure).map((x) => `上一次：${x.unsure}${checked(c)}`).join('')
   if (quotes.some((x) => x.segments && !x.segments.length)) throw new Error('There is nothing to make with that, so nothing was ordered. Check the shot or the part.')
   const sum = quotes.reduce((n, x) => n + x.points, 0)
-  await c.ok(`${words(quotes)}消耗 ${num(sum)} 点（还有 ${num(quotes[0].balance)} 点），${[...new Set(quotes.map((x) => x.provider))].join('；')}。没做成的会退回点数。`, { 模型: [...new Set(quotes.map((x) => `${x.model}${x.tier ? ` ${x.tier}` : ''}`))].join('、') })
+  await c.ok(`${told}${words(quotes)}消耗 ${num(sum)} 点（还有 ${num(quotes[0].balance)} 点），${[...new Set(quotes.map((x) => x.provider))].join('；')}。没做成的会退回点数。`, { 模型: [...new Set(quotes.map((x) => `${x.model}${x.tier ? ` ${x.tier}` : ''}`))].join('、') })
   const jobs = []
-  for (const x of quotes) jobs.push((await c.api('POST', '/jobs', { quote_id: x.id, request_id: crypto.randomUUID(), confirmed: true })).id)
-  return { jobIds: jobs, note: 'Started. movie_jobs shows how it goes.' }
+  let skipped = 0
+  for (const x of quotes) {
+    const j = await c.api('POST', '/jobs', { quote_id: x.id, request_id: crypto.randomUUID(), confirmed: true })
+    jobs.push(j.id)
+    skipped += j.skipped || 0
+  }
+  return { jobIds: jobs, ...(skipped ? { skipped: `${skipped} being drawn already, or changed meanwhile: not ordered twice` } : {}), ...(held.length ? { leftOut: held.map((x) => x.title), why: 'Their last order may have been charged. Ask them to look at the relay; once they say they did and want it anyway, again: true.' } : {}), note: 'Started. movie_jobs shows how it goes.' }
 }
 const M = { movie: 'movie id, from list_movies' }
 const movies = {
@@ -402,12 +495,12 @@ const movies = {
     { id: 'list_movies', label: '看了你的影片', does: 'Their films, or with bin true those in the recycle bin.', args: { 'bin?': 'true for the recycle bin' }, reads: true, run: async (a, c) => (await c.api('GET', `/projects${a.bin === true ? '?deleted' : ''}`)).map((p) => ({ movieId: p.id, title: p.title, type: p.type, seconds: p.duration_ms / 1000, shots: p.shots, pictures: p.stills, cut: p.cut, step: p.last_step, making: p.active, updated: new Date(p.updated).toISOString() })) },
     { id: 'start_movie', label: '新建了一部影片', does: 'A new film from what they want to make, in their words; it picks type, length and shape and asks the first question. Without idea: an empty one.', args: { 'idea?': 'their words' }, run: async (a, c) => brief(a.idea ? await c.api('POST', '/start', { text: a.idea }) : await c.api('POST', '/projects', {})) },
     { id: 'get_movie', label: '看了一部影片', does: 'A film in short; or one part of it in full (part: a path such as actors, shots/SH03, scenes, lines, story, form, audio, timeline, language), for its fields before change_movie.', args: { ...M, 'part?': 'path' }, reads: true, run: async (a, c) => { const p = await film(c, a.movie); if (!a.part) return brief(p); let at = p.doc; for (const k of String(a.part).split('/').filter(Boolean)) at = step(at, k); if (at === undefined) throw new Error(`There's no "${a.part}". Parts: ${Object.keys(p.doc).join(', ')}.`); return { [a.part]: at } } },
-    { id: 'change_movie', label: '改了影片内容', does: 'Change anything in a film: changes is a list of { path, value }, { path, add } (to a list) or { path, remove: true }. Paths: title, aspect (16:9, 9:16, 1:1), duration_ms, medium, style_id, one_take, form/<type>/<key>, story/ending, actors/<id>/name, shots/<id>/action, lines/<id>/text, audio/music_volume ... Look with get_movie part first. Taking a person, scene or shot out also tidies what belongs to it, and asks them first. The film’s versions (save_movie_version) are the way back.', args: { ...M, changes: 'list' }, run: (a, c) => change(c, a.movie, a.changes) },
+    { id: 'change_movie', label: '改了影片内容', does: 'Change anything in a film: changes is a list of { path, value }, { path, add } (to a list) or { path, remove: true }. Paths: title, aspect (16:9, 9:16, 1:1), duration_ms, medium, style_id, one_take, form/<type>/<key>, story/ending, actors/<id>/name, shots/<id>/action, lines/<id>/text, audio/music_volume ... Look with get_movie part first. To make a shot or a scene longer or shorter set its end_ms: the later ones move and every line stays with its own shot. Taking a person, scene or shot out also tidies what belongs to it, and asks them first. The film’s versions (save_movie_version) are the way back.', args: { ...M, changes: 'list' }, run: (a, c) => change(c, a.movie, a.changes) },
     { id: 'delete_movie', label: '把影片移到回收站', does: 'Move a film to the recycle bin; restore_movie brings it back.', args: M, asks: 'delete', run: async (a, c) => { const p = await film(c, a.movie); await c.ok(`把影片“${p.doc.title}”移到回收站，随时可以恢复。`); return c.api('DELETE', `/projects/${q(a.movie)}`) } },
     { id: 'restore_movie', label: '恢复了影片', does: 'Bring a film back from the recycle bin.', args: M, run: (a, c) => c.api('DELETE', `/projects/${q(a.movie)}?restore`) },
     { id: 'purge_movie', label: '彻底删除影片', does: 'Delete a film in the recycle bin for good, with its pictures, clips and exports.', args: M, asks: 'delete', run: async (a, c) => { const p = (await c.api('GET', '/projects?deleted')).find((x) => x.id === a.movie); if (!p) throw new Error('That film is not in the recycle bin: delete_movie first.'); await c.ok(`彻底删除“${p.title}”，连同素材、版本和成片，不能恢复。`); return c.api('DELETE', `/projects/${q(a.movie)}?purge`) } },
     { id: 'empty_movie_bin', label: '清空回收站', does: 'Delete every film in the recycle bin for good.', args: {}, asks: 'delete', run: async (_a, c) => { const l = await c.api('GET', '/projects?deleted'); if (!l.length) return nothing('The recycle bin is empty.'); await c.ok(`彻底删除回收站里的 ${l.length} 部影片，连同素材、版本和成片，不能恢复。`, { 影片: l.slice(0, 12).map((p) => p.title).join('、') }); const failed = []; for (const p of l) await c.api('DELETE', `/projects/${q(p.id)}?purge`).catch((e) => failed.push(`${p.title}: ${e.message}`)); return { deleted: l.length - failed.length, failed } } },
-    { id: 'copy_movie', label: '另存了一份影片', does: 'Save a film as a new one, as it is or with another length or shape; the original stays.', args: { ...M, 'title?': 'name', 'seconds?': 'new length', 'aspect?': '16:9 | 9:16 | 1:1' }, run: async (a, c) => brief(await c.api('POST', `/projects/${q(a.movie)}/fork`, { ...(a.title ? { title: a.title } : {}), ...(a.seconds ? { duration_ms: Math.round(a.seconds * 1000) } : {}), ...(a.aspect ? { aspect: a.aspect } : {}) })) },
+    { id: 'copy_movie', label: '另存了一份影片', does: 'Save a film as a new one, as it is or with another length or shape; the original stays. Clips, voices and subtitles that are already made come along and cost nothing; in another shape they fill the frame and the edges are cropped.', args: { ...M, 'title?': 'name', 'seconds?': 'new length', 'aspect?': '16:9 | 9:16 | 1:1' }, run: async (a, c) => brief(await c.api('POST', `/projects/${q(a.movie)}/fork`, { ...(a.title ? { title: a.title } : {}), ...(a.seconds ? { duration_ms: Math.round(a.seconds * 1000) } : {}), ...(a.aspect ? { aspect: a.aspect } : {}) })) },
     { id: 'follow_movie', label: '接上了上一集', does: 'Make a drama episode go on from another film: its people, looks, props, last place and ending.', args: { ...M, previous: 'the earlier film’s id', 'actors?': 'false to leave the people', 'places?': 'false to leave the place' }, run: async (a, c) => brief(await c.api('POST', `/projects/${q(a.movie)}/follow`, { prev: a.previous, ...(a.actors === false ? { actors: false } : {}), ...(a.places === false ? { places: false } : {}) })) },
     { id: 'list_movie_versions', label: '看了影片的版本', does: 'A film’s saved versions.', args: M, reads: true, run: (a, c) => c.api('GET', `/projects/${q(a.movie)}/versions`) },
     { id: 'save_movie_version', label: '存了一个版本', does: 'Save the film as it is now as a version. confirm_script true also marks its script as agreed.', args: { ...M, 'note?': 'what this version is', 'confirm_script?': 'true' }, run: async (a, c) => ({ saved: (await c.api('POST', `/projects/${q(a.movie)}/versions`, { note: a.note || '', confirm_brief: a.confirm_script === true })).saved }) },
@@ -424,18 +517,18 @@ const movies = {
     { id: 'set_movie_actor', label: '改了影片里的角色', does: 'Change one of a film’s people, or put a look (costume) on them: without scope it says which shots that touches.', args: { ...M, actor: 'actor id', 'fields?': 'object, fields as in get_movie part actors', 'look?': 'look id', 'scope?': 'all | only | from', 'scene?': 'scene id for only or from' }, run: async (a, c) => { if (a.fields && ['consent', 'photo', 'looks'].some((k) => k in a.fields)) throw new Error('Set photo, consent and looks with change_movie, which asks them when it has to.'); const r = await c.api('PUT', `/actors/${q(a.actor)}`, { project_id: a.movie, actor: a.fields || {}, ...(a.look ? { look_id: a.look, scope: a.scope || '', scene_id: a.scene || '' } : {}) }); return r.need_scope ? r : { ok: true, actor: r.doc.actors.find((x) => x.id === a.actor) } } },
     { id: 'list_movie_files', label: '看了影片的素材', does: 'The pictures, sounds and clips of a film.', args: M, reads: true, run: async (a, c) => (await c.api('GET', `/projects/${q(a.movie)}/assets`)).slice(0, 80).map((x) => ({ asset: x.id, kind: x.kind, name: x.name })) },
     {
-      id: 'add_movie_file', label: '往影片里加了素材', does: 'Put a file they attached to the chat into a film; then set it with change_movie (shots/<id>/still, actors/<id>/photo, scenes/<id>/place/asset, audio/music, lines/<id>/audio). A real person’s photo also needs actors/<id>/consent, and only they can say they have it.', args: { ...M, file: 'the file’s path from the message', kind: 'image | audio | clip' },
+      id: 'add_movie_file', label: '往影片里加了素材', does: 'Put a file they attached to the chat into a film; then set it with change_movie (shots/<id>/still, actors/<id>/photo, scenes/<id>/place/asset, goods = the product picture of a product or shopping film, audio/music, lines/<id>/audio). A real person’s photo also needs actors/<id>/consent, and only they can say they have it.', args: { ...M, file: 'the file’s path from the message', kind: 'image | audio | clip' },
       run: async (a, c) => { if (!c.mayRead(a.file)) throw new Error('Only a file they attached here, or one made in the studio, can be used.'); return c.api('POST', `/projects/${q(a.movie)}/assets?kind=${q(a.kind)}&name=${q(String(a.file).split(/[\\/]/).pop())}`, fs.createReadStream(c.fileAt ? c.fileAt(a.file) : a.file)) },
       member: { args: { ...M, file: 'the file’s name as the message gives it', kind: 'image | audio | clip' } }
     },
     { id: 'delete_movie_file', label: '删除影片素材', does: 'Delete a picture, sound or clip for good; wherever it is used it is taken out.', args: { asset: 'asset id' }, asks: 'delete', run: async (a, c) => { const u = await c.api('DELETE', `/assets/${q(a.asset)}`); await c.ok(`删除这个素材，不能恢复。${u.used.length ? `用到它的地方会空出来：${u.used.map((x) => `《${x.title}》${x.where.join('、')}`).join('；')}。` : '没有地方在用它。'}`); return c.api('DELETE', `/assets/${q(a.asset)}?confirm`) } },
     { id: 'list_movie_models', label: '看了能用的模型', does: 'The video models for a film, which fit it and their price; and the picture models and voices.', args: M, reads: true, run: async (a, c) => { const [v, i, s] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/models`), c.api('GET', '/image-models'), c.api('GET', '/voices')]); return { video: v.models.map((m) => ({ id: m.id, name: m.name, usable: m.usable, limit: m.limit || undefined, tiers: m.tiers, pointsPerSecond: m.points_per_second, recommended: m.recommended })), why: v.reason, picture: i, voices: s.voices.map((x) => x.id), speechReady: s.ready } } },
     {
-      id: 'draw_movie_pictures', label: '画影片的图', does: 'Draw pictures for a film. targets: list of { type: still, shot_id } | { type: look, actor_id } | { type: scene, scene_id, part? } | { type: style, style_id }; or all true for every shot without a picture. What is drawn for a shot is put there by itself.', args: { ...M, 'targets?': 'list', 'all?': 'true', 'wish?': 'what every picture should mind', 'model?': 'picture model id', 'words_only?': 'true to send no reference pictures' }, asks: 'paid',
+      id: 'draw_movie_pictures', label: '画影片的图', does: 'Draw pictures for a film. targets: list of { type: still, shot_id } | { type: look, actor_id } | { type: scene, scene_id, part? } | { type: style, style_id }; or all true for every shot without a picture. What is drawn for a shot is put there by itself.', args: { ...M, 'targets?': 'list', 'all?': 'true', 'wish?': 'what every picture should mind', 'model?': 'picture model id', 'words_only?': 'true to send no reference pictures', 'again?': 'true: they checked the relay, draw the doubtful ones too' }, asks: 'paid',
       run: async (a, c) => {
         const t = a.all === true ? (await film(c, a.movie)).doc.shots.filter((s) => !s.still).map((s) => ({ type: 'still', shot_id: s.id })) : a.targets
         if (!Array.isArray(t) || !t.length) return a.all === true ? nothing('Every shot has a picture already.') : Promise.reject(new Error('Give targets, or all: true.'))
-        return order(c, { kind: 'image', project_id: a.movie, targets: t, prompt: a.wish || '', ...(a.model ? { model: a.model } : {}), ...(a.words_only === true ? { no_refs: true } : {}) }, (x) => `画 ${x[0].count} 张图，`)
+        return order(c, { kind: 'image', project_id: a.movie, targets: t, prompt: a.wish || '', ...(a.model ? { model: a.model } : {}), ...(a.words_only === true ? { no_refs: true } : {}) }, (x) => `画 ${x[0].count} 张图，`, a.again === true)
       }
     },
     {
@@ -444,19 +537,42 @@ const movies = {
     },
     { id: 'movie_jobs', label: '看了影片的生成进度', does: 'What is being or was made for a film, with each part; without movie, everything being made now.', args: { 'movie?': 'movie id' }, reads: true, run: async (a, c) => (await c.api('GET', a.movie ? `/projects/${q(a.movie)}/jobs` : '/jobs')).slice(0, 8).map(jobView) },
     { id: 'cancel_movie_job', label: '取消生成', does: 'Cancel the parts of a job that haven’t started (their points come back); those with the relay go on.', args: { job: 'job id' }, asks: 'change', run: async (a, c) => { await c.ok('取消还没开始的片段，并退回点数。已经交给中转站的不能取消，会继续做完并照常扣费。'); return c.api('POST', `/jobs/${q(a.job)}/cancel`) } },
-    { id: 'choose_movie_take', label: '选用了一个版本', does: 'After a part was remade: use the new version (or an older one), or keep the old and drop the new.', args: { job: 'job id', part: 'its number n', 'asset?': 'the version to use', 'keep_old?': 'true' }, run: async (a, c) => { if (!a.asset && a.keep_old !== true) throw new Error('Give asset, or keep_old: true.'); await c.api('POST', `/jobs/${q(a.job)}/segments/${whole(a.part, 'part')}/adopt`, a.asset ? { asset: a.asset } : { discard: true }); return { ok: true } } },
-    { id: 'dub_movie_lines', label: '给台词配音', does: 'Speak a film’s lines with the speech model, each in its person’s voice (set with change_movie actors/<id>/voice, or voice here). lines: only these; without it, every line not spoken yet.', args: { ...M, 'lines?': 'list of line ids', 'voice?': 'voice name' }, asks: 'paid', run: async (a, c) => {
+    { id: 'choose_movie_take', label: '选用了一个版本', does: 'After a part was remade: use the new version (or another one), or keep the one in use. The others stay to choose from.', args: { job: 'job id', part: 'its number n', 'asset?': 'the version to use', 'keep_old?': 'true' }, run: async (a, c) => { if (!a.asset && a.keep_old !== true) throw new Error('Give asset, or keep_old: true.'); await c.api('POST', `/jobs/${q(a.job)}/segments/${whole(a.part, 'part')}/adopt`, a.asset ? { asset: a.asset } : { discard: true }); return { ok: true } } },
+    { id: 'dub_movie_lines', label: '给台词配音', does: 'Speak a film’s lines with the speech model, each in its person’s voice (set with change_movie actors/<id>/voice, or voice here). lines: only these, one with a recording of their own is replaced too (the card says so); without it, every line not spoken yet, or changed since.', args: { ...M, 'lines?': 'list of line ids', 'voice?': 'voice name', 'again?': 'true: they checked the relay, speak the doubtful ones too' }, asks: 'paid', run: async (a, c) => {
       const d = (await film(c, a.movie)).doc
-      const list = d.lines.filter((l) => (a.lines ? a.lines.includes(l.id) : !l.audio && !(l.actor_id === 'narrator' && d.language.narrator === 'off')) && l.text.trim())
-      if (!list.length) return nothing('There is no line to speak.')
-      await c.ok(`给 ${list.length} 句台词配音，由中转站按配音模型的价格扣除。`, { 台词: list.slice(0, 5).map((l) => clip(l.text, 30)).join('\n') })
+      const now = Object.fromEntries(((await c.api('GET', `/projects/${q(a.movie)}/derived`)).lines || []).map((l) => [l.id, l]))
+      const due = (l) => !l.audio || (!l.original_voice && now[l.id] && now[l.id].key !== l.audio_for)
+      const want = d.lines.filter((l) => (a.lines ? a.lines.includes(l.id) : due(l) && !(l.actor_id === 'narrator' && d.language.narrator === 'off')) && l.text.trim())
+      if (!want.length) return nothing('There is no line to speak.')
+      // the last order for a line may have been charged: left out, unless they looked, or there is nothing else to speak
+      const odd = want.filter((l) => now[l.id]?.doubt)
+      const all = a.again === true || odd.length === want.length
+      const list = all ? want : want.filter((l) => !odd.includes(l))
+      const told = all && (odd.length || a.again === true) ? `${odd.length ? `其中 ${odd.length} 句上次说不准扣没扣积分。` : '上次说不准扣没扣积分的也照样做。'}${checked(c)}` : odd.length ? `另外 ${odd.length} 句上次说不准扣没扣积分，这次先不配。` : ''
+      const own = list.filter((l) => l.audio && l.original_voice).length
+      await c.ok(`${told}给 ${list.length} 句台词配音，消耗 ${list.length} 点，中转站按配音模型的价格扣除。没配成的会退回点数。${own ? `其中 ${own} 句现在用的是自己录的声音，配好会换上去，原来录的留在“素材”里。` : ''}`, { 台词: list.slice(0, 5).map((l) => clip(l.text, 30)).join('\n') })
       const out = []
       const until = Date.now() + 11 * 60 * 1000
-      for (const l of list) out.push(Date.now() > until ? { line: l.id, notYet: true } : await c.api('POST', `/lines/${q(l.id)}/speak`, { project_id: a.movie, ...(a.voice ? { voice_id: a.voice } : {}) }).then(() => ({ line: l.id, ok: true }), (e) => ({ line: l.id, error: e.message })))
-      if (out.every((x) => x.error)) throw new Error(out[0].error)
+      let stop = false
+      for (const l of list) {
+        if (stop || Date.now() > until) {
+          out.push({ line: l.id, notYet: true })
+          continue
+        }
+        try {
+          await c.api('POST', `/lines/${q(l.id)}/speak`, { project_id: a.movie, ...(a.voice ? { voice_id: a.voice } : {}), ...(a.lines ? {} : { missing: true }), ...(all && (odd.length || a.again === true) ? { again: true } : {}) })
+          out.push({ line: l.id, ok: true })
+        } catch (e) {
+          out.push({ line: l.id, error: e.message })
+          // no points left, or nobody knows whether this one was charged: the rest would go the same way
+          stop = e.status === 402 || (e.code === 'unsure' && e.status === 422)
+        }
+      }
+      for (const l of all ? [] : odd) out.push({ line: l.id, leftOut: 'Its last order may have been charged. Ask them to look at the relay; once they say they did and want it anyway, again: true.' })
+      if (!out.some((x) => x.ok)) throw new Error(out[0].error)
       return out
     } },
-    { id: 'make_movie_sound', label: '生成影片的声音', does: 'Make background music or a sound effect for a film. It is returned as an asset: music goes to audio/music with change_movie, an effect into audio/fx (add { shot_id, text, asset, at_ms, volume: 80 }).', args: { ...M, kind: 'music | fx', text: 'what it should sound like', 'seconds?': 'length' }, asks: 'paid', run: async (a, c) => { await c.ok(`生成一段${a.kind === 'music' ? '配乐' : '音效'}，消耗 1 点，中转站按音频模型的价格扣除。没做成会退回点数。`, { 声音: a.text }); const r = await c.api('POST', `/projects/${q(a.movie)}/sound`, { kind: a.kind, text: a.text, ...(a.seconds ? { seconds: Math.round(a.seconds) } : {}), confirmed: true }); return { asset: r.id, seconds: r.meta?.ms / 1000 } } },
+    { id: 'make_movie_sound', label: '生成影片的声音', does: 'Make background music or a sound effect for a film. It is returned as an asset: music goes to audio/music with change_movie, an effect into audio/fx (add { shot_id, text, asset, at_ms, volume: 80 }).', args: { ...M, kind: 'music | fx', text: 'what it should sound like', 'seconds?': 'length' }, asks: 'paid', run: async (a, c) => { await c.ok(`生成一段${a.kind === 'music' ? '配乐' : '音效'}，消耗 1 点，中转站按音频模型的价格扣除。没做成会退回点数。`, { 声音: a.text }); const make = (more) => c.api('POST', `/projects/${q(a.movie)}/sound`, { kind: a.kind, text: a.text, ...(a.seconds ? { seconds: Math.round(a.seconds) } : {}), confirmed: true, ...more }); const r = await make().catch(async (e) => { if (e.code !== 'unsure' || e.status !== 409) throw e; await c.ok(`${e.message}${checked(c)}`, { 声音: a.text }); return make({ again: true }) }); return { asset: r.id, seconds: r.meta?.ms / 1000 } } },
     { id: 'movie_rough_cut', label: '拼好了影片粗剪', does: 'Put a finished job’s clips on the film’s timeline (what was there is replaced); fill true only fills the empty places.', args: { ...M, job: 'job id', 'fill?': 'true' }, asks: 'change', run: async (a, c) => { const p = await film(c, a.movie); if (p.doc.timeline.length && a.fill !== true) await c.ok('用这次生成的片段重新粗剪，现在时间轴上的剪辑会被替换。'); else await c.ok('把生成好的片段拼进时间轴。'); return brief(await c.api('POST', `/projects/${q(a.movie)}/cut`, { job_id: a.job, ...(a.fill === true ? { fill: true } : {}) })) } },
     { id: 'check_movie_cut', label: '检查了影片的剪辑', does: 'Whether subtitles cover faces, and joins where the movement repeats (trim_ms: how much to take off that clip’s in_ms with change_movie).', args: M, reads: true, run: async (a, c) => { const [s, j] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/cover`), c.api('GET', `/projects/${q(a.movie)}/joins`)]); return { subtitlesOverFaces: s, repeatedJoins: j } } },
     { id: 'movie_to_studio', label: '把影片送进了剪辑台', does: 'Open the film’s cut as an edit in the studio’s editor, to go on there with edit_timeline. again true makes a new one.', args: { ...M, 'again?': 'true' }, run: (a, c) => c.api('POST', `/projects/${q(a.movie)}/studio-edit`, a.again === true ? { again: true } : {}) },

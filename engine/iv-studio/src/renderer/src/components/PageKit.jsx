@@ -102,7 +102,7 @@ export function UseItPanel({ media, name, input, output, runs, runsLabel, meta, 
       </aside>
     )
   return (
-    <aside className="pk-useit" aria-label={`Use it: ${name}`}>
+    <aside className="pk-useit" aria-label={`用它接着做：${name}`}>
       {media && <div className="pk-useit-media">{media}</div>}
       <h3 className="pk-useit-name">{name}</h3>
       {(input || output) && <InOut input={input} output={output} />}

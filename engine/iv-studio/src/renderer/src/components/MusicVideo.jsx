@@ -495,7 +495,7 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
   }
   const pause = () => audio.current?.pause()
   const noPrompt = v.scenes.filter((x) => !x.prompt.trim()).length
-  const toHunt = v.scenes.filter((x) => x.prompt.trim() && !x.state.fresh && !x.state.busy).length
+  const toHunt = v.scenes.filter((x) => x.prompt.trim() && !x.state.fresh && !x.state.busy && !x.state.doubt).length
   // Film every scene: they are priced and lined up, with one confirm for them all. Cancel films nothing.
   const huntAll = () =>
     run('huntAll', async () => {
@@ -509,7 +509,7 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
   async function assemble() {
     const r = await run('assemble', () => api().assemble(id))
     if (!r) return
-    notify(r.missing.length ? `The edit has ${r.placed} finished scene${r.placed === 1 ? '' : 's'}; scene${r.missing.length === 1 ? '' : 's'} ${r.missing.join(', ')} ${r.missing.length === 1 ? 'isn’t' : 'aren’t'} finished yet, so ${r.missing.length === 1 ? 'it’s' : 'they’re'} a gap.` : `All ${r.placed} scenes are on the timeline over the song. Export it from Edit.`, 'info')
+    notify(r.missing.length ? `剪辑里放好了 ${r.placed} 个完成的场景；场景 ${r.missing.join('、')} 还没完成，位置先空着。` : `${r.placed} 个场景都按歌曲排在时间线上了，在“剪辑”里导出就行。`, 'info')
     openEdit?.(r.editId)
   }
 
@@ -538,7 +538,7 @@ function Editor({ id, back, notify, characters = [], jobs: live = {}, openEdit }
   return (
     <div className="musicvideo mv-editor create-v2 flow-page">
       <audio ref={audio} src={fileUrl(v.song.file)} preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
-      <Stage compact effect="beat" art="music" help="musicvideo-project" title={v.name} kicker={`Music video · ♪ ${songTitle(v.song.name)} · ${clock(v.song.duration)}${v.song.clearBeat ? ` · ${Math.round(v.song.bpm)} BPM` : ''}${singerName ? ` · ${singerName} sings` : ''}`} back={{ label: 'All music videos', onClick: back }}>
+      <Stage compact effect="beat" art="music" help="musicvideo-project" title={v.name} kicker={`Music video · ♪ ${songTitle(v.song.name)} · ${clock(v.song.duration)}${v.song.clearBeat ? ` · ${Math.round(v.song.bpm)} BPM` : ''}${singerName ? ` · ${singerName} 演唱` : ''}`} back={{ label: 'All music videos', onClick: back }}>
         <ToolFlow input={`♪ ${songTitle(v.song.name)}${v.idea?.trim() ? ' and your idea' : ''}`} output={`${n} scene${n === 1 ? '' : 's'} on the song’s bars, then an edit`} runs="paid" />
       </Stage>
 

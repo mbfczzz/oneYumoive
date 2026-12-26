@@ -7,6 +7,8 @@ import { ask } from './Confirm'
 import Gated from './Gated'
 import { ListSearch, MoreMenu, Track } from './AudioKit'
 import { startRender } from '../renders'
+import { askSound } from '../relayRun'
+import { STILL } from '../../../service/failures'
 
 const M = () => window.ivstudio.music
 const DONE = ['success', 'error', 'cancelled']
@@ -49,7 +51,9 @@ function RemixComposer({ meta, spec, songs, notify, reload, remix, setRemix }) {
   async function go() {
     setBusy(true)
     try {
-      await M().remix({ source: remix.source, caption: remix.caption, strength: Number(remix.strength), name: remix.name, bpm: remix.bpm === '' ? null : Number(remix.bpm), key: remix.key || null })
+      const spend = await askSound({ title: '改编这首歌？', detail: info ? `约 ${Math.round(info.duration)} 秒` : '' })
+      if (!spend) return
+      await M().remix({ spend, source: remix.source, caption: remix.caption, strength: Number(remix.strength), name: remix.name, bpm: remix.bpm === '' ? null : Number(remix.bpm), key: remix.key || null })
       reload()
     } catch (err) {
       notify(err.message)
@@ -182,7 +186,8 @@ function SongRow({ song, edits, notify, sendToCreate, openEdit, reuse, remixThis
     }
   }
   async function remove() {
-    if (!(await ask({ title: `Delete “${song.name}”?`, message: making ? 'It is still being made: this stops it.' : 'Its file in the music folder goes too.', confirm: 'Delete', danger: true }))) return
+    if (making) return notify(STILL)
+    if (!(await ask({ title: `Delete “${song.name}”?`, message: 'Its file in the music folder goes too.', confirm: 'Delete', danger: true }))) return
     await M().delete(song.id).catch((err) => notify(err.message))
     reload()
   }
@@ -215,7 +220,7 @@ function SongRow({ song, edits, notify, sendToCreate, openEdit, reuse, remixThis
             )}
             <span className="mono small">
               {state(song)}
-              {song.error ? `: ${song.error}` : ''}
+              {song.error || song.note ? `：${song.error || song.note}` : ''}
             </span>
           </div>
         )
@@ -233,11 +238,6 @@ function SongRow({ song, edits, notify, sendToCreate, openEdit, reuse, remixThis
           <Gated notify={notify} why={!done && '做好以后才能下载。'} onClick={() => window.ivstudio.files.reveal(song.file)}>
             Show file
           </Gated>
-          {making && (
-            <button className="btn btn-small" onClick={async () => (await M().cancel(song.id).catch((err) => notify(err.message)), reload())}>
-              Stop
-            </button>
-          )}
           <MoreMenu items={menu} label={`${song.name}的更多操作`} />
         </>
       }
@@ -286,7 +286,9 @@ export function MusicPage({ notify, sendToCreate, openEdit, go }) {
   async function make() {
     setBusy(true)
     try {
-      const song = await M().create({ ...form, seconds: Number(form.seconds) })
+      const spend = await askSound({ title: form.instrumental ? '生成这段音乐？' : '生成这首歌？', detail: `约 ${form.seconds} 秒` })
+      if (!spend) return
+      const song = await M().create({ ...form, seconds: Number(form.seconds), spend })
       if (song?.jobId) startRender({ kind: 'jobs', jobs: [song.jobId], name: song.name, open: { page: 'music', id: song.id }, what: 'song' })
       reload()
     } catch (err) {

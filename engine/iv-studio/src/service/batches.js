@@ -3,6 +3,7 @@
 // (ranking.js), a reel is cut (dailies.js) and a report goes into the chat that asked. batches/<id>.json in the data folder.
 import fs from 'node:fs'
 import path from 'node:path'
+import { writeWhole } from './listfile.js'
 
 export const MAX_BATCH = 12
 
@@ -17,10 +18,7 @@ export class Batches {
     return this.save(b)
   }
   save(b) {
-    fs.mkdirSync(this.dir, { recursive: true })
-    fs.writeFileSync(`${this.file(b.id)}.tmp`, JSON.stringify(b, null, 1))
-    fs.renameSync(`${this.file(b.id)}.tmp`, this.file(b.id))
-    return b
+    return writeWhole(this.file(b.id), b)
   }
   get(id) {
     const b = /^[a-z0-9]+$/i.test(String(id || '')) && this.list().find((x) => x.id === id)

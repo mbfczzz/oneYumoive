@@ -1,5 +1,5 @@
 //! 一语成影：AI 影片创作网页版。Rust 服务端，内嵌前端，看护 IV Studio 引擎。
-mod admin; mod api; mod app; mod bridge; mod brief; mod doc; mod engine; mod extra; mod jobs; mod lexicon; mod live; mod media; mod plan; mod relay; mod samples; mod speech; mod story; mod studio;
+mod admin; mod api; mod app; mod bridge; mod brief; mod doc; mod engine; mod extra; mod hear; mod jobs; mod lexicon; mod live; mod media; mod plan; mod relay; mod samples; mod speech; mod story; mod studio; mod who;
 use anyhow::{Context, Result};
 use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::{HeaderValue, StatusCode, header};
@@ -52,7 +52,9 @@ async fn main() -> Result<()> {
         let p = app::token(6); if let Err(e) = app::set_password(&a, name, &p) { anyhow::bail!("{}", e.1["error"].as_str().unwrap_or("没有成功")) } a.log("warn", "admin", ("", name), "在服务器上重设密码", ""); admin::flush(&a); println!("{name} 的新密码：{p}\n登录后请在“设置”里改掉。"); return Ok(()) }
     // 随附图优先用高清版，发给模型当参考也更清楚
     for f in Web::iter().filter(|f| f.starts_with("img/") && !f.starts_with("img/hd/") && !f.starts_with("img/wall/") && !f.starts_with("img/md/")) { let n = &f[4..]; std::fs::write(a.dir.join("lib").join(n), Web::get(&format!("img/hd/{n}")).or(Web::get(&f)).unwrap().data)?; }
-    { let a = a.clone(); let s = a.secret.iter().map(|b| format!("{b:02x}")).collect::<String>(); tokio::spawn(async move { a.engine.supervise(app::hash(&format!("engine-{s}"))).await }); } tokio::spawn(jobs::worker(a.clone())); tokio::spawn(live::worker(a.clone())); tokio::spawn(admin::worker(a.clone()));
+    // 先占住端口再干活：同一份数据不小心又开了一个服务时，后开的这个马上退出，不会去动前一个正在做的单子
+    let l = tokio::net::TcpListener::bind(&addr).await.with_context(|| format!("端口 {addr} 打不开，可能已被占用"))?;
+    { let a = a.clone(); let s = a.secret.iter().map(|b| format!("{b:02x}")).collect::<String>(); tokio::spawn(async move { a.engine.supervise(app::hash(&format!("engine-{s}"))).await }); } relay::resume(&a); tokio::spawn(jobs::worker(a.clone())); tokio::spawn(live::worker(a.clone())); tokio::spawn(admin::worker(a.clone()));
     // 工作室的云端生成经这个只听本机的入口转到中转站；工作室每次重启后重新写一遍设置
     if !a.engine.off { let l = tokio::net::TcpListener::bind(("127.0.0.1", a.engine.bridge)).await?; tokio::spawn(axum::serve(l, bridge::router(a.clone())).into_future()); let a = a.clone(); tokio::spawn(async move { let mut was = false; loop { let up = a.engine.up.load(std::sync::atomic::Ordering::Relaxed); if up && !was { relay::sync(&a).await } was = up; tokio::time::sleep(std::time::Duration::from_secs(2)).await } }); }
     if a.db().query_row("SELECT count(*) FROM users", [], |r| r.get::<_, i64>(0))? == 0 { tracing::info!("首次使用：打开网页，用初始化码 {} 建管理员", a.setup_code) }
@@ -61,7 +63,7 @@ async fn main() -> Result<()> {
     let r = Router::new().nest("/api", api.layer(middleware::from_fn_with_state(a.clone(), admin::watch)).layer(DefaultBodyLimit::max(8 << 20)).route_layer(middleware::from_fn(|r: Request, n: Next| async move { let c = r.uri().path().ends_with("/assets") || r.method().is_safe(); let mut o = n.run(r).await; if !c && !o.headers().contains_key(header::CACHE_CONTROL) { o.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store")); } o })))
         .route("/studio/ipc", post(engine::call)).route("/studio/reply", post(engine::call)).route("/studio/events", get(engine::stream)).route("/studio/proto/{*p}", get(engine::stream)).route("/studio/upload/{id}/{name}", put(engine::upload)).route("/studio/download", get(engine::download)).route("/studio/", get(engine::page)).route("/studio", get(|| async { axum::response::Redirect::to("/studio/") })).route("/studio/{*p}", get(engine::page))
         .route("/ref/{n}", get(relay::serve_ref)).route("/live/{n}", get(live::serve)).route("/s/{t}", get(extra::watch)).route("/s/{t}/film.mp4", get(extra::watch_file)).fallback(page).layer(big).layer(middleware::from_fn(guard)).layer(tower_http::compression::CompressionLayer::new().compress_when(Squeeze)).with_state(a.clone());
-    let l = tokio::net::TcpListener::bind(&addr).await.with_context(|| format!("端口 {addr} 打不开，可能已被占用"))?; tracing::info!("一语成影已启动：http://{addr}");
+    tracing::info!("一语成影已启动：http://{addr}");
     let (tx, rx) = tokio::sync::oneshot::channel::<()>();
     let serve = axum::serve(l, r).with_graceful_shutdown(async move { let mut t = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap(); tokio::select! { _ = tokio::signal::ctrl_c() => {}, _ = t.recv() => {} } let _ = tx.send(()); });
     // 工作室页面会一直保持一条事件连接：最多再等几秒，不然永远停不下来

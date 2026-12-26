@@ -139,7 +139,7 @@ async function person(id, ok) {
 }
 
 // ---------- 生成记录 ----------
-const RECORD = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { href: `#/admin/users/${r.user}` }, r.name) : nobody(r)) }, { t: '类型', c: 'nw', f: (r) => r.kind_name }, { t: '内容', c: 'wide', f: (r) => h('div', { class: 'has-thumb' }, thumb(r), h('div', {}, h('b', {}, r.title || '没有标题'), h('small', {}, r.status === 'failed' && r.error ? r.error : [r.film && `《${r.film}》`, r.model].filter(Boolean).join('　')))) }, { t: '结果', c: 'nw', f: (r) => state(r.status, STAGE[r.stage] || r.status_name) }, { t: '点数', c: 'n', f: (r) => num(r.points) }]
+const RECORD = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { href: `#/admin/users/${r.user}` }, r.name) : nobody(r)) }, { t: '类型', c: 'nw', f: (r) => r.kind_name }, { t: '内容', c: 'wide', f: (r) => h('div', { class: 'has-thumb' }, thumb(r), h('div', {}, h('b', {}, r.title || '没有标题'), h('small', {}, r.error || [r.film && `《${r.film}》`, r.model].filter(Boolean).join('　')))) }, { t: '结果', c: 'nw', f: (r) => state(r.status, STAGE[r.stage] || r.status_name) }, { t: '点数', c: 'n', f: (r) => num(r.points) }]
 /** 列表里的小图：图片和视频放缩略图，声音放图标，还没有结果的留空 */
 const thumb = (r) => h('span', { class: 'thumb', 'aria-hidden': 'true' }, r.file && !/^(export|voice|music|fx)$/.test(r.kind) ? h('img', { src: `/api/admin/records/${r.id}/file?w=320`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : icon(/^(voice|music|fx|s_audio)$/.test(r.kind) ? 'wave' : 'play'))
 const PARAM = { ratio: '画幅', aspect_ratio: '画幅', size: '尺寸', image_size: '尺寸', resolution: '清晰度', duration: '时长', seconds: '时长', max_duration_seconds: '最长', mode: '生成方式', n: '张数', num_images: '张数', quality: '质量', voice: '音色', speed: '语速', seed: '随机种子', audio: '同时出声音', generate_audio: '同时出声音', with_audio: '同时出声音', response_format: '格式', output_format: '格式', fps: '帧率', target_fps: '帧率', negative_prompt: '不要出现', scale: '放大倍数' }
@@ -158,7 +158,7 @@ const json = (t) => { try { return JSON.stringify(JSON.parse(t), null, 2) } catc
 function wire(c, open) {
   const bad = c.error || c.status >= 400, body = (t, x) => h('div', { class: 'wire-b' }, h('div', {}, h('b', {}, t), copy(json(x))), h('pre', {}, json(x)))
   return h('details', { class: 'wire', open }, h('summary', {}, h('b', {}, c.method === 'POST' ? '提交生成' : '查询结果'), h('span', { class: bad ? 'red' : '' }, c.status || '没有回应'), h('span', {}, c.ms < 1000 ? `${c.ms} 毫秒` : `${(c.ms / 1000).toFixed(1)} 秒`), h('time', {}, clock(c.at, true))),
-    h('code', {}, `${c.method} ${c.path}`), c.error && h('p', { class: 'oops' }, c.error), c.req && body('请求参数', c.req), c.res && body('返回结果', c.res), c.n > 1 && h('p', { class: 'dim small' }, `一共查了 ${num(c.n)} 次，这里是最近一次。`))
+    h('code', {}, `${c.method} ${c.path}`), c.error && h('p', { class: 'oops' }, c.error), c.req && body('请求参数', c.req), c.res && body('返回结果', c.res), c.n > 1 && h('p', { class: 'dim small' }, c.method === 'POST' ? `没等到回话，拿同一个编号一共问了 ${num(c.n)} 次，中转站只算一单。这里是最近一次。` : `一共查了 ${num(c.n)} 次，这里是最近一次。`))
 }
 async function detail(id, done) {
   const r = await get(`/admin/records/${id}`), src = `/api/admin/records/${id}`, wait = r.stage === 'queued' && /^(video|image|redo|trial|preview)$/.test(r.kind), fail = r.status === 'failed'
@@ -192,7 +192,7 @@ async function models(ok) {
 async function records(ok) {
   const [us, ms] = await Promise.all([people('records'), get('/admin/models').catch((e) => { if (e.status === 401) throw e; return [] })]); if (!ok()) return
   const at = F.records?.model, all = [['', '所有模型'], ...ms.map((m) => [m.id, m.name]), ...(at && !ms.some((m) => m.id === at) ? [[at, at]] : [])]
-  return browse('records', '生成记录', '/admin/records', { hint: '搜索内容、影片、用户、原因', filters: (f, set) => [select(us, f.user || '', set('user'), '', '用户'), select([['', '所有类型'], ['video', '视频'], ['redo', '重做片段'], ['trial', '试拍'], ['image', '图片'], ['voice', '配音'], ['music', '配乐'], ['fx', '音效'], ['preview', '分镜预演'], ['export', '导出'], ['s_image', '工作室图片'], ['s_video', '工作室视频'], ['s_edit', '工作室改视频'], ['s_upscale', '工作室放大'], ['s_audio', '工作室声音']], f.kind || '', set('kind'), '', '类型'), select(all, f.model || '', set('model'), '', '模型'), select([['', '所有结果'], ['running', '进行中'], ['done', '完成'], ['failed', '失败'], ['cancelled', '已取消']], f.status || '', set('status'), '', '结果'), select(RANGE, f.days || '', set('days'), '', '时间')],
+  return browse('records', '生成记录', '/admin/records', { hint: '搜索内容、影片、用户、原因', filters: (f, set) => [select(us, f.user || '', set('user'), '', '用户'), select([['', '所有类型'], ['video', '视频'], ['redo', '重做片段'], ['trial', '试拍'], ['image', '图片'], ['voice', '配音'], ['music', '配乐'], ['fx', '音效'], ['text', '文本'], ['preview', '分镜预演'], ['export', '导出'], ['s_image', '工作室图片'], ['s_video', '工作室视频'], ['s_edit', '工作室改视频'], ['s_upscale', '工作室放大'], ['s_audio', '工作室声音']], f.kind || '', set('kind'), '', '类型'), select(all, f.model || '', set('model'), '', '模型'), select([['', '所有结果'], ['running', '进行中'], ['done', '完成'], ['failed', '失败'], ['cancelled', '已取消']], f.status || '', set('status'), '', '结果'), select(RANGE, f.days || '', set('days'), '', '时间')],
     columns: RECORD(), open: (r, load) => act(() => detail(r.id, load))(), empty: '还没有人生成过。用户生成图片、视频、声音或导出成片后，会出现在这里。', live: (r) => r.status === 'running' })
 }
 

@@ -10,6 +10,7 @@
 // step is where the person is in the Projects wizard (idea, story, cast, board, film, watch).
 // Breaking the script down uses the prompt writer: one call per scene for the shot list, then one per shot for its
 // prompt. Pictures and shots are made by the relay's models, each agreed in the window first.
+import { changeFile, writeWhole } from './listfile.js'
 import { withLine } from './lint.js'
 import { needsPrevis, previsWords, stageFields } from './staging.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -18,7 +19,7 @@ import path from 'node:path'
 import { probe } from './media.js'
 import { ASPECTS } from './plan.js'
 import { refName, untagged } from './imagewriter.js'
-import { aliasList, autoPictureModels, firstMoment, looksAnimal, looksEnglish, sketchMoment, sketchRefs, sketchStaging, shotProps } from './sketchplan.js'
+import { aliasList, filmPictureModels, firstMoment, looksAnimal, looksEnglish, sketchMoment, sketchRefs, sketchStaging, shotProps } from './sketchplan.js'
 import { askWriter, jpegOf, writerChat, writerModel, writerSees } from './writer.js'
 import { continuityCheck, coverageRules, promptVariants, rewritePrompt, shotListCsv, shotListMarkdown } from './filmcraft.js'
 import { parseScript, sceneText } from './screenplay.js'
@@ -31,6 +32,8 @@ import { spawn } from 'node:child_process'
 import { canUse, LENGTH, NAMES, promptTarget, shotVideo } from './filmmodels.js'
 import { referenceLabels, writeVideoPrompt } from './seedwriter.js'
 import { AD_BEATS, AD_RULES, adBrief, adLogline, adUser, BEAT_IDS, beatsOf, ctaLine, inventedClaims, PLATFORMS } from './adbrief.js'
+import { inDoubt, needsYes, STILL } from './failures.js'
+import { inTurn } from './inturn.js'
 import { fitSeconds, languageWarning, LINE_MODES, lineFitWarning, lineLanguage, lineModeOf, padArgs, padTarget, SAMPLE_SECONDS, spokenLength } from './filmspeech.js'
 
 const now = () => new Date().toISOString()
@@ -521,7 +524,7 @@ export class Productions {
   // studio: () => the current Studio. voices: () => the voice engine (or null). images: () => Images (sketches).
   // edits: Edits. localCopy(file): an output as a file on this PC. onChange(id): a production changed
   // (breakdown progress, renders).
-  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, capture = null, queue = () => null, reviewer = () => null }) {
+  constructor({ dataDir, studio, voices = () => null, images = () => null, previs = () => null, catalog = () => null, edits, localCopy, onChange = () => {}, capture = null, queue = () => null, reviewer = () => null, engine = true }) {
     this.dir = path.join(dataDir, 'productions')
     // the take reviewer (review.js) and what it and the look book are doing (agentic phase 1)
     this.reviewer = reviewer
@@ -534,6 +537,7 @@ export class Productions {
     this.directorEvery = 10000
     this.studio = studio
     this.queue = queue // the queue (queue.js), for paid shots: queuePaid lines them up, the window OKs them
+    this.engine = engine // the program that does a film's work; one that only looks (the assistant's tools) leaves it alone
     this.voices = voices
     this.previs = previs // the staging board in motion (previs.js), for shots whose camera arcs
     this.images = images
@@ -574,10 +578,7 @@ export class Productions {
   // keep: leave updatedAt as it was (a new cover isn't work on the film, so it doesn't move it up the Continue row)
   write(p, { keep = false } = {}) {
     if (!keep || !p.updatedAt) p.updatedAt = now()
-    fs.mkdirSync(this.dir, { recursive: true })
-    fs.writeFileSync(`${this.file(p.id)}.tmp`, JSON.stringify(p, null, 2))
-    fs.renameSync(`${this.file(p.id)}.tmp`, this.file(p.id))
-    return p
+    return writeWhole(this.file(p.id), p)
   }
   // kind: 'short' (a short film) or 'ad' (a commercial, wizard plan W2: its brief in p.ad, adbrief.js)
   // kind 'open': an empty project, a folder of files with no steps yet; it picks a kind later (update { kind }) or never
@@ -593,7 +594,14 @@ export class Productions {
     if (script) Object.assign(p, this.parsed(p, script))
     return this.write(p)
   }
+  // Its shots that are still waiting in the queue aren't filmed any more. While the relay is making something for it, it
+  // stays (failures.js STILL).
   remove(id) {
+    const shots = (readJson(this.file(id), null)?.scenes || []).flatMap((sc) => sc.shots || [])
+    const queued = shots.map((sh) => this.queuedItem(sh)).filter(Boolean)
+    const going = (projectId) => !!projectId && this.studio().going(projectId)
+    if (queued.some((it) => it.status === 'sending' || going(it.projectId)) || shots.some((sh) => going(sh.projectId)) || this.images()?.going(`film:${id}`)) throw new Error(STILL)
+    for (const it of queued) if (['needs_ok', 'waiting'].includes(it.status)) this.queue().remove(it.id)
     fs.rmSync(this.file(id), { force: true })
     return true
   }
@@ -923,9 +931,7 @@ export class Productions {
     return this.get(id)
   }
   patch(id, fn) {
-    const p = this.get(id)
-    fn(p)
-    this.write(p)
+    const p = changeFile(this.file(id), () => this.get(id), (q) => (fn(q), Object.assign(q, { updatedAt: now() })))
     this.onChange(id)
     return p
   }
@@ -1298,7 +1304,7 @@ export class Productions {
         if (patch.staging === undefined) sh.staging = f.staging
         if (patch.camera === undefined) sh.camera = f.camera
       }
-      if (patch.line !== undefined || patch.character !== undefined) sh.voiceLine = null
+      if (patch.line !== undefined || patch.character !== undefined) (delete sh.voiceError, (sh.voiceLine = null))
       sh.seconds = Math.min(15, Math.max(1, Number(sh.seconds) || 5))
       // "Filmed with" (filmmodels.js): null goes back to the film's model; a pick the shot can't use is refused, saying
       // why (providers are checked when it's filmed)
@@ -1335,8 +1341,9 @@ export class Productions {
   }
 
   // The shot's line in its character's voice (for lip-sync): the file becomes the shot's voice line.
-  // again: a new take with fresh seeds (the voice keeps a take per seed, so the same seed gives the same take).
-  async speak(id, shotId, { again = false } = {}) {
+  // again: a new take with fresh seeds (the voice keeps a take per seed, so the same seed gives the same take). One that
+  // couldn't be said keeps why on the shot (voiceError).
+  async speak(id, shotId, { again = false, spend } = {}) {
     const p = this.get(id)
     const { sh } = this.find(p, shotId)
     if (!sh.line) throw new Error('This shot has no line to say.')
@@ -1344,9 +1351,15 @@ export class Productions {
     if (!voiceId) throw new Error('Give this character a voice on the Characters page first, or pick one from your voices on their card in Cast.')
     const v = this.voices()
     if (!v) throw new Error('Voices need IV Studio on this PC.')
-    const line = await v.speak({ voiceId, text: sh.line, seed: again ? 3000 + Math.floor(Math.random() * 1e6) : null })
-    this.patch(id, (q) => (this.find(q, shotId).sh.voiceLine = { file: line.file, text: line.text, duration: line.duration }))
-    return line
+    const note = (fn) => this.patch(id, (q) => fn(this.find(q, shotId).sh))
+    try {
+      const line = await v.speak({ voiceId, text: sh.line, seed: again ? 3000 + Math.floor(Math.random() * 1e6) : null, spend })
+      note((x) => (delete x.voiceError, (x.voiceLine = { file: line.file, text: line.text, duration: line.duration })))
+      return line
+    } catch (err) {
+      note((x) => (x.voiceError = err.message))
+      throw err
+    }
   }
   // A recording of the line (the person's own voice, an actor, a take from elsewhere) becomes the shot's voice
   // line, so the shot lip-syncs to it. A shot with no line yet needs its words typed first.
@@ -1376,7 +1389,9 @@ export class Productions {
   async sketch(id, { shotIds = null, redo = false, spend = null } = {}) {
     let p = this.get(id)
     const { images, editor, drawer } = await this.pictureModels('Sketches', p)
-    const todo = (sc) => sc.shots.filter((sh) => (shotIds ? shotIds.includes(sh.id) : redo || !(sh.sketch || sh.sketchSet)))
+    // one that may have been charged for although it failed is drawn again only when it is asked for by itself
+    const single = shotIds?.length === 1
+    const todo = (sc) => sc.shots.filter((sh) => (shotIds ? shotIds.includes(sh.id) : redo || !(sh.sketch || sh.sketchSet)) && (single || !inDoubt(sh.sketchError)))
     const placeOf = (sc) => p.locations.find((l) => l.name.toLowerCase() === (sc.location || '').toLowerCase())
     // the words the sketches use, in English (GitHub #118): one writer call for what isn't English and isn't kept yet
     const items = []
@@ -1398,11 +1413,13 @@ export class Productions {
       return loc && t ? { ...loc, name: t.texts[0] || loc.name, description: t.texts[1] } : loc
     }
     // a place with no photo gets one drawn first (it shows on Cast and places), or each sketch makes up its own room
+    const tried = new Set()
     if (editor)
       for (const sc of p.scenes) {
         const loc = placeOf(sc)
-        if (!loc || !todo(sc).length || loc.pictures.some((f) => fs.existsSync(f))) continue
-        const file = await this.drawPlace(images, drawer, p, enPlace(loc), sc, spend).catch(() => null)
+        if (!loc || tried.has(loc.id) || !todo(sc).length || loc.pictures.some((f) => fs.existsSync(f))) continue
+        tried.add(loc.id) // once, however many scenes are set there
+        const file = await this.drawPlace(images, drawer, p, enPlace(loc), sc, spend).catch((err) => void this.note(id, 'art', `“${loc.name}”的场景图没有画成，分镜先按文字画：${err.message}`))
         if (file) p = this.patch(id, (q) => (q.locations.find((l) => l.id === loc.id).pictures = [file]))
       }
     // so does everyone no character preset plays: one drawn face, kept in every sketch and shot of them
@@ -1410,7 +1427,7 @@ export class Productions {
     if (editor)
       for (const role of this.madeUpRoles(p, p.scenes.flatMap(todo))) {
         if (this.madeUp(p, role)?.face && fs.existsSync(this.madeUp(p, role).face)) continue
-        await this.drawFace(id, role, { spend }).catch(() => null)
+        await this.drawFace(id, role, { spend }).catch((err) => this.note(id, 'art', `${role}的形象图没有画成，分镜先按文字画：${err.message}`))
         p = this.get(id)
       }
     const made = []
@@ -1579,25 +1596,15 @@ export class Productions {
       const fam = st.families.find((x) => x.id === pick)
       if (!fam) throw new Error(`The film's picture model "${pick}" isn't one IV Studio knows. Pick another in the film's settings.`)
       if (!fam.ready || !fam.models.length) throw new Error(`中转站里没有 ${fam.label || pick}，而这部片子选了它来画图。请在片子的设置里换一个图片模型，或先在中转站上架。`)
-      return { images, editor: fam.edit ? fam : null, drawer: fam }
     }
-    const { editor, drawer } = autoPictureModels(st.families)
+    const { editor, drawer } = filmPictureModels(st.families, pick)
     if (!drawer) throw new Error('中转站里没有能用的图片模型。请先上架 Nano Banana、Seedream 或 GPT Image，再到设置里点“保存并刷新模型”。')
     return { images, editor, drawer }
   }
-  // Waits for a picture set (about 20 s) and returns its first file.
-  async picture(images, rec, what) {
-    for (const end = Date.now() + 600e3; Date.now() < end; await new Promise((r) => setTimeout(r, 2000))) {
-      const r = await images.get(rec.id)
-      if (r.files?.length) return r.files[0]
-      if (['error', 'cancelled'].includes(r.status)) throw new Error(r.error || `The ${what} failed.`)
-    }
-    throw new Error(`The ${what} took too long.`)
-  }
   // Draws the empty place in the film's frame and waits for it. Returns the picture file.
   async drawPlace(images, fam, p, loc, sc, spend = null) {
-    const rec = await images.create({ mode: 'generate', model: fam.models[0], prompt: placePrompt({ place: loc.name, time: sc.time, description: loc.description, look: p.look?.notes }), aspect: p.aspect, count: 1, spend, name: `${p.name} · ${loc.name}`, tag: `film:${p.id}` })
-    return this.picture(images, rec, 'place picture')
+    const rec = await images.create({ once: `film:${p.id}:place:${loc.id}`, mode: 'generate', model: fam.models[0], prompt: placePrompt({ place: loc.name, time: sc.time, description: loc.description, look: p.look?.notes }), aspect: p.aspect, count: 1, spend, name: `${p.name} · ${loc.name}`, tag: `film:${p.id}` })
+    return images.result(rec.id)
   }
   // Draws a face for someone no character preset plays (from their description, if the person gave one) and keeps
   // it on their cast entry ({ as, characterId: null, description, face }). again: a new face.
@@ -1611,8 +1618,8 @@ export class Productions {
     const src = [entry.description, entry.outfit].map((s) => String(s || '').trim())
     const kept = entry.sketchEn
     const en = kept?.key === createHash('sha1').update(JSON.stringify(src)).digest('hex').slice(0, 16) && kept.texts?.length === 2 ? kept.texts : src
-    const rec = await images.create({ mode: 'generate', model: drawer.models[0], prompt: facePrompt({ role: entry.as, description: en[0] || src[0], look: p.look?.notes, outfit: en[1] || src[1] }), aspect: '3:4', count: 1, spend, seed: again ? Math.floor(Math.random() * 1e9) : null, name: `${p.name} · ${entry.as}`, tag: `film:${p.id}` })
-    const face = await this.picture(images, rec, 'face')
+    const rec = await images.create({ once: `film:${id}:face:${entry.as}`, mode: 'generate', model: drawer.models[0], prompt: facePrompt({ role: entry.as, description: en[0] || src[0], look: p.look?.notes, outfit: en[1] || src[1] }), aspect: '3:4', count: 1, spend, seed: again ? Math.floor(Math.random() * 1e9) : null, name: `${p.name} · ${entry.as}`, tag: `film:${p.id}` })
+    const face = await images.result(rec.id)
     const q = this.patch(id, (x) => {
       const old = this.madeUp(x, role)
       if (old) old.face = face
@@ -1675,12 +1682,15 @@ export class Productions {
     const want = views.filter((v) => ANGLES[v])
     const made = await Promise.allSettled(
       want.map(async (view) => {
-        const rec = await images.create({ mode: 'edit', model: editor.models[0], prompt: ANGLES[view], refs: [photo], aspect: p.aspect, keepAspect: true, count: 1, spend, name: `${p.name} · ${loc.name} · ${view}`, tag: `film:${p.id}` })
-        return { view, file: await this.picture(images, rec, `${view} view`), from: photo }
+        const rec = await images.create({ once: `film:${id}:angle:${locationId}:${view}`, mode: 'edit', model: editor.models[0], prompt: ANGLES[view], refs: [photo], aspect: p.aspect, keepAspect: true, count: 1, spend, name: `${p.name} · ${loc.name} · ${view}`, tag: `film:${p.id}` })
+        return { view, file: await images.result(rec.id), from: photo }
       })
     )
     const angles = made.filter((x) => x.status === 'fulfilled').map((x) => x.value)
-    if (!angles.length) throw made[0]?.reason || new Error('No view was drawn.')
+    const bad = made.filter((x) => x.status === 'rejected').map((x) => x.reason)
+    const why = bad.find((e) => inDoubt(e.message)) || bad[0]
+    if (!angles.length) throw why || new Error('No view was drawn.')
+    if (why) this.note(id, 'art', `“${loc.name}”有 ${bad.length} 个角度没有画成：${why.message}`)
     const q = this.patch(id, (x) => {
       const l = x.locations.find((y) => y.id === locationId)
       l.angles = [...(l.angles || []).filter((a) => !angles.some((b) => b.view === a.view)), ...angles]
@@ -1738,7 +1748,7 @@ export class Productions {
     const mode = lineModeOf(p, sh)
     const sample = this.voiceSampleFor(p, sh)
     const warnings = [lineFitWarning(sh, seconds), mode === 'sample' && sample ? languageWarning(lineLanguage(sh.prompt), sample.language) : null].filter(Boolean)
-    return { seconds, spoken: spokenLength(sh), mode, sample: sample ? { name: sample.name, language: sample.language } : null, ...(mode === 'sample' && !sample ? { noSample: true } : {}), warnings }
+    return { seconds, spoken: spokenLength(sh), mode, own: !!this.voiceIdFor(p, sh), sample: sample ? { name: sample.name, language: sample.language } : null, ...(mode === 'sample' && !sample ? { noSample: true } : {}), warnings }
   }
   // A locked recording padded with quiet room tone to near the end of the shot (#121: a short line was said again in
   // the empty seconds after it). The padded copy sits beside the recording; the recording itself is untouched.
@@ -1909,7 +1919,11 @@ export class Productions {
   // Nothing is sent or spent here. shotIds: those shots (filming one again); else every shot of the scene (or the
   // film) with a prompt, nothing filmed and not already queued. A shot that can't go is held, saying why.
   // Returns { items, held: [{ shotId, label, why }] }.
-  async queuePaid(id, { sceneId = null, shotIds = null } = {}) {
+  // One at a time for a film: a second press (another tab, the assistant) finds the shots in the queue.
+  queuePaid(id, opts = {}) {
+    return inTurn(`film:${id}`, () => this.queueNow(id, opts))
+  }
+  async queueNow(id, { sceneId = null, shotIds = null }) {
     const queue = this.queue()
     if (!queue) throw new Error('The queue isn’t running, so shots can’t be lined up.')
     this.settleQueued(id)
@@ -1923,6 +1937,12 @@ export class Productions {
         const open = this.queuedState(sh)
         if (open && open.status === 'queued') {
           out.held.push({ shotId: sh.id, label, why: 'It is in the queue already.' })
+          continue
+        }
+        // one the relay may already have goes only when it is asked for by itself
+        const doubt = !shotIds && open && this.retryOf(sh)?.held
+        if (doubt) {
+          out.held.push({ shotId: sh.id, label, why: doubt })
           continue
         }
         if (shotIds && ['rendering', 'finishing'].includes(this.shotState(sh).status)) {
@@ -1958,13 +1978,13 @@ export class Productions {
     const it = this.queuedItem(sh)
     if (!it || ['sent', 'done'].includes(it.status)) return null
     if (['failed', 'unsure'].includes(it.status)) return { status: 'error', error: it.error || 'It didn’t run.', queue: it.status }
-    return { status: 'queued', queue: it.status, why: it.status === 'needs_ok' ? (it.error ? `Needs your OK again: ${it.error}` : 'Waiting for your OK') : it.status === 'sending' ? 'Starting…' : 'Waiting its turn' }
+    return { status: 'queued', queue: it.status, why: it.status === 'needs_ok' ? (it.error ? `需要你再确认一次：${it.error}` : 'Waiting for your OK') : it.status === 'sending' ? 'Starting…' : 'Waiting its turn' }
   }
   // Where each queued shot's run went: a started run's project becomes the shot's (its takes are the shot's takes), and
   // a run taken off the queue (or cancelled at the confirm) frees the shot to be filmed again.
   settleQueued(id) {
     const p = this.get(id)
-    if (!this.queue()) return p
+    if (!this.queue() || !this.engine) return p
     const changes = []
     for (const sc of p.scenes)
       for (const sh of sc.shots) {
@@ -1997,15 +2017,19 @@ export class Productions {
   }
 
   // ---------- Retry failed shots (GitHub #86) ----------
-  // Whether Retry failed shots would send a shot again: { jobId } when its newest run failed; { held: why } when it may
-  // have gone through (and been charged) all the same; null when nothing failed. st: the shot's state when the caller
-  // has it (view).
+  // Whether Retry failed shots would send a shot again: { jobId } when its newest run failed (null: it never got to be
+  // one); { held: why } when it may have gone through (and been charged) all the same; null when nothing failed. st: the
+  // shot's state when the caller has it (view).
   retryOf(sh, st = null) {
     const queued = this.queuedState(sh)
-    if (queued) return queued.status === 'error' ? { held: '这次请求可能已经送达中转站。请先到中转站查看有没有扣费，再从这个镜头里重新拍。' } : null
+    if (queued) {
+      if (queued.status !== 'error') return null
+      return queued.queue === 'unsure' || inDoubt(queued.error) ? { held: '这次请求可能已经送达中转站。请先到中转站后台查看有没有扣费，再从这个镜头里重新拍。' } : { jobId: null }
+    }
     if (!sh.projectId) return null
     st = st || this.shotState(sh)
-    return st.status === 'error' && st.previewsStatus === 'error' ? { jobId: st.previewsJob } : null
+    if (st.status !== 'error' || st.previewsStatus !== 'error') return null
+    return inDoubt(st.error) ? { held: '中转站可能已经收了这一单，积分也可能先扣着。请先让管理员到中转站后台核对，再从这个镜头里重新拍。' } : { jobId: st.previewsJob }
   }
   // Every failed shot of the scene (or, with no sceneId, the film) lined up again as the board stands now, waiting for
   // the window's OK like any other. Returns queuePaid's { items, held }.
@@ -2079,15 +2103,17 @@ export class Productions {
         if (sh.projectId)
           for (const j of studio.listJobs(sh.projectId))
             if (!DONE.includes(j.status)) await studio.refreshJob(j.id).catch(() => {})
-    await this.paidFinals(p)
-    this.crewTick(this.get(id))
-    this.directorTick(this.get(id))
+    if (this.engine) {
+      await this.paidFinals(p)
+      this.crewTick(this.get(id))
+      this.directorTick(this.get(id))
+    }
     // retry / retryHeld: whether Retry failed shots would send it again (retryOf)
     const stateOf = (sh) => {
       const queued = this.queuedState(sh)
       const st = queued || this.shotState(sh)
       const r = this.retryOf(sh, queued ? null : st)
-      return { ...st, ...(r?.jobId ? { retry: true } : r?.held ? { retryHeld: r.held } : {}), ...(!queued && st.status === 'ready' && !st.previewsJob ? { unsent: true } : {}) }
+      return { ...st, ...(r?.held ? { retryHeld: r.held } : r ? { retry: true } : {}), ...(!queued && st.status === 'ready' && !st.previewsJob ? { unsent: true } : {}) }
     }
     const scenes = p.scenes.map((sc) => ({ ...sc, shots: sc.shots.map((sh) => ({ ...sh, state: stateOf(sh), speech: this.speechOf(p, sh) })) }))
     const all = scenes.flatMap((s) => s.shots)
@@ -2100,6 +2126,7 @@ export class Productions {
       reviewing: p.scenes.flatMap((sc) => sc.shots).filter((sh) => this.reviewing.has(sh.id)).map((sh) => sh.id),
       editing: this.editing.get(id) || null,
       scenes,
+      unsaid: this.unsaid(p).length,
       totals: { shots: all.length, seconds: all.reduce((n, s) => n + s.seconds, 0), finished: count('finished'), pick: count('pick'), rendering: count('rendering') + count('finishing') + count('queued'), ready: count('ready'), draft: count('draft'), failed: all.filter((s) => s.state.retry).length, failedHeld: all.filter((s) => s.state.retryHeld).length, sketched: all.filter((s) => s.sketch).length, sketching: all.filter((s) => s.sketchSet && !s.sketch).length }
     }
   }
@@ -2146,8 +2173,8 @@ export class Productions {
       // each prop on its own, as a product photo
       for (const prop of p.props || []) {
         if (prop.pictures.some((f) => fs.existsSync(f))) continue
-        const rec = await images.create({ mode: 'generate', model: drawer.models[0], prompt: propPrompt({ name: prop.name, description: prop.description, look: p.look?.notes }), aspect: p.aspect, count: 1, spend, name: `${p.name} · ${prop.name}`, tag: `film:${p.id}` })
-        const file = await this.picture(images, rec, 'prop picture')
+        const rec = await images.create({ once: `film:${id}:prop:${prop.id}`, mode: 'generate', model: drawer.models[0], prompt: propPrompt({ name: prop.name, description: prop.description, look: p.look?.notes }), aspect: p.aspect, count: 1, spend, name: `${p.name} · ${prop.name}`, tag: `film:${p.id}` })
+        const file = await images.result(rec.id)
         p = this.patch(id, (q) => (q.props.find((x) => x.id === prop.id).pictures = [file]))
         made.props++
       }
@@ -2916,13 +2943,20 @@ export class Productions {
   }
 
   // ---------- the animatic ----------
+  // The lines that can be said in their character's voice and haven't been: [{ shotId }]
+  unsaid(p) {
+    return p.scenes.flatMap((sc) => sc.shots.filter((sh) => sh.line && !sh.voiceLine && !inDoubt(sh.voiceError) && this.voiceIdFor(p, sh)).map((sh) => ({ shotId: sh.id })))
+  }
   // The storyboard played as a film before anything is filmed: each sketch held for its shot's length with a slow
-  // push-in, the shot's line in its voice where it has one (said first with voice, when the voice engine is set up),
-  // and the words on screen. A shot with no sketch shows its action on a dark card. Saved in the app data's
-  // productions\animatics and kept on the production as animatic { file, seconds, shots, at }.
-  async animatic(id, { voice = false } = {}) {
+  // push-in, the shot's line in its voice where it has one (voice: said first, agreed in the window, but not one that may
+  // have been charged for although it failed), and the words on screen. A shot with no sketch shows its action on a dark
+  // card. Saved in the app data's productions\animatics and kept on the production as animatic { file, seconds, shots, at }.
+  async animatic(id, { voice = false, spend } = {}) {
     if (!this.edits?.ffmpeg) throw new Error('The animatic needs IV Studio on this PC.')
-    if (voice) for (const sc of this.get(id).scenes) for (const sh of sc.shots) if (sh.line && !sh.voiceLine) await this.speak(id, sh.id).catch(() => {})
+    if (voice) {
+      needsYes(spend)
+      for (const { shotId } of this.unsaid(this.get(id))) await this.speak(id, shotId, { spend }).catch(() => {})
+    }
     const p = this.get(id)
     const plan = animaticPlan(p.scenes)
     if (!plan.length) throw new Error('Plan the storyboard first.')

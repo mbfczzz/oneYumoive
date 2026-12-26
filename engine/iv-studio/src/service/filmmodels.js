@@ -12,7 +12,7 @@ export const PAYERS = { fal: '中转站' }
 // the routes each model has (renderer/providers.js MODELS)
 export const ROUTES = { seedance: ['fal'], happywan: ['fal'] }
 // the length each model makes, in seconds; a film shot is 1-15 s today
-export const LENGTH = { seedance: [4, 30], happywan: [2, 45], kling45: [3, 45] }
+export const LENGTH = { seedance: [4, 30], happywan: [4, 45], kling45: [4, 45] }
 
 // A rough price a second for one take, in dollars. The exact price is quoted when the shot is filmed (the queue's
 // confirm); these are "about": Seedance at 720p, HappyWan at 720p.

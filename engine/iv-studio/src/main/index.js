@@ -261,7 +261,7 @@ const resume = () => {
     const file = path.join(studio.dataDir, 'jobs', n)
     if (Date.now() - fs.statSync(file).mtimeMs > 3 * 864e5) continue
     const j = JSON.parse(fs.readFileSync(file, 'utf8'))
-    if (['queued', 'running'].includes(j.status) && j.plan?.takes?.some((t) => t.requestId)) pending.add(j.id)
+    if (['queued', 'running'].includes(j.status) && j.plan?.takes?.some((t) => t.requestId || t.order)) pending.add(j.id)
   } catch {}
 }
 setTimeout(resume, 5000)
@@ -512,7 +512,7 @@ app.whenReady().then(() => {
   }
   handle('settings:get', () => publicSettings(readSettings(BASE)))
   // The relay's text model, put here by the site's settings (server/src/relay.rs sync)
-  handle('settings:setText', ({ model = '', vision = false } = {}) => publicSettings(writeSettings({ textModel: String(model), textVision: !!vision }, BASE)))
+  handle('settings:setText', ({ model = '', vision = false, room = 0 } = {}) => publicSettings(writeSettings({ textModel: String(model), textVision: !!vision, textRoom: Number(room) || 0 }, BASE)))
   // The engine's pass to the relay bridge, put here by the server. '' removes it.
   handle('settings:setFalKey', (key) => {
     const k = String(key || '').trim()
@@ -551,7 +551,7 @@ app.whenReady().then(() => {
   handle('voices:update', (id, patch) => voices.update(id, patch))
   handle('voices:delete', (id) => {
     const r = voices.delete(id)
-    studio.saveCharacters(studio.characters().map((c) => (c.voiceId === id ? { ...c, voiceId: null } : c)))
+    studio.saveCharacters((all) => all.map((c) => (c.voiceId === id ? { ...c, voiceId: null } : c)))
     return r
   })
   handle('voices:speak', (opts) => voices.speak(opts))
@@ -575,7 +575,6 @@ app.whenReady().then(() => {
   handle('music:list', () => music.list())
   handle('music:get', (id) => music.get(id))
   handle('music:rename', (id, name) => music.rename(id, name))
-  handle('music:cancel', (id) => music.cancel(id))
   handle('music:delete', (id) => music.delete(id))
   // A file onto the end of a track of an edit (A1 for music and lines, A2 for sound effects, V1 for video); no edit
   // id makes a new edit.
@@ -603,7 +602,6 @@ app.whenReady().then(() => {
   })
   handle('sounds:list', () => sounds.list())
   handle('sounds:rename', (id, name) => sounds.rename(id, name))
-  handle('sounds:cancel', (id) => sounds.cancel(id))
   handle('sounds:delete', (id) => sounds.delete(id))
   handle('sounds:toEdit', async (id, take = 0, editId = null) => {
     const s = await sounds.get(id)
@@ -678,6 +676,8 @@ app.whenReady().then(() => {
   for (const s of sounds.all()) if (s.place && !s.place.landed && !s.place.error) watchLanding(s.id)
   // ---------- Create -> Image: pictures from the relay's picture models ----------
   images = new Images({ studio, dataDir: DATA })
+  // what was still being made when the site last closed is taken up at once, not when its page is next opened
+  for (const made of [images, music, sounds]) void made.list().catch(() => {})
   handle('images:status', () => images.status())
   handle('images:create', async (opts) => {
     return images.create(opts)
@@ -1058,7 +1058,7 @@ app.whenReady().then(() => {
   handle('settings:set', (patch) => {
     const safe = { ...(patch || {}) }
     // keys have their own call (settings:setFalKey), Incognito its own switch, and the site's settings pick the text model
-    for (const k of ['falKey', 'textModel', 'textVision', 'incognito', 'incognitoTicket']) delete safe[k]
+    for (const k of ['falKey', 'textModel', 'textVision', 'textRoom', 'incognito', 'incognitoTicket']) delete safe[k]
     // the Incognito guard's settings change only through its own calls (guard:setOptions, guard:setPin ...)
     for (const k of GUARD_KEYS) delete safe[k]
     if ('textSize' in safe && !(safe.textSize in TEXT_SIZES)) delete safe.textSize
@@ -1212,9 +1212,9 @@ app.whenReady().then(() => {
   catalog = new CharacterCatalog({ studio, voices, resourcesDir: resourcesDir(path.join(app.getAppPath(), 'resources')) })
   handle('characters:catalog', () => catalog.list())
   handle('characters:install', (id) => catalog.install(id, (cid, p) => send('characters:progress', { id: cid, progress: p })))
-  handle('characters:save', (list) => studio.saveCharacters(list))
   // the character bible (bible.js): one character's changes, its pictures (copied into the data folder)
   handle('characters:saveOne', (patch) => studio.saveCharacter(patch))
+  handle('characters:delete', (id) => studio.deleteCharacter(id))
   handle('characters:addPictures', ({ id, files, role }) => studio.addCharacterPictures(id, files, role || null))
   handle('characters:removePicture', ({ id, pictureId }) => studio.removeCharacterPicture(id, pictureId))
   handle('projects:list', () =>
@@ -1326,7 +1326,8 @@ app.whenReady().then(() => {
     return out
   })
   handle('projects:delete', (id) => studio.deleteProject(id))
-  handle('render:plan', (request, finish) => studio.planRender(request, finish))
+  // the plan follows what the relay's model takes, so that is read first (kept for half a minute)
+  handle('render:plan', async (request, finish) => (await relayTools(), studio.planRender(request, finish)))
   handle('render:planFinish', (jobId, finish) => studio.planFinishJob(jobId, finish))
   // Take ranking: after a previews run finishes, and when asked; picks teach it
   ranker = new Ranker({ studio: () => studio, ffmpeg: edits.ffmpeg, dataDir: DATA })
@@ -1350,7 +1351,8 @@ app.whenReady().then(() => {
     try {
       return watched(await studio.generatePreviews({ projectId: project.id, mode: 'frames', prompt, seconds, aspect, spend, media: pictures.map((file) => ({ kind: 'picture', file })) }))
     } catch (err) {
-      studio.deleteProject(project.id)
+      // one that may have been charged for stays in the list, saying so
+      if (!err.job) studio.deleteProject(project.id)
       throw err
     }
   })
@@ -1395,8 +1397,8 @@ app.whenReady().then(() => {
   let queueTicking = false
   const runQueue = new Queue({
     dir: path.join(DATA, 'queue'),
-    start: async (input) => {
-      const job = await studio.generatePreviews(input)
+    start: async (input, onJob) => {
+      const job = await studio.generatePreviews({ ...input, onJob })
       pending.add(job.id)
       // the window follows it like any render (RenderHub.jsx), without a pop-up for each
       send('runqueue:started', job)
@@ -1404,7 +1406,14 @@ app.whenReady().then(() => {
     },
     // the pump keeps every started run fresh; the queue only reads where each one stands
     refresh: async (id) => studio.getJob(id),
-    onChange: (items) => send('runqueue:update', { items, lanes: runQueue.lanes() })
+    onChange: (items) => send('runqueue:update', { items, lanes: runQueue.lanes() }),
+    settle: () => {
+      for (const [all, one] of [[productions, (p) => productions.settleQueued(p.id)], [musicVideos, (m) => musicVideos.settleQueued(m.id)]])
+        for (const x of all.list())
+          try {
+            one(x)
+          } catch {} // one that can't be read isn't a reason to keep the others waiting
+    }
   })
   queueRef.q = runQueue
   // Select, then Delete (the Library, Shots, Create → Image's pictures and a shot's runs): bulkdelete.js plans it (what
@@ -1475,11 +1484,8 @@ app.whenReady().then(() => {
   handle('runqueue:move', (id, by) => (runQueue.move(id, by), queueState()))
   // the relay's key fixed or its balance topped up: what was held may start again
   handle('runqueue:resume', () => (runQueue.resume(), tickQueue().catch(() => {}), queueState()))
-  // finished, failed and not-sure runs off the list (their shots stay)
-  handle('runqueue:clear', () => {
-    for (const it of runQueue.list()) if (['done', 'failed', 'unsure'].includes(it.status)) runQueue.remove(it.id)
-    return queueState()
-  })
+  // finished and failed runs off the list (their shots stay)
+  handle('runqueue:clear', () => (runQueue.clear(), queueState()))
   handle('render:finish', async (opts) => {
     const job = await studio.finishCandidate(opts)
     pending.add(job.id)
@@ -1542,15 +1548,15 @@ app.whenReady().then(() => {
   })
 
   // work this process is doing itself, which a restart would stop
-  const busy = () => (edits.exports.size ? ['an edit is exporting'] : [])
+  const busy = () => (edits.exports.size ? ['剪辑正在导出'] : [])
   busyNow = busy
 
   // ---------- Incognito ----------
   // Switching restarts the app into the other set of data (see BASE / DATA). 
   const switchIncognito = async (on) => {
     if (!!on === INCOGNITO) return { on: INCOGNITO }
-    const waits = [...busy(), pending.size && 'a render is running'].filter(Boolean)
-    if (waits.length) throw new Error(`Switch when it's done: ${waits.join(' and ')}.`)
+    const waits = [...busy(), pending.size && '还有画面正在生成'].filter(Boolean)
+    if (waits.length) throw new Error(`${waits.join('，')}，等它做完再切换。`)
     // Into Incognito: a one-use ticket that only this restart carries (startIncognito). Out of it: a plain restart.
     const ticket = on ? newIncognitoTicket() : null
     writeSettings({ incognito: !!on, incognitoTicket: ticket, incognitoOpen: null }, BASE)
