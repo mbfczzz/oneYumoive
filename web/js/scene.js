@@ -172,7 +172,7 @@ export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, 
     (i) => (wide ? orbit(i) : ring(i, [0.17, -0.05], 0, -1.7, -4, R * 1.02, 0.98))
   ]
   // 每一幕的镜头：对焦距离（相对镜头到舞台中心）、光圈、清晰范围
-  const LENS = [[1.2, 0.4, 0.2], [-1.1, 0.26, 0.17], [-0.2, 0.2, 0.3], [0.6, 0.42, 0.10], [-2, 0, 1], [-2, 0.26, 0.2]]
+  const LENS = [[1.2, 0.4, 0.2], [-1.1, 0.26, 0.17], [-0.2, 0.2, 0.3], [0.6, 0.42, 0.10], [-2, 0, 1], [-2, 0.075, 0.42]]
   // INNER：这一幕里画面的背面也亮着（首页那一圈，远处那半圈是从里面看过去的）
   const FOG = [0.25, 0.13, 0.1, 0.11, 0.1, 0.12], FILM = [0, 0, 1, 0, 0, 0], MIRROR = [0, 1, 0, 0, 0, 0], INNER = [0, 0, 0, 0, 0, 1], order = [...Array(N).keys()], pos = Array.from({ length: N }, () => ({}))
   let cur = at(), raf = 0, last = 0, t0 = 0, vel = 0, mx = 0, my = 0, sx = 0, sy = 0, shown = true, low = soft ? 3 : calm ? 1 : 0, slow = 0, seen = 0, prev = 0, dirty = false
