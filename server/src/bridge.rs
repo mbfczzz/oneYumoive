@@ -42,6 +42,11 @@ pub fn body(model: &Value, ep: &str, i: &Value) -> Result<(&'static str, Value, 
     if !auto && let Some(r) = if first.is_empty() || !listed { Some(ratio) } else { near } { b["ratio"] = json!(r) }
     if let (Some(f), Some(l)) = (first.first(), last.first()) { b["mode"] = json!("first_last_frame"); b["image_urls"] = json!([f, l]) } else if let Some(f) = first.first() { b["mode"] = json!("image_to_video"); b["image_url"] = json!(f) }
     else if !(pics.is_empty() && clips.is_empty() && sounds.is_empty()) { b["mode"] = json!("multi_ref"); if i["task"] == "extension" { b["prompt"] = json!(format!("接着 @视频1 的最后一帧往下拍，人物、光线和运动保持连续。{}", s(i, "prompt"))); } for (k, l) in [("image_urls", pics), ("video_urls", clips), ("audio_urls", sounds)] { if !l.is_empty() { b[k] = json!(l) } } } else { b["mode"] = json!("text_to_video") }
+    // 目录里写了这个模型会哪几种拍法的，照着核对
+    let can: Vec<&str> = model["params_schema"]["modes"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect(); let has = |k: &str| can.is_empty() || can.contains(&k);
+    if s(&b, "mode") == "image_to_video" && !has("i2v") && has("keyframe") { let f = b["image_url"].take(); b.as_object_mut().unwrap().remove("image_url"); b["mode"] = json!("first_last_frame"); b["image_urls"] = json!([f.clone(), f]) }
+    let (need, what) = match s(&b, "mode") { "image_to_video" => ("i2v", "从一张图拍起"), "first_last_frame" => ("keyframe", "用首帧和尾帧拍"), "multi_ref" => ("omni_ref", "照着参考图、参考视频拍"), _ => ("t2v", "只凭文字拍") };
+    if !has(need) { return Err(format!("中转站里的 {} 不能{what}。请换一个模型，或者换一种拍法。", model["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(s(model, "id")))) }
     Ok(("/openapi/v1/generations", b, 1))
 }
 /// 改一段现成的视频；放大和补帧
@@ -171,6 +176,14 @@ mod tests {
         assert_eq!(body(&json!({"id": "rh-upscale", "modality": "upscale"}), UPSCALE, &json!({"video_url": "v", "resolution": "4k", "output_fps": "2x"})).unwrap(), ("/v1/video/upscale", json!({"model": "rh-upscale", "video": "v", "target_resolution": "4k", "output_fps": "2x"}), 1));
         assert_eq!(audio("m", &json!({"mode": "video_translation", "video_url": "v", "target_language": "en"})), json!({"model": "m", "mode": "video_translation", "video_file_1": "v", "target_language": "en"}));
         let e = body(&json!({"id": "happywan", "modality": "video"}), "alibaba/happy-wan/x", &json!({"video_urls": ["v"], "prompt": "p", "task": "extension"})).unwrap().1; assert_eq!((&e["mode"], &e["extras"]), (&json!("multi_ref"), &Value::Null)); assert!(e["prompt"].as_str().unwrap().starts_with("接着 @视频1 的最后一帧往下拍"));
+    }
+    /// 模型不会的拍法当场说，不发出去；只是不收单张首帧的，首尾用同一张
+    #[test] fn a_way_the_model_cannot_film_is_said_at_once() {
+        let cheap = json!({"id": "seedance-2.5-S10", "name": "Sd 2.5 特价2", "modality": "video", "params_schema": {"modes": ["t2v", "omni_ref"]}}); let e = |i: Value| body(&cheap, "bytedance/seedance/x", &i);
+        assert!(e(json!({"prompt": "p", "image_url": "a"})).unwrap_err().contains("Sd 2.5 特价2 不能从一张图拍起")); assert!(e(json!({"prompt": "p", "start_image_url": "a", "end_image_url": "b"})).unwrap_err().contains("不能用首帧和尾帧拍")); assert_eq!(e(json!({"prompt": "p"})).unwrap().1["mode"], "text_to_video"); assert_eq!(e(json!({"prompt": "p", "image_urls": ["a"]})).unwrap().1["mode"], "multi_ref");
+        let two = json!({"id": "m", "modality": "video", "params_schema": {"modes": ["t2v", "keyframe"]}}); let b = body(&two, "x", &json!({"prompt": "p", "image_url": "a"})).unwrap().1; assert_eq!((&b["mode"], &b["image_urls"], &b["image_url"]), (&json!("first_last_frame"), &json!(["a", "a"]), &Value::Null));
+        // 目录里没写会哪几种的，照旧不拦
+        assert_eq!(body(&json!({"id": "m", "modality": "video"}), "x", &json!({"prompt": "p", "image_url": "a"})).unwrap().1["mode"], "image_to_video");
     }
     #[test] fn translates_studio_requests() {
         let v = json!({"id": "happywan", "modality": "video"}); let b = |e: &str, i: Value| body(&v, e, &i).map(|x| x.1);

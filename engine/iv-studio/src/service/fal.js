@@ -28,7 +28,10 @@ function problem(status, body) {
   const detail = typeof d === 'string' ? d : Array.isArray(d) ? d.map((x) => x?.msg || x?.message).filter(Boolean).join('; ') : typeof body?.message === 'string' ? body.message : typeof body?.error === 'string' ? body.error : ''
   const say = (code, message) => Object.assign(new Error(message), { code })
   if (status === 401) return say('bad_key', '主站没有认出这次请求，请重启后再试。')
-  if (status === 402 || (status === 403 && /balance|credit|billing|payment|locked|积分|余额/i.test(detail))) return say('no_credit', detail || '中转站的积分不够，请充值后再试。')
+  // The site's bridge says these with 422 or 403 and its own words. Nothing was started: the queue holds what is waiting and says why,
+  // instead of sending every shot to be turned down one after another.
+  if (status === 402 || (status === 403 && /balance|credit|billing|payment|locked|积分|余额/i.test(detail)) || ((status === 422 || status === 400) && /余额不足|积分不够|积分不足/.test(detail))) return say('no_credit', detail || '中转站的积分不够，请充值后再试。')
+  if (status === 403 && /没有接入中转站/.test(detail)) return say('no_key', detail)
   if (status === 403) return say('model_unavailable', detail || '中转站不允许使用这个模型。')
   if (status === 404) return say('not_found', detail || '中转站里没有这个模型或这次请求。')
   if (status === 422 || status === 400) return say('bad_input', detail || '中转站没有接受这次请求。')

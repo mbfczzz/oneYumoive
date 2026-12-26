@@ -240,7 +240,8 @@ pub async fn del_user(Admin(me): Admin, State(a): State<S>, axum::extract::Path(
     let list: Vec<String> = { let db = a.db(); if db.query_row("SELECT 1 FROM users WHERE id=?", [&id], |_| Ok(())).optional()?.is_none() { return Err(gone()) } let mut q = db.prepare("SELECT id FROM projects WHERE owner=?")?; q.query_map([&id], |r| r.get(0))?.collect::<std::result::Result<_, _>>()? };
     busy(&a, "SELECT count(*) FROM segments s JOIN jobs j ON j.id=s.job WHERE j.user=? AND s.status IN ('queued','submitting','running','unknown')", &id)?; busy(&a, "SELECT count(*) FROM calls WHERE user=? AND status='running' AND kind IN ('voice','music','fx')", &id)?; busy(&a, "SELECT count(*) FROM exports WHERE user=? AND status IN ('queued','running')", &id)?;
     for p in &list { purge(&a, &id, p)? }
-    { let mut db = a.db(); let tx = db.transaction()?; for q in ["DELETE FROM ledger WHERE user=?", "DELETE FROM quotes WHERE user=?", "DELETE FROM calls WHERE user=?", "DELETE FROM users WHERE id=?"] { tx.execute(q, [&id])?; } tx.commit()?; } a.did_to(&me, &id, "删除用户", format!("{name}，连同 {} 部影片", list.len()));
+    let left: Vec<(String, String)> = { let mut db = a.db(); let tx = db.transaction()?; let left = { let mut q = tx.prepare("SELECT id,ext FROM assets WHERE owner=?")?; q.query_map([&id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()? }; for q in ["DELETE FROM assets WHERE owner=?", "DELETE FROM ledger WHERE user=?", "DELETE FROM quotes WHERE user=?", "DELETE FROM calls WHERE user=?", "DELETE FROM users WHERE id=?"] { tx.execute(q, [&id])?; } tx.commit()?; left };
+    for (x, e) in left { crate::media::drop_thumbs(&a, &x); let _ = std::fs::remove_file(a.dir.join("assets").join(format!("{x}.{e}"))); } /* 不挂在哪部影片上的素材也是他的 */ a.did_to(&me, &id, "删除用户", format!("{name}，连同 {} 部影片", list.len()));
     let _ = tokio::spawn(crate::engine::mate_forget(a.clone(), id)).await; Ok(Json(json!({"ok": true})))
 }
 fn busy(a: &App, q: &str, id: &str) -> R<()> { if a.db().query_row(q, [id], |r| r.get::<_, i64>(0))? > 0 { Err(bad("还有镜头、声音或成片正在生成，等它做完再删。")) } else { Ok(()) } }
@@ -251,7 +252,8 @@ pub fn purge(a: &App, owner: &str, id: &str) -> R<()> {
         let mut db = a.db(); let tx = db.transaction()?;
         if tx.query_row("SELECT 1 FROM projects WHERE id=? AND owner=?", [id, owner], |_| Ok(())).optional()?.is_none() { return Err(gone()) }
         let others: Vec<String> = { let mut q = tx.prepare("SELECT doc FROM projects WHERE owner=? AND id<>? UNION ALL SELECT v.doc FROM versions v JOIN projects p ON p.id=v.project WHERE p.owner=?1 AND p.id<>?2")?; q.query_map([owner, id], |r| r.get(0))?.collect::<std::result::Result<_, _>>()? };
-        let all: Vec<(String, String)> = { let mut q = tx.prepare("SELECT id,ext FROM assets WHERE owner=? AND project=?")?; q.query_map([owner, id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()? };
+        // 连同记在早先删掉的影片名下、当时因为这一部还在用才留下的素材
+        let all: Vec<(String, String)> = { let mut q = tx.prepare("SELECT id,ext FROM assets WHERE owner=?1 AND (project=?2 OR project NOT IN (SELECT id FROM projects))")?; q.query_map([owner, id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()? };
         let files: Vec<String> = all.into_iter().filter(|(x, _)| !others.iter().any(|d| d.contains(x))).map(|(x, e)| { tx.execute("DELETE FROM assets WHERE id=?", [&x])?; Ok(format!("{x}.{e}")) }).collect::<R<_>>()?;
         let dirs: Vec<String> = { let mut q = tx.prepare("SELECT id FROM exports WHERE project=?")?; q.query_map([id], |r| r.get(0))?.collect::<std::result::Result<_, _>>()? };
         for q in ["DELETE FROM wire WHERE key IN (SELECT s.id FROM segments s JOIN jobs j ON j.id=s.job WHERE j.project=?1 UNION ALL SELECT id FROM calls WHERE project=?1) OR task IN (SELECT s.external FROM segments s JOIN jobs j ON j.id=s.job WHERE j.project=?1 AND s.external<>'')", "DELETE FROM segments WHERE job IN (SELECT id FROM jobs WHERE project=?)", "DELETE FROM jobs WHERE project=?", "DELETE FROM quotes WHERE project=?", "DELETE FROM calls WHERE project=?", "DELETE FROM shares WHERE export IN (SELECT id FROM exports WHERE project=?)", "DELETE FROM exports WHERE project=?", "DELETE FROM versions WHERE project=?", "DELETE FROM snapshots WHERE project=?", "DELETE FROM projects WHERE id=?"] { tx.execute(q, [id])?; }
@@ -279,7 +281,8 @@ pub async fn grant(Admin(me): Admin, State(a): State<S>, axum::extract::Path(id)
 pub async fn ledger(u: User, State(a): State<S>, axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> R {
     let before = q.get("before").and_then(|x| x.parse().ok()).unwrap_or(i64::MAX); let db = a.db(); let mut s = db.prepare("SELECT id,delta,reason,ref,at FROM ledger WHERE user=? AND id<? ORDER BY id DESC LIMIT 41")?;
     let mut v: Vec<Value> = s.query_map(params![u.id, before], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "delta": r.get::<_, i64>(1)?, "reason": r.get::<_, String>(2)?, "ref": r.get::<_, String>(3)?, "at": r.get::<_, i64>(4)?})))?.collect::<std::result::Result<_, _>>()?;
-    let more = v.len() > 40; v.truncate(40); let (got, used): (i64, i64) = db.query_row("SELECT coalesce(sum(max(delta,0)),0),coalesce(sum(max(-delta,0)),0) FROM ledger WHERE user=?", [&u.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    // 用掉的 = 扣的减去退回的；拿到的 = 开户送的和管理员调的。退回的那一笔两边都不算，和后台一个口径
+    let more = v.len() > 40; v.truncate(40); let (got, used): (i64, i64) = db.query_row(&format!("SELECT coalesce(sum(CASE WHEN {0} THEN 0 ELSE delta END),0),coalesce(-sum(CASE WHEN {0} THEN delta ELSE 0 END),0) FROM ledger WHERE user=?", crate::admin::SPENT), [&u.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(Json(json!({"points": u.points, "items": v, "more": more, "got": got, "used": used})))
 }
 
@@ -369,13 +372,15 @@ pub(crate) mod tests {
         let mut h = HeaderMap::new(); h.insert("x-yy", "1".parse().unwrap()); let r = login(State(a.clone()), h.clone(), Json(json!({"name": "b", "password": "12345678"}))).await.unwrap();
         let mut c = HeaderMap::new(); c.insert(header::COOKIE, r.headers()[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().parse().unwrap()); assert!(who(&a, &c).is_some());
         edit_user(boss().0, State(a.clone()), p(&id), Json(json!({"off": true}))).await.map(|_| ()).unwrap(); assert!(who(&a, &c).is_none()); assert_eq!(login(State(a.clone()), h, Json(json!({"name": "b", "password": "12345678"}))).await.unwrap_err().0, StatusCode::FORBIDDEN);
-        new_project(&a.db(), &id, &Doc::blank()).unwrap(); del_user(boss(), State(a.clone()), p(&id)).await.map(|_| ()).unwrap();
-        for t in ["projects", "snapshots"] { assert_eq!(a.db().query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).unwrap(), 0) } std::fs::remove_dir_all(d).unwrap();
+        new_project(&a.db(), &id, &Doc::blank()).unwrap(); std::fs::write(d.join("assets/ast_left.png"), "x").unwrap(); a.db().execute("INSERT INTO assets VALUES('ast_left',?,'prj_gone','image','n','png',1,'{}',0)", [&id]).unwrap(); del_user(boss(), State(a.clone()), p(&id)).await.map(|_| ()).unwrap(); assert!(!d.join("assets/ast_left.png").exists());
+        for t in ["projects", "snapshots", "assets"] { assert_eq!(a.db().query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).unwrap(), 0) } std::fs::remove_dir_all(d).unwrap();
     }
     #[test] fn purge_keeps_shared_files() {
-        let (a, d) = app(); let id = create_user(&a, "a", "12345678", true, true).unwrap(); let p = new_project(&a.db(), &id, &Doc::blank()).unwrap(); let mut two = Doc::blank(); two.audio.music = "ast_keep".into(); new_project(&a.db(), &id, &two).unwrap();
+        let (a, d) = app(); let id = create_user(&a, "a", "12345678", true, true).unwrap(); let p = new_project(&a.db(), &id, &Doc::blank()).unwrap(); let mut two = Doc::blank(); two.audio.music = "ast_keep".into(); let p2 = new_project(&a.db(), &id, &two).unwrap();
         for x in ["ast_keep", "ast_drop"] { std::fs::write(d.join("assets").join(format!("{x}.png")), "x").unwrap(); a.db().execute("INSERT INTO assets VALUES(?,?,?,'image','n','png',1,'{}',0)", [x, &id, &p.id]).unwrap(); }
-        assert!(purge(&a, "usr_other", &p.id).is_err()); purge(&a, &id, &p.id).unwrap(); assert!(d.join("assets/ast_keep.png").exists()); assert!(!d.join("assets/ast_drop.png").exists()); assert!(project_in(&a.db(), &id, &p.id).unwrap().is_none()); std::fs::remove_dir_all(d).unwrap();
+        assert!(purge(&a, "usr_other", &p.id).is_err()); purge(&a, &id, &p.id).unwrap(); assert!(d.join("assets/ast_keep.png").exists()); assert!(!d.join("assets/ast_drop.png").exists()); assert!(project_in(&a.db(), &id, &p.id).unwrap().is_none());
+        // 最后一部还用着它的影片也删了：这张素材跟着删干净，不留在服务器上
+        purge(&a, &id, &p2.id).unwrap(); assert!(!d.join("assets/ast_keep.png").exists()); assert_eq!(a.db().query_row("SELECT count(*) FROM assets", [], |r| r.get::<_, i64>(0)).unwrap(), 0); std::fs::remove_dir_all(d).unwrap();
     }
     /// 正在做声音的影片和它的主人删不掉：删了的话，做好的没有地方放，点数也退不回去
     #[tokio::test] async fn nothing_is_deleted_while_a_sound_is_being_made() {

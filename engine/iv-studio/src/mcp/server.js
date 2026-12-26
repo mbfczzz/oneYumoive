@@ -46,12 +46,12 @@ import { Voices } from '../service/voices'
 import { monoDecoder, Music } from '../service/music'
 import { SOUND_KINDS, SOUND_LIMITS, Sounds } from '../service/sounds'
 import { landPlaced } from '../service/soundhere'
-import { picturePoints } from '../service/imagerefs'
+import { filmPicturePoints, picturePoints } from '../service/imagerefs'
 import { IMAGE_ASPECTS, Images } from '../service/images'
 import { inChinese, ROLES, showFor } from '../service/bible'
 import { LENGTH } from '../service/filmmodels'
 import { inDoubt } from '../service/failures'
-import { editPoints, editPrompt, filmModel, filmPoints, lengthsOf, NO_FILM, pointsWords, relayTools, VIDEO_EDITS } from '../service/relaytools'
+import { editPoints, editPrompt, filmModel, filmPoints, lengthsOf, NO_FILM, pointsWords, relayTools, upscalePoints, VIDEO_EDITS } from '../service/relaytools'
 
 // Settings in BASE; what's made in DATA (BASE/incognito while the app is in Incognito; see contentDir).
 const LOCATION = dataLocation()
@@ -751,10 +751,14 @@ paid('change_video', `Change a video that exists, keeping the rest of it as it i
 paid('enlarge_video', 'Make a video larger and cleaner: 1080p, 2k or 4k.', { file: z.string().describe('Absolute path of the video'), tier: z.enum(['1080p', '2k', '4k']).default('1080p') }, async ({ file, tier }) => {
   const tools = await relayTools({ fresh: true })
   if (!tools.upscale.ready) throw new Error(tools.upscale.detail)
+  // the card must name what is bought: a size the relay doesn't have is said here, not quietly swapped for another, and the price is on it
+  if (tools.upscale.tiers?.length && !tools.upscale.tiers.includes(tier)) throw new Error(`中转站的放大模型没有 ${tier} 这一档，能选的是 ${tools.upscale.tiers.join('、')}。`)
   const info = await edits.probe(file)
-  return cost(`把一段 ${Math.round(info.duration * 10) / 10} 秒的视频放大到 ${tier}`, null)
+  return cost(`把一段 ${Math.round(info.duration * 10) / 10} 秒的视频放大到 ${tier}`, upscalePoints(tools.upscale, tier, info.duration))
 }, ({ file, tier }, spend) => studio.relayVideo({ tool: 'upscale', file, tier, label: '放大', spend }))
 tool('list_image_models', "The relay's picture models: id, sizes, whether each edits pictures, and points a picture.", {}, async () => ({ items: (await images.status()).families.map((f) => ({ id: f.id, label: f.label, ready: f.ready, edits: !!f.edit, points: f.points ?? null, models: f.models })) }))
+// What one picture of a film costs, by the picture model the film uses; null when the relay publishes no price
+const filmPictureEach = async (p) => { try { const { editor, drawer } = await films.pictureModels('Sketches', p); return filmPicturePoints(editor || drawer) } catch { return null } }
 const pictureModel = async (model, edit) => {
   const { families } = await images.status()
   const fits = families.filter((f) => f.ready && f.models?.length && (!edit || f.edit))
@@ -797,12 +801,15 @@ paid('speak_line', 'Say a line in a saved voice (list_voices). control: how it i
   const { seed, engine, ...line } = await voices.speak({ ...a, spend })
   return line
 })
-paid('sketch_film_shots', `Draw a storyboard still for each shot of a film without one (or shotIds, or every shot with redo). A shot's faces and its place's picture are kept when the picture model can edit. ${LIVE_FILM}`, { filmId: z.string(), shotIds: z.array(z.string()).optional(), redo: z.boolean().default(false) }, ({ filmId, shotIds, redo }) => {
-  const shots = films.get(filmId).scenes.flatMap((s) => s.shots).filter((s) => (shotIds ? shotIds.includes(s.id) : redo || !s.sketch))
+paid('sketch_film_shots', `Draw a storyboard still for each shot of a film without one (or shotIds, or every shot with redo). A shot's faces and its place's picture are kept when the picture model can edit. ${LIVE_FILM}`, { filmId: z.string(), shotIds: z.array(z.string()).optional(), redo: z.boolean().default(false) }, async ({ filmId, shotIds, redo }) => {
+  const p = films.get(filmId)
+  const shots = p.scenes.flatMap((s) => s.shots).filter((s) => (shotIds ? shotIds.includes(s.id) : redo || !s.sketch))
   if (!shots.length) throw new Error('Every shot has a sketch already.')
-  return cost(`画 ${shots.length} 张分镜图（缺的人脸和场景也会各画一张）`, null)
+  // a picture's price, by the film's own picture model, the way the page says it
+  const each = await filmPictureEach(p)
+  return cost(`画 ${shots.length} 张分镜图${each ? `，每张${pointsWords(each)}` : ''}（缺的人脸和场景也会各画一张，另算）`, each ? each * shots.length : null)
 }, async ({ filmId, ...opts }, spend) => ({ items: await films.sketch(filmId, { ...opts, spend }) }))
-paid('draw_film_face', `Draw a face for someone in the film no saved character plays, from their description in the cast. Every sketch and shot of them uses it. ${LIVE_FILM}`, { filmId: z.string(), role: z.string(), again: z.boolean().default(false) }, ({ role }) => cost(`画 ${role} 的脸`, null), ({ filmId, role, again }, spend) => films.drawFace(filmId, role, { again, spend }))
+paid('draw_film_face', `Draw a face for someone in the film no saved character plays, from their description in the cast. Every sketch and shot of them uses it. ${LIVE_FILM}`, { filmId: z.string(), role: z.string(), again: z.boolean().default(false) }, async ({ filmId, role }) => cost(`画 ${role} 的脸`, await filmPictureEach(films.get(filmId))), ({ filmId, role, again }, spend) => films.drawFace(filmId, role, { again, spend }))
 paid('speak_film_line', "Say a shot's line in its character's voice; the shot is then filmed lip-syncing to it.", { filmId: z.string(), shotId: z.string(), again: z.boolean().default(false) }, ({ filmId, shotId }) => soundCost(`${inDoubt(films.find(films.get(filmId), shotId).sh.voiceError) ? '上一次说不准有没有扣积分，请先到中转站后台核对。再' : ''}念这个镜头的台词`), async ({ filmId, shotId, again }, spend) => {
   await films.speak(filmId, shotId, { again: again || inDoubt(films.find(films.get(filmId), shotId).sh.voiceError), spend })
   const { sh } = films.find(films.get(filmId), shotId)
@@ -945,7 +952,11 @@ paid('make_sizzle_assets', 'Step 3: makes everything the approved storyboard nee
   const film = todo.shots.length ? filmPoints(tools, todo.shots, '720p') : 0
   const sounds = todo.voices + (todo.music ? 1 : 0)
   const what = [todo.shots.length && `${todo.shots.length} 个镜头`, todo.images && `${todo.images} 张画面`, todo.music && '1 段配乐', todo.voices && `${todo.voices} 句旁白`].filter(Boolean).join('、')
-  return cost(`制作宣传片的 ${what || '素材'}`, film == null ? null : film + (f?.points || 0) * todo.images + (sounds ? sounds * tools.audio?.points : 0))
+  // one part without a price and the whole card says "at the relay's price": a sum that leaves it out would read too low
+  const pe = todo.images ? picturePoints(f) : 0
+  const pics = todo.images ? (pe > 0 ? pe * todo.images : NaN) : 0
+  const snd = sounds ? (tools.audio?.points > 0 ? sounds * tools.audio.points : NaN) : 0
+  return cost(`制作宣传片的 ${what || '素材'}`, [film, pics, snd].every((x) => Number.isFinite(x)) ? film + pics + snd : null)
 }, async ({ sizzleId, model }, spend) => {
   const { todo } = sizzles.view(sizzles.get(sizzleId))
   return sizzleSaid(await sizzles.makeAssets(sizzleId, { model: todo.images ? (await pictureModel(model, false)).id : null, spend }))

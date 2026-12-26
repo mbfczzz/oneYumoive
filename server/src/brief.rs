@@ -69,7 +69,7 @@ pub fn speech_at(text: &str, r: std::ops::Range<usize>) -> Option<(String, bool)
     let raw = before.trim_end_matches(['：', ':', '，', ',']).trim_end().rsplit(['，', ',', '。', '；', ';', '！', '？', '!', '?', '\n', '”', '“', '」', '「']).next().unwrap_or("").trim(); let half = plain(raw);
     if unspoken(raw) && (colon || INNER.is_match(raw)) { return (words > 12 || INNER.is_match(raw)).then_some((half, false)) }
     if SPEAK.captures(&half).is_some_and(|c| colon || c[1].chars().all(|x| "了着过出起道到他她它我你您们一几两句声大家自己".contains(x))) { return Some((half, false)) }
-    if colon { return (!raw.is_empty() && !WRITTEN.is_match(raw) && !raw.ends_with(['的', '是', '有'])).then_some((half, false)) } if let Some(c) = SPOKE.captures(&plain(&text[r.end..])) { return Some((c[1].to_string(), true)) }
+    if colon { return (!raw.is_empty() && !WRITTEN.is_match(raw) && !raw.ends_with(['的', '是', '有'])).then_some((half, false)) } if let Some(c) = SPOKE.captures(&plain(&text[r.end..(r.end + 96..=text.len()).find(|i| text.is_char_boundary(*i)).unwrap_or(text.len())])) { return Some((c[1].to_string(), true)) } // 引号后面紧跟着的“老周说”：只看后面三十来个字，不把剩下的整篇过一遍
     // “您要的书找到了。”老人愣了一下，“我找了它四十年。”“那送给您。”：引号里是整句话，前面是动作或者刚说完的上一句
     let whole = text[r.clone()].trim_end_matches(['”', '"', '」', '』']).ends_with(['。', '！', '？', '!', '?', '…']) && text[r.end..].chars().next().is_none_or(|c| !"的、，这那是".contains(c)); let after = before.is_empty() || before.ends_with(['。', '！', '？', '!', '?', '…', '\n', '”', '」']) || text[..r.start].trim_end_matches([' ', '　']).ends_with('\n');
     let asks = text[r.clone()].trim_end_matches(['”', '"', '」', '』']).ends_with(['？', '?']); if whole && after && (before.ends_with(['”', '」']) || words > 5 || asks) { return Some((String::new(), false)) }

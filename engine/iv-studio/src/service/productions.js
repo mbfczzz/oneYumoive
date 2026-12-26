@@ -1386,7 +1386,12 @@ export class Productions {
   // A still per shot (all shots without one, or shotIds, or every shot with redo), so the board shows the film
   // before any video renders. With a face for the shot's character or a picture of the place, a picture
   // model that takes references keeps them in the film's frame; otherwise it's drawn from words. spend: agreed in the window. redo with no shotIds redraws every sketch and keeps the plan, prompts and edits (GitHub #117).
-  async sketch(id, { shotIds = null, redo = false, spend = null } = {}) {
+  // One at a time for a film, like queuePaid: a second press (another tab, the assistant) starts when the first is through,
+  // reads the film again and finds the sketches there, so nothing is drawn and paid for twice.
+  sketch(id, opts = {}) {
+    return inTurn(`sketch:${id}`, () => this.sketchNow(id, opts))
+  }
+  async sketchNow(id, { shotIds = null, redo = false, spend = null } = {}) {
     let p = this.get(id)
     const { images, editor, drawer } = await this.pictureModels('Sketches', p)
     // one that may have been charged for although it failed is drawn again only when it is asked for by itself

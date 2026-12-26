@@ -220,7 +220,10 @@ const unseal = (enc) => {
 
 function makeStudio() {
   studio = new Studio({ dataDir: DATA, resourcesDir: resourcesDir(path.join(app.getAppPath(), 'resources')) })
-  studio.falKey = () => unseal(readSettings(BASE).falKey)
+  // The stored pass is the one the site gave on its last start; after the site restarts, the new one only arrives with its first sync.
+  // Work picked up right after a restart must not ask with the old pass (the site answers 401 and a paid result is written off as failed),
+  // so whenever a pass is stored (the relay is on), use the one this process was started with.
+  studio.falKey = () => { const k = unseal(readSettings(BASE).falKey); return k && process.env.YY_ENGINE_TOKEN ? process.env.YY_ENGINE_TOKEN : k }
 }
 
 // Refresh every job the window is watching and push the new state; finished jobs stop being watched.

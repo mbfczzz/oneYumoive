@@ -363,6 +363,8 @@ export class Studio {
       for (const p of pictures) image_urls.push(await fal.upload(p))
       const audio_urls = []
       for (const s of sounds) audio_urls.push(await fal.upload(s))
+      // a size that was asked for and isn't there is said, not swapped for another one at another price
+      if (tool === 'upscale' && tier && need.tiers?.length && !need.tiers.includes(tier)) throw Object.assign(new Error(`中转站的放大模型没有 ${tier} 这一档，能选的是 ${need.tiers.join('、')}。`), { code: 'bad_input' })
       const size = tier && need.tiers?.includes(tier) ? tier : need.tiers?.includes('720p') && tool === 'edit' ? '720p' : need.tiers?.includes('1080p') ? '1080p' : need.tiers?.[0]
       const endpoint = { edit: EDIT_ENDPOINT, upscale: UPSCALE_ENDPOINT, dub: AUDIO_ENDPOINT }[tool]
       const input = tool === 'edit' ? { video_url, prompt, ...(image_urls.length ? { image_urls } : {}), resolution: size } : tool === 'upscale' ? { video_url, resolution: size, ...(fps && need.fps ? { output_fps: String(fps) } : {}) } : { video_url, ...(language ? { mode: 'video_translation', target_language: language } : { prompt, ...(audio_urls.length ? { audio_urls } : {}) }) }

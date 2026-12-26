@@ -69,7 +69,7 @@ function open3d(el, o, tries = 0) {
 } // 先让文字和输入框出来，再搭场景
 /** 一句话开拍：建好影片，把这句话当成第一句回答交给对话 */
 async function shoot(text) {
-  const here = place(), n = [...text].length; if (n > 20000) return toast(`一次最多两万字，现在有 ${n.toLocaleString()} 个字，请分几次来。`, true)
+  const here = place(), n = [...text].length; if (n > 20000) { toast(`一次最多两万字，现在有 ${n.toLocaleString()} 个字，请分几次来。`, true); return false } // false：没有开成，人还在原来那一页
   // 对话里一次最多八千字；更长的建好影片，放进“粘贴长文”里一项项核对
   const long = n > 8000, v = text && !long ? await waiting('正在听你想拍什么…', post('/start', { text })) : await post('/projects', {})
   sessionStorage.removeItem('yy_line'); if (long) jot('paste', text, v.id); enter(v, long ? 'paste' : text ? 'story' : 'type', here)
@@ -86,7 +86,7 @@ function ways() {
 }
 function say(go, LINE = LINES, label = '开拍') {
   // 一句话、整段故事、写好的脚本都行：写多了往下长，换行照样留着。打到一半去了别处，回来还在
-  const i = h('textarea', { rows: 1, 'aria-label': '写一句话开始', placeholder: LINE[0], value: sessionStorage.yy_line || '', autocomplete: 'off', enterkeyhint: 'go', oninput: () => { sessionStorage.yy_line = i.value; grow() }, onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); f.requestSubmit() } } }); let n = 0
+  const i = h('textarea', { rows: 1, 'aria-label': '写一句话开始', placeholder: LINE[0], value: sessionStorage.yy_line || '', autocomplete: 'off', enterkeyhint: matchMedia('(pointer: coarse)').matches ? 'enter' : 'go', oninput: () => { sessionStorage.yy_line = i.value; grow() }, onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); f.requestSubmit() } } }); let n = 0
   const f = h('form', { class: 'say', onsubmit: (e) => { e.preventDefault(); act(async () => { const x = i.value.trim(); await go(x) })(e) } }, i, h('button', { class: 'btn p' }, label)), grow = () => { i.style.height = ''; f.classList.remove('tall'); const tall = i.scrollHeight > i.clientHeight + 4 || i.value.includes('\n'); f.classList.toggle('tall', tall); if (tall) i.style.height = `${Math.min(innerHeight * 0.34, i.scrollHeight)}px` }
   const t = setInterval(() => { if (!i.isConnected) return clearInterval(t); if (!i.value) i.placeholder = LINE[++n % LINE.length] }, 4200); requestAnimationFrame(() => i.value && grow()); return f
 }
@@ -119,7 +119,7 @@ async function login() {
       G.me = null; for (const k of ['yy_back', 'yy_late']) sessionStorage.removeItem(k); location.replace(back || '#/')
     } catch (e) { say(e.message) } finally { busy = sure.disabled = false }
   }
-  const f = h('form', { class: 'card auth glass', novalidate: true, onsubmit: (e) => { e.preventDefault(); go() } }, h('a', { class: 'logo', href: '/#/', style: 'margin-bottom:16px' }, h('i', {}, '影'), '一语成影'), late ? banner('登录已过期，重新登录后会回到刚才的页面。') : sessionStorage.yy_line && banner(`登录后接着拍：“${sessionStorage.yy_line}”`), setup && [h('p', {}, '第一次使用，先建一个管理员。'), field('初始化码（在服务器的 data/setup-code.txt 里）', '', (x) => (v.code = x.trim()), { auto: 'off' })], field('用户名', '', (x) => (v.name = x), { max: 40, name: 'username', auto: 'username' }), field(setup ? '密码（至少 8 位）' : '密码', '', (x) => (v.password = x), { type: 'password', name: 'password', auto: setup ? 'new-password' : 'current-password' }), oops, sure, !setup && h('p', { class: 'dim small', style: 'margin:16px 0 0;text-align:center' }, '没有账号或忘了密码，请联系管理员。'))
+  const f = h('form', { class: 'card auth glass', novalidate: true, onsubmit: (e) => { e.preventDefault(); go() } }, h('a', { class: 'logo', href: '/#/', style: 'margin-bottom:16px' }, h('i', {}, '影'), '一语成影'), late ? banner('登录已过期，重新登录后会回到刚才的页面。') : sessionStorage.yy_line && banner(`登录后接着拍：“${[...sessionStorage.yy_line.trim()].length > 40 ? [...sessionStorage.yy_line.trim()].slice(0, 40).join('') + '…' : sessionStorage.yy_line.trim()}”`), setup && [h('p', {}, '第一次使用，先建一个管理员。'), field('初始化码（在服务器的 data/setup-code.txt 里）', '', (x) => (v.code = x.trim()), { auto: 'off' })], field('用户名', '', (x) => (v.name = x), { max: 40, name: 'username', auto: 'username' }), field(setup ? '密码（至少 8 位）' : '密码', '', (x) => (v.password = x), { type: 'password', name: 'password', auto: setup ? 'new-password' : 'current-password' }), oops, sure, !setup && h('p', { class: 'dim small', style: 'margin:16px 0 0;text-align:center' }, '没有账号或忘了密码，请联系管理员。'))
   const cv = h('canvas', { class: 'sky', 'aria-hidden': 'true' }); app.className = 'show'; app.replaceChildren(cv, h('main', { class: 'door' }, f)); document.title = '登录 · 一语成影'; if (matchMedia('(hover:hover)').matches) f.querySelector('input').focus(); open3d(cv, { at: () => 0, dim: 0.7, need3d: true })
 }
 
@@ -386,7 +386,7 @@ setupAll({ steps: () => TABS.map((t) => [t[0], t[1]()]), versions, materials, co
 addEventListener('keydown', (e) => { if (studio.allKey(e) && G.me) { e.preventDefault(); all() } }); addEventListener('yy:all', () => all())
 admin.setup({ shell, menu, password, rename: renameUser, again: () => route() })
 let lastPage = null
-async function route() {
+async function route(beat) {
   const my = ++token; let slow = 0
   try {
     curtain(); clearTimeout(poll); fresh(); const p = location.hash.slice(2).split('/').filter(Boolean); if (p[0] !== 'studio') studio.hide()
@@ -405,11 +405,11 @@ async function route() {
     if (p.length && !(p[0] === 'admin' ? admin.knows(p) : p[0] === 'studio' ? studio.knows(p[1] || 'projects') : PAGE[p[0]] && p.length === 1)) return nowhere('没有这个页面', '地址可能写错了，或者内容已经移走。')
     app.className = ''; delete app.dataset.step
     if (p[0] === 'studio') { let id = p[2]; try { id = id && decodeURIComponent(id) } catch { /* 地址里的编号写坏了，照原样去找 */ } if (!p[1]) history.replaceState(null, '', '#/studio/projects'); return await studio.open(frame, p[1] || 'projects', id) }
-    if ($('main')) slow = setTimeout(() => { if (my === token) $('main')?.replaceChildren(loading()) }, 350)
+    slow = setTimeout(() => { if (my === token) ($('main') || ($('#app>header.top') && app.appendChild(h('main', {}))))?.replaceChildren(loading()) }, 350) // 从工作室出来时页面上没有正文区，补一个，不然数据慢的时候是一片空白
     G.me = (await get('/me')).user || G.me; if (my !== token) return
-    if (!p.length && sessionStorage.yy_go) { sessionStorage.removeItem('yy_go'); if (sessionStorage.yy_line) try { return await shoot(sessionStorage.yy_line) } catch (e) { if (e.status === 401) throw e; toast(e.message, true) } } // 登录前写好的那句话，接着开拍；没成的，字还在首页的框里
+    if (!p.length && sessionStorage.yy_go) { sessionStorage.removeItem('yy_go'); if (sessionStorage.yy_line) try { if ((await shoot(sessionStorage.yy_line)) !== false) return } catch (e) { if (e.status === 401) throw e; toast(e.message, true) } } // 登录前写好的那句话，接着开拍；没成的，字还在首页的框里
     const here = p[0] === 'admin' ? p.join('/') : p[0] || '', turned = here !== lastPage; await (p[0] === 'admin' ? admin.open(p, () => my === token) : (PAGE[p[0]] || home)()); if (my === token) { if (turned || p[0] !== 'admin') scrollTo(0, 0); lastPage = here; if (spot && !p.length) land(); if (turned && p[0] && !matchMedia('(prefers-reduced-motion:reduce)').matches) $('main')?.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 360, easing: 'cubic-bezier(.2,.8,.2,1)' }) }
-  } catch (e) { if (e.status !== 401 && my === token) { if (e.status !== 404 && !e.net) console.error(e); e.status === 404 ? nowhere('找不到这个内容', '它可能已经删除，或者你没有权限查看。') : nowhere('暂时打不开', e.message, true) } } finally { clearTimeout(slow) }
+  } catch (e) { if (e.status !== 401 && my === token) { if (beat === true && G.p && $('.work') && (e.net || !e.status || e.status >= 500)) { clearTimeout(poll); poll = setTimeout(() => refresh(true), 5000); return } /* 定时来看一眼的没看成：页面留着，过几秒再看 */ if (e.status !== 404 && !e.net) console.error(e); e.status === 404 ? nowhere('找不到这个内容', '它可能已经删除，或者你没有权限查看。') : nowhere('暂时打不开', e.message, true) } } finally { clearTimeout(slow) }
 }
 addEventListener('online', () => { if ($('.lost')) route() })
 setRender(route)

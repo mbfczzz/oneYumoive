@@ -107,7 +107,7 @@ fn shown(w: &str) -> &str { if ["我妈", "老妈", "他妈", "她妈", "妈", "
 pub fn kin(n: &str) -> bool { list(KIN).any(|x| x == n) }
 /// 后面跟着的是他的东西、他不在：hard 是压根没有这个人在场，另一种是还没到、在想他
 fn away(t: &str, s: usize, e: usize) -> Option<bool> {
-    let (b, a) = (&t[..s], &t[e..]); let b = b.trim_end(); let half = b.rsplit(['，', '。', '！', '？', '；', '\n']).next().unwrap_or("");
+    let (b, a) = (&t[floor(t, s.saturating_sub(96))..s], &t[e..]); let b = b.trim_end(); let half = b.rsplit(['，', '。', '！', '？', '；', '\n']).next().unwrap_or(""); // 下面几条规则只认半句末尾的几个字，往回看一小段就够
     if GONE.is_match(a) && !BODY.is_match(a) && !(half.ends_with('给') && !a.starts_with('的') && !MISSED.is_match(half)) { return Some(!(a.starts_with("电话") || a.starts_with("来电") || a.starts_with("的电话"))) } if NONE_BEFORE.is_match(half) || NONE_AFTER.is_match(a) && (half.ends_with("一个") || half.ends_with("一位") || half.ends_with("半个")) { return Some(true) }
     if NONE_AFTER.is_match(a) || MISSED.is_match(half) || half.ends_with('给') && CALLING.is_match(a) || a.starts_with("一样") { return Some(false) } None
 }
@@ -168,7 +168,7 @@ pub fn people(text: &str) -> Vec<One> {
     }
     got.sort_by_key(|g| (g.0, g.1));
     // “老周是医生”“他叫老周，是个修相机的师傅”：后面的称呼说的还是他
-    let line = |p: usize| (m[..p].rfind(['。', '！', '？', '\n']).map_or(0, |i| i + 1), m[p..].find(['。', '！', '？', '\n']).map_or(m.len(), |i| p + i));
+    let line = |p: usize| { let (lo, hi) = (floor(&m, p.saturating_sub(600)), floor(&m, (p + 600).min(m.len()))); (m[lo..p].rfind(['。', '！', '？', '\n']).map_or(lo, |i| lo + i + 1), m[p..hi].find(['。', '！', '？', '\n']).map_or(hi, |i| p + i)) }; // 一句话没有几百个字长：只在附近找句号
     let role: Vec<usize> = (0..got.len()).filter(|&i| { let (a, z) = line(got[i].0); let half = m[..got[i].0].get(floor(&m, a)..).unwrap_or(""); IS_A.is_match(half) && got.iter().enumerate().any(|(j, g)| j != i && g.2 != got[i].2 && g.0 >= a && g.0 < z && !IS_A.is_match(m[..g.0].get(floor(&m, a)..).unwrap_or(""))) }).collect();
     let mut out: Vec<One> = vec![];
     for (i, (s, _, n, tie)) in got.iter().enumerate() {
@@ -285,7 +285,7 @@ impl Trail {
             if away(&p, s, s + c.len_utf8()).is_some() { continue } let near: Vec<usize> = { let mut l: Vec<(usize, usize)> = hit.iter().filter(|h| h.s < s).map(|h| (h.s, h.k)).collect(); l.dedup_by_key(|x| x.1); l.into_iter().map(|x| x.1).collect() };
             if c == '它' { if let Some(k) = near.iter().chain(&self.last).chain(&self.told).copied().find(|k| list(BEAST).any(|b| d.actors[*k].name.contains(b) || d.actors[*k].relation.contains(b))) { v.push((s, k)) } continue }
             // “孙子给他切蛋糕”：他不是孙子自己
-            let from = p[..s].rfind(['，', '。', '！', '？', '；']).map_or(0, |i| i + 3); let not = ["给", "对", "向", "把", "被", "帮", "替", "为", "跟", "和", "与", "陪", "让", "叫", "拉着", "抱着", "看着", "扶着", "望着", "牵着", "问", "找", "等", "送", "接"].iter().any(|w| p[..s].ends_with(w)).then(|| hit.iter().rev().find(|h| h.s < s && h.s >= from && !h.away).map(|h| h.k)).flatten();
+            let lo = floor(&p, s.saturating_sub(600)); let from = p[lo..s].rfind(['，', '。', '！', '？', '；']).map_or(lo, |i| lo + i + 3); let not = ["给", "对", "向", "把", "被", "帮", "替", "为", "跟", "和", "与", "陪", "让", "叫", "拉着", "抱着", "看着", "扶着", "望着", "牵着", "问", "找", "等", "送", "接"].iter().any(|w| p[..s].ends_with(w)).then(|| hit.iter().rev().find(|h| h.s < s && h.s >= from && !h.away).map(|h| h.k)).flatten();
             match self.it(d, c == '她', &near, false, not) { Some(k) => v.push((s, k)), None => lost = true }
         }
         if ALL.iter().any(|w| m.contains(w)) && v.is_empty() { v = (0..d.actors.len()).map(|k| (0, k)).collect() }

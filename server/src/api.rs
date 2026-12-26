@@ -121,7 +121,7 @@ async fn plans_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     // 写分镜要等一会儿，也花了积分：这期间内容改过，写好的照样用上，改过的样子另留一版，不丢哪一边。画好的图跟着走
     let cur = a.project(&u, &p.id)?.doc; let moved = !plan::same_story(&p.doc, &cur); plan::rehang(&p.doc, &cur, &mut scenes, &mut shots); if moved { note += "写分镜的时候你又改过内容，这一版是照改之前写的；改过的样子留在版本记录里，随时能恢复。" }
     // 台词跟着写着它的那一镜走；说了有旁白的，旁白就要进成片
-    let fit = |d: &mut Doc| { let old = d.clone(); d.scenes = scenes.clone(); d.shots = shots.clone(); d.prompts = Prompts::default(); if let Some(l) = plan::script_lines(d) { d.lines = l } plan::reseat(&old, d); story::voice_over(d) };
+    let fit = |d: &mut Doc| { let old = d.clone(); d.scenes = scenes.clone(); d.shots = shots.clone(); d.prompts = Prompts::default(); if let Some(l) = plan::script_lines(d) { d.lines = l } plan::reseat(&old, d); plan::refx(&old, d); story::voice_over(d) };
     // 重排会换掉手动改过的镜头和文字稿，口播的台词也会跟着稿子变：先自动留一版，随时能恢复
     let mut next = cur.clone(); fit(&mut next); if moved || !cur.shots.is_empty() && (cur.shots != shots || cur.lines != next.lines || !cur.prompts.edited.is_empty()) { let mut db = a.db(); let tx = db.transaction()?; let mut q = project_in(&tx, &u.id, &p.id)?.ok_or_else(gone)?; keep(&tx, &mut q, "重排分镜之前")?; tx.commit()?; }
     let p = a.edit(&u.id, &p.id, fit)?; let mut v = p.view(); v["note"] = json!(note); Ok(Json(v))
@@ -149,9 +149,11 @@ pub async fn estimate(u: User, State(a): State<S>, Json(b): Json<Value>) -> R { 
 
 // ---------------------------------------------------------------- 原文解析与对话
 pub async fn parse(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
-    let t = crate::hear::tidy(st(&b, "text")); if t.is_empty() { return Err(bad("请先粘贴原文。")) } if t.chars().count() > 20_000 { return Err(bad("一次最多两万字，请分段粘贴。")) }
+    if st(&b, "text").chars().count() > 20_000 { return Err(bad("一次最多两万字，请分段粘贴。")) } let t = crate::hear::tidy(st(&b, "text")); if t.is_empty() { return Err(bad("请先粘贴原文。")) } // 上限按贴进来的原文算，整理时补上的引号不算
+    // 读文字不拿着数据库：两万字的对白要算一阵子，这期间别人的请求不该跟着等。原文编号先猜一个，进去以后对不上（同时又贴了一段）再重读
+    let guess = brief::next_id(a.project(&u, pid(&b))?.doc.raw.iter().map(|r| r.id.as_str()), "M"); let ready = brief::parse(&t, &guess);
     let p = a.edit(&u.id, pid(&b), |d| {
-        let raw = brief::next_id(d.raw.iter().map(|r| r.id.as_str()), "M"); let r = brief::parse(&t, &raw);
+        let raw = brief::next_id(d.raw.iter().map(|r| r.id.as_str()), "M"); let r = if raw == guess { ready } else { brief::parse(&t, &raw) };
         // 再次粘贴时替换上一段的解析；已确认写入设定的内容不动
         d.raw.push(Raw { id: raw, text: t }); d.parse = r.items; d.events = r.events; d.constraints = r.constraints;
         // “这句是谁说的”：片子里已经有的人也列出来
@@ -348,6 +350,25 @@ mod tests {
         put(a, u, &id, json!({"medium": "live", "style_id": "hollywood"})).await; arrange(a, u, &id).await; id
     }
     fn issues(d: &Doc, kind: &str) -> Vec<String> { plan::check(d).into_iter().filter(|i| i.kind == kind).map(|i| i.title).collect() }
+    /// 贴一段文字，条目全部采纳（要选的选第一个）
+    async fn paste(a: &S, u: &User, id: &str, text: &str) { let r = parse(u.clone(), State(a.clone()), Json(json!({"project_id": id, "text": text}))).await.map_err(|e| format!("{:?}", e.1)).unwrap().0; let items: Vec<Value> = r["doc"]["parse"].as_array().unwrap().iter().map(|p| { let mut o = json!({"item_id": p["id"], "status": "confirmed"}); if !p["question"].as_str().unwrap_or("").is_empty() { o["value"] = p["options"][0].clone() } o }).collect(); let _ = decide(u.clone(), State(a.clone()), P(id.into()), Json(json!({"items": items}))).await.map_err(|e| format!("{:?}", e.1)).unwrap(); }
+    /// 每句台词都在写着它的那一镜里
+    fn seated(d: &Doc) { assert!(!d.lines.is_empty()); for l in &d.lines { let s = d.shots.iter().find(|s| s.action.contains(l.text.trim())).unwrap_or_else(|| panic!("没有哪一镜写着“{}”：{}", l.text, acts(d))); assert!(s.start_ms <= l.start_ms && l.end_ms <= s.end_ms, "“{}”在 {}–{}，写着它的那一镜是 {}–{}", l.text, l.start_ms, l.end_ms, s.start_ms, s.end_ms) } }
+    /// 排分镜前分两次贴：两段的台词都落在自己那一镜，前一段的不会留在开头叠成一堆
+    #[tokio::test]
+    async fn two_pastes_before_the_first_storyboard() {
+        let (a, dir) = app(); let u = boss(&a); let v = story::start(u.clone(), State(a.clone()), Json(json!({"text": "60秒短片，老周和女孩在修理店里的故事"}))).await.map_err(|e| format!("{:?}", e.1)).unwrap().0; let id = st(&v, "id").to_string(); put(&a, &u, &id, json!({"medium": "live", "style_id": "hollywood"})).await;
+        paste(&a, &u, &id, "老周在店里修相机，一个女孩抱着旧相机跑进来。女孩问：“还能修好吗？”老周说：“放着吧，明天来取。”").await; paste(&a, &u, &id, "第二天女孩来取相机。老周说：“修好了，里面还有一卷没洗的胶卷。”女孩说：“那是我外婆拍的。”").await;
+        arrange(&a, &u, &id).await; let d = doc(&a, &u, &id); assert_eq!(d.lines.len(), 4, "{:?}", d.lines.iter().map(|l| &l.text).collect::<Vec<_>>()); seated(&d); assert!(issues(&d, "line").iter().all(|t| !t.contains("重叠")), "{:?}", issues(&d, "line")); let _ = std::fs::remove_dir_all(dir);
+    }
+    /// 排好以后才贴进来的对白：重排分镜后跟着写着它的那一镜走
+    #[tokio::test]
+    async fn lines_pasted_after_planning_follow_the_new_storyboard() {
+        let (a, dir) = app(); let u = boss(&a); let id = film(&a, &u, "林晚推开门，看见父亲坐在黑暗里。林晚把灯打开，桌上摆着一桌凉了的菜。父亲的手机亮着，屏幕上是没拨出去的号码。").await;
+        paste(&a, &u, &id, "她在父亲对面坐下。她问：“你怎么不开灯？”父亲说：“省电。”").await; assert_eq!(doc(&a, &u, &id).lines.len(), 2); arrange(&a, &u, &id).await; seated(&doc(&a, &u, &id));
+        // 亲手挪到别处的，再排也不动
+        let mut l = doc(&a, &u, &id).lines; let s = doc(&a, &u, &id).shots[0].clone(); l[1].start_ms = s.start_ms; l[1].end_ms = s.start_ms + 1000; put(&a, &u, &id, json!({"lines": l})).await; arrange(&a, &u, &id).await; let d = doc(&a, &u, &id); assert_eq!((d.lines[1].start_ms, d.lines[1].end_ms), (s.start_ms, s.start_ms + 1000)); let _ = std::fs::remove_dir_all(dir);
+    }
     /// 稿子和台词对不上的提醒
     fn differs(d: &Doc) -> Vec<String> { issues(d, "script").into_iter().filter(|t| t.contains("内容不一样")).collect() }
     fn acts(d: &Doc) -> String { d.shots.iter().map(|s| s.action.as_str()).collect::<Vec<_>>().join("｜") }

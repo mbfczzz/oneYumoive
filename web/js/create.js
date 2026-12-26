@@ -116,13 +116,15 @@ S.length = () => {
   const d = D(), custom = G.ui.customLen || !C().durations.some((x) => x.ms === d.duration_ms)
   const setLen = async (ms) => {
     if (ms === d.duration_ms || !(ms >= 1000)) return
-    if (d.shots.length && !(await confirm(`片长改成 ${sec(ms)} 秒？`, `现在的 ${d.shots.length} 个镜头合计 ${sec(d.duration_ms)} 秒，改完要重新对齐时间。想两种长度都留着，先点“另存一份”：电脑上在左下角，手机上在右上角的菜单里。`, '修改片长'))) return render()
+    const pid = G.p.id; if (d.shots.length && !(await confirm(`片长改成 ${sec(ms)} 秒？`, `现在的 ${d.shots.length} 个镜头合计 ${sec(d.duration_ms)} 秒，改完要重新对齐时间。想两种长度都留着，先点“另存一份”：电脑上在左下角，手机上在右上角的菜单里。`, '修改片长'))) return render()
+    if (G.p?.id !== pid) return // 等回答的时候人已经换到别的片子
     redraw({ duration_ms: ms })
   }
   const setAspect = async (a) => {
     if (a === d.aspect) return
-    const n = d.timeline.filter((c) => c.asset).length
+    const n = d.timeline.filter((c) => c.asset).length, pid = G.p.id
     if ((d.shots.length || n) && !(await confirm(`改成${SHAPE[a]}？`, h('div', {}, cropped(d, a), await impact('aspect'), n > 0 && h('p', {}, `做好的 ${n} 段视频不用重做：铺满新画幅，多出来的边裁掉。想完整放进来、两边留黑，到“粗剪”里一段段改。`), h('p', { class: 'dim small' }, '各镜头的站位和字幕位置要重新核对。原来的图和视频都不会被改动。')), '确认改画幅'))) return
+    if (G.p?.id !== pid) return
     const now = D(); redraw({ aspect: a, shots: now.shots.map((s) => ({ ...s, still_ok: false })), ...(n > 0 && { timeline: now.timeline.map((c) => ({ ...c, fill: true })) }) })
   }
   const pic = d.shots.find((s) => s.still)?.still || d.scenes[0]?.place.asset || 'lib:still-1'
@@ -131,8 +133,9 @@ S.length = () => {
     h('h3', {}, '目标时长'), h('div', { class: 'chips' }, C().durations.map((x) => chip(x.name, !custom && d.duration_ms === x.ms, () => { G.ui.customLen = false; return setLen(x.ms) })), chip('自定义', custom, () => { G.ui.customLen = true; render() })),
     custom && h('div', { class: 'flex', style: 'margin-top:10px' }, ...(() => { const m = h('input', { type: 'number', min: 0, max: 60, value: Math.floor(d.duration_ms / 60000), 'aria-label': '分' }), s = h('input', { type: 'number', min: 0, max: 59.9, step: 0.5, value: (d.duration_ms % 60000) / 1000, 'aria-label': '秒' }), all = h('span', { class: 'dim' }, `合计 ${sec(d.duration_ms)} 秒`), ms = () => Math.round((+m.value * 60 + +s.value) * 1000)
       // 两格都填完、离开了才算数：先把“分”改成 0、还没轮到改“秒”，不催
-      const done = act(() => { const v = ms(); if (!(v >= 1000 && v <= 3600000)) { toast('时长需要在 1 秒到 60 分钟之间。', true); return render() } return setLen(v) })
-      for (const x of [m, s]) { x.addEventListener('input', () => (all.textContent = `合计 ${sec(ms())} 秒`)); x.addEventListener('focusout', (e) => { if (![m, s].includes(e.relatedTarget)) done() }); x.addEventListener('keydown', (e) => { if (e.key === 'Enter') done() }) }
+      // 按回车弹出确认框时，输入框跟着失去焦点，又会来一次：正在问的时候不再问第二遍
+      let asking = false; const done = act(async () => { if (asking) return; const v = ms(); if (!(v >= 1000 && v <= 3600000)) { toast('时长需要在 1 秒到 60 分钟之间。', true); return render() } asking = true; try { return await setLen(v) } finally { asking = false } })
+      for (const x of [m, s]) { x.addEventListener('input', () => (all.textContent = `合计 ${sec(ms())} 秒`)); x.addEventListener('focusout', (e) => { if (![m, s].includes(e.relatedTarget)) done() }); x.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); done() } }) }
       return [m, '分', s, '秒', all] })()),
     h('h3', {}, '输出画幅'), chips(C().aspects.map((a) => [a.id, a.name]), d.aspect, setAspect),
     h('p', { class: 'dim' }, '已经有剧本或长提示词？', link('整段粘贴', () => go('paste'))),
@@ -435,7 +438,7 @@ export function issues(dv, f = () => true) {
 }
 /** 去处理这一条：换到那一页，停在说的那一句、那一镜，亮一下。人就在那一页的，直接滚过去 */
 function look(x) {
-  const to = `#/p/${G.p.id}/${{ outline: 'shots', looks: 'people', type: 'type', medium: 'medium', style: 'style', place: 'place', fight: 'fight', emotion: 'emotion', lines: 'lines', timing: 'timing', paste: 'paste', story: 'ending' }[x.step] || 'shots'}`
+  const to = `#/p/${G.p.id}/${{ outline: 'shots', looks: 'people', type: 'type', medium: 'medium', style: 'style', place: 'place', fight: 'fight', emotion: 'emotion', lines: 'lines', timing: 'timing', paste: 'paste', story: 'ending', sound: 'sound' }[x.step] || 'shots'}`
   if (x.shot_id) G.ui.shot = x.shot_id; if (x.scene_id) G.ui.scene = x.scene_id; if (find(D().actors, x.item)) G.ui.actor = x.item
   G.ui.mark = x.item || x.shot_id || x.scene_id; if (location.hash === to) showMark(); else location.hash = to
 }
@@ -529,7 +532,7 @@ S.lines = (dv, ex) => {
     setLine(l.id, { audio: v.id, audio_ms: v.meta.ms, audio_for: dub ?? key, original_voice: dub === null, heard: false }, false, told); refresh(); if (dub === null || dub === key) tune(l.id, v.meta.ms); return true
   }
   /** 方言没有统一语速：用录到的这一句校准，之后同一种方言都按它估算 */
-  const tune = async (id, ms) => { const dv2 = await derive(), e = dv2.lines.find((x) => x.id === id)?.est, dia = ['zh-shandong', 'zh-dongbei', 'zh-sichuan', 'yue']; if (!e || !dia.includes(e.lang) || e.units < 3 || ms < 800) return; const r = e.units / (Math.max(300, ms - 500) / 1000) / ({ slow: 0.8, fast: 1.2 }[find(L(), id)?.speed] || 1); if (r < 1 || r > 10) return; const g = D().language; save({ language: { ...g, rates: { ...g.rates, [e.lang]: Math.round(r * 100) / 100 } } }); toast(`已按这一句校准语速：每秒约 ${r.toFixed(1)} 个字。`); refresh() }
+  const tune = async (id, ms) => { const pid = G.p.id, dv2 = await derive(); if (G.p?.id !== pid) return; const e = dv2.lines.find((x) => x.id === id)?.est, dia = ['zh-shandong', 'zh-dongbei', 'zh-sichuan', 'yue']; if (!e || !dia.includes(e.lang) || e.units < 3 || ms < 800) return; const r = e.units / (Math.max(300, ms - 500) / 1000) / ({ slow: 0.8, fast: 1.2 }[find(L(), id)?.speed] || 1); if (r < 1 || r > 10) return; const g = D().language; save({ language: { ...g, rates: { ...g.rates, [e.lang]: Math.round(r * 100) / 100 } } }); toast(`已按这一句校准语速：每秒约 ${r.toFixed(1)} 个字。`); refresh() }
   const record = async (l) => {
     if (!navigator.mediaDevices?.getUserMedia) return toast('这个浏览器不能录音，可以上传音频。', true)
     if (!(await confirm('录下你的原声', '这段录音会作为这句台词的配音放进成片，保存在本片素材里，可以随时删除。只想转成文字的话，请用输入框旁的“说话输入”。', '同意并录音'))) return
@@ -565,7 +568,7 @@ S.lines = (dv, ex) => {
     const old = stale(l)
     const words = h('textarea', { rows: 2, value: l.text, 'aria-label': '台词', placeholder: '这一句说什么', style: 'margin:10px 0', oninput: (x) => { setLine(l.id, { text: x.target.value }); live() } })
     const at = d.shots.find((x) => x.start_ms <= l.start_ms && x.end_ms > l.start_ms)
-    return h('div', { class: 'card say-row', 'data-id': l.id }, h('div', { class: 'at' }, at?.still ? img(at.still, at.title, '', 320) : h('div', { class: 'ph' }), h('span', {}, tc(l.start_ms))), h('div', { class: 'flex when' }, select(actorsList, l.actor_id, (v) => { const on = aloud(v); setLine(l.id, { actor_id: v }); if (on.language) { save(on); toast(TOLD) } render() }, 'sm', '说话人'), num('start_ms', '从'), num('end_ms', '到'), h('span', { class: 'dim' }, '秒'), h('span', { class: 'right' }, ib('trash', '删除这句', async () => (await confirm('删除这句台词？', l.text || '（空）', '删除')) && redraw({ lines: L().filter((x) => x.id !== l.id) })))), words, over,
+    return h('div', { class: 'card say-row', 'data-id': l.id }, h('div', { class: 'at' }, at?.still ? img(at.still, at.title, '', 320) : h('div', { class: 'ph' }), h('span', {}, tc(l.start_ms))), h('div', { class: 'flex when' }, select(actorsList, l.actor_id, (v) => { const on = aloud(v); setLine(l.id, { actor_id: v }); if (on.language) { save(on); toast(TOLD) } render() }, 'sm', '说话人'), num('start_ms', '从'), num('end_ms', '到'), h('span', { class: 'dim' }, '秒'), h('span', { class: 'right' }, ib('trash', '删除这句', async () => { const n = find(L(), l.id) || l; return (await confirm('删除这句台词？', h('div', {}, h('p', {}, n.text || '（空）'), [n.text, n.quote].some((t) => t?.trim() && D().shots.some((s) => `${s.action || ''}${s.prompt || ''}`.includes(t.trim()))) && h('p', { class: 'dim', style: 'margin-top:8px' }, '镜头文字里写着的这一句，也会一起去掉。')), '删除')) && redraw({ lines: L().filter((x) => x.id !== l.id) }) }))), words, over,
       h('div', { class: 'flex', style: 'margin-top:8px' }, select([['', `跟随${a?.lang ? '角色' : '全片'}`], ...langs], l.lang, (v) => setLine(l.id, { lang: v }, true), 'sm', '语言'), h('span', { class: 'badge' }, est(l.id)?.lang_name || ''), select(C().tones.map((x) => [x, x === '自然' ? '语气自然' : x]), l.tone || '自然', (v) => setLine(l.id, { tone: v }, true), 'sm', '语气'), select([['slow', '慢速'], ['natural', '语速正常'], ['fast', '稍快']], l.speed || 'natural', (v) => setLine(l.id, { speed: v }, true), 'sm', '语速'), check('锁定原句', l.locked, (v) => setLine(l.id, { locked: v }, true)), l.actor_id !== 'narrator' && check('画外音', l.off, (v) => setLine(l.id, { off: v }, true)), voices.ready && voiceBtn('音色', l.voice, `音色跟随${l.actor_id === 'narrator' ? '旁白' : '角色'}`, (v) => setLine(l.id, { voice: v }))),
       h('div', { class: 'flex tools' }, mic(words), link('▶ 试听', () => listen(l)), link('配音', () => dub(l)), link('录原声', () => record(l)), link('上传或选择音频', async () => { const v = await pickSound('给这一句放一段声音', true); if (v) await setAudio(l, v) }), l.audio && link(l.original_voice ? '去掉录音' : '去掉配音', () => setLine(l.id, { audio: '', audio_ms: 0, audio_for: '', original_voice: false }, true))), est(l.id)?.doubt && banner(`上一次配音：${est(l.id).doubt}`, true), old && banner('文字、语言或音色改过了，这段配音对不上，请重新配音。', true))
   }
@@ -573,15 +576,16 @@ S.lines = (dv, ex) => {
   const add = () => { const d = D(), who = d.actors[0]?.id || 'narrator', on = aloud(who), x = line(L(), who, '', free(d, [3000])[0], false); G.ui.mark = G.ui.type = x.id; redraw({ lines: [...L(), x], ...on }); if (on.language) toast(TOLD) }
   /** 导入多句：写了名字的归那个人，名单里没有的先问；没写名字的归旁白。排在空着的时间里 */
   const bring = async () => {
-    let t = ''; if (!(await modal('导入台词', h('div', {}, h('p', { class: 'dim' }, '每行一句，写成“角色名：台词”。没有写角色名的当作旁白。'), field('', '', (v) => (t = v), { area: 1, rows: 8, focus: 1 })), [['取消', false], ['导入', true, 'p']], false, false, () => t.trim()))) return
+    // 换页把框关掉的（手机上常用后退关弹窗）：不往下问，更不能写进换到的那一部；写的字留成草稿，下次打开还在
+    const pid = G.p.id; let t = jot('bring'); const r = await modal('导入台词', h('div', {}, h('p', { class: 'dim' }, '每行一句，写成“角色名：台词”。没有写角色名的当作旁白。'), field('', t, (v) => jot('bring', (t = v), pid), { area: 1, rows: 8, focus: 1 })), [['取消', false], ['导入', true, 'p']], false, false, () => t.trim()); if (r === 'left' || G.p?.id !== pid) return; if (!r) return void jot('bring', '', pid)
     const bare = (x) => x.trim().replace(/^[“"「『](.*)[”"」』]$/s, '$1').trim(), of = (n) => (/^(旁白|画外音|解说)$/.test(n) ? 'narrator' : D().actors.find((a) => [a.name, ...(a.alias || [])].some((x) => (x || '').trim() === n))?.id)
     const rows = t.split('\n').map((x) => x.trim()).filter(Boolean).map((x) => { const m = x.match(/^([^：:“”"「」，。！？!?…\s]{1,12})\s*[：:]\s*(.+)$/); return m ? { name: m[1], text: bare(m[2]), raw: x } : { name: '', text: bare(x), raw: x } }).filter((x) => x.text); if (!rows.length) return
     const news = [...new Set(rows.map((x) => x.name).filter((n) => n && !of(n)))], pick = new Map(news.map((n) => [n, '+']))
-    if (news.length && !(await modal(news.length > 1 ? '这几位还不在角色里' : `“${news[0]}”还不在角色里`, h('div', {}, h('p', { class: 'dim' }, '他们说的话记在谁名下？'), news.map((n) => h('div', { class: 'kv' }, h('span', {}, n), select([['+', '新加这个人'], ...D().actors.map((a) => [a.id, `就是${a.name || '未命名'}`]), ['narrator', '归旁白念'], ['', '不是人名，整行都要念']], '+', (v) => pick.set(n, v), 'sm', `${n}是谁`)))), [['取消', false], ['导入', true, 'p']]))) return
+    const r2 = !news.length || (await modal(news.length > 1 ? '这几位还不在角色里' : `“${news[0]}”还不在角色里`, h('div', {}, h('p', { class: 'dim' }, '他们说的话记在谁名下？'), news.map((n) => h('div', { class: 'kv' }, h('span', {}, n), select([['+', '新加这个人'], ...D().actors.map((a) => [a.id, `就是${a.name || '未命名'}`]), ['narrator', '归旁白念'], ['', '不是人名，整行都要念']], '+', (v) => pick.set(n, v), 'sm', `${n}是谁`)))), [['取消', false], ['导入', true, 'p']])); if (!r2 || r2 === 'left' || G.p?.id !== pid) return
     const d = D(), actors = [...d.actors], who = (x) => { if (!x.name) return 'narrator'; const id = of(x.name) ?? pick.get(x.name); if (id !== '+') return id || 'narrator'; const a = newActor({ ...d, actors }, { name: x.name }); actors.push(a); pick.set(x.name, a.id); return a.id }
     const say = rows.map((x) => (x.name && pick.get(x.name) === '' ? x.raw : x.text)), at = free(d, say.map(long)), n = [...d.lines]; rows.forEach((x, i) => n.push(line(n, who(x), say[i], at[i], true)))
     const on = n.slice(d.lines.length).some((l) => l.actor_id === 'narrator') ? aloud('narrator') : {}, more = actors.length - d.actors.length
-    G.ui.mark = n[d.lines.length].id; redraw({ lines: n, ...(more > 0 && { actors }), ...on }); toast([`导入了 ${rows.length} 句。`, more > 0 && `加上了${actors.slice(-more).map((a) => a.name).join('、')}。`, on.language && TOLD].filter(Boolean).join(''))
+    jot('bring', '', pid); G.ui.mark = n[d.lines.length].id; redraw({ lines: n, ...(more > 0 && { actors }), ...on }); toast([`导入了 ${rows.length} 句。`, more > 0 && `加上了${actors.slice(-more).map((a) => a.name).join('、')}。`, on.language && TOLD].filter(Boolean).join(''))
   }
   return { title: '谁在什么时候说什么？', head: [gated(todo.length ? `配好剩下 ${todo.length} 句` : '一次配好台词', !voices.ready && !voices.lost ? '配音还没有接通，请让管理员在设置里接入中转站并选好配音模型。' : !L().length ? '先写台词，再配音。' : !todo.length && (odd.length ? `剩下的 ${odd.length} 句上次说不准扣没扣积分。${ASK()}，再在那一句上点“配音”。` : hid ? `剩下的 ${hid} 句是旁白。现在选的是“不加旁白”，要加就先在右边打开。` : '每一句都配好了。'), dubAll, 's'), badge(L().length ? `${L().length} 句台词` : '无对白'), !L().length && link('没有对白，跳过', () => go('brief'))], body: h('div', { class: 'g21' }, h('div', {}, issues(dv, (x) => ['line', 'say'].includes(x.kind)), [...L()].sort((a, b) => a.start_ms - b.start_ms).map(row), !L().length && hollow('这部片还没有台词。没有对白也能继续。'), h('p', {}, btn('＋ 添加一句', add), '　', link('导入多句', bring))),
     h('div', { class: 'card' }, h('h3', {}, '全片默认语言'), chips(C().langs.map((x) => [x.id, x.name]), d.language.default, (v) => redraw({ language: { ...d.language, default: v } })), zh && h('div', { style: 'margin-top:9px' }, chips(C().dialects.map((x) => [x.id, x.name]), d.language.dialect, (v) => redraw({ language: { ...d.language, dialect: v } }))), h('h3', {}, '给角色单独指定'), d.actors.map((a) => h('div', { class: 'kv', 'data-id': a.id }, h('span', {}, a.name || '未命名'), h('span', { class: 'flex' }, select([['', '跟随全片'], ...langs], a.lang, (v) => setActor(a.id, { lang: v }, true), 'sm', `${a.name}的语言`), voices.ready && voiceBtn(a.name, a.voice, '选音色', (v) => setActor(a.id, { voice: v }))))), !d.actors.length && h('p', { class: 'dim' }, '还没有角色。'), h('h3', {}, '旁白'), chips([['off', '不加旁白'], ['on', '加旁白']], d.language.narrator, (v) => redraw({ language: { ...d.language, narrator: v } })), d.language.narrator !== 'off' && voices.ready && h('div', { class: 'kv' }, h('span', {}, '旁白音色'), voiceBtn('旁白', d.language.voice, '选音色', (v) => setVoice('narrator', v))), h('p', { class: 'dim small' }, '每句台词也能单独选语言，选“跟随角色”就会恢复。改全片默认时，单独设过的角色不变。', voices.ready && '配一句用 1 点，没配成会退回。'))), status: '原句不会被自动删改', back: ['上一步', () => go(isAction() ? 'fight' : peopled() ? 'emotion' : 'place')], next: ['整理创作要求', () => go('brief')] }

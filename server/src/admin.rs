@@ -230,7 +230,7 @@ const STATES: [(&str, &str); 4] = [("running", "进行中"), ("done", "完成"),
 fn named(l: &[(&str, &str)], k: &str) -> String { l.iter().find(|x| x.0 == k).map_or(k, |x| x.1).into() }
 /// 三处记录合成一张表。排队、提交、核对都算进行中，细的状态留在 stage
 const RECORDS: &str = "(SELECT x.*,u.name AS name,p.title AS film FROM (
- SELECT s.id AS id,j.created AS at,s.updated AS updated,j.user AS user,j.project AS project,CASE WHEN j.model='preview' THEN 'preview' ELSE j.kind END AS kind,j.model AS model,s.title AS title,s.status AS stage,CASE WHEN s.status IN ('done','failed','cancelled') THEN s.status ELSE 'running' END AS status,s.error AS error,CASE WHEN s.status IN ('failed','cancelled') THEN 0 ELSE s.points END AS points,CASE WHEN s.asset<>'' THEN 1 ELSE 0 END AS file FROM segments s JOIN jobs j ON j.id=s.job
+ SELECT s.id AS id,j.created AS at,s.updated AS updated,j.user AS user,j.project AS project,CASE WHEN j.model='preview' THEN 'preview' ELSE j.kind END AS kind,j.model AS model,s.title AS title,s.status AS stage,CASE WHEN s.status IN ('done','failed','cancelled') THEN s.status ELSE 'running' END AS status,s.error AS error,CASE WHEN s.status IN ('failed','cancelled') OR EXISTS(SELECT 1 FROM ledger l WHERE l.ref='refund-'||s.id) THEN 0 ELSE s.points END AS points,CASE WHEN s.asset<>'' THEN 1 ELSE 0 END AS file FROM segments s JOIN jobs j ON j.id=s.job
  UNION ALL SELECT id,created,created,user,project,'export','','导出成片',status,CASE WHEN status IN ('done','failed') THEN status ELSE 'running' END,error,0,CASE WHEN status='done' THEN 1 ELSE 0 END FROM exports
  UNION ALL SELECT id,at,updated,user,project,kind,model,title,status,status,error,points,0 FROM calls) x LEFT JOIN users u ON u.id=x.user LEFT JOIN projects p ON p.id=x.project)";
 pub async fn records(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R<Response> {
@@ -363,12 +363,17 @@ mod tests {
         let t = body(logs(boss(), State(a.clone()), q(&[("csv", "1")])).await.unwrap()).await; assert!(t.starts_with('\u{feff}') && t.contains("停下排队的生成"));
         let o = overview(boss(), State(a.clone()), q(&[])).await.unwrap().0; assert_eq!((o["done"].as_i64(), o["failed"].as_i64(), o["running"].as_i64(), o["chart"].as_array().unwrap().len()), (Some(1), Some(1), Some(1), 7));
         // 昨天扣、今天退：两边都算在昨天，今天不会是负数
+        let mine = async || crate::app::ledger(user_of(&a, &id).unwrap(), State(a.clone()), q(&[])).await.unwrap().0; let was = mine().await;
         let y = now() - DAY; for (d, r, at) in [(-7, "job_x", y), (7, "refund-job_x", now())] { a.db().execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,?,'x',?,?)", params![id, d, r, at]).unwrap(); }
+        // 本人的点数页：扣了又退回的，不算用掉，也不算拿到；开户送的 1000 和管理员扣的 5 算在“获得”里
+        let l = mine().await; assert_eq!((l["got"].as_i64(), l["used"].as_i64()), (was["got"].as_i64(), was["used"].as_i64()), "{l}"); assert_eq!(l["got"].as_i64(), Some(995), "{l}");
         let o = overview(boss(), State(a.clone()), q(&[])).await.unwrap().0; assert!(o["chart"].as_array().unwrap().iter().all(|x| x["points"].as_i64().unwrap() >= -10)); assert_eq!(o["chart"][5]["points"], 0);
         // 猛刷登录失败：并成一条，挤不掉别的
         for _ in 0..9000 { a.log("warn", "login", ("", ""), "登录失败", "没有这个用户名") } flush(&a); a.log("warn", "login", ("", ""), "登录失败", "没有这个用户名"); flush(&a);
         let l: Value = serde_json::from_str(&body(logs(boss(), State(a.clone()), q(&[("kind", "login"), ("level", "warn")])).await.unwrap()).await).unwrap(); assert_eq!((l["total"].as_i64(), l["items"][0]["n"].as_i64()), (Some(1), Some(9001))); prune(&a).unwrap();
         let u = user(boss(), State(a.clone()), P(id.clone())).await.unwrap().0; assert_eq!((u["films"].as_i64(), u["records"]["done"].as_i64()), (Some(1), Some(1)));
+        // 退过点的一段后来换上了重做的版本（状态变回完成）：记录里的点数还是 0，同一笔钱不算两次
+        a.db().execute("UPDATE segments SET status='done' WHERE id='s1'", []).unwrap(); let r = get(&[("q", "第1段")]).await; assert_eq!((r["items"][0]["status"].as_str(), r["items"][0]["points"].as_i64()), (Some("done"), Some(0)), "{r}");
         a.db().execute("INSERT INTO sessions VALUES('x',?,?)", params![id, now() + 9999]).unwrap(); assert_eq!(sign_out(boss(), State(a.clone()), P(id.clone())).await.unwrap().0["devices"], 1); assert!(sign_out(boss(), State(a.clone()), P(me.clone())).await.is_err()); std::fs::remove_dir_all(d).unwrap();
     }
     #[tokio::test] async fn every_call_is_kept() {

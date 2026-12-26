@@ -31,6 +31,9 @@ pub fn in_doubt(e: &str) -> bool { ["提交结果不明，", "核对之前先别
 pub fn lost(what: &str, task: &str) -> String { format!("{what}{SPENT}（任务号 {task}）") }
 const FULL: &str = "中转站同时在做的任务太多，等前面的做完再试。";
 const FAST: &str = "中转站说请求太频繁，稍等一会儿再试。";
+const DOWN: &str = "连不上中转站，请求没有发出去。";
+/// 连都没连上：这一单肯定没有发出去，过一会儿再交就行
+pub fn down(e: &str) -> bool { e.starts_with(DOWN) }
 /// 中转站说现在忙：这一单它没有收，也没有扣，过一会儿再交就行
 pub fn busy(e: &str) -> bool { e.starts_with(FULL) || hasty(e) }
 /// 忙的两种里，嫌请求太频繁的那一种：先停一会儿，别的也别交
@@ -45,7 +48,7 @@ async fn call(a: &App, c: &Value, path: &str, body: Option<&Value>, idem: &str, 
     let url = s(c, "url"); if url.is_empty() { return Err(Fail { msg: NOT_YET.into(), unsure: false }) }
     let mut q = match body { Some(b) => a.http.post(format!("{url}{path}")).json(b), None => a.http.get(format!("{url}{path}")) }.bearer_auth(key(a, c)).timeout(Duration::from_secs(secs));
     if !idem.is_empty() { q = q.header("Idempotency-Key", idem) }
-    let r = q.send().await.map_err(|e| Fail { msg: if e.is_connect() { "连不上中转站，请求没有发出去。".into() } else { "中转站没有回应。".into() }, unsure: !e.is_connect() })?;
+    let r = q.send().await.map_err(|e| Fail { msg: if e.is_connect() { DOWN.into() } else { "中转站没有回应。".into() }, unsure: !e.is_connect() })?;
     let code = r.status().as_u16(); let t = r.text().await.map_err(|_| Fail { msg: "中转站的回应中断了。".into(), unsure: true })?;
     match serde_json::from_str(&t) { Ok(v) => Ok((code, v)), Err(_) => Err(Fail { msg: format!("中转站返回了无法识别的内容（{code}）。"), unsure: loose(code) }) }
 }
@@ -204,7 +207,7 @@ pub async fn place(a: &App, o: Order) -> Result<String, String> {
     };
     let (t, e) = match &r { Ok(t) => (t.as_str(), ""), Err(e) => ("", if e.is_empty() { "没有成功。" } else { e }) };
     // 这一笔一定要记上，不然这一单就成了没有下文的。磁盘满了会写不进去：隔几秒再试，最多试一个小时
-    for i in 0..720 { let done = a.db().execute("UPDATE sent SET task=?,error=?,n=n+? WHERE key=?", params![t, e, busy(e), o.key]); match done { Ok(_) => break, Err(x) if i == 0 => tracing::warn!("提交的下文没有存上：{x}"), Err(_) => {} } tokio::time::sleep(Duration::from_secs(5)).await } r
+    for i in 0..720 { let done = a.db().execute("UPDATE sent SET task=?,error=?,n=n+? WHERE key=?", params![t, e, busy(e) || down(e), o.key]); match done { Ok(_) => break, Err(x) if i == 0 => tracing::warn!("提交的下文没有存上：{x}"), Err(_) => {} } tokio::time::sleep(Duration::from_secs(5)).await } r
 }
 /// 提交一次生成，返回任务号
 pub async fn submit(a: &App, path: &str, body: &Value, key: &str) -> Result<String, String> { submit_for(a, path, body, key, "").await }
@@ -272,8 +275,13 @@ impl Tries {
 pub async fn check(a: &App, id: &str) -> Task {
     if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)) { return Task::Bad(lost("中转站给的任务号不对，问不到结果。", &id.chars().take(60).collect::<String>())) } let mut away = false;
     // 换过密钥的有两处可问：两处都说没有，才是真的没有。有一处这一次没问到，就下次再问，不能凭另一处的“没有”就算了
-    for c in homes(a, id) { match look(a, &c, id).await { Some(Task::Away) => away = true, None => {} Some(t) => return t } } if away { Task::Away } else { Task::Bad(lost("中转站找不到这个任务。", id)) }
+    for c in homes(a, id) { match look(a, &c, id).await { Some(Task::Away) => away = true, None => {} Some(t) => { GONE.lock().unwrap().remove(id); return t } } } if away { return Task::Away }
+    // 哪一家都说没有：一两次说明不了什么（它自己也可能一时查不到），这时候判没成，点数退了、那一单却可能还在做。连着三次、隔了大半分钟还是没有，才算真的没有
+    let (n, first) = { let mut g = GONE.lock().unwrap(); let e = g.entry(id.to_string()).or_insert((0, now())); e.0 += 1; *e }; if n < 3 || now() - first < GONE_MS { return Task::Away } GONE.lock().unwrap().remove(id); Task::Bad(lost("中转站找不到这个任务。", id))
 }
+/// 说过“没有这个任务”的：第几次、头一次是什么时候。只记在内存里
+static GONE: std::sync::Mutex<std::collections::BTreeMap<String, (u32, i64)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+const GONE_MS: i64 = if cfg!(test) { 0 } else { 45_000 };
 /// None：这一家没有这个任务
 async fn look(a: &App, c: &Value, id: &str) -> Option<Task> {
     let path = format!("/v1/tasks/{id}"); let t = now(); let r = call(a, c, &path, None, "", 60).await; let u = r.as_ref().map(|(_, v)| outputs(c, v)).unwrap_or_default();
@@ -786,11 +794,12 @@ mod tests {
         use axum::http::{HeaderMap, StatusCode}; type N = std::sync::Arc<std::sync::atomic::AtomicUsize>; let hits: N = Default::default();
         async fn one(State(n): State<N>, h: HeaderMap) -> Response {
             let none = || (StatusCode::NOT_FOUND, axum::Json(json!({"error": {"code": 4004, "type": "not_found", "message": "找不到此封装层的生成任务"}}))).into_response(); if h["authorization"] == "Bearer new" { return none() }
-            match n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) { 1 => (StatusCode::BAD_GATEWAY, "<html>502 Bad Gateway</html>").into_response(), 3 => none(), _ => axum::Json(json!({"id": "t1", "status": "processing"})).into_response() }
+            match n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) { 1 => (StatusCode::BAD_GATEWAY, "<html>502 Bad Gateway</html>").into_response(), 3.. => none(), _ => axum::Json(json!({"id": "t1", "status": "processing"})).into_response() }
         }
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(); let url = format!("http://{}", l.local_addr().unwrap()); tokio::spawn(axum::serve(l, axum::Router::new().route("/{*p}", axum::routing::any(one)).with_state(hits)).into_future());
         let (a, d) = crate::app::tests::app(); let old = json!({"url": url, "key": a.seal("old")}); a.set_kv("relay", &old).unwrap(); book(&a, "/v1/images/generations", &json!({"model": "m"}), "k1").unwrap(); a.db().execute("UPDATE sent SET task='t1'", []).unwrap(); leave(&a, &old); a.set_kv("relay", &json!({"url": url, "key": a.seal("new")})).unwrap();
-        let mut l = vec![]; for _ in 0..4 { l.push(match check(&a, "t1").await { Task::Wait => "在做", Task::Away => "没问到", Task::Bad(e) if in_doubt(&e) => "没有", _ => "别的" }) } assert_eq!(l, ["在做", "没问到", "在做", "没有"]); let _ = std::fs::remove_dir_all(d);
+        // 说“没有这个任务”的头两次不算数，连着第三次才是真的没有
+        let mut l = vec![]; for _ in 0..6 { l.push(match check(&a, "t1").await { Task::Wait => "在做", Task::Away => "没问到", Task::Bad(e) if in_doubt(&e) => "没有", _ => "别的" }) } assert_eq!(l, ["在做", "没问到", "在做", "没问到", "没问到", "没有"]); let _ = std::fs::remove_dir_all(d);
     }
     /// 换了一家中转站以后重启：认不认编号，看的是当时交给的那一家。它不认的，再发就是第二单，不发；它认的，照样问回来
     #[tokio::test] async fn an_old_relay_is_asked_again_only_if_it_knows_numbers() {

@@ -101,7 +101,7 @@ const typing = () => !!typed && typed === document.activeElement && !(typed.save
 /** 手上正有事：拼音选到一半，字打到一半，对着话筒说话，鼠标还按着，手机键盘开着，开着弹窗、下拉或菜单 */
 const mid = () => composing() || talking > 0 || Date.now() - down < 15000 || !!$('dialog[open],select[data-open],#app .menu [aria-expanded=true]') || typing() || (keys() && inApp(document.activeElement))
 /** beat：定时来看一眼的，人刚点进输入框、还没开始打字，也先让着 */
-export function refresh(beat) { if (!G.p) return; if (!mid() && !(beat === true && inApp(document.activeElement) && Date.now() - touched < 8000)) return render(); late = true; soon(2000, beat) }
+export function refresh(beat) { if (!G.p) return; if (!mid() && !(beat === true && inApp(document.activeElement) && Date.now() - touched < 8000)) return render(beat === true); late = true; soon(2000, beat) }
 /** 欠着的（late 是没画的，behind 是没去看别处改了什么）等手停了补上 */
 const soon = (ms = 120, beat) => { clearTimeout(later); if (late || behind) later = setTimeout(() => (behind ? pull() : refresh(beat)), ms) }
 /** 正要按最新的内容画：欠着的那一次重画不用补了。drawn：影片这一页已经画上了 */
@@ -366,7 +366,9 @@ export function modal(title, body, acts, wide, calm, unsaved) {
     // 浏览器会把焦点还给原来那一格，光标却落在最前面：放回打到的地方
     const shut = () => { if (!d.isConnected) return; held.delete(unsaved); d.close(); d.remove(); if (caret && document.activeElement === from) from.setSelectionRange(...caret); soon() }, close = (v) => { const on = d.isConnected; shut(); ok(v); return on }, wait = () => toast('正在处理，稍等一下。')
     const quit = async (v) => { if (!unsaved?.()) return close(v); if (asking) return; asking = true; const off = await modal('刚才改的还没有保存', h('p', {}, '现在关掉，这次改的内容就没有了。'), [['不保存，关掉', 'off'], ['接着改', null, 'p']]); asking = false; if (off) close(v) }
+    const born = keyDown ? keyNo : -1
     const run = async (e, v) => {
+      if (e.detail === 0 && keyDown && born === keyNo) return // 打开这个框的那一下回车
       if (busy) return wait(); if (typeof v !== 'function') return v ? close(v) : quit(v)
       const b = e.currentTarget, back = e.detail === 0 && b === document.activeElement ? holdFocus() : null; let r = false; busy = b.disabled = true; d.setAttribute('aria-busy', 'true')
       try { r = await v() } catch (x) { toast(x.message, true) }
@@ -380,6 +382,9 @@ export function modal(title, body, acts, wide, calm, unsaved) {
     document.body.append(d); d.showModal()
   })
 }
+// 回车还按着的时候弹出来的对话框：同一下回车接着落在刚拿到焦点的按钮上，等于替人点了它（在数字框里按回车改片长，框一闪就被“取消”了）。keyNo 记是第几下，同一下里的不算
+let keyNo = 0, keyDown = false
+addEventListener('keydown', (e) => { if (e.key === 'Enter') { if (!e.repeat) keyNo++; keyDown = true } }, true); addEventListener('keyup', (e) => { if (e.key === 'Enter') keyDown = false }, true); addEventListener('blur', () => (keyDown = false))
 // 换了页面（包括按后退键），开着的对话框和“撤销”提示跟着关掉
 addEventListener('hashchange', () => { document.querySelectorAll('#toast [data-undo]').forEach((e) => e.remove()); for (const d of document.querySelectorAll('dialog[open]')) d.leave() })
 export const confirm = (t, m, yes = '确认', no = '取消', calm) => modal(t, typeof m === 'string' ? h('p', {}, m) : m, [[no, false], [yes, true, 'p']], false, calm)

@@ -101,14 +101,19 @@ export async function trial(models, tier) {
   if (!qs) return
   const p = G.p, ids = qs.map(uuid), sum = qs.reduce((n, q) => n + q.points, 0), dup = [], old = []
   // 有一个模型正拍着一模一样的，或者报价以后情况变了，不耽误别的
-  const order = async () => { dup.length = old.length = 0; for (const [i, q] of qs.entries()) try { await post('/jobs', { quote_id: q.id, request_id: ids[i], confirmed: true }) } catch (e) { if (e.code === 'same') dup.push(q.model); else if (['quote_expired', 'quote_stale'].includes(e.code)) old.push(`${q.model}：${e.message}`); else throw e } }
+  const sent = new Set(), order = async () => { dup.length = old.length = 0; for (const [i, q] of qs.entries()) try { await post('/jobs', { quote_id: q.id, request_id: ids[i], confirmed: true }); sent.add(q.model) } catch (e) { if (e.code === 'same') dup.push(q.model); else if (['quote_expired', 'quote_stale'].includes(e.code)) old.push(`${q.model}：${e.message}`); else throw e } }
   if (await modal('确认试拍', h('div', {}, qs.map((q) => [q.unsure && banner(`${q.model}上一次：${q.unsure}`, true), kv(q.model, `${sec(q.ms)} 秒　${q.tier}　${q.points} 点　${q.provider}`), leftOut(q)]), kv('合计', `${sum} 点（余 ${qs[0].balance} 点）`, 'gold')), [['取消', null], ['确认试拍', order, 'p']])) { const said = `${dup.length + old.length < qs.length ? '已提交，拍好后会排在模型下面。' : ''}${dup.length ? `${dup.join('、')}正在拍一模一样的，没有重复下单。` : ''}`; if (said) { began(p); toast(said) } for (const x of old) toast(x, true); refresh() }
+  // 有的下成了、后面的报了错，人点了取消：下成的照样在拍，说一声
+  else if (sent.size) { began(p); toast(`${[...sent].join('、')}已经提交，拍好后会排在模型下面。`); refresh() }
 }
+/** 试拍的片子：别的模型还在拍时，这一页隔几秒重画一次。已经拍好的接着用原来那个播放器，正在看的不会断、不会回到开头 */
+const tried = new Map()
 /** 模型页下面的试拍结果，同一镜的排在一起。重新排过分镜，编号一样也不是同一镜：按当时拍的是哪一镜分开 */
 export function trials(jobs, models) {
-  const l = jobs.filter((j) => j.kind === 'trial'); if (!l.length) return null
+  const l = jobs.filter((j) => j.kind === 'trial'); if (!l.length) { tried.clear(); return null } const used = new Set()
+  const player = (a) => { used.add(a); if (!tried.has(a)) tried.set(a, h('video', { src: `${src(a)}#t=0.1`, controls: true, playsinline: true, preload: 'metadata', loop: true })); return tried.get(a) }, tidy = (x) => { for (const k of [...tried.keys()]) if (!used.has(k)) tried.delete(k); return x }
   const name = (j) => (j.segments[0]?.title || '').replace(/^试拍 /, ''), which = (j) => `${j.spec.trial}|${name(j)}`
-  return h('div', { class: 'trials' }, [...new Set(l.map(which))].slice(0, 3).map((id) => { const t = id.slice(id.indexOf('|') + 1), i = D().shots.findIndex((s) => `${s.id}|${s.title}` === id), seen = new Set(); return h('section', {}, h('h3', {}, i < 0 ? `试拍　${t}（这一镜后来改过或删了）` : `试拍　第 ${i + 1} 镜 ${t}`), h('div', { class: 'g3' }, l.filter((j) => which(j) === id && !seen.has(j.model) && seen.add(j.model)).map((j) => { const s = j.segments[0], m = find(models, j.model_id); return h('div', { class: 'try' }, s.asset ? h('video', { src: `${src(s.asset)}#t=0.1`, controls: true, playsinline: true, preload: 'metadata', loop: true }) : h('div', { class: 'loading' }, s.status === 'failed' ? s.error || '没有拍成，点数已退回' : [h('i', { class: 'pulse' }), j.usual_ms ? `正在拍，平常约 ${mins(j.usual_ms)}` : '正在拍…']), h('div', { class: 'flex' }, h('b', {}, j.model), h('span', { class: 'right' }, m?.usable && (D().model === m.id ? h('span', { class: 'dim small' }, '整片用它') : link('整片用它', () => { save({ model: m.id }); render() }))))) }))) }))
+  return tidy(h('div', { class: 'trials' }, [...new Set(l.map(which))].slice(0, 3).map((id) => { const t = id.slice(id.indexOf('|') + 1), i = D().shots.findIndex((s) => `${s.id}|${s.title}` === id), seen = new Set(); return h('section', {}, h('h3', {}, i < 0 ? `试拍　${t}（这一镜后来改过或删了）` : `试拍　第 ${i + 1} 镜 ${t}`), h('div', { class: 'g3' }, l.filter((j) => which(j) === id && !seen.has(j.model) && seen.add(j.model)).map((j) => { const s = j.segments[0], m = find(models, j.model_id); return h('div', { class: 'try' }, s.asset ? player(s.asset) : h('div', { class: 'loading' }, s.status === 'failed' ? s.error || '没有拍成，点数已退回' : [h('i', { class: 'pulse' }), j.usual_ms ? `正在拍，平常约 ${mins(j.usual_ms)}` : '正在拍…']), h('div', { class: 'flex' }, h('b', {}, j.model), h('span', { class: 'right' }, m?.usable && (D().model === m.id ? h('span', { class: 'dim small' }, '整片用它') : link('整片用它', () => { save({ model: m.id }); render() }))))) }))) })))
 }
 
 // ---------- 音色 ----------

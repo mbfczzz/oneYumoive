@@ -560,7 +560,7 @@ main:has(>.desk){max-width:1440px}.desk{display:grid;grid-template-columns:168px
 @media(max-width:860px){.all{height:auto;max-height:62dvh}.all section>div{grid-template-columns:1fr 1fr}.all button{padding:10px 12px}}
 .work{overflow-x:clip}
 .rail .logo{white-space:nowrap;flex:none;gap:8px}.rail .flex.nw:first-child{gap:2px}.rail .flex.nw:first-child :is(.mate-btn,.all-btn,.menu>.btn){background:none;box-shadow:none;color:#999;min-height:32px;min-width:32px;width:32px;padding:0;justify-content:center}.rail .flex.nw:first-child :is(.mate-btn,.all-btn,.menu>.btn):hover{color:#fff;background:#ffffff14}
-@media(max-width:520px){.instudio header.top{gap:8px}.instudio header.top .tray+.btn>span:last-child{display:none}.instudio header.top :is(.tray+.btn,.all-btn){width:40px;padding:0;justify-content:center}}
+@media(max-width:520px){header.top:has(>.tray){gap:8px}header.top:has(>.tray) .tray+.btn>span:last-child{display:none}header.top:has(>.tray) :is(.tray+.btn,.all-btn){width:40px;padding:0;justify-content:center}}
 .rail .list{mask-image:linear-gradient(#000 calc(100% - 26px),#0000);padding-bottom:22px}.link:disabled{opacity:.35}
 /* “变化”里的一条：自成一块，框和上面的字对齐 */
 .sc>.note{margin:12px 20px 0;padding:12px 14px 16px;border-radius:12px;background:#ffffff0a}.sc>.note>.fld{margin-top:12px}.sc>.note+.flex{margin-top:14px}

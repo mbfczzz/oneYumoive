@@ -13,6 +13,7 @@ pub fn sec(ms: i64) -> String { if ms % 1000 == 0 { (ms / 1000).to_string() } el
 
 /// 按权重把总时长分成整秒，和恰好等于总时长
 pub fn split(total: i64, w: &[i64]) -> Vec<i64> {
+    if w.is_empty() { return vec![] } // 没有可分的对象（一场里全是锁住的镜头）
     let sum: i64 = w.iter().sum::<i64>().max(1);
     let unit = if total / 1000 >= w.len() as i64 { 1000 } else { 100 };
     let n = total / unit;
@@ -293,7 +294,13 @@ pub fn refresh(d: &Doc, ids: &[String]) -> (Vec<Scene>, Vec<Shot>) {
 fn alike(a: &str, b: &str) -> f64 { let two = |t: &str| { let c: Vec<char> = t.chars().filter(|c| c.is_alphanumeric()).collect(); c.windows(2).map(|w| (w[0], w[1])).collect::<std::collections::BTreeSet<_>>() }; let (x, y) = (two(a), two(b)); let n = x.len().min(y.len()); if n == 0 { 0.0 } else { x.intersection(&y).count() as f64 / n as f64 } }
 /// 沿用同编号镜头已确认的画面和表演；锁定的、用户亲手写的镜头整个留下，秒数也不变，别的镜头给它让位。whole：整部片一起重排
 pub fn keep_own(d: &Doc, shots: Vec<Shot>, whole: bool) -> Vec<Shot> {
-    let mut v = shots; for s in &mut v { if let Some(o) = d.shots.iter().find(|o| o.id == s.id) { let same = o.action == s.action; s.still = o.still.clone(); s.still_prev = o.still_prev.clone(); s.acting = o.acting.clone(); s.picks = o.picks.clone(); if s.note.is_empty() { s.note = o.note.clone() } s.still_ok = o.still_ok && same } }
+    // 画好的图、表演和选的词条跟着画面内容走：先找文字一样的旧镜头（同编号的优先），没有再按编号沿用。编号是按位置发的，故事前面加一句，后面的图不该跟着错一位
+    let mut v = shots; let mut used = vec![false; d.shots.len()]; let mut src: Vec<Option<usize>> = vec![None; v.len()];
+    for (i, s) in v.iter().enumerate() { if s.action.trim().is_empty() { continue } if let Some(j) = (0..d.shots.len()).filter(|&j| !used[j] && d.shots[j].action == s.action).min_by_key(|&j| d.shots[j].id != s.id) { used[j] = true; src[i] = Some(j) } }
+    for (i, s) in v.iter().enumerate() { if src[i].is_none() && let Some(j) = d.shots.iter().position(|o| o.id == s.id).filter(|&j| !used[j]) { used[j] = true; src[i] = Some(j) } }
+    for (s, j) in v.iter_mut().zip(src) { if let Some(o) = j.map(|j| &d.shots[j]) { let same = o.action == s.action; s.still = o.still.clone(); s.still_prev = o.still_prev.clone(); s.acting = o.acting.clone(); s.picks = o.picks.clone(); if s.note.is_empty() { s.note = o.note.clone() } s.still_ok = o.still_ok && same } }
+    // 没被哪一镜接走的旧图（那一镜被拆开了、改了几个字）：挂到最像的、还没有图的一镜上，标成没确认。花过积分的图不丢
+    for o in d.shots.iter().enumerate().filter(|(j, o)| !used[*j] && !o.still.is_empty()).map(|x| x.1) { if let Some(s) = v.iter_mut().filter(|s| s.still.is_empty()).map(|s| (alike(&s.action, &o.action), s)).filter(|x| x.0 >= 0.5).reduce(|a, b| if b.0 > a.0 { b } else { a }).map(|x| x.1) { s.still = o.still.clone(); s.still_prev = o.still_prev.clone(); s.still_ok = false } } // 一样像的取前面那一镜
     let mine: Vec<&Shot> = d.shots.iter().filter(|o| (o.locked || o.edited) && (whole || v.iter().any(|s| s.scene_id == o.scene_id))).collect(); if mine.is_empty() || v.is_empty() { return v }
     // 口播和打斗的时间是跟着句子、动作定死的：留下的那一镜原来在第几秒，现在还在第几秒
     if d.video_type == "talk" && !answer(d, "script").is_empty() || d.video_type == "action" && !d.events.is_empty() { return overlay(v, &mine) }
@@ -542,11 +549,11 @@ fn issue(id: String, level: &'static str, kind: &'static str, step: &'static str
 /// 两份影片差在哪几项：选项只带改动过的部分
 fn patch_of(d: &Doc, n: &Doc) -> Value {
     let mut o = serde_json::Map::new(); if n.duration_ms != d.duration_ms { o.insert("duration_ms".into(), json!(n.duration_ms)); } if n.scenes != d.scenes { o.insert("scenes".into(), json!(n.scenes)); } if n.shots != d.shots { o.insert("shots".into(), json!(n.shots)); } if n.lines != d.lines { o.insert("lines".into(), json!(n.lines)); }
-    if n.language != d.language { o.insert("language".into(), json!(n.language)); } if n.form != d.form { o.insert("form".into(), json!(n.form)); } if n.one_take != d.one_take { o.insert("one_take".into(), json!(n.one_take)); } if n.fit_ms != d.fit_ms { o.insert("fit_ms".into(), json!(n.fit_ms)); } if n.mute != d.mute { o.insert("mute".into(), json!(n.mute)); } Value::Object(o)
+    if n.language != d.language { o.insert("language".into(), json!(n.language)); } if n.form != d.form { o.insert("form".into(), json!(n.form)); } if n.one_take != d.one_take { o.insert("one_take".into(), json!(n.one_take)); } if n.fit_ms != d.fit_ms { o.insert("fit_ms".into(), json!(n.fit_ms)); } if n.mute != d.mute { o.insert("mute".into(), json!(n.mute)); } if n.audio.fx != d.audio.fx { o.insert("audio".into(), json!(n.audio)); } Value::Object(o)
 }
 /// 换一个片长重新排：台词跟着自己那一镜
 pub fn resized(d: &Doc, ms: i64) -> Doc {
-    let mut n = Doc { duration_ms: ms, ..d.clone() }; n.lines.iter_mut().filter(|l| l.from == "script").for_each(|l| l.end_ms = i64::MAX); if let Some(l) = script_lines(&n) { n.lines = l } else { n.lines.clone_from(&d.lines) } (n.scenes, n.shots) = propose(&n); reseat(d, &mut n);
+    let mut n = Doc { duration_ms: ms, ..d.clone() }; n.lines.iter_mut().filter(|l| l.from == "script").for_each(|l| l.end_ms = i64::MAX); if let Some(l) = script_lines(&n) { n.lines = l } else { n.lines.clone_from(&d.lines) } (n.scenes, n.shots) = propose(&n); reseat(d, &mut n); refx(d, &mut n);
     for l in n.lines.iter_mut().filter(|l| l.end_ms > ms) { let w = l.end_ms - l.start_ms; l.end_ms = ms; l.start_ms = (ms - w).max(0) } n
 }
 fn sized(d: &Doc, ms: i64, hint: &str) -> Opt { let n = resized(d, ms); Opt { label: format!("片长改成 {} 秒", sec(ms)), hint: hint.into(), preview: format!("{} 镜，合计 {} 秒", n.shots.len(), sec(ms)), patch: patch_of(d, &n) } }
@@ -592,6 +599,15 @@ pub fn check(d: &Doc) -> Vec<Issue> {
     for s in &settle(d).shots { let p: Vec<&Pick> = s.picks.iter().collect(); for (k, c) in lexicon::clashes(&p).into_iter().enumerate() { if d.scene(&s.scene_id).is_some_and(|sc| sc.picks.iter().any(|x| x.name == c.a) && sc.picks.iter().any(|x| x.name == c.b)) { continue } v.push(clash(d, format!("shot-{}-{k}", s.id), None, d.shot(&s.id), c)) } }
     if d.medium == "live" { if let Some(p) = d.scenes.iter().flat_map(|s| &s.picks).chain(d.shots.iter().flat_map(|s| &s.picks)).find(|p| p.id.starts_with("fx.exaggerate.")) { v.push(issue("live-exaggerate".into(), "info", "pick", "fight", format!("真人版默认保留人体结构，“{}”只在接触瞬间生效", p.name), "落地或收势后恢复正常比例。不想要可以取消。")) } }
     // 分场表改过，镜头还是旧的
+    // 音效挂的那一镜已经不在了：导出时这个音效不会响，说出来
+    for x in d.audio.fx.iter().filter(|x| !d.shots.is_empty() && d.shot(&x.shot_id).is_none()) {
+        let mut i = issue(format!("fx-{}", x.id), "warn", "fx", "sound", format!("音效“{}”挂的那一镜已经不在了", if x.text.chars().count() > 12 { x.text.chars().take(12).collect::<String>() + "…" } else { x.text.clone() }), "导出的成片里不会有这个音效。到“声音字幕”里把它放到别的镜头上，或者去掉。"); i.item = x.id.clone();
+        let mut au = d.audio.clone(); au.fx.retain(|y| y.id != x.id); i.options.push(Opt { label: "去掉这个音效".into(), hint: "做好的声音还在本片素材里".into(), preview: format!("剩 {} 个音效", au.fx.len()), patch: json!({"audio": au}) }); v.push(i);
+    }
+    for (n, s) in d.scenes.iter().enumerate().filter(|(_, s)| !d.shots.is_empty() && !d.shots.iter().any(|x| x.scene_id == s.id)) {
+        let mut i = issue(format!("empty-{}", s.id), "warn", "scene", "outline", format!("第 {} 场“{}”里没有镜头", n + 1, s.title), "这一场不会拍出来。想拍它，到“主线”里重新排分镜；不要了就去掉。"); i.scene_id = s.id.clone();
+        let rest: Vec<&Scene> = d.scenes.iter().filter(|x| x.id != s.id).collect(); i.options.push(Opt { label: "去掉这一场".into(), hint: "镜头和时间都不动".into(), preview: format!("剩 {} 场", rest.len()), patch: json!({"scenes": rest}) }); v.push(i);
+    }
     for (n, s) in d.scenes.iter().enumerate().filter(|(_, s)| s.edited && s.planned != told(s) && d.shots.iter().any(|x| x.scene_id == s.id)) {
         let (sc, sh) = refresh(d, &[s.id.clone()]); let next: Vec<String> = d.scenes[n + 1..].iter().take(1).map(|x| format!("第 {} 场“{}”的开头", n + 2, x.title)).collect();
         let mut i = issue(format!("scene-{}", s.id), "warn", "scene", "outline", format!("第 {} 场“{}”改过，镜头还是旧的", n + 1, s.title), format!("按新内容重排这一场的镜头。{}亲手改过和锁定的镜头不动。", if next.is_empty() { String::new() } else { format!("{}也请看一眼接不接得上。", next[0]) })); i.scene_id = s.id.clone();
@@ -713,7 +729,7 @@ pub fn talk(d: &Doc, t: &str, trail: &mut Trail) -> Vec<Said> {
     for c in QUOTED.captures_iter(t) {
         let g = c.get(0).unwrap(); let q = c[1].trim().to_string(); if bare(&q).is_empty() { continue }
         // 这一句从哪里开始：上一个句号，或者上一句引号收尾的地方
-        let over = t[..end].trim_end_matches(['”', '」', '』', '"']).ends_with(['。', '！', '？', '!', '?', '…']); let start = after(&m[..g.start()], &['。', '！', '？', '!', '?', '\n', '；']).max(if over { end } else { 0 });
+        let over = t[..end].trim_end_matches(['”', '」', '』', '"']).ends_with(['。', '！', '？', '!', '?', '…']); let lo = if over { end } else { (g.start().saturating_sub(900)..=g.start()).find(|i| m.is_char_boundary(*i)).unwrap_or(0).max(end.min(g.start())) }; let start = lo + after(&m[lo..g.start()], &['。', '！', '？', '!', '?', '\n', '；']); // 上一句引号已经收住一句话的，不用再往它前面找；别的最多往回看三百来个字
         if start > from { follow(d, trail, &t[from..start]); from = start } let Some((half, behind)) = crate::brief::speech_at(t, g.range()) else { continue };
         let lead = t[start..g.start()].trim_end().trim_end_matches(['：', ':', '，', ',']).trim_end(); let cut = after(lead, &['，', ',', '；', ';', '”', '」', '“', '「']); let (before, said) = if behind { ("", &half[..]) } else { (&lead[..cut], &lead[cut..]) }; let word = said.trim();
         let near = end > 0 && bare(&m[end..g.start()]) == bare(if behind { "" } else { said }); let not = if near && !["又", "接着", "继续", "再", "还", "补"].iter().any(|w| said.contains(w)) { turns.last().cloned().flatten() } else { None };
@@ -834,11 +850,12 @@ pub fn seat(d: &mut Doc) {
         if l.from == "story" { // 哪一镜写着这句就放哪一镜；都没写的，按它在故事里的先后
             let all: String = d.form.get(&d.video_type).into_iter().flat_map(|m| m.values().cloned()).collect::<Vec<_>>().join("。"); let at = all.find(q).map(|p| p as f64 / all.len() as f64).unwrap_or(0.5);
             let (a, z, p) = shot_with(d, l).map(|(i, p)| (d.shots[i].start_ms, d.shots[i].end_ms, p)).unwrap_or((0, d.duration_ms, at)); put.push((k, a + ((z - a - need).max(0) as f64 * p) as i64 / 100 * 100, need, (a, z))); continue }
-        let Some(it) = l.from.strip_prefix("paste:").and_then(|id| d.parse.iter().find(|x| x.id == id)).filter(|x| !x.quote.is_empty()) else { continue };
+        // 又贴过一段以后，前一段的条目已经换掉了：照样看哪一镜写着这句，不把它丢在开头
+        let it = l.from.strip_prefix("paste:").and_then(|id| d.parse.iter().find(|x| x.id == id)).filter(|x| !x.quote.is_empty());
         // 在哪一段时间里、说到这段话的几成处
-        let within = |t: &str, a: i64, z: i64| t.find(&it.quote).filter(|_| z > a).map(|p| (a, z, p as f64 / t.len() as f64));
-        let by_order = || { let all = d.raw.iter().find(|r| r.id == it.raw_id)?.text.chars().count().max(1); let t = (it.start as i64 * d.duration_ms / all as i64).clamp(0, d.duration_ms - 1); d.shots.iter().find(|s| s.start_ms <= t && t < s.end_ms).map(|s| (s.start_ms, s.end_ms, (t - s.start_ms) as f64 / (s.end_ms - s.start_ms) as f64)) };
-        let Some((a, z, p)) = d.events.iter().zip(&times).find_map(|(e, t)| within(&e.quote, t.0, t.1)).or_else(|| shot_with(d, l).map(|(i, p)| (d.shots[i].start_ms, d.shots[i].end_ms, p))).or_else(by_order) else { continue };
+        let within = |it: &ParseItem, t: &str, a: i64, z: i64| t.find(&it.quote).filter(|_| z > a).map(|p| (a, z, p as f64 / t.len() as f64));
+        let by_order = |it: &ParseItem| { let all = d.raw.iter().find(|r| r.id == it.raw_id)?.text.chars().count().max(1); let t = (it.start as i64 * d.duration_ms / all as i64).clamp(0, d.duration_ms - 1); d.shots.iter().find(|s| s.start_ms <= t && t < s.end_ms).map(|s| (s.start_ms, s.end_ms, (t - s.start_ms) as f64 / (s.end_ms - s.start_ms) as f64)) };
+        let Some((a, z, p)) = it.and_then(|it| d.events.iter().zip(&times).find_map(|(e, t)| within(it, &e.quote, t.0, t.1))).or_else(|| shot_with(d, l).map(|(i, p)| (d.shots[i].start_ms, d.shots[i].end_ms, p))).or_else(|| it.and_then(by_order)) else { continue };
         put.push((k, a + ((z - a - need).max(0) as f64 * p) as i64 / 100 * 100, need, (a, z)));
     }
     settle_in(d, put)
@@ -855,12 +872,19 @@ fn settle_in(d: &mut Doc, mut put: Vec<Put>) {
     let mut i = 0; while i < put.len() { let mut j = i; while j < put.len() && put[j].3 == put[i].3 { j += 1 } let mut end = put[i].3.1; for x in put[i..j].iter_mut().rev() { if x.1 + x.2 > end { x.1 = end - x.2 } end = x.1 } i = j }
     for (k, a, need, (begin, z)) in put { let mut a = a.max(begin); let was = a; for _ in 0..busy.len() + 1 { let Some(b) = busy.iter().find(|b| b.0 < a + need && a < b.1) else { break }; a = b.1 } if a + need > z && was + need <= z && busy.iter().any(|b| b.0 >= z) { a = was } busy.push((a, a + need)); d.lines[k].start_ms = a.min(d.duration_ms - 100).max(0); d.lines[k].end_ms = (a + need).min(d.duration_ms).max(d.lines[k].start_ms + 100) }
 }
+/// 重排以后，音效跟着它原来那一镜的内容走：那一镜换了编号，音效记的编号跟着换
+pub fn refx(old: &Doc, d: &mut Doc) {
+    for k in 0..d.audio.fx.len() { let Some(o) = old.shot(&d.audio.fx[k].shot_id) else { continue }; if o.action.trim().is_empty() || d.shots.iter().any(|s| s.id == o.id && s.action == o.action) { continue }
+        // 文字一样的那一镜；没有就找最像的（被拆开了、改了几个字）；都不像的留在原处，由检查项去说
+        let best = d.shots.iter().find(|s| s.action == o.action).or_else(|| d.shots.iter().map(|s| (alike(&s.action, &o.action), s)).filter(|x| x.0 >= 0.5).reduce(|a, b| if b.0 > a.0 { b } else { a }).map(|x| x.1)); if let Some(n) = best { d.audio.fx[k].shot_id = n.id.clone() } } // 拆成两镜的，音效留在前半那一镜
+}
 /// 重排以后，台词跟着写着它的那一镜走。原来就挪到别处的不动；片长也改了的，按原来说到全片几成的地方放
 pub fn reseat(old: &Doc, d: &mut Doc) {
     seat(d); if d.shots.is_empty() || old.shots.is_empty() { return } let mut put = vec![]; let (was, now) = (old.duration_ms.max(1), d.duration_ms);
     for (k, l) in d.lines.iter().enumerate() {
         if l.from == "script" || l.text.trim().is_empty() || !old.lines.iter().any(|o| o.id == l.id && (o.start_ms, o.end_ms) == (l.start_ms, l.end_ms)) { continue } let need = l.end_ms - l.start_ms;
-        let home = shot_with(old, l).filter(|(a, _)| { let o = &old.shots[*a]; o.start_ms <= l.start_ms && l.start_ms < o.end_ms }).and_then(|_| shot_with(d, l));
+        // 旧分镜里没有哪一镜写着这句（排好以后才贴进来的），新分镜里有了：也跟过去
+        let home = match shot_with(old, l) { Some((a, _)) => { let o = &old.shots[a]; (o.start_ms <= l.start_ms && l.start_ms < o.end_ms).then(|| shot_with(d, l)).flatten() } None => shot_with(d, l) };
         if let Some((b, p)) = home { let n = &d.shots[b]; if n.start_ms <= l.start_ms && l.end_ms <= n.end_ms { continue } put.push((k, n.start_ms + ((n.end_ms - n.start_ms - need).max(0) as f64 * p) as i64 / 100 * 100, need, (n.start_ms, n.end_ms))) }
         else if was != now { let t = ((l.start_ms as i128 * now as i128 / was as i128) as i64 / 100 * 100).clamp(0, now - 1); if let Some(s) = d.shots.iter().find(|s| s.start_ms <= t && t < s.end_ms) { put.push((k, t, need, (s.start_ms, s.end_ms))) } }
     }
@@ -886,6 +910,8 @@ fn lend(d: &Doc, n: usize, ms: i64) -> Option<(Doc, usize)> {
 fn line_issues(d: &Doc, v: &mut Vec<Issue>) {
     let mut ls: Vec<&Line> = d.lines.iter().filter(|l| !l.text.trim().is_empty() && !(d.shots.is_empty() && loose(l))).collect(); ls.sort_by_key(|l| l.start_ms); // 还没排镜头，刚记下的台词没有时间可查
     let was = faults(d, &d.lines, &d.shots, d.duration_ms); let mut budget = 24; // 一次最多替这么多条算办法，前面的处理完再算后面的
+    // 同一种毛病一次只列几条，末一条写明后面还有多少：每条办法都带着整张台词表或镜头表，几百句的片子全列出来，回答有几十兆
+    const CAP: usize = 6; let (mut cnt, mut tail) = ([0usize; 5], [None::<usize>; 5]); let mut room = |k: usize, at: usize| { cnt[k] += 1; if cnt[k] == CAP { tail[k] = Some(at) } cnt[k] <= CAP };
     let offer = |i: &mut Issue, l: Vec<(String, String, String, Doc)>| { for (label, hint, preview, z) in l { if i.options.len() >= 4 || i.options.iter().any(|o| o.label == label) { continue } let p = patch_of(d, &z); if p.as_object().is_some_and(|m| !m.is_empty()) && faults(&z, &z.lines, &z.shots, z.duration_ms) < was && !i.options.iter().any(|o| o.patch == p) { i.options.push(Opt { label, hint, preview, patch: p }) } } };
     let home = |l: &Line| d.shots.iter().position(|s| s.start_ms <= l.start_ms && l.start_ms < s.end_ms); let with = |lines: Vec<Line>| Doc { lines, ..d.clone() }; let one = |l: &Line, f: &dyn Fn(&mut Line)| { let mut n = d.lines.clone(); f(n.iter_mut().find(|x| x.id == l.id).unwrap()); with(n) };
     // 都用得上的两招：这一镜的几句重新排开、这一镜加长
@@ -893,7 +919,7 @@ fn line_issues(d: &Doc, v: &mut Vec<Issue>) {
         let sum: i64 = d.lines.iter().filter(|x| spoken(x, s)).map(|x| speech::estimate(d, x).ms.max(600) + 100).sum(); let lack = sum - (s.end_ms - s.start_ms); if lack > 0 && let Some((z, from)) = lend(d, n, lack) { let x = (z.shots[n].end_ms - z.shots[n].start_ms) - (s.end_ms - s.start_ms); o.push((format!("第 {} 镜加长 {} 秒", n + 1, sec(x)), format!("从第 {} 镜“{}”让出来", from + 1, d.shots[from].title), "片长不变，话说得完".into(), z)) } o };
     for l in &ls {
         let e = speech::estimate(d, l); let who = d.name_of(&l.actor_id);
-        if e.over_ms > 0 {
+        if e.over_ms > 0 && room(0, v.len()) {
             let mut i = issue(format!("line-{}", l.id), "warn", "line", "lines", format!("{who}这句来不及说完，超出 {:.1} 秒", e.over_ms as f64 / 1000.0), format!("{} {}，{}约 {:.1} 秒，对白窗口 {} 秒。原句不会自动删改。", e.units, e.unit, if e.measured { "试听实测" } else { "估算" }, e.ms as f64 / 1000.0, sec(e.window_ms))); i.item = l.id.clone();
             if budget > 0 { budget -= 1;
                 let own = l.original_voice && l.audio_ms > 0; let mut o: Vec<(String, String, String, Doc)> = vec![("延长对白窗口".into(), format!("到 {} 秒", sec(l.start_ms + e.ms)), "原句不变，窗口延长到说完为止".into(), one(l, &|x| x.end_ms = l.start_ms + e.ms))]; // 自己录的原声，改字、断句都短不了
@@ -911,18 +937,18 @@ fn line_issues(d: &Doc, v: &mut Vec<Issue>) {
             }
             v.push(i);
         }
-        if l.start_ms < 0 || l.end_ms > d.duration_ms || l.end_ms <= l.start_ms { let mut i = issue(format!("line-range-{}", l.id), "block", "line", "lines", format!("{who}这句的起止时间不在片长内"), format!("现在是 {} 至 {} 秒。", sec(l.start_ms), sec(l.end_ms))); i.item = l.id.clone(); let w = e.ms.max(1000).min(d.duration_ms); let a = l.start_ms.clamp(0, d.duration_ms - w); offer(&mut i, vec![("挪回片长以内".into(), format!("从第 {} 秒说起", sec(a)), "原句不变".into(), one(l, &|x| { x.start_ms = a; x.end_ms = a + w }))]); v.push(i) }
+        if (l.start_ms < 0 || l.end_ms > d.duration_ms || l.end_ms <= l.start_ms) && room(1, v.len()) { let mut i = issue(format!("line-range-{}", l.id), "block", "line", "lines", format!("{who}这句的起止时间不在片长内"), format!("现在是 {} 至 {} 秒。", sec(l.start_ms), sec(l.end_ms))); i.item = l.id.clone(); let w = e.ms.max(1000).min(d.duration_ms); let a = l.start_ms.clamp(0, d.duration_ms - w); offer(&mut i, vec![("挪回片长以内".into(), format!("从第 {} 秒说起", sec(a)), "原句不变".into(), one(l, &|x| { x.start_ms = a; x.end_ms = a + w }))]); v.push(i) }
     }
     for l in &ls {
         let Some(n) = home(l) else { continue }; let s = &d.shots[n]; let who = d.name_of(&l.actor_id);
-        if l.end_ms > s.end_ms + 300 && l.from != "script" && !l.off && l.actor_id != "narrator" && n + 1 < d.shots.len() {
+        if l.end_ms > s.end_ms + 300 && l.from != "script" && !l.off && l.actor_id != "narrator" && n + 1 < d.shots.len() && room(2, v.len()) {
             let mut i = issue(format!("line-cross-{}", l.id), "info", "line", "lines", format!("{who}这句从第 {} 镜说到了第 {} 镜", n + 1, n + 2), "切到下一镜时话还没说完。有意让声音压着画面走就不用改。"); i.shot_id = s.id.clone(); i.item = l.id.clone();
             if budget > 0 { budget -= 1; let w = l.end_ms - l.start_ms; let mut o = vec![]; if s.end_ms - w >= s.start_ms { o.push(("提前开口".into(), "在这一镜里说完".into(), format!("从第 {} 秒说起", sec(s.end_ms - w)), one(l, &|x| { x.start_ms = s.end_ms - w; x.end_ms = s.end_ms }))) } o.extend(common(l));
                 // 从下一镜说起：那一镜里原来的话往后让
                 let next = &d.shots[n + 1]; let z = one(l, &|x| { x.start_ms = next.start_ms; x.end_ms = (next.start_ms + w).min(d.duration_ms) }); let shifted = packed(d, &z.lines, next, next.start_ms).map(with).unwrap_or(z); o.push(("从下一镜开始说".into(), next.title.clone(), format!("从第 {} 秒说起，那一镜的话往后让", sec(next.start_ms)), shifted)); offer(&mut i, o) }
             v.push(i)
         }
-        if !l.off && d.actor(&l.actor_id).is_some() && !s.actors.contains(&l.actor_id) && d.shots.iter().any(|x| !x.actors.is_empty()) {
+        if !l.off && d.actor(&l.actor_id).is_some() && !s.actors.contains(&l.actor_id) && d.shots.iter().any(|x| !x.actors.is_empty()) && room(3, v.len()) {
             let mut i = issue(format!("line-off-{}", l.id), "warn", "line", "lines", format!("{who}在第 {} 镜说话，但人不在画面里", n + 1), "这一镜的出镜人物里没有这个人。"); i.shot_id = s.id.clone(); i.item = l.id.clone(); let mut sh = d.shots.clone(); sh[n].actors.push(l.actor_id.clone());
             i.options.push(Opt { label: format!("让{who}进画面"), hint: format!("第 {} 镜加上这个人", n + 1), preview: format!("出镜：{}", sh[n].actors.iter().map(|a| d.name_of(a)).collect::<Vec<_>>().join("、")), patch: json!({"shots": sh}) });
             i.options.push(Opt { label: "就是画外音".into(), hint: "只听见声音".into(), preview: "这一句标成画外音".into(), patch: patch_of(d, &one(l, &|x| x.off = true)) }); v.push(i)
@@ -935,10 +961,11 @@ fn line_issues(d: &Doc, v: &mut Vec<Issue>) {
         // 稿子短、片子长：后面没有声音，拍出来也白花钱
         if need > 0 && d.duration_ms > need * 3 / 2 + 4000 { let mut i = issue("script".into(), "warn", "script", "lines", format!("这篇稿子念完大约 {} 秒，片长有 {} 秒", need / 1000, sec(d.duration_ms)), "念完以后就没有声音了。可以缩短影片，或者把稿子写长一点。"); i.options.push(resize(need + 1000)); v.push(i) }
         if need > d.duration_ms + 1000 { let mut i = issue("script".into(), "warn", "script", "lines", format!("这篇稿子念完大约要 {} 秒，片长只有 {} 秒", need / 1000, sec(d.duration_ms)), "原稿不会自动删减。可以加长影片，或自己精简几句。"); i.options.push(resize(need)); v.push(i) } }
-    for w in ls.windows(2) { if w[1].start_ms < w[0].end_ms && !w[1].over {
+    for w in ls.windows(2) { if w[1].start_ms < w[0].end_ms && !w[1].over && room(4, v.len()) {
         let (a, b) = (w[0], w[1]); let mut i = issue(format!("line-overlap-{}", b.id), "warn", "line", "lines", format!("{}和{}的两句重叠了", d.name_of(&a.actor_id), d.name_of(&b.actor_id)), format!("“{}”还没说完，下一句已经开口，字幕也会叠在一起。", a.text.chars().take(12).collect::<String>())); i.item = b.id.clone();
         if budget > 0 { budget -= 1; let by = a.end_ms - b.start_ms; let mut z = d.lines.clone(); let mut t = a.end_ms; for x in ls.iter().skip_while(|x| x.id != b.id) { if x.start_ms >= t { break } let y = z.iter_mut().find(|y| y.id == x.id).unwrap(); let w = y.end_ms - y.start_ms; y.start_ms = t; y.end_ms = t + w; t += w } let mut o = vec![("后一句往后让".to_string(), format!("晚 {:.1} 秒开口", by as f64 / 1000.0), format!("从第 {} 秒说起", sec(a.end_ms)), with(z))]; let w = a.end_ms - a.start_ms; if b.start_ms - w >= 0 { o.push(("前一句提前".into(), format!("早 {:.1} 秒开口", by as f64 / 1000.0), format!("从第 {} 秒说起", sec(b.start_ms - w)), one(a, &|x| { x.start_ms = b.start_ms - w; x.end_ms = b.start_ms }))) } o.extend(common(b)); offer(&mut i, o) }
         i.options.push(Opt { label: "就是有意打断".into(), hint: "时间不动".into(), preview: "这两句不再提醒".into(), patch: patch_of(d, &one(b, &|x| x.over = true)) }); v.push(i) } }
+    for k in 0..5 { if cnt[k] > CAP && let Some(at) = tail[k] { v[at].detail.push_str(&format!("后面还有 {} 句也这样，处理完再列。", cnt[k] - CAP)) } }
     // 旁白写好了，开关却是关的：配音、字幕、成片里都没有
     let told = ls.iter().filter(|l| l.actor_id == "narrator").count(); if told > 0 && d.language.narrator == "off" { let mut i = issue("narrator-off".into(), "warn", "line", "lines", format!("有 {told} 句旁白，现在不会进成片"), "“加旁白”没有打开，这几句没有配音，也没有字幕。"); let mut z = d.clone(); z.language.narrator = "on".into(); i.options.push(Opt { label: "打开旁白".into(), hint: "配音和字幕都会带上".into(), preview: format!("{told} 句旁白进成片"), patch: patch_of(d, &z) }); v.push(i) }
 }
@@ -1377,6 +1404,51 @@ mod tests {
         let mut n = d.clone(); n.shots.clear(); n.lines[0].start_ms = 0; n.lines[0].end_ms = 2000; let was = n.lines.clone(); seat(&mut n); assert_eq!(n.lines, was); n = d.clone(); n.lines[1].from = String::new(); n.lines[1].start_ms = 0; n.lines[1].end_ms = 2000; let was = n.lines.clone(); seat(&mut n); assert_eq!(n.lines, was);
     }
     /// 对齐片长：台词跟着自己那一镜，变短的往前让，不会说到下一镜去
+    /// 一场里一镜都没有：检查里说出来，点一下能去掉
+    #[test]
+    fn a_scene_without_shots_is_pointed_out() {
+        let mut d = film(30000); assert!(check(&d).iter().all(|i| !i.id.starts_with("empty-"))); d.scenes.push(Scene { id: "S09".into(), title: "多出来的一场".into(), ..Default::default() });
+        let v = check(&d); let i = v.iter().find(|i| i.id == "empty-S09").expect("说出来"); assert!(i.title.contains("多出来的一场") && i.options.len() == 1, "{} {:?}", i.title, i.options.iter().map(|o| &o.label).collect::<Vec<_>>());
+        d.scenes = serde_json::from_value(i.options[0].patch["scenes"].clone()).unwrap(); assert!(check(&d).iter().all(|i| !i.id.starts_with("empty-")) && d.scenes.iter().all(|s| s.id != "S09"));
+    }
+    /// 故事前面加了一句再重排：画好的图和音效还在原来那句话的镜头上，新加的那一镜没有图
+    #[test]
+    fn pictures_and_sounds_follow_what_the_shot_shows() {
+        let mut d = film(30000); d.shots[1].still = "ast_b".into(); d.shots[1].still_ok = true; d.audio.fx = vec![Sfx { id: "X1".into(), shot_id: d.shots[3].id.clone(), text: "开灯声".into(), ..Default::default() }];
+        let mut new: Vec<Shot> = d.shots.iter().map(|s| Shot { still: String::new(), still_ok: false, ..s.clone() }).collect(); new.insert(0, Shot { action: "门外下着雨".into(), title: "雨".into(), ..new[0].clone() });
+        let ids: Vec<String> = d.shots.iter().map(|s| s.id.clone()).chain(["S09-H99".to_string()]).collect(); for (s, id) in new.iter_mut().zip(&ids) { s.id = id.clone() }
+        let v = keep_own(&d, new, true); let b = v.iter().find(|s| s.action == d.shots[1].action).unwrap(); assert_eq!((b.still.as_str(), b.still_ok, b.id.as_str()), ("ast_b", true, d.shots[2].id.as_str()));
+        assert!(v[0].still.is_empty() && v[1].still.is_empty(), "{:?}", v.iter().map(|s| (&s.id, &s.still)).collect::<Vec<_>>());
+        let mut n = d.clone(); n.shots = v; refx(&d, &mut n); assert_eq!(n.audio.fx[0].shot_id, n.shots.iter().find(|s| s.action == d.shots[3].action).unwrap().id);
+        // 那一镜被拆开、位置又让给了别的镜头：图挂到最像的那一镜上（没确认），音效也跟过去；片长换了同样跟着走
+        let mut new: Vec<Shot> = d.shots.iter().map(|s| Shot { still: String::new(), still_ok: false, ..s.clone() }).collect(); let whole = new[1].action.clone(); new[1].action = new[2].action.clone(); new[2].action = whole.chars().take(whole.chars().count().max(8) - 2).collect(); let half = new[2].action.clone();
+        d.audio.fx[0].shot_id = d.shots[1].id.clone(); let v = keep_own(&d, new, true); let got = v.iter().find(|s| s.action == half).unwrap().clone(); assert_eq!((got.still.as_str(), got.still_ok), ("ast_b", false), "{:?}", v.iter().map(|s| (&s.id, &s.action, &s.still)).collect::<Vec<_>>());
+        let mut n = d.clone(); n.shots = v; refx(&d, &mut n); assert_eq!(n.audio.fx[0].shot_id, got.id); assert!(check(&n).iter().all(|i| i.kind != "fx"));
+        // 挂的那一镜没了、也没有像的：检查里说出来，点一下能去掉
+        let mut n = d.clone(); n.audio.fx[0].shot_id = "S09-H77".into(); let i = check(&n).into_iter().find(|i| i.kind == "fx").expect("说出来"); assert!(i.title.contains("开灯声")); n.audio = serde_json::from_value(i.options[0].patch["audio"].clone()).unwrap(); assert!(n.audio.fx.is_empty() && check(&n).iter().all(|i| i.kind != "fx"));
+        // 内容改写了的那一镜，图照旧按编号留着，标成没确认
+        let mut new: Vec<Shot> = d.shots.iter().map(|s| Shot { still: String::new(), still_ok: false, ..s.clone() }).collect(); new[1].action = format!("{}，换了个说法", new[1].action); let v = keep_own(&d, new, true); assert_eq!((v[1].still.as_str(), v[1].still_ok), ("ast_b", false));
+    }
+    /// 镜头全锁住以后改片长：照样排得出来，锁住的一镜不动；对不上片长的，检查里给出办法
+    #[test]
+    fn every_shot_locked_then_a_new_length() {
+        let mut d = film(30000); for s in &mut d.shots { s.locked = true } let was = d.shots.clone();
+        for ms in [60000, 12000, 30000] { let n = resized(&d, ms); for o in &was { let s = n.shots.iter().find(|s| s.id == o.id).expect("锁住的镜头还在"); assert_eq!((s.end_ms - s.start_ms, &s.action), (o.end_ms - o.start_ms, &o.action)) }
+            let v = check(&n); let t = v.iter().find(|i| i.id == "timeline"); assert_eq!(t.is_some(), ms != 30000, "{ms}: {:?}", v.iter().map(|i| &i.title).collect::<Vec<_>>()); if let Some(t) = t { assert!(t.title.contains("分镜合计 30 秒") && t.options.len() == 2, "{} {:?}", t.title, t.options.iter().map(|o| &o.label).collect::<Vec<_>>()) } }
+        // 锁哪几镜、改过哪几镜、换成多长，都排得出来，检查也算得完
+        let base = film(30000); for mask in 0u32..(1 << base.shots.len().min(6)) { let mut d = base.clone(); for (k, s) in d.shots.iter_mut().enumerate() { if mask >> k & 1 == 1 { if k % 2 == 0 { s.locked = true } else { s.edited = true } } }
+            for ms in [6000, 12000, 31000, 46000, 90000] { let n = resized(&d, ms); assert!(n.shots.iter().all(|s| s.end_ms > s.start_ms), "{mask} {ms}"); let _ = check(&n); let mut m = d.clone(); m.duration_ms = ms; let (_, sh) = propose(&m); assert!(!sh.is_empty()) } }
+    }
+    /// 几十句挤在一起：同一种毛病只列 6 条，写明后面还有多少；回答不会跟着句数成倍变大
+    #[test]
+    fn many_faulty_lines_are_listed_a_few_at_a_time() {
+        let mut d = film(30000); d.lines = (0..60).map(|k| Line { id: format!("D{k:02}"), actor_id: if k % 2 == 0 { "C01" } else { "C02" }.into(), text: format!("这是第{k}句话，说得不长。"), start_ms: 0, end_ms: 2000, ..Default::default() }).collect();
+        let v = check(&d); let of = |p: &str| v.iter().filter(|i| i.id.starts_with(p)).collect::<Vec<_>>(); let over = of("line-overlap-"); assert_eq!(over.len(), 6, "{:?}", v.iter().map(|i| &i.id).collect::<Vec<_>>());
+        assert!(over[5].detail.contains("后面还有 53 句也这样"), "{}", over[5].detail); assert!(!over[4].detail.contains("后面还有")); assert!(over.iter().all(|i| !i.options.is_empty()));
+        assert!(serde_json::to_string(&v).unwrap().len() < 1_000_000, "{}", serde_json::to_string(&v).unwrap().len()); // 不限的时候这 60 句是 5 兆多
+        // 不到 6 条的照旧一条不少
+        d.lines.truncate(4); let v = check(&d); assert_eq!(v.iter().filter(|i| i.id.starts_with("line-overlap-")).count(), 3); assert!(v.iter().all(|i| !i.detail.contains("后面还有")));
+    }
     #[test]
     fn lines_stay_in_their_shot_when_it_shrinks() {
         let line = |id: &str, a: i64, z: i64| Line { id: id.into(), start_ms: a, end_ms: z, text: "话".into(), ..Default::default() }; let shot = |id: &str, a: i64, z: i64| Shot { id: id.into(), start_ms: a, end_ms: z, ..Default::default() }; let mut d = Doc::blank(); d.shots = vec![shot("a", 0, 10_000), shot("b", 10_000, 20_000)];

@@ -409,10 +409,10 @@ async fn step(a: &S, desk: &Mutex<Desk>, r: &Seg) -> Result<(), No> {
         if b["mode"] == "image_to_video" { b["image_url"] = json!(urls[0]) } else if !urls.is_empty() { b["image_urls"] = json!(urls) }
         if !set(a, id, "queued", "submitting", "")? { return Ok(()) }
         let o = match relay::book(a, pl["path"].as_str().unwrap_or(""), &b, id) { Ok(o) => o, Err(_) => { if relay::answer(a, id).is_none() { put(a, id, "submitting", "queued", "").await } return Err(No::Later(5000)) } };
-        return match relay::place(a, o).await { Ok(t) => { desk.lock().unwrap().rooms.entry(r.model()).or_default().wait = Room::REST; put(a, id, "submitting", "running", &t).await; waits(a, &r.model(), ""); Ok(()) } Err(e) if relay::busy(&e) => Err(turned(a, desk, r, e).await), Err(e) => Err(e.into()) };
+        return match relay::place(a, o).await { Ok(t) => { desk.lock().unwrap().rooms.entry(r.model()).or_default().wait = Room::REST; put(a, id, "submitting", "running", &t).await; waits(a, &r.model(), ""); Ok(()) } Err(e) if relay::busy(&e) => Err(turned(a, desk, r, e).await), Err(e) if relay::down(&e) => Err(away(a, r, e).await), Err(e) => Err(e.into()) };
     }
     // 上次停机时正在交的：等它把原来那一单问回来
-    if r.st == "submitting" { return match relay::answer(a, id) { Some(Some(Ok(t))) => { put(a, id, "submitting", "running", &t).await; Ok(()) } Some(Some(Err(e))) if relay::busy(&e) => Err(turned(a, desk, r, e).await), Some(Some(Err(e))) => Err(e.into()), Some(None) => Ok(()), None => Err(No::Over(UNSURE.into())) } }
+    if r.st == "submitting" { return match relay::answer(a, id) { Some(Some(Ok(t))) => { put(a, id, "submitting", "running", &t).await; Ok(()) } Some(Some(Err(e))) if relay::busy(&e) => Err(turned(a, desk, r, e).await), Some(Some(Err(e))) if relay::down(&e) => Err(away(a, r, e).await), Some(Some(Err(e))) => Err(e.into()), Some(None) => Ok(()), None => Err(No::Over(UNSURE.into())) } }
     let t = relay::check(a, &r.ext).await;
     let bad = match &t { Task::Bad(e) => return Err(e.clone().into()), Task::Done { urls, cost } => match bring(a, urls, kind).await { Ok((l, miss)) => return store(a, r, kind, l, miss, pl["cost"].as_f64().or(*cost)).await, Err(bad) => bad }, _ => false };
     // 做好了、也扣了积分，只是一时取不下来：隔一会儿再取，一次比一次久
@@ -424,6 +424,11 @@ async fn turned(a: &App, desk: &Mutex<Desk>, r: &Seg, e: String) -> No {
     let n: i64 = a.db().query_row("SELECT count(*) FROM segments WHERE id<>? AND status IN ('submitting','running') AND json_extract(payload,'$.request.model')=?", [&r.id, &r.model()], |x| x.get(0)).unwrap_or(0);
     desk.lock().unwrap().rooms.entry(r.model()).or_default().full(n, relay::hasty(&e), now()); if relay::refused(a, &r.id) > 30 { return No::Over(e) } put(a, &r.id, "submitting", "queued", "").await;
     waits(a, &r.model(), if relay::hasty(&e) { "中转站说请求太频繁，先歇一会儿，到时候自己会接着交。" } else { "中转站说这个模型同时在做的满了，先排着，空出来就交。一直轮不到的话，请管理员到中转站后台看看有没有待确认的记录。" }); No::Later(0)
+}
+/// 中转站一时连不上：这一单根本没有发出去，也没有扣。放回去排着，隔一会儿再交，一次比一次久；连着二十次（十几分钟）都连不上才算没成
+async fn away(a: &App, r: &Seg, e: String) -> No {
+    let n = relay::refused(a, &r.id); if n > 20 { return No::Over(e) } put(a, &r.id, "submitting", "queued", "").await;
+    waits(a, &r.model(), "中转站暂时连不上，这一单还没有发出去。隔一会儿自己会再交，不用重新下单。"); No::Later((5000i64 << (n - 1).clamp(0, 4)).min(60_000))
 }
 /// 为什么还在排队，写给等的人看：同一个模型排着的都写上。轮到了，set 会清掉
 fn waits(a: &App, model: &str, why: &str) { if let Err(e) = a.db().execute("UPDATE segments SET error=?1 WHERE status='queued' AND error<>?1 AND json_extract(payload,'$.request.model')=?2", params![why, model]) { tracing::warn!("排队的原因没有写上：{e}") } }
@@ -525,6 +530,15 @@ mod tests {
         seed(&a, &u, &p, "seg_a", "running", "t0"); seed(&a, &u, &p, "seg_b", "queued", ""); seed(&a, &u, &p, "seg_c", "queued", ""); let keys = || got.lock().unwrap().iter().filter(|x| !x.0.is_empty()).map(|x| x.0.clone()).collect::<Vec<_>>();
         let w = tokio::spawn(worker(a.clone())); until(5, || keys().len() == 2).await; tokio::time::sleep(Duration::from_millis(500)).await; for x in ["seg_b", "seg_c"] { let (st, ext, why) = row(&a, x); assert!(st == "queued" && ext.is_empty() && why.contains("满了") && !relay::in_doubt(&why), "{x} {st} {why}"); } assert_eq!(points(&a, &u), 96);
         until(15, || row(&a, "seg_b").0 == "running").await; w.abort(); assert_eq!((keys()[2..].to_vec(), row(&a, "seg_b"), row(&a, "seg_c"), row(&a, "seg_a").0, points(&a, &u)), (vec!["seg_b-r1".to_string()], ("running".into(), "t1".into(), "".into()), ("queued".into(), "".into(), "".into()), "failed".into(), 97)); let _ = std::fs::remove_dir_all(d);
+    }
+    /// 中转站一时连不上：排着的不算没成，写上为什么，点数不动；连上了自己接着交，换一个编号，只交一次
+    #[tokio::test] async fn an_unreachable_relay_does_not_fail_the_queue() {
+        let (a, d) = app(); let (u, p) = film(&a); seed(&a, &u, &p, "seg_a", "queued", ""); seed(&a, &u, &p, "seg_b", "queued", ""); let had = points(&a, &u);
+        let w = tokio::spawn(worker(a.clone())); until(10, || relay::refused(&a, "seg_a") >= 1 && relay::refused(&a, "seg_b") >= 1 && row(&a, "seg_b").0 == "queued" && !row(&a, "seg_b").2.is_empty()).await;
+        for x in ["seg_a", "seg_b"] { let (st, ext, why) = row(&a, x); assert!(st == "queued" && ext.is_empty() && why.contains("连不上") && !relay::in_doubt(&why), "{x} {st} {why}"); } assert_eq!(points(&a, &u), had);
+        let got = relay(&a, json!([{"id": "m", "modality": "image", "managed_pricing": {"base_points": 1}}]), |_, _| (200, json!({"id": "t1", "status": "processing"}))).await;
+        until(20, || row(&a, "seg_a").0 == "running" && row(&a, "seg_b").0 == "running").await; w.abort(); let mut keys: Vec<String> = got.lock().unwrap().iter().filter(|x| !x.0.is_empty()).map(|x| x.0.clone()).collect(); keys.sort();
+        assert_eq!((keys, points(&a, &u)), (vec!["seg_a-r1".to_string(), "seg_b-r1".to_string()], had)); let _ = std::fs::remove_dir_all(d);
     }
     /// 开着两个页面、连着点两次，都不会为同一样东西花两份钱；成批画的，只画还没有人在画、画出来还用得上的
     #[tokio::test] async fn the_same_thing_is_not_ordered_twice() {

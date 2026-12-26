@@ -41,7 +41,7 @@ const STAGE = { queued: '排队中', submitting: '正在提交', running: '生�
 const nobody = (r) => r.name || (/^s_/.test(r.kind) ? '工作室' : '已删除的用户')
 /** 表格。窄屏上每行变成一张卡片，列名写在前面 */
 function table(cols, rows, open) {
-  return h('div', { class: 'tb' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.c || null, scope: 'col' }, c.t)))), h('tbody', {}, rows.map((r) => h('tr', { class: open ? 'go' : null, tabindex: open ? '0' : null, onkeydown: open && ((e) => { if (e.key === 'Enter' && e.target === e.currentTarget) open(r) }), onclick: open && ((e) => { if (!e.target.closest('button,a,input,.menu') && !String(getSelection())) open(r) }) }, cols.map((c) => h('td', { class: c.c || null, 'data-t': typeof c.t === 'string' ? c.t : null }, c.f(r))))))))
+  return h('div', { class: 'tb' }, h('table', {}, h('thead', {}, h('tr', {}, cols.map((c) => h('th', { class: c.c || null, scope: 'col' }, c.t)))), h('tbody', {}, rows.map((r) => h('tr', { class: open ? 'go' : null, tabindex: open ? '0' : null, onkeydown: open && ((e) => { if (e.key === 'Enter' && e.target === e.currentTarget) { e.preventDefault(); open(r) } }), onclick: open && ((e) => { if (!e.target.closest('button,a,input,.menu') && !String(getSelection())) open(r) }) }, cols.map((c) => h('td', { class: c.c || null, 'data-t': typeof c.t === 'string' ? c.t : null }, c.f(r))))))))
 }
 const query = (o) => new URLSearchParams(Object.entries({ ...o, tz: tz() }).filter(([, v]) => v !== '' && v != null)).toString()
 const RANGE = [['', '全部时间'], ['1', '今天'], ['7', '最近 7 天'], ['30', '最近 30 天'], ['90', '最近 90 天']]
