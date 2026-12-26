@@ -133,7 +133,9 @@ pub fn patch(db: &mut Connection, owner: &str, id: &str, base: i64, fields: &Val
         if !c.is_empty() { return Err(err(409, "conflict", "另一台设备改过同一处内容，请选择保留哪一份。", json!({"conflicts": c, "project": p.view()}))) }
         m
     };
-    let mut next = Doc::from_value(next).map_err(|e| bad(format!("内容格式不对：{e}")))?; let sent = next.clone(); doc::keep_names(&p.doc.actors, &mut next); crate::plan::echo(&p.doc, &mut next, true); let more = next != sent;
+    let mut next = Doc::from_value(next).map_err(|e| bad(format!("内容格式不对：{e}")))?; let sent = next.clone(); doc::keep_names(&p.doc.actors, &mut next); crate::plan::echo(&p.doc, &mut next, true); // 升档时要知道这部片拍过没有：拍过的那一镜得留着，哪怕还没排进粗剪
+    let made = next.level != p.doc.level && tx.query_row("SELECT 1 FROM jobs WHERE project=? AND kind!='image' LIMIT 1", [id], |_| Ok(())).optional()?.is_some();
+    crate::story::grade(&p.doc, &mut next, made).map_err(bad)?; let more = next != sent;
     if !(1000..=3_600_000).contains(&next.duration_ms) { return Err(bad("时长需要在 1 秒到 60 分钟之间。")) }
     if next != p.doc { p.doc = next; save_in(&tx, &mut p)?; }
     tx.commit()?; Ok((p, merged, more))

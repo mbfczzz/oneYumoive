@@ -558,8 +558,45 @@ pub fn resized(d: &Doc, ms: i64) -> Doc {
 }
 fn sized(d: &Doc, ms: i64, hint: &str) -> Opt { let n = resized(d, ms); Opt { label: format!("片长改成 {} 秒", sec(ms)), hint: hint.into(), preview: format!("{} 镜，合计 {} 秒", n.shots.len(), sec(ms)), patch: patch_of(d, &n) } }
 
-pub fn check(d: &Doc) -> Vec<Issue> {
+/// 每一档最长能拍多久：入门级一次生成整段，45 秒以内；精品级 2 分钟以内；大师级不另设限
+pub fn cap_ms(level: &str) -> i64 { match level { "entry" => 45_000, "plus" => 120_000, _ => 3_600_000 } }
+pub fn level_name(level: &str) -> &'static str { match level { "entry" => "入门级", "plus" => "精品级", _ => "大师级" } }
+/// 片长超过这一档的上限：改短，或者升一档
+fn over(d: &Doc, v: &mut Vec<Issue>) {
+    let cap = cap_ms(&d.level); if d.duration_ms <= cap { return } let entry = d.level == "entry";
+    let mut i = issue("level-long".into(), "block", "time", if entry { "say" } else { "length" }, format!("{}最长 {} 秒，现在是 {} 秒", level_name(&d.level), sec(cap), sec(d.duration_ms)), if entry { "入门级一次生成整段，不拆段。更长的片子要用精品级或大师级。" } else { "精品级做 2 分钟以内的片子，更长的要用大师级。" });
+    i.options.push(if entry || d.shots.is_empty() { Opt { label: format!("片长改成 {} 秒", sec(cap)), hint: "别的都不动".into(), preview: String::new(), patch: json!({"duration_ms": cap}) } } else { sized(d, cap, "分镜跟着缩短") });
+    let up = if entry { "plus" } else { "master" }; i.options.push(Opt { label: format!("升到{}", level_name(up)), hint: "片长不动".into(), preview: if entry { "多出类型、故事、角色、场景、台词和分镜这些步骤".into() } else { "多出性格、人物变化、表演、动作运镜这些步骤".into() }, patch: json!({"level": up}) });
+    v.push(i)
+}
+/// 入门级的片子只有一场、一镜，从头拍到尾：片长、人物变了，这副架子跟着变。提示词不写进镜头里，下单时现拼（entry_text）
+pub fn easy(d: &mut Doc) {
+    if d.level != "entry" || d.shots.len() > 1 || d.scenes.len() > 1 { return }
+    if d.scenes.is_empty() { d.scenes.push(Scene { id: "S01".into(), title: "画面".into(), ..Default::default() }) }
+    let (sid, ms) = (d.scenes[0].id.clone(), d.duration_ms); d.scenes[0].start_ms = 0; d.scenes[0].end_ms = ms;
+    if d.shots.is_empty() { d.shots.push(Shot { id: format!("{sid}-H01"), title: "全片".into(), ..Default::default() }) }
+    let all: Vec<String> = d.actors.iter().map(|a| a.id.clone()).collect(); let s = &mut d.shots[0]; s.scene_id = sid; s.start_ms = 0; s.end_ms = ms; s.actors = all;
+}
+/// 入门级发给模型的文字：开头一句交代片长、质感、风格和画幅，然后是用户写的提示词原文，最后是选的后缀
+pub fn entry_text(d: &Doc) -> String {
+    let tails: Vec<&str> = d.tails.iter().map(|p| if p.text.trim().is_empty() { p.name.trim() } else { p.text.trim() }.trim_end_matches('。')).filter(|x| !x.is_empty()).collect();
+    [head(d, d.duration_ms), d.ask.trim().to_string(), if tails.is_empty() { String::new() } else { format!("{}。", tails.join("，")) }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n")
+}
+/// 入门级只查它用得到的几样：质感、风格、提示词、照片授权、时长
+fn easy_check(d: &Doc) -> Vec<Issue> {
     let mut v = vec![];
+    if d.medium.is_empty() { v.push(issue("need-medium".into(), "block", "missing", "look", "还没有选质感", "真人实拍、3D、2D 选一种。")) }
+    if d.style_id.is_empty() { v.push(issue("need-style".into(), "block", "missing", "look", "还没有选视频风格", "选一种风格，全片统一。")) }
+    else if !d.medium.is_empty() && !lexicon::style_fits(&d.style_id, &d.medium) { v.push(issue("style-medium".into(), "block", "style", "look", format!("“{}”不适用于{}", lexicon::name_of("styles", &d.style_id), lexicon::name_of("mediums", &d.medium)), "换一种风格，或者换一种质感。")) }
+    for a in &d.actors { if !a.photo.is_empty() && !a.consent { v.push(issue(format!("consent-{}", a.id), "block", "consent", "look", format!("{}的照片还没有确认使用授权", a.name), "确认本人或已获准使用后，照片才会用于生成。")) } }
+    if d.ask.trim().is_empty() { v.push(issue("need-ask".into(), "block", "missing", "say", "还没有写提示词", "写一句想拍的画面。")) }
+    over(d, &mut v); v
+}
+pub fn check(d: &Doc) -> Vec<Issue> {
+    if d.level == "entry" { return easy_check(d) }
+    let mut v = vec![]; over(d, &mut v);
+    // 短剧要定人物立场、接着上一集拍，动作短片要排招式和运镜：精品级里没有这些步骤
+    if d.level == "plus" && ["drama", "action"].contains(&d.video_type.as_str()) { let mut i = issue("level-type".into(), "block", "missing", "type", format!("{}要用大师级", lexicon::name_of("types", &d.video_type)), "短剧要定人物立场、接着上一集拍，动作短片要排招式和运镜，这些步骤在大师级里。"); i.options.push(Opt { label: "升到大师级".into(), hint: "已经填的都留着".into(), preview: "多出性格、人物变化、表演、动作运镜这些步骤".into(), patch: json!({"level": "master"}) }); v.push(i) }
     if d.video_type.is_empty() { v.push(issue("need-type".into(), "block", "missing", "type", "还没有选影片类型", "先选要拍哪一类视频。")) }
     if d.medium.is_empty() { v.push(issue("need-medium".into(), "block", "missing", "medium", "还没有选呈现方式", "2D、3D 或真人版选一种。")) }
     if d.style_id.is_empty() { v.push(issue("need-style".into(), "block", "missing", "style", "还没有选主风格", "选一种画风，全片统一。")) }
@@ -1196,6 +1233,8 @@ fn compose(d: &Doc, on: &[usize], start: i64, end: i64, tool: &str) -> (Vec<Stri
 pub fn part(d: &Doc, ids: &[String], start: i64, end: i64) -> String { let d = &settle(d); let on: Vec<usize> = (0..d.shots.len()).filter(|&i| ids.contains(&d.shots[i].id)).collect(); compose(d, &on, start, end, "").1 }
 /// 镜头稿：每一镜的文字（single 是单独拍这一镜时发给模型的），和全文
 pub fn prompts(d: &Doc) -> (Vec<ShotPrompt>, String) {
+    // 入门级没有一镜一镜的稿子，发出去的就是那一段
+    if d.level == "entry" { let t = entry_text(d); return (d.shots.iter().enumerate().map(|(i, s)| ShotPrompt { id: s.id.clone(), n: i + 1, title: s.title.clone(), start_ms: s.start_ms, end_ms: s.end_ms, text: t.clone(), single: t.clone() }).collect(), t) }
     let d = &settle(d); let (list, full) = compose(d, &(0..d.shots.len()).collect::<Vec<_>>(), 0, d.duration_ms, &d.platform);
     let list = d.shots.iter().zip(list).enumerate().map(|(i, (s, text))| ShotPrompt { id: s.id.clone(), n: i + 1, title: s.title.clone(), start_ms: s.start_ms, end_ms: s.end_ms, text, single: compose(d, &[i], s.start_ms, s.end_ms, "").1 }).collect();
     (list, if d.prompts.edited.is_empty() { full } else { d.prompts.edited.clone() })
@@ -1225,6 +1264,29 @@ pub fn impact(d: &Doc, kind: &str, id: &str, scene_id: &str) -> Value {
 mod tests {
     use super::*;
     use crate::brief::{tests::*, FIG1, FIG2};
+    /// 三档：入门级只有一场一镜，跟着片长和人物走；发出去的是提示词原文加后缀；只查它用得到的几样；超过这一档的上限给两条路
+    #[test] fn the_three_levels() {
+        let mut d = Doc::blank(); crate::story::graded(&mut d, "entry", "  小周把最后一个饭团递给阿宁  ").unwrap();
+        assert_eq!((d.level.as_str(), d.duration_ms, d.scenes.len(), d.shots.len(), d.shots[0].end_ms, d.ask.as_str(), d.last_step.as_str()), ("entry", 10_000, 1, 1, 10_000, "小周把最后一个饭团递给阿宁", "look"));
+        d.actors.push(Actor { id: "C01".into(), name: "小周".into(), ..Default::default() }); d.duration_ms = 30_000; easy(&mut d); assert_eq!((d.shots[0].end_ms, d.scenes[0].end_ms, d.shots[0].actors.clone(), d.shots[0].scene_id.as_str()), (30_000, 30_000, vec!["C01".to_string()], "S01"));
+        let ids = |d: &Doc| check(d).iter().map(|i| i.id.clone()).collect::<Vec<_>>(); assert_eq!(ids(&d), ["need-medium", "need-style"]);
+        d.medium = "live".into(); d.style_id = "hollywood".into(); assert!(ids(&d).is_empty(), "{:?}", ids(&d)); d.ask = "  ".into(); assert_eq!(ids(&d), ["need-ask"]); d.ask = "海边日出".into();
+        d.style_id = "cel".into(); assert_eq!(ids(&d), ["style-medium"]); d.style_id = "hollywood".into();
+        d.tails = vec![lexicon::pick("缓慢推近"), lexicon::pick("逆光")]; assert!(d.tails.iter().all(|t| t.id.starts_with("tail.")), "{:?}", d.tails); let t = entry_text(&d);
+        assert!(t.starts_with("拍一部 30 秒的短视频，真人实拍质感") && t.contains("\n\n海边日出\n\n") && t.ends_with("镜头缓慢向前推近主体，逆光，主体边缘有一圈亮边。"), "{t}");
+        d.duration_ms = 60_000; easy(&mut d); let i = check(&d); assert_eq!((i.len(), i[0].id.as_str(), i[0].level, i[0].step, i[0].options[0].patch.clone(), i[0].options[1].patch.clone()), (1, "level-long", "block", "say", json!({"duration_ms": 45_000}), json!({"level": "plus"})));
+        // 精品级不拍短剧和动作短片，要升上去；别的类型不拦
+        let mut p = Doc::blank(); p.level = "plus".into(); p.video_type = "action".into(); assert!(check(&p).iter().any(|i| i.id == "level-type" && i.level == "block" && i.options[0].patch == json!({"level": "master"}))); p.video_type = "film".into(); assert!(!check(&p).iter().any(|i| i.id == "level-type")); p.level.clear(); p.video_type = "action".into(); assert!(!check(&p).iter().any(|i| i.id == "level-type"));
+        // 入门级的稿子就是发出去的那一段
+        let mut e = Doc::blank(); crate::story::graded(&mut e, "entry", "海边日出").unwrap(); let (l, full) = prompts(&e); assert!(l.len() == 1 && l[0].text == full && full == entry_text(&e) && full.ends_with("海边日出"), "{full}");
+        // 精品级 2 分钟以内；大师级和以前的片子没有这一条
+        let mut p = Doc::blank(); p.level = "plus".into(); p.duration_ms = 180_000; assert!(check(&p).iter().any(|i| i.id == "level-long" && i.step == "length" && i.options[1].patch == json!({"level": "master"}))); p.duration_ms = 120_000; assert!(!check(&p).iter().any(|i| i.id == "level-long"));
+        p.level.clear(); p.duration_ms = 180_000; assert!(!check(&p).iter().any(|i| i.id == "level-long"));
+        // 以前的片子存出来没有多出这几项，读回来还是大师级
+        let v = serde_json::to_value(Doc::blank()).unwrap(); assert!(v.get("level").is_none() && v.get("ask").is_none() && v.get("tails").is_none()); assert_eq!(cap_ms(&Doc::from_value(v).unwrap().level), 3_600_000);
+        // 不是入门级的，那副架子不动它
+        let mut m = Doc::blank(); let was = m.clone(); easy(&mut m); assert!(m == was);
+    }
     /// 从一句话排到分镜。“贴：”开头的走粘贴长文；“||”后面接着做的事：答 哪一问=答什么、聊 说什么、改名 旧=新、片长 几秒、锁 第几镜、排（重新排一次）、全文（把交给视频模型的字也列出来）
     #[test]
     fn samples_planned() {

@@ -14,23 +14,27 @@ use std::time::Duration;
 const QUOTE_TTL: i64 = 15 * 60_000;
 
 pub async fn models(u: User, State(a): State<S>, P(id): P<String>) -> R {
-    let p = a.project(&u, &id)?; let d = &p.doc; let all = relay::videos(&a).await;
-    let stills = d.shots.iter().filter(|s| !s.still.is_empty()).count(); let looks = d.actors.iter().filter(|x| x.worn().iter().any(|w| !w.look_id.is_empty())).count(); let multi = stills + looks > 2;
-    let best = all.iter().find(|m| m.ratio(&d.aspect) && (d.duration_ms <= m.max_ms || !d.one_take) && if multi { m.mode == "multi" } else { stills == 2 && m.mode == "frames" }).map(|m| m.id.clone());
+    // 入门级没有分镜图，“分镜预演”排不出东西，不列；它一次生成整段，放不下的模型用不了
+    let p = a.project(&u, &id)?; let d = &p.doc; let entry = d.level == "entry"; let all: Vec<Model> = relay::videos(&a).await.into_iter().filter(|m| !(entry && m.mode == "stills")).collect();
+    let stills = d.shots.iter().filter(|s| !s.still.is_empty()).count(); let looks = d.actors.iter().filter(|x| x.worn().iter().any(|w| !w.look_id.is_empty()) || entry && face(x).is_some()).count(); let places = d.scenes.iter().filter(|s| !s.place.asset.is_empty()).count(); let multi = stills + looks > 2 || entry && looks + places > 0;
+    let best = all.iter().find(|m| m.ratio(&d.aspect) && (d.duration_ms <= m.max_ms || !d.one_take && !entry) && if multi { m.mode == "multi" } else if entry { true } else { stills == 2 && m.mode == "frames" }).map(|m| m.id.clone());
     let mut v: Vec<Value> = all.iter().map(|m| {
         let fits = d.duration_ms <= m.max_ms; let ratio = m.ratio(&d.aspect); let max = m.max_ms / 1000;
-        let limit = if !ratio { format!("不支持 {} 画幅。", d.aspect) } else if fits { String::new() } else if d.one_take { format!("单次最长 {max} 秒，本片选了一镜到底，不能拆段。可缩短片长、换模型，或改为允许切镜。") } else { format!("单次最长 {max} 秒，会按完整动作拆段生成再剪回原顺序。") };
+        let limit = if !ratio { format!("不支持 {} 画幅。", d.aspect) } else if fits { String::new() } else if entry { format!("单次最长 {max} 秒，入门级不拆段。把时长改到 {max} 秒以内，或换一个模型。") } else if d.one_take { format!("单次最长 {max} 秒，本片选了一镜到底，不能拆段。可缩短片长、换模型，或改为允许切镜。") } else { format!("单次最长 {max} 秒，会按完整动作拆段生成再剪回原顺序。") };
         let (fit, desc, tag) = match m.mode { "stills" => ("免费，用来检查节奏和字幕", "把已有分镜图按时长排成视频，不调用生成模型，也不消耗点数。", "不含 AI 画面".into()), "multi" => ("适合多图参考方案", "用定妆图、场景图和分镜图约束人物与环境，按顺序描述各个镜头。", format!("最多 {} 张参考图", m.refs)), "frames" => ("适合首尾画面已确定的版本", "用第一张和最后一张作为首尾帧，中间动作按时间写入提示词。", "首尾帧".into()), _ => ("只用文字生成", "按镜头提示词生成，不参考图片。", "文生视频".into()) };
+        // 入门级没有分镜图，说法照它有的东西来
+        let (fit, desc) = if entry { match m.mode { "multi" if looks + places > 0 => ("照着参考图拍", "人物图和场景图一起交给模型，人物和环境照着它们来。"), "multi" => ("能照着参考图拍", "这次没放参考图，按提示词直接生成。放了人物图、场景图，它能照着拍。"), "frames" => ("从一张图拍起", "只收一张图当开头：有场景图用场景图，没有就用头一张人物图，其余的图带不上。"), _ => ("只用文字生成", "按提示词生成，不参考图片。") } } else { (fit, desc) };
         let tags: Vec<String> = [Some(tag), Some(if m.mode == "stills" { "服务器合成".into() } else { format!("单次 {}–{max} 秒", m.min_ms / 1000) }), m.price()].into_iter().flatten().collect();
-        json!({"id": m.id, "name": m.name, "mode": m.mode, "fit": fit, "desc": desc, "tags": tags, "tiers": m.tiers, "tier": m.tier, "max_ms": m.max_ms, "points_per_second": m.pps, "fits": fits, "limit": limit, "usable": ratio && (fits || !d.one_take), "recommended": best.as_ref() == Some(&m.id)})
+        json!({"id": m.id, "name": m.name, "mode": m.mode, "fit": fit, "desc": desc, "tags": tags, "tiers": m.tiers, "tier": m.tier, "max_ms": m.max_ms, "points_per_second": m.pps, "fits": fits, "limit": limit, "usable": ratio && (fits || !d.one_take && !entry), "recommended": best.as_ref() == Some(&m.id)})
     }).collect();
     v.sort_by_key(|m| (m["recommended"] != true, m["usable"] != true));
-    Ok(Json(json!({"models": v, "relay": relay::on(&a), "public": relay::public(&a).is_some(), "reason": if multi { "本片有多张定妆图、场景图和分镜图，先推荐能同时参考多图的模型。" } else if stills < d.shots.len() { "参考图较少，可用首尾帧方案，或先补齐分镜图。" } else { "参考图不多，可以用首尾帧方案，或直接按文字生成。" }})))
+    Ok(Json(json!({"models": v, "relay": relay::on(&a), "public": relay::public(&a).is_some(), "reason": if entry { if multi { "带了人物图或场景图，先推荐能照着参考图拍的模型。" } else { "没有带参考图，按提示词直接生成。" } } else if multi { "本片有多张定妆图、场景图和分镜图，先推荐能同时参考多图的模型。" } else if stills < d.shots.len() { "参考图较少，可用首尾帧方案，或先补齐分镜图。" } else { "参考图不多，可以用首尾帧方案，或直接按文字生成。" }})))
 }
 
 /// 切成可单独生成的段：能一次生成就一段；否则按场次，场次太长再按镜头边界
 pub fn segments(d: &Doc, m: &Model) -> Result<Vec<(String, i64, i64, Vec<String>)>, String> {
     let fits = d.duration_ms <= m.max_ms;
+    if d.level == "entry" { if !fits { return Err(format!("入门级一次生成整段，不拆段；{}单次最长 {1} 秒。请把时长改到 {1} 秒以内，或换一个模型。", m.name, m.max_ms / 1000)) } if d.shots.is_empty() { return Err("还没有写提示词。".into()) } return Ok(vec![(d.title.clone(), 0, d.duration_ms, d.shots.iter().map(|s| s.id.clone()).collect())]) }
     if d.one_take && !fits { return Err(format!("{}单次最长 {} 秒，一镜到底不能拆成多段。请缩短片长、换模型或改为允许切镜。", m.name, m.max_ms / 1000)) }
     if d.shots.is_empty() { return Err("还没有分镜。".into()) }
     if fits && (!d.segmented || d.one_take) { return Ok(vec![(d.title.clone(), 0, d.duration_ms, d.shots.iter().map(|s| s.id.clone()).collect())]) }
@@ -43,6 +47,8 @@ pub fn segments(d: &Doc, m: &Model) -> Result<Vec<(String, i64, i64, Vec<String>
     }
     count(&mut out[from..]); Ok(out)
 }
+/// 入门级没有分镜图：只收首尾帧的模型，拿场景图开头，没有场景图就拿头一个人物的图
+fn lead(d: &Doc) -> Option<String> { if d.level != "entry" { return None } d.scenes.first().map(|s| s.place.asset.clone()).filter(|x| !x.is_empty()).or_else(|| d.actors.iter().find_map(|a| d.look_for(a, "").map(|l| l.asset).filter(|x| !x.is_empty()).or_else(|| face(a).cloned()))) }
 /// 认脸用哪张图：他穿过的造型里有图的，没有就用授权过的照片。只照长相，不照衣服
 fn face(x: &Actor) -> Option<&String> { x.worn().iter().rev().filter_map(|w| x.looks.iter().find(|l| l.id == w.look_id)).map(|l| &l.asset).find(|a| !a.is_empty()).or((x.consent && !x.photo.is_empty()).then_some(&x.photo)) }
 
@@ -55,11 +61,13 @@ fn payload(a: &App, d: &Doc, m: &Model, ids: &[String], start: i64, end: i64, ti
     let mut add = |x: &str, w: String, say: String, refs: &mut Vec<(String, String)>, left: &mut Vec<String>| { if x.is_empty() { return } if let Some(k) = refs.iter().position(|r| r.0 == x) { if !refs[k].1.split("；也是").any(|y| y == w) { refs[k].1 += &format!("；也是{w}"); told[k] += &format!("，也是{say}") } } else if refs.len() < m.refs { refs.push((x.into(), w)); told.push(say) } else if !left.contains(&w) { left.push(w) } };
     let d = &plan::settle(d); let shots: Vec<&Shot> = d.shots.iter().filter(|s| ids.contains(&s.id)).collect(); let all = |x: &Shot| d.shots.iter().position(|y| y.id == x.id).unwrap_or(0);
     // 一次拍完全片的，用得上人改写过的全文；只拍其中几镜的，按分镜重新整理
-    let text = if !d.prompts.edited.is_empty() && ids.len() == d.shots.len() { d.prompts.edited.clone() } else { plan::part(d, ids, start, end) };
+    let text = if d.level == "entry" { plan::entry_text(d) } else if !d.prompts.edited.is_empty() && ids.len() == d.shots.len() { d.prompts.edited.clone() } else { plan::part(d, ids, start, end) };
     let mode = if plain || m.mode == "text" { "text_to_video" } else if m.mode == "frames" {
         // 首帧得是头一镜的画面，尾帧得是最后一镜的：拿别的镜头来顶，片子会从半截开始
         let pic = |s: Option<&&Shot>| s.map(|s| s.still.clone()).filter(|x| !x.is_empty());
-        if let Some(f) = pic(shots.first()) { add(&f, "首帧".into(), String::new(), &mut refs, &mut left); if let Some(l) = pic(shots.last()).filter(|l| *l != f && m.has("keyframe")) { add(&l, "尾帧".into(), String::new(), &mut refs, &mut left) } } else if let Some(f) = shots.first().filter(|_| shots.iter().any(|s| !s.still.is_empty())) { left.push(format!("首帧（镜头 {:02} 还没有分镜图）", all(f) + 1)) }
+        if let Some(f) = pic(shots.first()).or_else(|| lead(d)) { add(&f, "首帧".into(), String::new(), &mut refs, &mut left); if let Some(l) = pic(shots.last()).filter(|l| *l != f && m.has("keyframe")) { add(&l, "尾帧".into(), String::new(), &mut refs, &mut left) } } else if let Some(f) = shots.first().filter(|_| shots.iter().any(|s| !s.still.is_empty())) { left.push(format!("首帧（镜头 {:02} 还没有分镜图）", all(f) + 1)) }
+        // 入门级：这种模型只拿一张图开头，别的人物图、场景图没带上，要说出来
+        if d.level == "entry" { let used: Vec<String> = refs.iter().map(|r| r.0.clone()).collect(); for x in &d.actors { if let Some(p) = d.look_for(x, "").map(|l| l.asset).filter(|p| !p.is_empty()).or_else(|| face(x).cloned()) { if !used.contains(&p) { left.push(format!("{}的人物图", d.name_of(&x.id))) } } } if d.scenes.first().is_some_and(|s| !s.place.asset.is_empty() && !used.contains(&s.place.asset)) { left.push("场景图".into()) } }
         match refs.len() { 0 => "text_to_video", 1 if m.has("i2v") => "image_to_video", 1 => { let f = refs[0].0.clone(); refs.push((f, "尾帧".into())); "first_last_frame" } _ => "first_last_frame" }
     } else {
         // 镜号：给模型的从这一段数起，给人看的按整部片
@@ -71,7 +79,7 @@ fn payload(a: &App, d: &Doc, m: &Model, ids: &[String], start: i64, end: i64, ti
             let mut worn: Vec<(crate::doc::Look, Vec<usize>)> = vec![]; for &i in &on { if let Some(l) = look(shots[i]).filter(|l| !l.asset.is_empty()) { if let Some(w) = worn.iter_mut().find(|w| w.0.id == l.id) { w.1.push(i) } else { worn.push((l, vec![i])) } } }
             // 这几镜穿的都还没有图：脸还是得对得上，拿认得出他的那一张来
             if worn.is_empty() { if let Some(f) = face(x) { let w = format!("{name}的长相参考{}", if on.iter().any(|&i| look(shots[i]).is_some()) { "，衣服按文字里写的" } else { "" }); add(f, w.clone(), w, &mut refs, &mut left) } continue }
-            for (l, n) in &worn { let same = |whole: bool| n.len() == on.len() && (!whole || (0..d.shots.len()).filter(|&i| mine(i)).all(|i| look(&d.shots[i]).is_some_and(|y| y.id == l.id))); let say = |whole: bool| if same(whole) { format!("{name}的定妆图，全片保持这个长相和服装") } else { format!("{name}的定妆图，镜头 {} 穿这一身，长相全片不变", nos(n, whole)) }; add(&l.asset, say(true), say(false), &mut refs, &mut left) }
+            for (l, n) in &worn { let same = |whole: bool| n.len() == on.len() && (!whole || (0..d.shots.len()).filter(|&i| mine(i)).all(|i| look(&d.shots[i]).is_some_and(|y| y.id == l.id))); let sheet = if d.level == "entry" { "人物图" } else { "定妆图" }; let say = |whole: bool| if same(whole) { format!("{name}的{sheet}，全片保持这个长相和服装") } else { format!("{name}的{sheet}，镜头 {} 穿这一身，长相全片不变", nos(n, whole)) }; add(&l.asset, say(true), say(false), &mut refs, &mut left) }
         }
         // 场景图：几场共用一张的合起来说；不是每一镜都在那里的，写明是哪几镜，两处都叫“码头”也分得开
         let spots: Vec<&crate::doc::Scene> = d.scenes.iter().filter(|s| shots.iter().any(|x| x.scene_id == s.id)).collect(); let mut places: Vec<(&str, String, Vec<usize>)> = vec![];
@@ -96,10 +104,11 @@ pub async fn quote(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let p = a.project(&u, b["project_id"].as_str().unwrap_or(""))?; let d = &p.doc;
     let all = relay::videos(&a).await; let m = all.iter().find(|m| b["model"] == m.id.as_str()).cloned().ok_or_else(|| bad("请选择一个模型。"))?;
     let tier = b["tier"].as_str().map(String::from).filter(|t| m.tiers.contains(t)).unwrap_or(m.tier.clone()); let m = m.at(&tier); let paid = m.mode != "stills";
+    if d.level == "entry" && !paid { return Err(err(422, "incompatible", "入门级没有分镜图，用不了分镜预演。请选一个视频模型。", json!({}))) }
     if !m.ratio(&d.aspect) { return Err(err(422, "incompatible", format!("{}不支持 {} 画幅。", m.name, d.aspect), json!({}))) }
     let block: Vec<plan::Issue> = plan::check(d).into_iter().filter(|i| i.level == "block").collect();
     if !block.is_empty() { return Err(err(422, "blocked", format!("还有 {} 处需要先处理，才能报价。", block.len()), json!({"issues": block}))) }
-    let mut segs = if b["redo"].is_object() || b["only"].is_string() { Ok(vec![]) } else { segments(d, &m) }.map_err(|e| err(422, "incompatible", e, json!({"split_ms": if d.shots.iter().any(|s| s.end_ms - s.start_ms > m.max_ms) && !d.one_take { m.max_ms } else { 0 }, "alternatives": all.iter().filter(|x| x.id != m.id && x.max_ms >= d.duration_ms && x.ratio(&d.aspect)).map(|x| x.name.clone()).collect::<Vec<_>>()})))?;
+    let mut segs = if b["redo"].is_object() || b["only"].is_string() { Ok(vec![]) } else { segments(d, &m) }.map_err(|e| err(422, "incompatible", e, json!({"split_ms": if d.shots.iter().any(|s| s.end_ms - s.start_ms > m.max_ms) && !d.one_take && d.level != "entry" { m.max_ms } else { 0 }, "alternatives": all.iter().filter(|x| x.id != m.id && x.max_ms >= d.duration_ms && x.ratio(&d.aspect) && !(d.level == "entry" && x.mode == "stills")).map(|x| x.name.clone()).collect::<Vec<_>>()})))?;
     // 只重做一段：沿用原任务的分段边界
     let (mut parent, mut pidx) = (None, None);
     if let Some(j) = b["redo"]["job_id"].as_str() {
@@ -477,6 +486,23 @@ mod tests {
         let pl = json!({"image": true, "path": "/v1/images/generations", "request": {"model": "m", "prompt": "p"}, "refs": [], "cost": 1}); let db = a.db(); let job = format!("job_{seg}");
         db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,'image','m',NULL,NULL,'{}',1,?)", params![job, project, user, format!("q_{seg}"), job, now()]).unwrap(); db.execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,-1,'t',?,?)", params![user, job, now()]).unwrap(); db.execute("UPDATE users SET points=points-1 WHERE id=?", [user]).unwrap();
         db.execute("INSERT INTO segments(id,job,idx,title,start_ms,end_ms,payload,points,status,external,updated) VALUES(?,?,0,'t',0,1000,?,1,?,?,?)", params![seg, job, pl.to_string(), st, ext, now()]).unwrap();
+    }
+    /// 入门级：一次生成整段，发出去的是提示词原文加后缀，人物图和场景图都带上；放不下的模型直接说，不拆段；只收首尾帧的模型拿场景图开头
+    #[tokio::test] async fn the_entry_level_films_in_one_go() {
+        let (a, dir) = app(); std::fs::create_dir_all(dir.join("lib")).unwrap(); for n in ["who", "where"] { std::fs::write(dir.join("lib").join(format!("{n}.jpg")), "").unwrap() }
+        let model = async |modes: &[&str], pics: u64| { crate::app::tests::relay_set(&a, "127.0.0.1:9".parse().unwrap(), json!([{"id": "v", "name": "V", "modality": "video", "params_schema": {"duration": ["4s", "45s"], "modes": modes, "resolution": ["480p"], "ref_limits": {"image": pics}}, "managed_pricing": {"base_points": 1}}])); relay::videos(&a).await.remove(0) };
+        let mut d = Doc::blank(); crate::story::graded(&mut d, "entry", "小周把最后一个饭团递给阿宁").unwrap(); d.medium = "live".into(); d.style_id = "hollywood".into(); d.duration_ms = 30_000; d.tails = vec![crate::lexicon::pick("浅景深")];
+        d.actors.push(Actor { id: "C01".into(), name: "小周".into(), looks: vec![Look { id: "K1".into(), name: "人物图".into(), asset: "lib:who".into(), ..Default::default() }], ..Default::default() }); d.scenes[0].place = Place { name: "便利店".into(), asset: "lib:where".into(), ..Default::default() }; plan::easy(&mut d);
+        let m = model(&["t2v", "i2v", "keyframe", "omni_ref"], 9).await; let segs = segments(&d, &m).unwrap(); assert_eq!((segs.len(), segs[0].1, segs[0].2, segs[0].3.clone()), (1, 0, 30_000, vec!["S01-H01".to_string()]));
+        let v = payload(&a, &d, &m, &segs[0].3, 0, 30_000, "480p", false).unwrap(); let p = v["request"]["prompt"].as_str().unwrap(); let refs: Vec<String> = v["refs"].as_array().unwrap().iter().map(|r| format!("{} {}", r[0].as_str().unwrap(), r[1].as_str().unwrap())).collect();
+        assert_eq!((v["request"]["mode"].as_str().unwrap(), v["request"]["duration"].as_i64().unwrap()), ("multi_ref", 30)); assert_eq!(refs, ["lib:who 小周的人物图，全片保持这个长相和服装", "lib:where “便利店”的场景图"]);
+        assert!(p.contains("第 1 张参考图 @图1 是小周的人物图") && p.contains("拍一部 30 秒的短视频") && p.contains("\n\n小周把最后一个饭团递给阿宁\n\n浅景深，背景虚化。") && !p.contains("镜头 01"), "{p}");
+        // 一次放不下：说清楚，不拆段
+        d.duration_ms = 60_000; plan::easy(&mut d); let e = segments(&d, &m).unwrap_err(); assert!(e.contains("入门级一次生成整段") && e.contains("45 秒"), "{e}"); d.duration_ms = 30_000; plan::easy(&mut d);
+        // 只收两张图的模型：场景图当首帧；没有场景图用人物图；什么图都没有就按文字拍
+        let k = model(&["t2v", "i2v", "keyframe"], 2).await; let mode = |d: &Doc| { let v = payload(&a, d, &k, &["S01-H01".to_string()], 0, 30_000, "480p", false).unwrap(); (v["request"]["mode"].as_str().unwrap().to_string(), v["refs"].as_array().unwrap().iter().map(|r| r[0].as_str().unwrap().to_string()).collect::<Vec<_>>().join(",")) };
+        assert_eq!(payload(&a, &d, &k, &["S01-H01".to_string()], 0, 30_000, "480p", false).unwrap()["left"], json!(["小周的人物图"]));
+        assert_eq!(mode(&d), ("image_to_video".to_string(), "lib:where".to_string())); d.scenes[0].place.asset.clear(); assert_eq!(mode(&d), ("image_to_video".to_string(), "lib:who".to_string())); d.actors.clear(); plan::easy(&mut d); assert_eq!(mode(&d), ("text_to_video".to_string(), String::new()));
     }
     fn row(a: &S, seg: &str) -> (String, String, String) { a.db().query_row("SELECT status,external,error FROM segments WHERE id=?", [seg], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap() }
     /// 几场在同一处的，画好一张都用上；别处的、已经有图的、天气不一样的不动

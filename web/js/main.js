@@ -1,8 +1,9 @@
 // 入口：路由、外框、首页、登录、设置
-import { G, $, h, api, get, post, save, flush, leave, forget, take, derive, setRender, onStatus, toast, modal, confirm, btn, link, banner, kv, chip, chips, card, select, check, field, img, src, sec, when, find, act, loading, clone, HOTKEY, jot, showMark } from './core.js'
+import { G, $, h, api, get, post, save, flush, leave, forget, take, derive, setRender, onStatus, toast, modal, confirm, btn, link, banner, kv, chip, chips, card, select, check, field, img, src, sec, when, find, act, loading, clone, HOTKEY, jot, showMark, LEVELS, levelOf, levelName, myLevel, living } from './core.js'
 import { all, setup as setupAll } from './all.js'
 import Create, { isAction, llm } from './create.js'
 import Make from './make.js'
+import Easy from './easy.js'
 import { icon, ib, upload, holdFocus, dirty, out, waiting, pickFile, ACCEPT, LINES, syncLive, LIVE, liveUrl, openFilm, refresh, fresh, settled, ASK, pinned, unpin } from './core.js'
 import { stage } from './scene.js'
 import * as studio from './studio.js'
@@ -10,14 +11,51 @@ import * as mate from './mate.js'
 import * as admin from './admin.js'
 import { noteBusy, resume, voiceList } from './kit.js'
 const app = $('#app')
-const STEP = { ...Create, ...Make }
+const STEP = { ...Create, ...Make, ...Easy }
 const TABS = [
   ['创作', () => [['type', '类型'], ['medium', '呈现'], ['style', '画风'], ['length', '时长'], ['story', '故事'], ['paste', '长文'], ['people', '角色'], ['persona', '性格'], ['ending', '主线'], ['scenes', '分场'], ['changes', '变化'], ['place', '场景'], ['emotion', '表演'], ['fight', '动作运镜'], ['lines', '台词'], ['brief', '创作要求']]],
   ['分镜', () => [['positions', '站位'], ['timing', '时间'], ['shots', '画面'], ['prompts', '提示词']]],
   ['生成', () => [['models', '模型'], ['quote', '费用'], ['progress', '进度']]],
   ['剪辑', () => [['cut', '粗剪'], ['sound', '声音字幕'], ['export', '导出']]],
 ]
-const tabOf = (s) => TABS.findIndex((t) => t[1]().some((x) => x[0] === s))
+/** 入门级只有两步，写完直接生成；精品级不出现这几步精修的；大师级是全部 */
+const EASY = [['创作', () => [['look', '画面'], ['say', '提示词']]], ['生成', () => [['models', '模型'], ['quote', '费用'], ['progress', '进度']]], ['成片', () => [['cut', '成片'], ['export', '导出']]]]
+const PLUS_OFF = ['paste', 'persona', 'changes', 'emotion', 'fight', 'positions', 'timing']
+const tabs = () => { const l = levelOf(G.p?.doc); return l === 'entry' ? EASY : l === 'plus' ? TABS.map(([n, f]) => [n, () => f().filter((s) => !PLUS_OFF.includes(s[0]))]) : TABS }
+const tabOf = (s) => tabs().findIndex((t) => t[1]().some((x) => x[0] === s))
+/** 所有步骤的先后。这一档没有的那一步：往前走的去它后面最近的一步，往回走的去它前面最近的一步 */
+const ORDER = ['look', 'say', ...TABS.flatMap((t) => t[1]().map((x) => x[0]))]
+const near = (step, from) => { const seen = tabs().flatMap((t) => t[1]().map((x) => x[0])); if (seen.includes(step)) return step; const i = ORDER.indexOf(step), back = i >= 0 && ORDER.indexOf(from) > i, after = ORDER.slice(i + 1).find((x) => seen.includes(x)), before = ORDER.slice(0, Math.max(i, 0)).reverse().find((x) => seen.includes(x)); return (back ? before || after : after || before) || seen[0] }
+/** 每一档的那块银幕：放哪张画面、画面取哪一侧、一句话说它怎么拍、里面有什么、带着一句话来的时候怎么说 */
+const SCREENS = { entry: ['scene-station', '50%', '定好画面，写一句提示词，一次生成整段', '质感 · 视频风格 · 人物图 · 场景图 · 提示词 · 后缀', '这句话就是提示词，再定一下画面就能生成'], plus: ['type-film', '50%', '讲一个故事，定下角色和场景，排好分镜再拍', '类型 · 故事 · 角色 · 场景 · 台词 · 分镜 · 剪辑', '从这句话讲起，定下角色和场景，排好分镜再拍'], master: ['act-cloud', '8%', '性格、表演、动作运镜，一镜一镜地磨', '比精品级多 7 步精修 · 短剧续集 · 动作短片', '从这句话讲起，性格、表演、动作运镜，一镜一镜地磨'] }
+/** 选一档：三块并排的银幕，两边的朝中间收着；指到哪块，哪块转正、往前、亮起来，选哪一块就从哪一块进去。
+ *  text：点开拍时写的那句话，带到这里来；cur：先停在哪一块；off：不能选的那几块和各自的原因。返回选的那一档，关掉的返回空 */
+function pickLevel({ text = '', cur = myLevel() || 'entry', off = {}, title = text ? '这一句，拍到哪一档？' : '这一部，拍到哪一档？', note = '选了以后还能往上升，不能往下降。' } = {}) {
+  // 这段话太长、哪一档放不下，那一块就不能选，上面写明为什么
+  const n = [...text].length, why = { ...off, ...(n > 4000 ? { entry: `提示词最多 4000 字，这段有 ${n.toLocaleString()} 字` } : {}), ...(n > 8000 ? { plus: '超过 8000 字的稿子要用大师级' } : {}) }
+  if (why[cur]) cur = LEVELS.map((l) => l[0]).find((k) => !why[k]) || cur
+  return new Promise((done) => {
+    // 按着回车开进来的，那一下回车不算选
+    const born = performance.now(); let over = false
+    const close = (v) => { if (over) return; over = true; dlg.close(); dlg.remove(); done(v) }
+    const row = h('div', { class: 'lvrow' }, LEVELS.map(([k, n, a, b], i) => { const [pic, at, line, has, told] = SCREENS[k], counts = (k === 'entry' ? EASY : k === 'plus' ? TABS.map(([x, f]) => [x, () => f().filter((s) => !PLUS_OFF.includes(s[0]))]) : TABS).map((t) => t[1]().length), no = !!why[k]
+      return h('button', { class: 'lvscreen' + (k === cur && !no ? ' cur' : ''), type: 'button', 'data-k': k, style: `--i:${i};--at:${at}`, disabled: no, onclick: () => performance.now() - born > 350 && close(k) },
+        h('span', { class: 'spill', 'aria-hidden': 'true' }, img('lib:' + pic, '', '', 640)), h('span', { class: 'pic' }, living(img('lib:' + pic, '', '', 1280), pic)), h('span', { class: 'no' }, `0${i + 1}`, k === myLevel() && !no && h('span', {}, '上次选的')),
+        h('span', { class: 't' }, h('b', {}, n), h('em', {}, a), h('span', { class: 'line' }, text ? told : line), h('span', { class: 'ticks', role: 'img', 'aria-label': `一共 ${counts.reduce((x, y) => x + y)} 步，其中创作 ${counts[0]} 步` }, counts.map((c, g) => h('span', { class: g ? '' : 'main' }, Array.from({ length: c }, () => h('i'))))), h('span', { class: 'spec' }, h('span', {}, b), h('span', {}, `创作 ${counts[0]} 步`)), h('span', { class: 'has' }, has.split(' · ').map((x, j) => [j > 0 && ' · ', h('span', {}, x)]))),
+        h('span', { class: 'enter' }, no ? why[k] : '从这里进去', !no && icon('right', 16))) }))
+    const move = (d) => { const l = [...row.querySelectorAll('button:not(:disabled)')], i = l.indexOf(document.activeElement); l[(i + d + l.length) % l.length]?.focus() }
+    const dlg = h('dialog', { class: 'lvstage', 'aria-label': title, onclick: (e) => e.target === dlg && close(null), oncancel: (e) => { e.preventDefault(); close(null) }, onkeydown: (e) => { if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); move(1) } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); move(-1) } else if (e.key === 'Enter' && (e.repeat || performance.now() - born < 350)) e.preventDefault() } },
+      h('div', { class: 'in' }, h('p', { class: 'kicker' }, '选一档'), h('h2', {}, title), text && h('p', { class: 'said' }, `“${text.replace(/\s+/g, ' ')}”`), row, h('p', { class: 'note' }, note, matchMedia('(hover:hover)').matches && h('span', {}, '← → 换一块　回车进去　Esc 关掉'))), h('button', { class: 'btn s ib shut', type: 'button', 'aria-label': '关掉', title: '关掉', onclick: () => close(null) }, icon('x', 18)))
+    dlg.leave = () => close(null) /* 换了页面（包括按后退），core.js 来叫开着的框都关掉 */; document.body.append(dlg); dlg.showModal(); (row.querySelector('.cur') || row.querySelector('button:not(:disabled)'))?.focus({ preventScroll: true })
+  })
+}
+/** 升档：步骤变多，已经填的都留着；只能往上升 */
+const raise = async () => {
+  const from = levelOf(G.p.doc), rank = (k) => LEVELS.findIndex((l) => l[0] === k); if (from === 'master') return toast('已经是大师级，全部步骤都在。')
+  const id = G.p.id, to = await pickLevel({ cur: from === 'entry' ? 'plus' : 'master', off: Object.fromEntries(LEVELS.filter((l) => rank(l[0]) <= rank(from)).map((l) => [l[0], l[0] === from ? '现在就是这一档' : '已经在这一档以上'])), title: '升到哪一档？', note: `${from === 'entry' ? '写过的提示词、选的风格和参考图都留着，接下来从“类型”一步步往下做。' : '已经填的都留着。'}升上去以后不能直接降回来；想回到现在的样子，可以在“版本”里恢复。` })
+  if (!to || rank(to) <= rank(from) || G.p?.id !== id) return; save({ level: to }); await flush(); if (G.p?.id !== id) return; if (from === 'entry') location.hash = `#/p/${id}/type`; else route()
+}
+const lvTag = () => { const l = levelOf(G.p.doc); return h('button', { class: 'lvtag', type: 'button', 'data-lv': l, title: l === 'master' ? '大师级：全部步骤都在' : '点一下可以升一档', onclick: act(raise) }, levelName(l)) }
 /** 这些步骤跳过也能成片，列表里标出来，新手不会以为非填不可 */
 const SKIP = () => ['paste', 'persona', 'changes', 'emotion', 'fight', ...(isAction() ? [] : ['positions', 'timing'])]
 const device = () => (innerWidth < 860 ? '手机' : '电脑')
@@ -71,7 +109,11 @@ function open3d(el, o, tries = 0) {
 async function shoot(text) {
   const here = place(), n = [...text].length; if (n > 20000) { toast(`一次最多两万字，现在有 ${n.toLocaleString()} 个字，请分几次来。`, true); return false } // false：没有开成，人还在原来那一页
   // 对话里一次最多八千字；更长的建好影片，放进“粘贴长文”里一项项核对
-  const long = n > 8000, v = text && !long ? await waiting('正在听你想拍什么…', post('/start', { text })) : await post('/projects', {})
+  // 点了开拍再选一档：三块银幕里选哪一块，就从哪一块进去；上次选的那块带着标记
+  const lv = await pickLevel({ text }); if (!lv) return false; localStorage.yy_level = lv
+  // 入门级：这句话就是提示词，建好直接去定画面。精品级没有“粘贴长文”这一步
+  if (lv === 'entry') { const v = await post('/projects', { level: lv, text }); sessionStorage.removeItem('yy_line'); return void enter(v, 'look', here) }
+  const long = n > 8000, v = text && !long ? await waiting('正在听你想拍什么…', post('/start', { text, level: lv })) : await post('/projects', { level: lv })
   sessionStorage.removeItem('yy_line'); if (long) jot('paste', text, v.id); enter(v, long ? 'paste' : text ? 'story' : 'type', here)
 }
 const place = () => location.hash.replace(/^#\/?/, '')
@@ -142,16 +184,16 @@ let films2 = null
 async function again() { if (location.hash.length < 3 && films2 && (await films2())) return; const y = scrollY; await route(); scrollTo(0, y) }
 async function home() {
   G.p = null; const at = token, [list, bin] = await Promise.all([get('/projects'), get('/projects?deleted')]); if (at !== token) return; const last = list[0]; noteBusy(list)
-  const open = (p) => { location.hash = `#/p/${p.id}/${p.last_step || 'type'}` }, make = async (b) => { const here = place(); enter(await post('/projects', b), b.sample ? 'brief' : 'type', here) }, back = () => at === token && home()
-  const row = (p) => h('div', { class: 'pick mine' }, h('a', { class: 'go', href: `#/p/${p.id}/${p.last_step || 'type'}` }, p.cover ? alive(img(p.cover, '', '', 640), p.clip) : h('div', { class: 'ph initial', 'aria-hidden': 'true' }, [...p.title][0]), h('div', { class: 'cap' }, p.title), h('p', { class: 'sub' }, [p.type, p.medium, `${sec(p.duration_ms)} 秒`].filter(Boolean).join('　'), h('br'), p.active ? h('span', { class: 'mint' }, `${p.active} 段正在生成`) : `${when(p.updated)}${p.last_device ? `在${p.last_device}上编辑` : ''}`)), ib('trash', '移到回收站', async () => { await api('DELETE', `/projects/${p.id}`); back(); toast(`《${p.title}》已移到回收站。`, false, ['撤销', async () => { await api('DELETE', `/projects/${p.id}?restore`); if (location.hash.length < 3) home() }]) }))
+  const open = (p) => { location.hash = `#/p/${p.id}/${p.last_step || 'type'}` }, make = async (b) => { const here = place(); enter(await post('/projects', b), b.sample ? 'brief' : b.level === 'entry' ? 'look' : 'type', here) }, blank = async () => { const lv = await pickLevel({ title: '空白开始，拍到哪一档？' }); if (!lv) return; localStorage.yy_level = lv; await make({ level: lv }) }, back = () => at === token && home()
+  const row = (p) => h('div', { class: 'pick mine' }, h('a', { class: 'go', href: `#/p/${p.id}/${p.last_step || 'type'}` }, p.cover ? alive(img(p.cover, '', '', 640), p.clip) : h('div', { class: 'ph initial', 'aria-hidden': 'true' }, [...p.title][0]), h('div', { class: 'cap' }, p.title), h('p', { class: 'sub' }, [p.level === 'plus' && '精品级', p.type, p.medium, `${sec(p.duration_ms)} 秒`].filter(Boolean).join('　'), h('br'), p.active ? h('span', { class: 'mint' }, `${p.active} 段正在生成`) : `${when(p.updated)}${p.last_device ? `在${p.last_device}上编辑` : ''}`)), ib('trash', '移到回收站', async () => { await api('DELETE', `/projects/${p.id}`); back(); toast(`《${p.title}》已移到回收站。`, false, ['撤销', async () => { await api('DELETE', `/projects/${p.id}?restore`); if (location.hash.length < 3) home() }]) }))
   const cv = h('canvas', { class: 'sky', 'aria-hidden': 'true' }), hero = h('section', { class: 'hero' }, cv, h('div', { class: 'in' }, h('h1', { class: 'title rise risen', 'aria-label': '今天拍什么？' }, rise('今天拍什么？')), ways(), last && h('div', { class: 'resume' }, h('span', { class: 'dim' }, `上次做到《${last.title}》`), btn('接着做', () => open(last), 's'))))
   let rest = null; const every = () => { films.dataset.all = 1; films.replaceChildren(...list.map(row)); $('main h2.title').textContent = '我的影片'; seek.hidden = false; rest.remove() }
   const admin = G.me.admin, films = h('div', { class: 'grid' }, list.slice(0, admin ? 6 : undefined).map(row)), wait = h('div', { hidden: true })
   films2 = last ? async () => { const l = await get('/projects').catch(() => null); if (!l?.length || !films.isConnected) return false; list.splice(0, Infinity, ...l); const q = $('.seek'); q?.value ? q.dispatchEvent(new Event('input')) : films.replaceChildren(...l.slice(0, admin && !films.dataset.all ? 6 : undefined).map(row)); return true } : null
   const none = h('p', { class: 'dim', hidden: true }, '没有找到这个名字的影片。'), seek = list.length > 6 && h('input', { type: 'search', class: 'seek', placeholder: '搜索片名或类型', 'aria-label': '搜索影片', hidden: admin, oninput: (e) => { const q = e.target.value.trim().toLowerCase(), l = list.filter((p) => !q || `${p.title} ${p.type} ${p.medium}`.toLowerCase().includes(q)); films.replaceChildren(...l.map(row)); none.hidden = l.length > 0 } })
-  shell('', [hero, h('div', { class: 'below' }, wait, h('div', { class: 'head' }, h('h2', { class: 'title' }, admin ? '最近的项目' : '我的影片'), seek, admin && list.length > 6 && (rest = btn(`全部影片（${list.length}）`, every)), admin && h('a', { class: 'btn', href: '#/studio/projects' }, '工作室项目'), last && btn('空白开始', () => make({}))), last ? [films, none] : [films, h('div', { class: 'blank' }, h('p', {}, '还没有影片'), h('span', {}, '在上面写一句话就能开拍，也可以从下面挑一个示例改。'), btn('空白开始', () => make({})))], h('h2', { class: 'title', style: 'margin-top:64px' }, '从示例开始'), h('div', { class: 'g4' }, G.cat.samples.map(([id, name, sub, i]) => card({ img: i, name, sub }, false, () => make({ sample: id })))), bin.length > 0 && h('p', { style: 'margin-top:34px' }, h('a', { class: 'btn s', href: '#/bin' }, `回收站（${bin.length}）`)))])
+  shell('', [hero, h('div', { class: 'below' }, wait, h('div', { class: 'head' }, h('h2', { class: 'title' }, admin ? '最近的项目' : '我的影片'), seek, admin && list.length > 6 && (rest = btn(`全部影片（${list.length}）`, every)), admin && h('a', { class: 'btn', href: '#/studio/projects' }, '工作室项目'), last && btn('空白开始', blank)), last ? [films, none] : [films, h('div', { class: 'blank' }, h('p', {}, '还没有影片'), h('span', {}, '在上面写一句话就能开拍，也可以从下面挑一个示例改。'), btn('空白开始', blank))], h('h2', { class: 'title', style: 'margin-top:64px' }, '从示例开始'), h('div', { class: 'g4' }, G.cat.samples.map(([id, name, sub, i]) => card({ img: i, name, sub }, false, () => make({ sample: id })))), bin.length > 0 && h('p', { style: 'margin-top:34px' }, h('a', { class: 'btn s', href: '#/bin' }, `回收站（${bin.length}）`)))])
   if (admin) fromStudio(list, row, films, wait).catch((e) => console.warn(e))
-  app.className = 'home'; open3d(cv, { at: () => 5, covers: [...new Set(list.map((p) => p.cover).filter(Boolean))].map((c) => src(c)), clips: wallClips(list), intro: !G.seen }); G.seen = true
+  app.className = 'home'; open3d(cv, { at: () => 5, roof: () => { const t = hero.querySelector('.title'), r = cv.getBoundingClientRect(); return t && r.height ? 1 - 2 * (t.getBoundingClientRect().top - r.top) / r.height : null }, covers: [...new Set(list.map((p) => p.cover).filter(Boolean))].map((c) => src(c)), clips: wallClips(list), intro: !G.seen }); G.seen = true
 }
 
 /** 回收站：放进来的影片一直留着，直到本人恢复或彻底删除 */
@@ -200,7 +242,8 @@ async function project(id, step) {
     const v = await get(`/projects/${id}`); if (my !== token) return; openFilm(v); resume(id)
   }
   // 没写步骤或写错了：回到上次做到的那一步，地址也改对
-  if (!STEP[step]) { step = STEP[G.p.doc.last_step] ? G.p.doc.last_step : 'type'; history.replaceState(null, '', `#/p/${id}/${step}`) }
+  // 这一档没有这一步的（入门级点到了“角色”，升档以后还是旧地址），去离它最近的那一步
+  { const asked = step; if (!STEP[step]) step = STEP[G.p.doc.last_step] ? G.p.doc.last_step : 'type'; step = near(step, G.p.doc.last_step); if (step !== asked) history.replaceState(null, '', `#/p/${id}/${step}`) }
   const d = G.p.doc; if (d.last_step !== step && step !== 'quote') save({ last_step: step, last_device: device() }, 1500)
   let ex = null, dv = null
   const probe = NEEDS[step] || {}
@@ -209,8 +252,8 @@ async function project(id, step) {
   const v = STEP[step](dv, ex), t = tabOf(step), same = app.dataset.step === step + id, y = same ? scrollY : 0, log0 = same && $('.chatlog'), logY = log0 && log0.scrollHeight - log0.scrollTop - log0.clientHeight > 60 ? log0.scrollTop : 1e9
   const sts = [h('span', { class: 'state', role: 'status' }), h('span', { class: 'state' })], [st, st2] = sts
   const foot = h('footer', { class: 'bar' }, h('span', { class: 'st' }, v.status || ''), v.more && btn(v.more[0], v.more[1]), v.back && btn(v.back[0], v.back[1]), v.next && h('button', { class: 'btn p', type: 'button', disabled: v.next[2], title: matchMedia('(hover:hover)').matches ? `也可以按 ${HOTKEY}` : null, onclick: act(v.next[1]) }, v.next[0]))
-  const first = (i) => TABS[i][1]()[0][0]
-  const href = (i) => `#/p/${id}/${i === 1 ? 'shots' : i === 2 && G.ui.job ? 'progress' : first(i)}`, more = () => mainMenu([['保存与恢复版本', versions], ['本片素材', materials], ['另存一份', copyFilm]])
+  const first = (i) => tabs()[i][1]()[0][0]
+  const href = (i) => `#/p/${id}/${tabs()[i][0] === '分镜' ? 'shots' : tabs()[i][0] === '生成' && G.ui.job ? 'progress' : first(i)}`, more = () => mainMenu([['保存与恢复版本', versions], ['本片素材', materials], ['另存一份', copyFilm], levelOf(G.p.doc) !== 'master' && ['升一档', raise]].filter(Boolean))
   const lay = LAY[step] || '', inspY = same ? $('.insp')?.scrollTop || 0 : 0
   const unfolded = same ? [...app.querySelectorAll('main details[open]>summary')].map((e) => e.textContent) : []
   const back = holdFocus()
@@ -219,7 +262,7 @@ async function project(id, step) {
   const turned = !same && canTurn(); fresh(true)
   await turn(turned, () => {
     if (my !== token) return
-    app.replaceChildren(h('div', { class: `work ${lay}`, 'data-tall': ((w, t) => t > w)(...String(d.aspect || '16:9').split(':').map(Number)) ? '1' : null, style: `--mood:url(${small((find(G.cat.catalog.styles, d.style_id) || find(G.cat.catalog.mediums, d.medium) || {}).img || 'cover')})` }, rail(d, id, t, step, href, st2, more()), h('header', { class: 'top' }, logo(), h('span', { class: 'dim slash' }, '/'), h('input', { class: 'ptitle', value: d.title, 'aria-label': '片名', maxlength: 60, onchange: rename }), h('nav', { class: 'tabs' }, TABS.map((x, i) => h('a', { href: href(i), 'aria-current': i === t ? 'page' : null }, x[0]))), st, talkTo(true), allBtn(), more()), h('div', { class: 'steps' }, TABS[t][1]().map(([k, n]) => h('a', { href: `#/p/${id}/${k}`, 'aria-current': k === step ? 'step' : null }, n))), h('main', lay === 'scene' ? { 'data-depth': '' } : {}, h('div', { class: 'head' }, h('h1', { class: v.title[0] === '“' ? 'q' : '' }, v.title), v.head && h('div', { class: 'ops' }, v.head)), lay === 'scene' && backdrop(step, d), v.body), foot))
+    app.replaceChildren(h('div', { class: `work ${lay}`, 'data-tall': ((w, t) => t > w)(...String(d.aspect || '16:9').split(':').map(Number)) ? '1' : null, style: `--mood:url(${small((find(G.cat.catalog.styles, d.style_id) || find(G.cat.catalog.mediums, d.medium) || {}).img || 'cover')})` }, rail(d, id, t, step, href, st2, more()), h('header', { class: 'top' }, logo(), h('span', { class: 'dim slash' }, '/'), h('input', { class: 'ptitle', value: d.title, 'aria-label': '片名', maxlength: 60, onchange: rename }), lvTag(), h('nav', { class: 'tabs' }, tabs().map((x, i) => h('a', { href: href(i), 'aria-current': i === t ? 'page' : null }, x[0]))), st, talkTo(true), allBtn(), more()), h('div', { class: 'steps' }, tabs()[t][1]().map(([k, n]) => h('a', { href: `#/p/${id}/${k}`, 'aria-current': k === step ? 'step' : null }, n))), h('main', lay === 'scene' ? { 'data-depth': '' } : {}, h('div', { class: 'head' }, h('h1', { class: v.title[0] === '“' ? 'q' : '' }, v.title), v.head && h('div', { class: 'ops' }, v.head)), lay === 'scene' && backdrop(step, d), v.body), foot))
     const two = lay.startsWith('split') && [...$('main').children].find((e) => e.matches('.g12,.g21,.g2')); if (two) { const i = lay.endsWith('rev') ? two.firstElementChild : two.lastElementChild; i.classList.add('insp'); i.scrollTop = inspY } else if (lay.startsWith('split')) $('.work').className = 'work'
     app.className = 'hastabs'; app.dataset.step = step + id; if (!same && !turned && !matchMedia('(prefers-reduced-motion:reduce)').matches) $('main').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' })
     onStatus((s) => { for (const e of sts) if (e.isConnected || !e.dataset.on) { e.dataset.on = 1; e.dataset.s = s; e.replaceChildren(h('b', {}, s === 'saving' ? h('i', { class: 'pulse' }) : icon(s === 'ok' ? 'check' : 'alert', 14)), h('span', {}, { ok: '草稿已保存', saving: '正在保存', bad: '还没保存，正在重试' }[s])) } })
@@ -254,15 +297,15 @@ addEventListener('pointerdown', hurry, true); addEventListener('wheel', hurry, {
 /** 改片名：存下来，页面上的两处片名和浏览器标签页的标题跟着变（空着就叫“未命名影片”） */
 const rename = (e) => { const t = e.target.value.trim() || '未命名影片'; save({ title: t }); for (const i of document.querySelectorAll('input.ptitle, .rail .film input')) i.value = t; document.title = document.title.replace(/ · [^·]*$/, ` · ${t}`) }
 /** 左侧片子导航：封面、片名、四个阶段；当前阶段展开成步骤，填过的打勾 */
-const DONE = { type: (d) => d.video_type, medium: (d) => d.medium, style: (d) => d.style_id, length: (d) => d.style_id && d.duration_ms, story: (d) => d.facts.length || Object.keys(d.form).length, people: (d) => d.actors.length, persona: (d) => d.actors.some((a) => a.traits.length || a.goal), ending: (d) => d.story.ending, scenes: (d) => d.scenes.some((s) => s.event), place: (d) => d.scenes.length && d.scenes.every((s) => s.place.name), emotion: (d) => d.shots.some((s) => s.acting.length), lines: (d) => d.lines.length, brief: (d) => d.brief.confirmed_seq > 0, shots: (d) => d.shots.length && d.shots.every((s) => s.still_ok), prompts: (d) => d.prompts.confirmed, cut: (d) => d.timeline.length && d.timeline.every((c) => c.asset) }
+const DONE = { look: (d) => d.medium && d.style_id, say: (d) => (d.ask || '').trim(), type: (d) => d.video_type, medium: (d) => d.medium, style: (d) => d.style_id, length: (d) => d.style_id && d.duration_ms, story: (d) => d.facts.length || Object.keys(d.form).length, people: (d) => d.actors.length, persona: (d) => d.actors.some((a) => a.traits.length || a.goal), ending: (d) => d.story.ending, scenes: (d) => d.scenes.some((s) => s.event), place: (d) => d.scenes.length && d.scenes.every((s) => s.place.name), emotion: (d) => d.shots.some((s) => s.acting.length), lines: (d) => d.lines.length, brief: (d) => d.brief.confirmed_seq > 0, shots: (d) => d.shots.length && d.shots.every((s) => s.still_ok), prompts: (d) => d.prompts.confirmed, cut: (d) => d.timeline.length && d.timeline.every((c) => c.asset) }
 function rail(d, id, t, step, href, state, more) {
   const cover = d.shots.find((s) => s.still)?.still || d.scenes.find((s) => s.place.asset)?.place.asset
   const done = (k) => { if (!DONE[k]?.(d)) return null; return h('i', { title: '已填写' }, icon('check', 14)) }
-  return h('aside', { class: 'rail' }, h('div', { class: 'flex nw' }, logo(), h('span', { class: 'right' }), talkTo(true), allBtn(), more), h('div', { class: 'film' }, cover && img(cover, '', '', 640), h('div', {}, h('input', { value: d.title, 'aria-label': '片名', maxlength: 60, onchange: rename }), h('p', {}, [d.duration_ms && `${sec(d.duration_ms)} 秒`, d.aspect, d.shots.length > 0 && `${d.shots.length} 镜`].filter(Boolean).join('　')))),
-    h('nav', { class: 'stages', 'aria-label': '制作阶段' }, TABS.map((x, i) => h('a', { href: href(i), 'aria-current': i === t ? 'page' : null }, x[0]))), h('nav', { class: 'list', 'aria-label': '制作步骤' }, TABS[t][1]().map(([k, n]) => h('a', { href: `#/p/${id}/${k}`, 'aria-current': k === step ? 'step' : null }, n, done(k) || (SKIP().includes(k) && h('small', {}, '可选'))))), h('div', { class: 'keep' }, [['版本', versions], ['素材', materials], ['另存一份', copyFilm]].map(([n, f]) => h('button', { type: 'button', onclick: act(f) }, n))), state)
+  return h('aside', { class: 'rail' }, h('div', { class: 'flex nw' }, logo(), h('span', { class: 'right' }), talkTo(true), allBtn(), more), h('div', { class: 'film' }, cover && img(cover, '', '', 640), h('div', {}, h('input', { value: d.title, 'aria-label': '片名', maxlength: 60, onchange: rename }), h('p', {}, [d.duration_ms && `${sec(d.duration_ms)} 秒`, d.aspect, levelOf(d) !== 'entry' && d.shots.length > 0 && `${d.shots.length} 镜`].filter(Boolean).join('　'), lvTag()))),
+    h('nav', { class: 'stages', 'aria-label': '制作阶段' }, tabs().map((x, i) => h('a', { href: href(i), 'aria-current': i === t ? 'page' : null }, x[0]))), h('nav', { class: 'list', 'aria-label': '制作步骤' }, tabs()[t][1]().map(([k, n]) => h('a', { href: `#/p/${id}/${k}`, 'aria-current': k === step ? 'step' : null }, n, done(k) || (SKIP().includes(k) && h('small', {}, '可选'))))), h('div', { class: 'keep' }, [['版本', versions], ['素材', materials], ['另存一份', copyFilm]].map(([n, f]) => h('button', { type: 'button', onclick: act(f) }, n))), state)
 }
 /** 每一步用哪种版面：scene 满屏画面加胶片条；split 画布加右侧检查器；rev 检查器在前 */
-const LAY = { type: 'scene', medium: 'scene', style: 'scene', length: 'split', story: 'split', people: 'split', persona: 'split', ending: 'split', place: 'split', emotion: 'split', lines: 'split', brief: 'split rev', prompts: 'split', models: 'split', quote: 'split', cut: 'split', sound: 'split', export: 'split', positions: 'split', fight: 'split' }
+const LAY = { say: 'split', type: 'scene', medium: 'scene', style: 'scene', length: 'split', story: 'split', people: 'split', persona: 'split', ending: 'split', place: 'split', emotion: 'split', lines: 'split', brief: 'split rev', prompts: 'split', models: 'split', quote: 'split', cut: 'split', sound: 'split', export: 'split', positions: 'split', fight: 'split' }
 /** 满屏画面：选中的那一项铺满画布，换选项时叠化过去 */
 let lastPic = ''
 function backdrop(step, d) {
@@ -273,7 +316,7 @@ function backdrop(step, d) {
 }
 // 每一步要先取的数据
 const P = (x) => () => get(`/projects/${G.p.id}/${x}`)
-const NEEDS = { ending: { derive: 1 }, scenes: { derive: 1 }, fight: { derive: 1 }, lines: { derive: 1, extra: async () => ({ voices: await voiceList() }) }, brief: { derive: 1, extra: () => (G.p.doc.shots.length ? false : llm()) }, timing: { derive: 1 }, shots: { derive: 1 }, prompts: { derive: 1 }, models: { derive: 1, extra: async () => { const [m, jobs] = await Promise.all([P('models')(), P('jobs')()]); return { ...m, jobs } } }, progress: { extra: P('jobs') }, cut: { derive: 1 }, sound: { derive: 1, extra: () => get('/audio-ready').catch(() => ({})) }, export: { derive: 1, extra: P('exports') } }
+const NEEDS = { say: { derive: 1 }, ending: { derive: 1 }, scenes: { derive: 1 }, fight: { derive: 1 }, lines: { derive: 1, extra: async () => ({ voices: await voiceList() }) }, brief: { derive: 1, extra: () => (G.p.doc.shots.length ? false : llm()) }, timing: { derive: 1 }, shots: { derive: 1 }, prompts: { derive: 1 }, models: { derive: 1, extra: async () => { const [m, jobs] = await Promise.all([P('models')(), P('jobs')()]); return { ...m, jobs } } }, progress: { extra: P('jobs') }, cut: { derive: 1 }, sound: { derive: 1, extra: () => get('/audio-ready').catch(() => ({})) }, export: { derive: 1, extra: P('exports') } }
 
 // ---------- 设置与管理 ----------
 /** 改自己的密码，或由管理员替成员重设 */
@@ -382,7 +425,7 @@ let spot = ''
 const toHome = (at) => { spot = at; if (location.hash.length > 2) location.hash = '#/'; else land() }
 const land = () => { const at = spot; spot = ''; if (at === 'say') { scrollTo({ top: 0, behavior: 'smooth' }); $('.say textarea')?.focus({ preventScroll: true }) } else if (at === 'films') $('.below')?.scrollIntoView({ behavior: 'smooth' }) }
 const PAGE = { points, settings, bin, lexicon }, ADMIN = ['studio', 'admin', 'members', 'lexicon']
-setupAll({ steps: () => TABS.map((t) => [t[0], t[1]()]), versions, materials, copyFilm, logout, start: () => toHome('say'), films: () => toHome('films'), load: async (id) => { if (G.p?.id !== id) { location.hash = `#/p/${id}`; for (let i = 0; i < 80 && G.p?.id !== id; i++) await new Promise((r) => setTimeout(r, 100)); if (G.p?.id !== id) throw new Error('这部影片没有打开，请再试一次。') } }, password: () => password(G.me), rename: () => renameUser(G.me), incognito: () => studio.incognito(), mate: () => (G.me.admin ? (location.hash = '#/studio/chat') : mate.toggle(true)) })
+setupAll({ steps: () => tabs().map((t) => [t[0], t[1]()]), versions, materials, copyFilm, logout, start: () => toHome('say'), films: () => toHome('films'), load: async (id) => { if (G.p?.id !== id) { location.hash = `#/p/${id}`; for (let i = 0; i < 80 && G.p?.id !== id; i++) await new Promise((r) => setTimeout(r, 100)); if (G.p?.id !== id) throw new Error('这部影片没有打开，请再试一次。') } }, password: () => password(G.me), rename: () => renameUser(G.me), incognito: () => studio.incognito(), mate: () => (G.me.admin ? (location.hash = '#/studio/chat') : mate.toggle(true)) })
 addEventListener('keydown', (e) => { if (studio.allKey(e) && G.me) { e.preventDefault(); all() } }); addEventListener('yy:all', () => all())
 admin.setup({ shell, menu, password, rename: renameUser, again: () => route() })
 let lastPage = null

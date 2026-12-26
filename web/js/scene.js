@@ -31,7 +31,7 @@ void main(){
 const FS = `#version 300 es
 precision highp float; precision highp sampler2DArray;
 in vec2 uv; in vec3 n; in vec3 v; in float far, high; flat in vec4 k; flat in float size; out vec4 c;
-uniform sampler2DArray pics; uniform sampler2D cover; uniform vec3 lens; uniform float film, mirror, sheen, res, haze; uniform int taps;
+uniform sampler2DArray pics; uniform sampler2D cover; uniform vec3 lens; uniform float film, mirror, sheen, res, haze, inner; uniform int taps;
 vec3 at(vec2 u, float l){ return k.y < 0. ? textureLod(cover, u, l + 1.).rgb : textureLod(pics, vec3(u, k.y), l).rgb; }
 void main(){
   bool back = gl_FrontFacing; if (mirror > 0.) back = !back; vec2 u = vec2(back ? 1.-uv.x : uv.x, 1.-uv.y);
@@ -50,7 +50,7 @@ void main(){
   vec2 h = vec2((fract(uv.x*9.)-.5)/9.*1.6, y-.056); vec2 hd = abs(h) - vec2(.038,.021) + .009; float hr = length(max(hd,0.)) + min(max(hd.x,hd.y),0.) - .009, hole = (1. - smoothstep(-s, s, hr))*film, lip = (1. - smoothstep(0., .008+s, abs(hr)))*film;
   // 头顶一条柔光箱，扫过表面时才看得见
   float box = smoothstep(.62,.0,abs(R.y-.62))*smoothstep(1.1,.1,abs(R.x+.15)), shade = mix(1., .5 + .5*smoothstep(-.1,.95,nv), sheen);
-  t = mix(t*(1.12 + .22*film)*shade, vec3(.020,.017,.015) + box*.10 + lip*.16, base2); if (back) t *= film > .5 ? .30 : .10;
+  t = mix(t*(1.12 + .22*film)*shade, vec3(.020,.017,.015) + box*.10 + lip*.16, base2); if (back) t *= mix(film > .5 ? .30 : .10, .9, inner);
   t += sheen*box*fr*(film > .5 ? 1.7 : .9);
   // 玻璃片的侧边：迎着顶光的那条边会亮
   float lineW = max(.0045, px*1.1), rim = smoothstep(-lineW*2.2, -lineW*.6, r)*sheen*(1.-film)*clamp(1.-r0*22.,0.,1.); t += rim*(.008 + .16*smoothstep(.55,1.,uv.y)*smoothstep(.7,.0,abs(uv.x-.35)));
@@ -92,7 +92,7 @@ void main(){
 }`
 
 /** el：画布；at()：返回当前在第几幕（可带小数）；covers：用户自己的封面，混进画面里 */
-export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, need3d = false, lost: gone }) {
+export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, need3d = false, roof, lost: gone }) {
   // 先问有没有硬件加速；没有的话，首页用最低画质的静止画面，登录页直接放剧照
   const o = { antialias: false, alpha: false, depth: false, powerPreference: 'high-performance' }; let gl = el.getContext('webgl2', { ...o, failIfMajorPerformanceCaveat: true }); let soft = !gl; if (soft && need3d) return null; gl ||= el.getContext('webgl2', o); if (!gl) return null
   // 有的浏览器用处理器硬算也不说，看名字认出来
@@ -152,9 +152,13 @@ export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, 
   // 胶片走的路线：一条闭合的三维曲线，按弧长取点
   const knot = (w) => [Math.sin(2 * w) * 6.4 + Math.sin(w) * 1.6, Math.sin(3 * w + 0.6) * 2.1, Math.cos(2 * w) * 3.6 - 2.6], path = []; let len = 0; { let q = knot(0); for (let i = 0; i <= 900; i++) { const p = knot(i / 900 * TAU); len += Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); path.push([len, ...p]); q = p } }
   const on = (s) => { s = ((s % len) + len) % len; let a = 0, b = 900; while (b - a > 1) { const m = (a + b) >> 1; path[m][0] <= s ? (a = m) : (b = m) } const A = path[a], Z = path[b], f = (s - A[0]) / (Z[0] - A[0] || 1); return [mix(A[1], Z[1], f), mix(A[2], Z[2], f), mix(A[3], Z[3], f)] }
-  let T = 0, spin = 0, fly = 0, wide = true, fx = 1, fy = 1, dist = 9
+  let T = 0, spin = 0, fly = 0, wide = true, fx = 1, fy = 1, dist = 9, slope = 0.69, mid = 1.17, goal = [0.69, 1.17], roofAt = 0
   // 每一幕里第 i 张卡片的位置、朝向、大小、弯曲、透明度
   const ring = (i, tilt, ox, oy, oz, r, sz) => { if (i >= BASE) return [Math.sin(i) * 14, 9 + rnd(i, 2) * 4, -8, [0, 0, 0, 1], 0.5, 0, 0]; const row = i % ROWS, c = (i / ROWS) | 0, a = c / COLS * TAU + row * 0.12 + spin * (row === 1 ? -1 : 1) * (0.8 + row * 0.12), q0 = quat(tilt[0], 0, tilt[1]), p = turn(q0, [Math.sin(a) * r, (1 - row) * 1.055 * sz, Math.cos(a) * r]); return [p[0] + ox, p[1] + oy, p[2] + oz, mul(q0, quat(0, a, 0)), sz, sz / r] }
+  // 登录后的首页（横屏）：一圈画面沿一条斜着的轨道绕标题转。近的一侧在标题下面，远的一侧从标题头顶绕过去，上下是同一圈；每张画面自己始终立着
+  const RO = R * 1.36, orbit = (i) => { if (i >= BASE) return [Math.sin(i) * 14, 9 + rnd(i, 2) * 4, -8, [0, 0, 0, 1], 0.5, 0, 0]; const row = i % ROWS, c = (i / ROWS) | 0, a = c / COLS * TAU + row * 0.12 + spin * (row === 1 ? -1 : 1) * (0.8 + row * 0.12), z = Math.cos(a) * RO; return [Math.sin(a) * RO, mid - z * Math.sin(slope) + (1 - row) * 1.055 * 1.28, z * Math.cos(slope) - 4, quat(0, a, 0), 1.28, 1.28 / RO] }
+  // 轨道该斜多少、悬多高：近的一侧落在画面下沿外一点，远的一侧（中间那一排）落在画面的 top 这个高度（1 是画面顶上）。太陡了画面会叠成一摞，最多斜到五十来度
+  const aim = (top) => { const D = dist + 4, kF = top / fy, kN = 1.05 / fy, A = (kF + kN) * D / (2 * RO), B = (kF - kN) / 2, c = Math.max(Math.cos(0.9), (-A * B + Math.sqrt(Math.max(0, B * B + 1 - A * A))) / (B * B + 1)), sn = Math.sqrt(1 - c * c); return [Math.atan2(sn, c), RO * sn - kN * (D - RO * c)] }
   const DEEP = 46, NEAR = 7.6
   const acts = [
     // 画面从远处的黑暗里迎面而来，从镜头两侧掠过
@@ -164,12 +168,13 @@ export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, 
     // 一整面画面铺向远处，只有中间一条是清楚的
     (i) => { const cols = wide ? 12 : 6, rows = Math.ceil(N / cols), c = i % cols, r = (i / cols) | 0, y = (((r + T * 0.1) % rows) + rows) % rows, q = mul(quat(-1.2, 0, 0), quat(0, 0, 0.2)), g = wide ? 1.42 : 1.15, p = turn(q, [(c - (cols - 1) / 2) * 1.68 * g, (y - rows / 2 + 0.5) * 1.08 * g, 0]); return [p[0] + (wide ? 0.4 : 0), p[1] + (wide ? -2.1 : -1.2), p[2] - 0.5, q, g, 0, clamp(Math.min(y, rows - y) * 1.6)] },
     (i) => { if (!i) { const z = 2, d = dist - z; return [0, 0, z, [0, 0, 0, 1], Math.max(d / fy * 2, d / fx * 2 / 1.6) * 1.03, 0] } const a = i * 2.39996; return [Math.cos(a) * 15, Math.sin(a) * 11, rnd(i, 5) * 6, quat(rnd(i, 1) * 3, rnd(i, 2) * 3, 0), 1, 0, 0] },
-    // 登录后的首页：一圈画面绕着标题转
-    (i) => ring(i, [0.17, -0.05], 0, wide ? -1.75 : -1.7, -4, R * (wide ? 1.36 : 1.02), wide ? 1.28 : 0.98)
+    // 登录后的首页：一圈画面绕着标题转。竖屏太窄，一圈绕不到头顶，照旧只在下面
+    (i) => (wide ? orbit(i) : ring(i, [0.17, -0.05], 0, -1.7, -4, R * 1.02, 0.98))
   ]
   // 每一幕的镜头：对焦距离（相对镜头到舞台中心）、光圈、清晰范围
   const LENS = [[1.2, 0.4, 0.2], [-1.1, 0.26, 0.17], [-0.2, 0.2, 0.3], [0.6, 0.42, 0.10], [-2, 0, 1], [-2, 0.26, 0.2]]
-  const FOG = [0.25, 0.13, 0.1, 0.11, 0.1, 0.12], FILM = [0, 0, 1, 0, 0, 0], MIRROR = [0, 1, 0, 0, 0, 0], order = [...Array(N).keys()], pos = Array.from({ length: N }, () => ({}))
+  // INNER：这一幕里画面的背面也亮着（首页那一圈，远处那半圈是从里面看过去的）
+  const FOG = [0.25, 0.13, 0.1, 0.11, 0.1, 0.12], FILM = [0, 0, 1, 0, 0, 0], MIRROR = [0, 1, 0, 0, 0, 0], INNER = [0, 0, 0, 0, 0, 1], order = [...Array(N).keys()], pos = Array.from({ length: N }, () => ({}))
   let cur = at(), raf = 0, last = 0, t0 = 0, vel = 0, mx = 0, my = 0, sx = 0, sy = 0, shown = true, low = soft ? 3 : calm ? 1 : 0, slow = 0, seen = 0, prev = 0, dirty = false
   const size = () => {
     const r = el.getBoundingClientRect(); let d = Math.min(devicePixelRatio || 1, small ? 1.6 : 1.75) * [1, 0.72, 0.52, 0.6][low]; d = Math.min(d, Math.sqrt((low === 3 ? 3.6e5 : 3.4e6) / Math.max(1, r.width * r.height)))
@@ -180,6 +185,8 @@ export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, 
   function draw(now) {
     raf = 0; if (dead || !shown || document.hidden) { last = prev = 0; return }
     const dt = last ? clamp((now - last) / 1000, 0.001, 0.05) : 0.016; last = now; t0 ||= now
+    // 轨道跟着标题走：远的那半圈从标题头顶绕过去，不压在字上
+    if (now - roofAt > 400) { const first = !roofAt, y = roof?.(); roofAt = now; goal = aim(clamp((y ?? 0.57) + 0.36, 0.78, 1.4)); if (first) [slope, mid] = goal } if (calm) [slope, mid] = goal; else { const k = 1 - Math.exp(-dt * 3); slope = mix(slope, goal[0], k); mid = mix(mid, goal[1], k) }
     const to = at(), was = cur; cur = calm ? to : mix(cur, to, 1 - Math.exp(-dt * 4.2)); if (Math.abs(to - cur) < 1e-4) cur = to
     // 跟不上就逐级降低画质；降到底还慢，就只在滚动时才画
     const gap = prev ? now - prev : 0; prev = now; if (gap > 0 && gap < 5000 && low < 3 && ++seen > 4) { slow = mix(slow || gap, gap, 0.12); const bad = seen > 7 && slow > 160; if (bad || (slow > 38 && seen > 26 && !queue.length)) { low = bad ? 3 : low + 1; seen = 0; slow = 0; if (low === 3) calm = true; size() } }
@@ -206,7 +213,7 @@ export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, 
 
     into(main); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindVertexArray(none); gl.useProgram(B[0]); gl.uniform1f(B[1].t, T); gl.uniform1f(B[1].beam, dim); gl.uniform1f(B[1].asp, el.width / el.height); gl.uniform1f(B[1].floorOn, mir); gl.uniform2f(B[1].mo, sx, sy); gl.drawArrays(gl.TRIANGLES, 0, 3)
     gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); if (on2(FILM) > 0.02) { gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL) } gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, data)
-    const U = P[1]; gl.useProgram(P[0]); gl.uniform1i(U.pics, 0); gl.uniform1i(U.cover, 1); gl.uniform4f(U.cam, fx, fy, dist, 0); gl.uniform3f(U.look, yaw, pitch, roll); gl.uniform3f(U.lens, dist + L[0], L[1] * (1 - vel * 0.3), L[2]); gl.uniform1f(U.film, film); gl.uniform1f(U.sheen, 1 - end * end); gl.uniform1f(U.res, H); gl.uniform1f(U.haze, on2(FOG)); gl.uniform1i(U.taps, taps)
+    const U = P[1]; gl.useProgram(P[0]); gl.uniform1i(U.pics, 0); gl.uniform1i(U.cover, 1); gl.uniform4f(U.cam, fx, fy, dist, 0); gl.uniform3f(U.look, yaw, pitch, roll); gl.uniform3f(U.lens, dist + L[0], L[1] * (1 - vel * 0.3), L[2]); gl.uniform1f(U.film, film); gl.uniform1f(U.sheen, 1 - end * end); gl.uniform1f(U.res, H); gl.uniform1f(U.haze, on2(FOG) * (wide ? 1 - 0.5 * on2(INNER) : 1)); gl.uniform1f(U.inner, wide ? on2(INNER) : 0); gl.uniform1i(U.taps, taps)
     if (mir > 0.35 && n) { gl.uniform1f(U.mirror, 2.05); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 50, n); gl.clear(gl.DEPTH_BUFFER_BIT) }
     gl.uniform1f(U.mirror, 0); if (n) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 50, n)
 

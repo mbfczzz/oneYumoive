@@ -6,7 +6,7 @@ const clamp = (v) => Math.min(1, Math.max(0, v))
 
 // ---------- 卡片：倾斜、视差、光 ----------
 // tilt：整张卡片是一幅画面，可以整体倾斜；glint：卡片里还有输入框和按钮，只让画面那一块有视差和光，免得按钮跟着晃
-const TILT = '.pick.poster,.pick.mine,.pick.blank,.start-tile,.anime-style,.shelf-tile,.lib-tile,.look-posters .wf-card'
+const TILT = '.lvscreen,.pick.poster,.pick.mine,.pick.blank,.start-tile,.anime-style,.shelf-tile,.lib-tile,.look-posters .wf-card'
 const GLINT = '.pick.film>button:first-child,.proj-card-cover,.pk-castcard-face'
 let el = null, tx = 0.5, ty = 0.5, x = 0.5, y = 0.5, raf = 0
 const put = () => { el.style.setProperty('--px', x.toFixed(3)); el.style.setProperty('--py', y.toFixed(3)) }

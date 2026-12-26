@@ -25,14 +25,17 @@ pub async fn projects(u: User, State(a): State<S>, Query(q): Q) -> R {
     let v: Vec<Value> = rows.into_iter().map(|(id, title, version, updated, doc, active, clip)| {
         let d: Doc = serde_json::from_str(&doc).unwrap_or_default();
         let cover = d.shots.iter().map(|s| s.still.clone()).chain(d.scenes.iter().map(|s| s.place.asset.clone())).find(|x| !x.is_empty()).unwrap_or_else(|| lexicon::item("types", &d.video_type)["img"].as_str().map(|i| format!("lib:{i}")).unwrap_or_default());
-        json!({"id": id, "title": title, "version": version, "updated": updated, "active": active, "cover": cover, "type": lexicon::name_of("types", &d.video_type), "medium": lexicon::name_of("mediums", &d.medium), "duration_ms": d.duration_ms, "aspect": d.aspect, "last_step": d.last_step, "last_device": d.last_device, "shots": d.shots.len(), "stills": d.shots.iter().filter(|s| !s.still.is_empty()).count(), "cut": d.timeline.len(), "parent": d.parent, "clip": clip})
+        json!({"id": id, "title": title, "version": version, "updated": updated, "active": active, "cover": cover, "type": if d.level == "entry" { plan::level_name(&d.level).to_string() } else { lexicon::name_of("types", &d.video_type) }, "level": if d.level.is_empty() { "master" } else { d.level.as_str() }, "medium": lexicon::name_of("mediums", &d.medium), "duration_ms": d.duration_ms, "aspect": d.aspect, "last_step": d.last_step, "last_device": d.last_device, "shots": d.shots.len(), "stills": d.shots.iter().filter(|s| !s.still.is_empty()).count(), "cut": d.timeline.len(), "parent": d.parent, "clip": clip})
     }).collect(); Ok(Json(json!(v)))
 }
 pub async fn create(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let mut d = match st(&b, "sample") { "" => Doc::blank(), s => samples::make(s).ok_or_else(|| bad("没有这个示例。"))? };
     if let Some(f) = b["fields"].as_object() { let mut v = serde_json::to_value(&d)?; for (k, x) in f { v[k] = x.clone() } d = Doc::from_value(v).map_err(|e| bad(format!("内容格式不对：{e}")))?; owned(&a, &u, &serde_json::to_value(&d)?)?; }
+    // 选了哪一档：入门级带着一句提示词直接开拍；精品级、大师级走原来的步骤
+    let level = st(&b, "level"); if !level.is_empty() { crate::story::graded(&mut d, level, st(&b, "text")).map_err(bad)? }
+    let fresh = { let mut x = Doc::blank(); if !level.is_empty() { let _ = crate::story::graded(&mut x, level, ""); } x };
     // “空白开始”点几次都是同一张白纸：上一张还没动过就接着用它
-    if d == Doc::blank() { let db = a.db(); let last: Option<(String, String)> = db.query_row("SELECT id,doc FROM projects WHERE owner=? AND deleted=0 AND title=? ORDER BY updated DESC LIMIT 1", params![u.id, d.title], |r| Ok((r.get(0)?, r.get(1)?))).optional()?; if let Some((id, x)) = last { let mut x: Doc = serde_json::from_str(&x)?; x.last_step = d.last_step.clone(); x.last_device = d.last_device.clone(); if x == d && let Some(p) = crate::app::project_in(&db, &u.id, &id)? { return Ok(Json(p.view())) } } }
+    if d == fresh { let db = a.db(); let last: Option<(String, String)> = db.query_row("SELECT id,doc FROM projects WHERE owner=? AND deleted=0 AND title=? ORDER BY updated DESC LIMIT 1", params![u.id, d.title], |r| Ok((r.get(0)?, r.get(1)?))).optional()?; if let Some((id, x)) = last { let mut x: Doc = serde_json::from_str(&x)?; x.last_step = d.last_step.clone(); x.last_device = d.last_device.clone(); if x == d && let Some(p) = crate::app::project_in(&db, &u.id, &id)? { return Ok(Json(p.view())) } } }
     Ok(Json(new_project(&a.db(), &u.id, &d)?.view()))
 }
 /// tried：页面送出去、没等到回应的那几次改动的编号，答复里说清楚哪几次其实存上了
@@ -68,8 +71,8 @@ pub async fn fork(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json<V
         let old = plan::shape(&d); d.aspect = x.into(); let new = plan::shape(&d); d.prompts.hash.clear(); d.prompts.confirmed = false; for t in [&mut d.brief.text, &mut d.prompts.edited] { *t = t.replace(old, new) }
         for c in &mut d.timeline { c.fill = true } for s in &mut d.shots { s.still_ok = false }
     }
-    if let Some(ms) = ms { d.timeline.clear(); d.audio.subs.clear(); d.prompts = Prompts::default(); d.brief = Brief { keep_lines: d.brief.keep_lines, ..Default::default() }; d.fit_ms = 0; rescale(&mut d, ms) }
-    Ok(Json(new_project(&a.db(), &u.id, &d)?.view()))
+    if let Some(ms) = ms { d.timeline.clear(); d.audio.subs.clear(); d.prompts = Prompts::default(); d.brief = Brief { keep_lines: d.brief.keep_lines, ..Default::default() }; d.fit_ms = 0; if d.level == "entry" { d.duration_ms = ms } else { rescale(&mut d, ms) } } // 入门级只有一镜，不重新分场，那一镜跟着片长走
+    plan::easy(&mut d); Ok(Json(new_project(&a.db(), &u.id, &d)?.view()))
 }
 /// 改片长：重新分场，台词跟着自己那一镜，已选的场景和分镜图沿用
 fn rescale(d: &mut Doc, ms: i64) {
@@ -104,6 +107,8 @@ pub async fn derived(u: User, State(a): State<S>, P(id): P<String>) -> R {
 pub async fn plans(u: User, a: State<S>, b: Json<Value>) -> R { extra::through(plans_all(u, a, b)).await }
 async fn plans_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let p = a.project(&u, pid(&b))?; let d = &p.doc;
+    // 入门级从头拍到尾只有一段，不排分镜：排了就不是两步出片了
+    if d.level == "entry" { return Err(bad("入门级不排分镜，写好提示词直接生成。想一镜一镜地排，请先升到精品级或大师级。")) }
     let miss: Vec<_> = plan::check(d).into_iter().filter(|i| i.kind == "missing" && i.level == "block").collect(); if !miss.is_empty() { return Err(err(422, "incomplete", "还缺几项设定，补齐后再分镜。", json!({"issues": miss}))) }
     // fresh：连亲手改过的也按故事重写；scenes：只重排这几场
     let mut base = p.doc.clone(); if b["fresh"] == true { for s in &mut base.shots { s.edited = false } for s in &mut base.scenes { s.edited = false } } let d = &base;
@@ -128,7 +133,7 @@ async fn plans_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
 }
 /// 按模型单次上限把长镜头拆开；锁定的也拆，因为不拆就生成不了，画面留在第一段
 pub async fn split(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
-    let max = b["max_ms"].as_i64().filter(|m| (2000..=60_000).contains(m)).ok_or_else(|| bad("缺少单次上限。"))?; let p = a.project(&u, pid(&b))?; if p.doc.shots.is_empty() { return Err(bad("还没有分镜。")) }
+    let max = b["max_ms"].as_i64().filter(|m| (2000..=60_000).contains(m)).ok_or_else(|| bad("缺少单次上限。"))?; let p = a.project(&u, pid(&b))?; if p.doc.level == "entry" { return Err(bad("入门级从头到尾只有一段，不拆镜。想一镜一镜地排，请先升到精品级或大师级。")) } if p.doc.shots.is_empty() { return Err(bad("还没有分镜。")) }
     { let mut db = a.db(); let tx = db.transaction()?; let mut q = project_in(&tx, &u.id, &p.id)?.ok_or_else(gone)?; keep(&tx, &mut q, "自动拆镜之前")?; tx.commit()?; }
     let p = a.edit(&u.id, &p.id, |d| { let n = plan::cap(d, d.shots.clone(), max); d.shots = n; d.prompts = Prompts::default() })?; Ok(Json(p.view()))
 }
@@ -149,6 +154,8 @@ pub async fn estimate(u: User, State(a): State<S>, Json(b): Json<Value>) -> R { 
 
 // ---------------------------------------------------------------- 原文解析与对话
 pub async fn parse(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
+    // 粘贴长文是大师级的一步：别的档没有地方核对贴进来的东西
+    if !a.project(&u, pid(&b))?.doc.level.is_empty() { return Err(bad("“粘贴长文”在大师级里。请先升到大师级，再把整段原文贴进来逐条核对。")) }
     if st(&b, "text").chars().count() > 20_000 { return Err(bad("一次最多两万字，请分段粘贴。")) } let t = crate::hear::tidy(st(&b, "text")); if t.is_empty() { return Err(bad("请先粘贴原文。")) } // 上限按贴进来的原文算，整理时补上的引号不算
     // 读文字不拿着数据库：两万字的对白要算一阵子，这期间别人的请求不该跟着等。原文编号先猜一个，进去以后对不上（同时又贴了一段）再重读
     let guess = brief::next_id(a.project(&u, pid(&b))?.doc.raw.iter().map(|r| r.id.as_str()), "M"); let ready = brief::parse(&t, &guess);
@@ -168,7 +175,7 @@ pub async fn decide(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json
 pub fn story_sync(d: &mut Doc) { if d.video_type == "film" { let f = d.form.get("film").cloned().unwrap_or_default(); let g = |k: &str| f.get(k).cloned().unwrap_or_default(); for (t, k) in [(&mut d.story.goal, "goal"), (&mut d.story.obstacle, "obstacle"), (&mut d.story.moment, "moment"), (&mut d.story.ending, "ending")] { let v = g(k); if !v.is_empty() { *t = v } } } }
 pub async fn chat(u: User, a: State<S>, b: Json<Value>) -> R { extra::through(chat_all(u, a, b)).await }
 async fn chat_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
-    let (text, mut key) = (st(&b, "text").to_string(), st(&b, "key").to_string()); let id = pid(&b).to_string(); let p = a.project(&u, &id)?; let skip = b["skip"] == true;
+    let (text, mut key) = (st(&b, "text").to_string(), st(&b, "key").to_string()); let id = pid(&b).to_string(); let p = a.project(&u, &id)?; let skip = b["skip"] == true; if p.doc.level == "entry" { return Err(bad("入门级不聊故事，直接在“提示词”里写想拍的画面。想从故事做起，请先升到精品级或大师级。")) }
     if p.doc.video_type.is_empty() { return Err(bad("先选影片类型，我再来问。")) } if b["open"] == true && !p.doc.chat.is_empty() { return Ok(Json(p.view())) } if text.is_empty() && !skip && !b["open"].is_boolean() { return Err(bad("说点什么吧。")) } if text.chars().count() > 8000 { return Err(bad("内容较长，请用“粘贴长文”。")) }
     if key.is_empty() { key = brief::next_question(&p.doc).map(|q| st(&q, "key").to_string()).unwrap_or_default() }
     // 先在副本上听一遍：“好的”“改成竖屏”里没有新内容，就不去问模型，省一次积分
@@ -188,7 +195,7 @@ async fn chat_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
             story_sync(d); plan::hear(d, &h.rest)
         }
         let q = brief::next_question(d); let next = q.as_ref().map(|q| st(q, "key").to_string()).unwrap_or("done".into()); let opts = q.as_ref().map(|q| serde_json::from_value::<Vec<String>>(q["options"].clone()).unwrap_or_default()).unwrap_or_default();
-        if h.paste { msg(d, "ai", "这段写得很细。用“粘贴长文”逐条核对谁用什么、谁打中谁、第几秒，再排进分镜。".into(), vec![], "paste".into()) }
+        if h.paste { msg(d, "ai", if d.level.is_empty() { "这段写得很细。用“粘贴长文”逐条核对谁用什么、谁打中谁、第几秒，再排进分镜。" } else { "这段写得很细，我先照故事记下了。谁用什么、谁打中谁、第几秒要逐条核对的话，升到大师级以后用“粘贴长文”。" }.into(), vec![], "paste".into()) }
         else if let Some(m) = ai.as_ref().filter(|m| !st(m, "reply").is_empty()) { let o: Vec<String> = m["options"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).take(3).map(|x| x.chars().take(30).collect()).collect(); msg(d, "ai", [&h.say[..], &st(m, "reply").chars().take(200).collect::<String>()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n"), o, next) }
         else { let ask = match &q { Some(q) => st(q, "text").to_string(), None if !h.say.is_empty() => String::new(), None if d.chat.iter().any(|m| m.key == "done") => "没有别的就进入下一步，还想到什么也可以接着说。".into(), None => "需要的内容都有了。核对右侧记录，没问题就进入下一步。".into() }; msg(d, "ai", [h.say, ask].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n"), opts, next) }
     })?; Ok(Json(p.view()))

@@ -11,7 +11,7 @@ macro_rules! model { ($($(#[$m:meta])* $name:ident { $($(#[$fm:meta])* $f:ident 
 // 后来加的内容，没用到就不写出去：老影片的指纹不变，不会一升级就说“要求改过了”
 fn zero(n: &i64) -> bool { *n == 0 }
 /// 没用到就不写出去的几栏：存的时候认得它们
-pub const LATER: [&str; 3] = ["fit_ms", "goods", "mute"];
+pub const LATER: [&str; 6] = ["fit_ms", "goods", "mute", "level", "ask", "tails"];
 fn not(b: &bool) -> bool { !*b }
 model! {
     Doc {
@@ -32,6 +32,11 @@ model! {
         #[serde(skip_serializing_if = "String::is_empty")] goods: String,
         /// 故事里写着、但已经从台词里删掉的话：故事原文不动，重排分镜时不再写进画面
         #[serde(skip_serializing_if = "Vec::is_empty")] mute: Vec<String>,
+        /// 档位：entry 入门级（两步出片，45 秒以内）、plus 精品级（2 分钟以内）；空着或 master 是大师级（全部步骤）。以前的片子都是空的
+        #[serde(skip_serializing_if = "String::is_empty")] level: String,
+        /// 入门级：用户写的提示词原文，和选的后缀（镜头、光线、氛围…）。下单时现拼成发给模型的文字
+        #[serde(skip_serializing_if = "String::is_empty")] ask: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")] tails: Vec<Pick>,
     }
     Mix { people: String, scene: String, fx: String }
     Msg { id: String, role: String, text: String, options: Vec<String>, picked: String, key: String }

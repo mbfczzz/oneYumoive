@@ -99,11 +99,45 @@ fn or(a: &str, b: &str) -> String { if a.is_empty() { b.into() } else { a.into()
 
 /// 一句话开拍：新建影片，读懂要求，再接着问还缺的
 pub async fn start(u: User, a: State<S>, b: Json<Value>) -> R { crate::extra::through(start_all(u, a, b)).await }
+/// 入门级的片子算哪一类：不问类型，开头那句话里就叫“短视频”
+const EASY: &str = "短视频";
+/// 新建时选的档。大师级就是原来的样子，不另记；入门级带着一句提示词直接开拍
+pub fn graded(d: &mut Doc, level: &str, text: &str) -> Result<(), String> {
+    match level {
+        "master" => {} "plus" => d.level = "plus".into(),
+        "entry" => { d.level = "entry".into(); d.video_type = "custom".into(); d.custom_type = EASY.into(); d.duration_ms = 10_000; d.ask = text.trim().chars().take(4000).collect(); d.last_step = "look".into(); plan::easy(d);
+            // 片名取提示词的头一句，不然列表里一排“未命名影片”
+            let t: String = d.ask.split(['，', '。', '！', '？', '；', '\n', ',', '.', '!', '?']).next().unwrap_or("").trim().chars().take(14).collect(); if !t.is_empty() { d.title = t } }
+        _ => return Err("没有这一档。".into()),
+    }
+    Ok(())
+}
+/// 每次保存都过一遍：档位只能往上升；入门级的那副架子跟着片长和人物走
+/// made：这部片下过视频的单
+pub fn grade(old: &Doc, d: &mut Doc, made: bool) -> Result<(), String> {
+    let rank = |l: &str| match l { "entry" => 0, "plus" => 1, _ => 2 };
+    if !["", "entry", "plus", "master"].contains(&d.level.as_str()) { return Err("没有这一档。".into()) }
+    if rank(&d.level) < rank(&old.level) { return Err("档位只能往上升。想用更简单的一档，请新建一部影片。".into()) }
+    if d.level == "master" { d.level.clear() }
+    if d.ask.chars().count() > 4000 { return Err("提示词最多 4000 字。".into()) } if d.tails.len() > 12 { return Err("后缀最多选 12 个。".into()) }
+    if old.level == "entry" && d.level != "entry" {
+        // 升上去以后照新一档的步骤走：还没拍过的，那一镜只是个空架子，拿掉重新排；拍过的留着，把提示词写进去。类型让他自己选
+        let (text, tails) = (d.ask.trim().to_string(), d.tails.clone()); if d.timeline.is_empty() && !made && d.shots.iter().all(|s| s.still.is_empty() && !s.edited && !s.locked) { d.shots.clear() } else if let Some(s) = d.shots.first_mut() { if s.action.is_empty() { s.action = text } if s.picks.is_empty() { s.picks = tails } }
+        for s in &mut d.scenes { if s.title == "画面" { s.title = if s.place.name.trim().is_empty() { "第 1 场".into() } else { s.place.name.trim().into() } } }
+        if d.video_type == "custom" && d.custom_type == EASY { d.video_type.clear(); d.custom_type.clear() } if d.last_step == "look" || d.last_step == "say" { d.last_step = "type".into() }
+    }
+    plan::easy(d); Ok(())
+}
 async fn start_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let text = st(&b, "text").to_string(); if text.is_empty() { return Err(bad("先写一句想拍什么。")) } if text.chars().count() > 8000 { return Err(bad("内容较长，请新建影片后用“粘贴长文”。")) }
-    let ai = ask(&a, &u, &text).await; let mut d = Doc::blank(); let got = begin(&mut d, &text, ai.as_ref()); crate::api::story_sync(&mut d); plan::hear(&mut d, &hear::tidy(&text));
+    // 档位填错了要说；入门级不听故事，这句话就是它的提示词
+    let level = st(&b, "level"); if !["", "entry", "plus", "master"].contains(&level) { return Err(bad("没有这一档。")) }
+    if level == "entry" { let mut d = Doc::blank(); graded(&mut d, level, &text).map_err(bad)?; return Ok(Json(new_project(&a.db(), &u.id, &d)?.view())) }
+    let ai = ask(&a, &u, &text).await; let mut d = Doc::blank(); let got = begin(&mut d, &text, ai.as_ref()); crate::api::story_sync(&mut d); plan::hear(&mut d, &hear::tidy(&text)); if st(&b, "level") == "plus" { d.level = "plus".into() }
     let q = brief::next_question(&d); let ask = q.as_ref().map(|q| st(q, "text").to_string()).unwrap_or_else(|| "需要的内容都有了，核对右侧记录就可以进入下一步。".into()); let key = FIRST.iter().find(|x| x.0 == d.video_type).map(|x| x.1).unwrap_or("idea");
-    let mut hear = if got.is_empty() { "记下了。".to_string() } else { format!("听到了：{}。不对的地方随时能改。", got.join("、")) }; if let Some(n) = listed(&d) { hear += &format!("按你写的 {n} 段来排，次序和内容都不动。") } if !d.lines.is_empty() { hear += &format!("故事里说的 {} 句话记进台词了。", d.lines.len()) } if let Some(f) = d.facts.iter().find(|f| f.label == "要求") { hear += &format!("“{}”记成整片的要求，不单独占镜头。", f.value) } if d.facts.iter().any(|f| f.label == "字幕") { hear += "字幕的要求也记下了，成片后到“声音字幕”里逐句改，台词的语言不变。" } let o = |q: &Value| serde_json::from_value::<Vec<String>>(q["options"].clone()).unwrap_or_default();
+    let mut hear = if got.is_empty() { "记下了。".to_string() } else { format!("听到了：{}。不对的地方随时能改。", got.join("、")) };
+    // 精品级拍不了的，头一句回话就说，不等到最后一步
+    if d.level == "plus" { if ["drama", "action"].contains(&d.video_type.as_str()) { hear += &format!("{}要用大师级才能拍：继续之前请在“类型”里换一种，或者升到大师级。", lexicon::name_of("types", &d.video_type)) } if d.duration_ms > plan::cap_ms("plus") { hear += &format!("精品级最长 2 分钟，这部记的是 {} 秒：继续之前请在“时长”里改短，或者升到大师级。", plan::sec(d.duration_ms)) } } if let Some(n) = listed(&d) { hear += &format!("按你写的 {n} 段来排，次序和内容都不动。") } if !d.lines.is_empty() { hear += &format!("故事里说的 {} 句话记进台词了。", d.lines.len()) } if let Some(f) = d.facts.iter().find(|f| f.label == "要求") { hear += &format!("“{}”记成整片的要求，不单独占镜头。", f.value) } if d.facts.iter().any(|f| f.label == "字幕") { hear += "字幕的要求也记下了，成片后到“声音字幕”里逐句改，台词的语言不变。" } let o = |q: &Value| serde_json::from_value::<Vec<String>>(q["options"].clone()).unwrap_or_default();
     d.chat = vec![Msg { id: "T01".into(), role: "user".into(), text, key: key.into(), ..Default::default() }, Msg { id: "T02".into(), role: "ai".into(), text: format!("{hear}\n{ask}"), options: q.as_ref().map(o).unwrap_or_default(), key: q.as_ref().map(|q| st(q, "key").into()).unwrap_or("done".into()), ..Default::default() }];
     Ok(Json(new_project(&a.db(), &u.id, &d)?.view()))
 }
@@ -288,6 +322,23 @@ pub async fn follow(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 档位只能往上升；入门级的那一镜跟着片长走；升上去以后空架子拿掉、类型重新选，提示词留着；拍过的那一镜留下
+    #[test] fn a_level_only_goes_up() {
+        let (a, _dir) = crate::app::tests::app(); let u = create_user(&a, "boss", "12345678", true, true).unwrap();
+        let mut d = Doc::blank(); graded(&mut d, "entry", "海边日出").unwrap(); assert!(graded(&mut Doc::blank(), "gold", "").is_err()); let p = new_project(&a.db(), &u, &d).unwrap(); let id = p.id.clone();
+        let put = |seq: i64, patch: Value| crate::app::patch(&mut a.db(), &u, &id, seq, &patch, &json!({}));
+        let (q, _, more) = put(p.seq, json!({"duration_ms": 20_000, "ask": "海边日出，海鸥飞过", "tails": [lexicon::pick("逆光")]})).unwrap(); assert!(more && q.doc.shots[0].end_ms == 20_000 && q.doc.ask == "海边日出，海鸥飞过" && q.doc.tails.len() == 1);
+        assert!(put(q.seq, json!({"level": "gold"})).is_err()); assert!(put(q.seq, json!({"ask": "字".repeat(4001)})).is_err());
+        let (r, _, _) = put(q.seq, json!({"level": "plus"})).unwrap(); assert_eq!((r.doc.level.as_str(), r.doc.shots.len(), r.doc.video_type.as_str(), r.doc.ask.as_str(), r.doc.last_step.as_str(), r.doc.duration_ms), ("plus", 0, "", "海边日出，海鸥飞过", "type", 20_000));
+        assert!(format!("{:?}", put(r.seq, json!({"level": "entry"})).err().unwrap()).contains("只能往上升"));
+        let (s, _, _) = put(r.seq, json!({"level": "master"})).unwrap(); assert_eq!(s.doc.level, ""); assert!(put(s.seq, json!({"level": "plus"})).is_err());
+        // 下过单、还没排进粗剪就升：那一镜也留着，选过的后缀跟过去；“画面”那一场改叫第 1 场
+        let mut d = Doc::blank(); graded(&mut d, "entry", "海边日出，一只海鸥飞过").unwrap(); assert_eq!(d.title, "海边日出"); d.tails = vec![lexicon::pick("逆光")]; let old = d.clone(); d.level = "plus".into(); grade(&old, &mut d, true).unwrap(); assert_eq!((d.shots.len(), d.shots[0].action.as_str(), d.shots[0].picks.len(), d.scenes[0].title.as_str()), (1, "海边日出，一只海鸥飞过", 1, "第 1 场"));
+        let mut d = old.clone(); d.level = "plus".into(); grade(&old, &mut d, false).unwrap(); assert!(d.shots.is_empty());
+        // 拍过了再升：那一镜留着，提示词写进去
+        let mut d = Doc::blank(); graded(&mut d, "entry", "雨夜码头").unwrap(); d.timeline.push(Clip { id: "K1".into(), ..Default::default() }); let p = new_project(&a.db(), &u, &d).unwrap(); let id = p.id.clone();
+        let (t, _, _) = crate::app::patch(&mut a.db(), &u, &id, p.seq, &json!({"level": "master"}), &json!({})).unwrap(); assert_eq!((t.doc.shots.len(), t.doc.shots[0].action.as_str(), t.doc.level.as_str()), (1, "雨夜码头", ""));
+    }
     #[test]
     fn settings_in_one_line() {
         let w = read("拍一条 30 秒的竖屏带货视频，卖一只银色保温杯，要 2D 动画，说粤语");
