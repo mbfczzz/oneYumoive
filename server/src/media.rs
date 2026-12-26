@@ -107,7 +107,39 @@ struct Tmp(PathBuf);
 impl Tmp { fn new(a: &App) -> Result<Self> { let p = a.dir.join("tmp").join(crate::app::token(8)); std::fs::create_dir_all(&p)?; Ok(Tmp(p)) } fn write(&self, n: &str, s: &str) -> Result<String> { let f = self.0.join(n); std::fs::write(&f, s)?; Ok(f.to_string_lossy().into()) } }
 impl Drop for Tmp { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 
-fn wrap(t: &str, n: usize) -> String { let mut o = String::new(); let mut k = 0; for c in t.chars() { if c == '\n' { k = 0; o.push(c); continue } let w = if c.is_ascii() { 1 } else { 2 }; if k + w > n { o.push('\n'); k = 0 } o.push(c); k += w } o }
+/// 断行：一行最多 n 个半角宽。行数取放得下的最少行；几行尽量一样长（不让最后一行只剩一两个字），优先在标点后面断。
+/// 收尾的标点不放行首（行尾的标点可以挂出去一点），开头的引号括号不留行尾，英文单词、数字和它后面的量词、网址不从中间断开（一行实在放不下的除外）
+fn wrap(t: &str, n: usize) -> String {
+    // 一句话有几百个字的（正常的字幕不会）：先在句号处切成几段再排，不然排得慢
+    let cut = |p: &str| -> Vec<String> { let c: Vec<char> = p.chars().collect(); if c.len() <= 240 { return vec![p.to_string()] } let mut v = vec![]; let mut a = 0; while c.len() - a > 240 { let z = (a + 120..a + 240).rev().find(|&i| "。！？!?；;，,".contains(c[i])).map_or(a + 200, |i| i + 1); v.push(c[a..z].iter().collect()); a = z } v.push(c[a..].iter().collect()); v };
+    t.split('\n').flat_map(cut).map(|p| wrap_line(&p, n)).collect::<Vec<_>>().join("\n")
+}
+fn wrap_line(p: &str, n: usize) -> String {
+    let c: Vec<char> = p.chars().collect(); let l = c.len(); let wd = |x: char| if x.is_ascii() { 1usize } else { 2 }; let mut pre = vec![0usize; l + 1]; for i in 0..l { pre[i + 1] = pre[i] + wd(c[i]) }
+    let close = |x: char| "，。！？、；：,.!?;:”’」』）)》】〕］]｝}〉…—~～·％%℃°‰".contains(x); let open = |x: char| "“‘「『（(《【〔［[｛{〈￥$·第".contains(x); let stop = |x: char| "。！？!?…".contains(x);
+    // 行尾挂着的标点不算宽度（最多两个全角）
+    let fits = |i: usize, j: usize| { let mut k = j; while k > i + 1 && close(c[k - 1]) && pre[j] - pre[k - 1] <= 4 { k -= 1 } pre[k] - pre[i] <= n };
+    let all = pre[l]; if n < 4 || l < 2 || fits(0, l) { return p.to_string() }
+    let lows = all.div_ceil(n + 4).max(2); // 每行都挂着标点时能少占一行，从这个数试起
+    for level in 0..3 { // 0：规矩都守；1：英文和数字可以拆；2：哪里都能断
+        let can = |i: usize| { let (a, b) = (c[i - 1], c[i]); match level { 0 => !(close(b) || open(a) && !(a == '第' && !b.is_ascii_digit() && !"一二三四五六七八九十百千两几".contains(b)) || a.is_ascii() && b.is_ascii() && a != ' ' && b != ' ' || a.is_ascii_digit() && !b.is_ascii() && !close(b)), 1 => !(close(b) || open(a) && a != '第'), _ => true } };
+        for rows in lows..lows + 5 {
+            let goal = all as f64 / rows as f64; let bonus = (goal / 3.0).powi(2); const INF: f64 = f64::MAX;
+            let mut best = vec![vec![INF; l + 1]; rows + 1]; let mut from = vec![vec![0usize; l + 1]; rows + 1]; best[0][0] = 0.0;
+            for r in 1..=rows { for j in r..=l { if j < l && !can(j) || r == rows && j != l || r < rows && j == l { continue }
+                for i in (r - 1)..j { if best[r - 1][i] == INF || !fits(i, j) { continue } let w = (pre[j] - pre[i]) as f64;
+                    let mut cost = (w - goal).powi(2); if w <= 2.0 || j == l && w < goal * 0.4 { cost += goal * goal }
+                    if j < l { let e = c[j - 1]; if stop(e) || close(e) && j >= 2 && stop(c[j - 2]) { cost -= bonus * 1.6 } else if close(e) { cost -= bonus } }
+                    let v = best[r - 1][i] + cost; if v < best[r][j] { best[r][j] = v; from[r][j] = i } } } }
+            if best[rows][l] == INF { continue }
+            let mut cut = vec![l]; let mut j = l; for r in (1..=rows).rev() { j = from[r][j]; cut.push(j) } cut.reverse();
+            return cut.windows(2).map(|w| c[w[0]..w[1]].iter().collect::<String>().trim().to_string()).collect::<Vec<_>>().join("\n")
+        }
+    }
+    p.to_string()
+}
+/// 压进画面的字幕一行放得下多少个半角宽：横屏 23 个字，竖屏和方形 13 个字
+fn row(d: &Doc) -> usize { if d.aspect == "16:9" { 46 } else { 26 } }
 /// 分镜预演：用已有的分镜图按时长排成视频，画面带“分镜预演”字样，不冒充模型生成的成片
 pub async fn animatic(a: &App, d: &Doc, ids: &[String], res: &str, out: &Path) -> Result<()> {
     let t = Tmp::new(a)?; let (w, h) = size(&d.aspect, res); let font = &*FONT;
@@ -159,12 +191,15 @@ pub fn map_time(d: &Doc, ms: i64) -> Option<i64> { let (at, _) = layout(d); d.ti
 pub fn line_at(d: &Doc, l: &Line) -> Option<i64> {
     map_time(d, l.start_ms).or_else(|| { let (at, _) = layout(d); let half = ((l.end_ms - l.start_ms) / 2).max(1); d.timeline.iter().zip(at).find_map(|(c, s)| { let from = c.start_ms + c.in_ms; (c.start_ms <= l.start_ms && l.start_ms < from && c.in_ms < c.out_ms && l.end_ms - from >= half).then_some(s) }) })
 }
+/// 这句字幕的起止是亲手定过的
+pub fn pinned(s: &Sub) -> bool { s.start_ms >= 0 && s.end_ms > s.start_ms }
 /// 字幕按实际语音时长定起止；用户手动改过的以用户为准
 pub fn subs(d: &Doc) -> Vec<Sub> {
     let mut v: Vec<Sub> = d.lines.iter().filter(|l| !l.text.trim().is_empty() && !(l.actor_id == "narrator" && d.language.narrator == "off")).filter_map(|l| {
-        if let Some(s) = d.audio.subs.iter().find(|s| s.line_id == l.id) { return Some(s.clone()) }
+        // 亲手改过起止的照他定的；只改过字的（起止是 -1），时间照旧跟着台词走，剪了片段也跟着动
+        let hand = d.audio.subs.iter().find(|s| s.line_id == l.id); if let Some(s) = hand.filter(|s| pinned(s)) { return Some(s.clone()) }
         let e = speech::estimate(d, l); let s = if d.timeline.is_empty() { l.start_ms } else { line_at(d, l)? };
-        Some(Sub { line_id: l.id.clone(), text: l.text.trim().into(), start_ms: s, end_ms: s + e.ms.max(700) })
+        Some(Sub { line_id: l.id.clone(), text: hand.map(|x| x.text.trim()).filter(|x| !x.is_empty()).unwrap_or(l.text.trim()).into(), start_ms: s, end_ms: s + e.ms.max(700) })
     }).collect();
     v.sort_by_key(|s| s.start_ms); v
 }
@@ -172,21 +207,26 @@ pub fn sub_issues(d: &Doc) -> Vec<Value> {
     let v = subs(d); let end = if d.timeline.is_empty() { d.duration_ms } else { layout(d).1 }; let mut o = vec![];
     let mut add = |id: &str, m: String| o.push(json!({"line_id": id, "text": m}));
     for (i, s) in v.iter().enumerate() {
-        if let Some(n) = v.get(i + 1) { if n.start_ms < s.end_ms { add(&n.line_id, format!("“{}”和下一句重叠 {:.1} 秒", s.text, (s.end_ms - n.start_ms) as f64 / 1000.0)) } }
+        if let Some(n) = v.get(i + 1) { if n.start_ms < s.end_ms { add(&s.line_id, format!("“{}”和下一句重叠 {:.1} 秒", s.text, (s.end_ms - n.start_ms) as f64 / 1000.0)) } }
         if s.end_ms > end { add(&s.line_id, format!("“{}”超过片尾", s.text)) }
         if let Some(l) = d.lines.iter().find(|l| l.id == s.line_id) { let e = speech::estimate(d, l); if e.measured && s.end_ms - s.start_ms < e.ms - 50 { add(&s.line_id, format!("“{}”在角色说完之前就消失了", s.text)) } }
-        let max = if d.aspect == "16:9" { 40 } else { 24 }; if s.text.chars().count() > max && !s.text.contains('\n') { add(&s.line_id, format!("“{}…”太长，建议断行", s.text.chars().take(8).collect::<String>())) }
+        if !s.text.contains('\n') && wrap(&s.text, row(d)).lines().count() > 2 { add(&s.line_id, format!("“{}…”太长，压进画面要占三行，建议拆成两句", s.text.chars().take(8).collect::<String>())) }
     }
     if !d.timeline.is_empty() { for l in d.lines.iter().filter(|l| !l.text.trim().is_empty() && !(l.actor_id == "narrator" && d.language.narrator == "off")) { if line_at(d, l).is_none() { add(&l.id, format!("“{}”所在的画面被剪掉了", l.text)) } } }
     o
 }
 fn stamp(ms: i64, sep: char) -> String { format!("{:02}:{:02}:{:02}{sep}{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000) }
-pub fn srt(d: &Doc) -> String { subs(d).iter().enumerate().map(|(i, s)| format!("{}\n{} --> {}\n{}\n", i + 1, stamp(s.start_ms, ','), stamp(s.end_ms, ','), s.text)).collect::<Vec<_>>().join("\n") }
+/// 写进字幕文件、压进画面的那一份：不超出片尾；没有亲手定过起止的，下一句一开始上一句就收掉，几句不叠在一起
+fn shown(d: &Doc) -> Vec<Sub> {
+    let end = if d.timeline.is_empty() { d.duration_ms } else { layout(d).1 }; let mut v = subs(d); let hand: Vec<bool> = v.iter().map(|s| d.audio.subs.iter().any(|x| x.line_id == s.line_id && pinned(x))).collect();
+    for i in 0..v.len() { if !hand[i] && let Some(n) = v.get(i + 1).map(|n| n.start_ms).filter(|n| *n > v[i].start_ms) { v[i].end_ms = v[i].end_ms.min(n) } v[i].end_ms = v[i].end_ms.min(end) } v.retain(|s| s.end_ms > s.start_ms); v
+}
+pub fn srt(d: &Doc) -> String { shown(d).iter().enumerate().map(|(i, s)| format!("{}\n{} --> {}\n{}\n", i + 1, stamp(s.start_ms, ','), stamp(s.end_ms, ','), s.text)).collect::<Vec<_>>().join("\n") }
 fn ass(d: &Doc, w: i64, h: i64) -> String {
     let c = |ms: i64| format!("{}:{:02}:{:02}.{:02}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms / 10 % 100);
     let fs = h.min(w) / 16; let (al, mv) = if d.audio.sub_pos == "top" { (8, h / 14) } else { (2, if d.aspect == "9:16" { h / 6 } else { h / 14 }) };
     let mut o = format!("[Script Info]\nScriptType: v4.00+\nPlayResX: {w}\nPlayResY: {h}\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,Italic,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding\nStyle: S,Noto Sans CJK SC,{fs},&H00FFFFFF,&H00101010,&H80000000,0,0,1,{},0,{al},{},{},{mv},1\n\n[Events]\nFormat: Layer,Start,End,Style,Text\n", (fs / 14).max(2), w / 12, w / 12);
-    for s in subs(d) { let max = (w * 5 / 6 / fs * 2) as usize; o += &format!("Dialogue: 0,{},{},S,{}\n", c(s.start_ms), c(s.end_ms), wrap(&s.text.replace(['{', '}', '\\'], ""), max).replace('\n', "\\N")) }
+    for s in shown(d) { let max = (w * 5 / 6 / fs * 2) as usize; o += &format!("Dialogue: 0,{},{},S,{}\n", c(s.start_ms), c(s.end_ms), wrap(&s.text.replace(['{', '}', '\\'], ""), max).replace('\n', "\\N")) }
     o
 }
 /// 合成成片：按时间轴排画面，关掉有配音那几秒的原声，按需压低配乐，再压字幕
@@ -194,7 +234,7 @@ pub async fn compose(a: &App, d: &Doc, res: &str, burn: bool, out: &Path) -> Res
     let t = Tmp::new(a)?; let (w, h) = size(&d.aspect, res); let (at, total) = layout(d); let n = d.timeline.len();
     if n == 0 { bail!("时间轴是空的，先做自动粗剪。") }
     let dub = d.audio.source != "orig";
-    let voices: Vec<(PathBuf, i64)> = if dub { d.lines.iter().filter(|l| !l.audio.is_empty() && !(l.actor_id == "narrator" && d.language.narrator == "off")).filter_map(|l| { let at = d.audio.subs.iter().find(|s| s.line_id == l.id).map(|s| s.start_ms).or(line_at(d, l))?; Some((file_of(a, &l.audio)?, at)) }).collect() } else { vec![] };
+    let voices: Vec<(PathBuf, i64)> = if dub { d.lines.iter().filter(|l| !l.audio.is_empty() && !(l.actor_id == "narrator" && d.language.narrator == "off")).filter_map(|l| { let at = d.audio.subs.iter().find(|s| s.line_id == l.id && pinned(s)).map(|s| s.start_ms).or(line_at(d, l))?; Some((file_of(a, &l.audio)?, at)) }).collect() } else { vec![] };
     let mut args: Vec<String> = vec![]; let mut f = String::new();
     for (i, c) in d.timeline.iter().enumerate() {
         let p = file_of(a, &c.asset).with_context(|| format!("“{}”的视频文件找不到了", c.title))?; let info = probe(&p).await?;
@@ -215,8 +255,8 @@ pub async fn compose(a: &App, d: &Doc, res: &str, burn: bool, out: &Path) -> Res
     // 单独配音：配音那几秒关掉原声；不保留环境声时整条原声静音
     if dub && !voices.is_empty() {
         let mut cut = vec![]; for (p, s) in &voices { let ms = probe(p).await?["ms"].as_i64().unwrap_or(0); cut.push(format!("between(t,{},{})", *s as f64 / 1000.0, (*s + ms) as f64 / 1000.0)) }
-        f += &if d.audio.keep_fx { format!("{au}volume=0:enable='{}'[orig];", cut.join("+")) } else { format!("{au}volume=0[orig];") };
-    } else { f += &format!("{au}anull[orig];") }
+        f += &if d.audio.keep_fx { format!("{au}volume=0:enable='{}',apad,atrim=duration={}[orig];", cut.join("+"), total as f64 / 1000.0) } else { format!("{au}volume=0,apad,atrim=duration={}[orig];", total as f64 / 1000.0) };
+    } else { f += &format!("{au}apad,atrim=duration={}[orig];", total as f64 / 1000.0) } // 原声补到和画面一样长：最后合在一起时以它的长度为准，短了整条声音都跟着短
     let mut k = n; let mut mix = vec!["[orig]".to_string()];
     if !voices.is_empty() {
         for (j, (p, s)) in voices.iter().enumerate() { args.push("-i".into()); args.push(p.to_string_lossy().into()); f += &format!("[{k}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,adelay={s}|{s}[d{j}];"); k += 1 }
@@ -227,7 +267,7 @@ pub async fn compose(a: &App, d: &Doc, res: &str, burn: bool, out: &Path) -> Res
         args.extend(["-stream_loop", "-1", "-i"].map(String::from)); args.push(p.to_string_lossy().into());
         f += &format!("[{k}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={},atrim=duration={},afade=t=out:st={}:d=1.5[bgm];", d.audio.music_volume.clamp(0, 100) as f64 / 100.0, total as f64 / 1000.0, (total as f64 / 1000.0 - 1.5).max(0.0));
         if d.audio.duck && !voices.is_empty() { f += "[bgm][key]sidechaincompress=threshold=0.02:ratio=10:attack=60:release=500[mus];" } else { f += "[bgm]anull[mus];"; if !voices.is_empty() { f += "[key]anullsink;" } }
-        mix.push("[mus]".into());
+        mix.push("[mus]".into()); k += 1; // 配乐也占一路输入：不往后数，下面头一条音效读到的就是配乐
     } else if !voices.is_empty() { f += "[key]anullsink;" }
     // 音效：跟着镜头走，剪掉的镜头不响
     for (j, (p, s, v)) in d.audio.fx.iter().filter_map(|x| { let sh = d.shot(&x.shot_id)?; Some((file_of(a, &x.asset)?, map_time(d, (sh.start_ms + x.at_ms).min(sh.end_ms - 1))?, x.volume.clamp(0, 200))) }).enumerate() { args.push("-i".into()); args.push(p.to_string_lossy().into()); f += &format!("[{k}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={},adelay={s}|{s},apad,atrim=duration={}[fx{j}];", v as f64 / 100.0, total as f64 / 1000.0); mix.push(format!("[fx{j}]")); k += 1 }
@@ -253,12 +293,57 @@ mod tests {
         assert!(broken(&anyhow::Error::from(Broken("x"))) && broken(&anyhow::Error::from(Broken("x")).context("y"))); assert!(!broken(&anyhow::anyhow!("x")));
     }
     /// 从中间剪起的一段：开头少了一点的那句，跟着画面一起开始；大半句都剪掉了的才算没有。没打开旁白的，不拿旁白来提醒
+    /// 只改了字幕的字：时间照旧跟着台词走，剪掉前面一段它也跟着提前；亲手定过起止的不动
+    /// 字幕断行：行数不多占，几行差不多长，末行不只剩一两个字；收尾的标点不落在行首；英文单词、小数、金额不拆开；本来就放得下的不动
+    #[test] fn subtitles_break_into_even_lines() {
+        let wd = |t: &str| t.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum::<usize>(); let rows = |t: &str, n: usize| wrap(t, n).split('\n').map(String::from).collect::<Vec<_>>();
+        assert_eq!(rows("你今天怎么这么晚才回来", 26), ["你今天怎么这么晚才回来"]); assert_eq!(wrap("第一行\n第二行", 26), "第一行\n第二行");
+        assert_eq!(rows("我在车站等了你一个晚上，你到底去哪里了？", 26), ["我在车站等了你一个晚上，", "你到底去哪里了？"]); assert_eq!(rows("你怎么这么晚才回来我等你很久了？", 26), ["你怎么这么晚才回", "来我等你很久了？"]);
+        // 末行不只剩一个“坑”；横屏两行放得下就是两行
+        assert_eq!(rows("大家好，我是老李，做了十年装修，今天给大家讲三个最容易踩的坑", 26), ["大家好，我是老李，", "做了十年装修，今天给", "大家讲三个最容易踩的坑"]); assert_eq!(rows("好的，那就这样吧，我们明天见，记得带上你的相机和三脚架，还有那本书", 46).len(), 2);
+        // 行尾的句号可以挂出去：两句各十三个字加句号，竖屏还是两行；一行放得下的不拆
+        assert_eq!(rows("水电改造千万不要省这点小钱。防水一定要老老实实做够两遍。", 26), ["水电改造千万不要省这点小钱。", "防水一定要老老实实做够两遍。"]); assert_eq!(rows("今天的天气真的非常非常好啊。", 26).len(), 1);
+        // 数字和后面的量词不拆；“～”“·”“℃”不落行首
+        for (t, keep) in [("期末考试他考了全年级第3名老师当着全班表扬了他", "第3名"), ("我们今天一共走了25公里脚都磨出了泡", "25公里"), ("室外温度已经降到零下25℃大家出门注意保暖", "25℃"), ("他最喜欢的科学家是阿尔伯特·爱因斯坦和居里夫人", "·爱因斯坦")] { let l = rows(t, 26); assert!(l.iter().any(|x| x.contains(keep)) && l.iter().all(|x| !x.starts_with(['～', '·', '℃'])), "{l:?}") }
+        assert!(rows("今天给大家带来一个～超级好用的收纳神器", 26).iter().all(|x| !x.starts_with('～'))); let long = "这是一段很长很长的话，".repeat(200); let t0 = std::time::Instant::now(); assert_eq!(wrap(&long, 26).replace('\n', ""), long); assert!(t0.elapsed().as_millis() < 8000, "两千多个字也不能排得慢");
+        // “？！”和后引号跟着上一行；小数和金额不拆
+        assert!(rows("我在车站等了你整整一个晚上？！你知道吗", 26).iter().all(|x| !x.starts_with(['？', '！']))); assert!(rows("她轻声说：“我在老地方等你。”然后转身走了。", 26).iter().all(|x| !x.starts_with('”')));
+        let l = rows("价格是￥199.00，原价￥299.00，今天下单再减20元！！！", 26); assert!(l.iter().any(|x| x.contains("￥299.00")) && l.iter().any(|x| x.contains("20元")), "{l:?}"); assert!(rows("我们用 Photoshop 把这张照片修好了再发给你", 26).iter().any(|x| x.contains("Photoshop")));
+        for t in ["明天早上八点，我在老地方等她。", "他说：“别等了，回去吧。”她没有动。", "这是一句没有任何标点的很长很长很长很长很长很长很长很长的话", "Hello world this is a long subtitle line for testing", "“你到底去哪里了？！”她喊道，“我等了你整整一夜！”", "今天讲三个装修最容易踩的坑：第一，水电不要省；第二，防水要做两遍；第三，瓷砖别贪便宜。", "他问：“你是谁？”“我是你爸爸的朋友。”那人说。", "《西游记》《红楼梦》《水浒传》《三国演义》都看过吗", "https://www.example.com/a/very/long/path/that/never/ends/and/has/no/spaces/at/all.html", "啊……………………………………原来是这样", "师傅，麻烦您开快一点，我女儿今天高考，再晚就来不及进考场了"] { for n in [26usize, 46] {
+            let l = rows(t, n); assert!(l.iter().all(|x| wd(x) <= n + 4 && !x.is_empty()), "{n} {l:?}"); assert!(l.iter().skip(1).all(|x| !x.starts_with(|c| "，。！？、；：”’）》…".contains(c))), "标点不落行首 {n} {l:?}"); assert!(l.iter().all(|x| !x.ends_with(|c| "“‘（《".contains(c))), "开头的引号不留行尾 {n} {l:?}");
+            assert_eq!(l.concat().replace(' ', ""), t.replace(' ', ""), "一个字都不丢"); assert!(l.len() <= wd(t).div_ceil(n).max(1), "行数不多占 {n} {l:?}"); assert!(l.len() == 1 || l.iter().all(|x| wd(x) > 4), "不留一两个字的行 {n} {l:?}") } }
+    }
+    /// 配音比位置长：写进文件的字幕不超出片尾，也不几句叠在一起；亲手定过起止的照他定的
+    #[test] fn exported_subtitles_stay_inside_the_film() {
+        let mut d = Doc::blank(); d.duration_ms = 15_000; d.lines = [("D01", 3000, "第一句"), ("D02", 6000, "第二句"), ("D03", 14_000, "第三句")].map(|(id, at, t)| Line { id: id.into(), actor_id: "C01".into(), text: format!("{t}{}", "说了很多很多的话".repeat(10)), start_ms: at, end_ms: at + 20_000, ..Default::default() }).into();
+        let raw = subs(&d); assert!(raw.iter().any(|s| s.end_ms > 15_000) && raw.windows(2).any(|w| w[0].end_ms > w[1].start_ms), "先得真的超出、真的叠着 {:?}", raw.iter().map(|s| (s.start_ms, s.end_ms)).collect::<Vec<_>>());
+        let all = |d: &Doc| shown(d).iter().map(|s| (s.start_ms, s.end_ms)).collect::<Vec<_>>(); let l = all(&d); assert_eq!(l.len(), 3); assert!(l.windows(2).all(|w| w[0].1 <= w[1].0) && l.iter().all(|x| x.1 <= 15_000 && x.1 > x.0), "{l:?}"); assert!(!srt(&d).contains("00:00:2"), "{}", srt(&d));
+        d.audio.subs = vec![Sub { line_id: "D01".into(), text: "第一句".into(), start_ms: 3000, end_ms: 9000 }]; /* 他自己定到 9 秒，和 6 秒开始的下一句叠着：照他的 */ let l = all(&d); assert_eq!(l[0], (3000, 9000), "亲手定的不动 {l:?}"); assert!(json!(sub_issues(&d)).to_string().contains("重叠"));
+    }
+    #[test] fn a_reworded_subtitle_still_follows_its_line() {
+        let mut d = Doc::blank(); d.duration_ms = 10_000; d.shots = vec![Shot { id: "s1".into(), end_ms: 10_000, ..Default::default() }]; d.lines = vec![Line { id: "D01".into(), text: "船开了。".into(), start_ms: 6000, end_ms: 8000, ..Default::default() }];
+        d.timeline = vec![Clip { id: "c1".into(), end_ms: 10_000, out_ms: 10_000, asset: "ast_x".into(), ..Default::default() }]; d.audio.subs = vec![Sub { line_id: "D01".into(), text: "船，开了。".into(), start_ms: -1, end_ms: -1 }];
+        let at = |d: &Doc| { let s = &subs(d)[0]; (s.text.clone(), s.start_ms) }; assert_eq!(at(&d), ("船，开了。".to_string(), 6000)); d.timeline[0].in_ms = 3000; assert_eq!(at(&d), ("船，开了。".to_string(), 3000));
+        d.audio.subs[0] = Sub { line_id: "D01".into(), text: "船，开了。".into(), start_ms: 4000, end_ms: 5500 }; assert_eq!(at(&d), ("船，开了。".to_string(), 4000));
+    }
     #[test] fn a_line_survives_a_small_trim() {
         let mut d = Doc::blank(); d.duration_ms = 10_000; let l = |id: &str, who: &str, a: i64, b: i64| Line { id: id.into(), actor_id: who.into(), text: "还能修好吗".into(), start_ms: a, end_ms: b, ..Default::default() }; d.lines = vec![l("D1", "C1", 2000, 5000), l("D2", "C1", 6000, 8000), l("N1", "narrator", 100, 900)];
         d.timeline = vec![Clip { id: "c1".into(), end_ms: 10_000, in_ms: 2500, out_ms: 10_000, ..Default::default() }]; assert_eq!(subs(&d).iter().map(|s| (s.line_id.as_str(), s.start_ms)).collect::<Vec<_>>(), [("D1", 0), ("D2", 3500)]); assert!(!json!(sub_issues(&d)).to_string().contains("被剪掉了"));
         d.timeline[0].in_ms = 4000; assert_eq!(subs(&d).len(), 1); assert_eq!(json!(sub_issues(&d)).to_string().matches("被剪掉了").count(), 1); d.language.narrator = "on".into(); assert_eq!(json!(sub_issues(&d)).to_string().matches("被剪掉了").count(), 2);
     }
     /// 竖着拍的片段放进横屏的片子：平时留黑边，不裁画面；说了铺满的，四边都有画面；只差一点点的（832×480）也不留细黑边
+    /// 配乐和音效一起用：音效在它该响的那一刻响，配乐不叠第二遍；裁过头的片段，声音和画面一样长
+    #[tokio::test] async fn music_and_effects_keep_apart() {
+        use crate::app::tests::{app, has}; if !has("ffmpeg") || !has("ffprobe") { return } let (a, dir) = app(); let me = crate::app::create_user(&a, "a", "12345678", true, true).unwrap(); let run = |l: &[&str]| std::process::Command::new("ffmpeg").args(["-v", "info", "-y"]).args(l).output().unwrap(); std::fs::create_dir_all(dir.join("assets")).unwrap();
+        let put = |id: &str, kind: &str, ext: &str, l: &[&str]| { let f = dir.join("assets").join(format!("{id}.{ext}")); let mut v: Vec<&str> = l.to_vec(); v.push(f.to_str().unwrap()); let o = run(&v); assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)); add_asset(&a, &me, "p", kind, id, ext, 1, &json!({}), id).unwrap() };
+        put("ast_clip", "clip", "mp4", &["-f", "lavfi", "-i", "color=c=blue:s=320x180:r=12:d=4", "-f", "lavfi", "-i", "sine=frequency=300:duration=4", "-pix_fmt", "yuv420p", "-shortest"]); put("ast_music", "audio", "wav", &["-f", "lavfi", "-i", "sine=frequency=200:duration=6"]); put("ast_fx", "audio", "wav", &["-f", "lavfi", "-i", "sine=frequency=3000:duration=0.5"]);
+        let mut d = Doc::blank(); d.duration_ms = 3000; d.audio.source = "orig".into(); d.shots = vec![Shot { id: "s1".into(), end_ms: 3000, ..Default::default() }]; d.timeline = vec![Clip { id: "c1".into(), title: "一".into(), end_ms: 3000, in_ms: 500, out_ms: 3500, asset: "ast_clip".into(), ..Default::default() }];
+        d.audio.music = "ast_music".into(); d.audio.music_volume = 50; d.audio.fx = vec![Sfx { id: "f1".into(), shot_id: "s1".into(), asset: "ast_fx".into(), at_ms: 1500, volume: 100, ..Default::default() }]; let out = dir.join("out.mp4"); compose(&a, &d, "480p", false, &out).await.unwrap();
+        // 某一段里 2500 赫兹以上有多响（分贝）
+        let loud = |from: f64, to: f64| { let o = run(&["-i", out.to_str().unwrap(), "-af", &format!("atrim=start={from}:end={to},highpass=f=2500,highpass=f=2500,volumedetect"), "-vn", "-f", "null", "-"]); let s = String::from_utf8_lossy(&o.stderr).to_string(); s.split("mean_volume: ").nth(1).and_then(|x| x.split(' ').next()).and_then(|x| x.parse::<f64>().ok()).unwrap_or_else(|| panic!("{s}")) };
+        let (before, at) = (loud(0.2, 0.9), loud(1.05, 1.4)); assert!(at > -30.0 && before < at - 25.0, "音效该在第 1 秒响：之前 {before} 分贝，那一刻 {at} 分贝");
+        let len = |kind: &str| { let o = std::process::Command::new("ffprobe").args(["-v", "error", "-select_streams", kind, "-show_entries", "stream=duration", "-of", "csv=p=0", out.to_str().unwrap()]).output().unwrap(); String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().unwrap() }; assert!((len("v:0") - 3.0).abs() < 0.1 && (len("a:0") - len("v:0")).abs() < 0.08, "画面 {} 秒，声音 {} 秒", len("v:0"), len("a:0")); let _ = std::fs::remove_dir_all(dir);
+    }
     #[tokio::test] async fn a_clip_can_fill_the_frame() {
         use crate::app::tests::{app, has}; if !has("ffmpeg") || !has("ffprobe") { return } let (a, dir) = app(); let me = crate::app::create_user(&a, "a", "12345678", true, true).unwrap(); let run = |l: &[&str]| std::process::Command::new("ffmpeg").args(["-v", "error", "-y"]).args(l).output().unwrap();
         for (id, s) in [("ast_tall", "270x480"), ("ast_near", "416x240")] { let f = dir.join("assets").join(format!("{id}.mp4")); std::fs::create_dir_all(f.parent().unwrap()).unwrap(); let o = run(&["-f", "lavfi", "-i", &format!("color=c=red:s={s}:r=12:d=1"), "-pix_fmt", "yuv420p", f.to_str().unwrap()]); assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)); add_asset(&a, &me, "p", "clip", id, "mp4", 1, &json!({}), id).unwrap(); }

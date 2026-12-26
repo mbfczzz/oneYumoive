@@ -393,13 +393,17 @@ pub fn facts(text: &str) -> Vec<(String, String, String)> {
     out
 }
 /// 叫“小雨”“苏晴”的人不是天气；“像下雨一样”不是在下雨；“从没去过海边”不在海边
+/// 叫“小雨”“小雪”的人：前面是称呼或“叫”，后面接着说话、动作，就是人名，不是天气
+const KIN: &[&str] = &["闺蜜", "女儿", "儿子", "妹妹", "姐姐", "弟弟", "哥哥", "同学", "同事", "朋友", "女友", "男友", "妻子", "丈夫", "老婆", "老公", "孙女", "孙子", "学生", "老师", "同桌", "邻居", "叫", "叫做"];
+fn named(m: &str, p: usize, w: &str) -> bool { ["小雨", "小雪"].contains(&w) && (KIN.iter().any(|k| m[..p].ends_with(k)) || ["说", "问", "笑着", "哭着", "喊", "点头", "摇头", "回头", "抬头", "低头"].iter().any(|v| m[p + w.len()..].starts_with(v))) }
 fn real(m: &str, folk: &[who::One], p: usize, w: &str) -> bool {
+    if named(m, p, w) { return false }
     let half = m[..p].rsplit(['，', '。', '！', '？', '；', '\n', '：']).next().unwrap_or("");
     !folk.iter().any(|f| !f.name.is_empty() && m.match_indices(f.name.as_str()).any(|(i, n)| i < p + w.len() && p < i + n.len())) && !AWAY.is_match(half) && !["一样", "似的", "一般"].iter().any(|x| m[p + w.len()..].starts_with(x))
 }
 /// 说到的地方，照先后。同一处认得出长短两种叫法的留长的：“旧书店里”是旧书店，不是店里
 fn spots(text: &str, m: &str, folk: &[who::One]) -> Vec<(usize, String)> {
-    let mut v: Vec<(usize, usize, String)> = PLACES.iter().flat_map(|(w, n)| m.match_indices(w).filter(|(p, _)| !(*w == "村" && m[*p..].starts_with("村上"))).map(|(p, _)| match (*w == "店里").then(|| SITE.split('|').filter(|s| s.ends_with('店') && m[..p + "店".len()].ends_with(s)).max_by_key(|s| s.len())).flatten() { Some(s) => (p + "店".len() - s.len(), p + "店".len(), s.to_string()), None => (p, p + w.len(), n.to_string()) }).collect::<Vec<_>>()).chain(AT.captures_iter(m).filter_map(|c| c.get(1)).map(|x| (x.start(), x.end(), text[x.range()].to_string()))).filter(|x| real(m, folk, x.0, &m[x.0..x.1])).collect(); v.sort_by_key(|x| (x.0, std::cmp::Reverse(x.1)));
+    let mut v: Vec<(usize, usize, String)> = PLACES.iter().flat_map(|(w, n)| m.match_indices(w).filter(|(p, _)| !(*w == "村" && (m[*p..].starts_with("村上") || ["城中", "农", "乡", "渔", "山", "新"].iter().any(|x| m[..*p].ends_with(x))))).map(|(p, _)| match (*w == "店里").then(|| SITE.split('|').filter(|s| s.ends_with('店') && m[..p + "店".len()].ends_with(s)).max_by_key(|s| s.len())).flatten() { Some(s) => (p + "店".len() - s.len(), p + "店".len(), s.to_string()), None => (p, p + w.len(), n.to_string()) }).collect::<Vec<_>>()).chain(AT.captures_iter(m).filter_map(|c| c.get(1)).map(|x| (x.start(), x.end(), text[x.range()].to_string()))).filter(|x| real(m, folk, x.0, &m[x.0..x.1])).collect(); v.sort_by_key(|x| (x.0, std::cmp::Reverse(x.1)));
     let mut out: Vec<(usize, usize, String)> = vec![]; for (a, z, n) in v { if out.last().is_some_and(|l| a < l.1) { continue } out.push(match NEXT_TO.find(&m[z..]) { Some(g) => (a, z + g.end(), text[a..z + g.end()].into()), None => (a, z, n) }) } out.into_iter().map(|x| (x.0, x.2)).collect()
 }
 /// 一段话里说到了哪几个地方，同一个只算一次（“旧书店”和“书店”算一个）
@@ -452,6 +456,13 @@ pub const FIG2: &str = "二次元激烈打斗。角色A在左上角空中，占�
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    /// 叫小雨、小雪的人不是天气；城中村、农村不是“村里”
+    #[test] fn a_name_is_not_the_weather() {
+        let got = |t: &str, label: &str| facts(t).into_iter().find(|f| f.0 == label).map(|f| f.1);
+        for t in ["闺蜜小雨来接她，两个人去了海边", "女儿小雪在门口等他", "小雨说：“我们回家吧。”", "她叫小雨，今年七岁"] { assert_eq!(got(t, "天气"), None, "{t}") }
+        for (t, w) in [("下着小雨的夜里，他一个人走回家", "小雨"), ("窗外飘起小雪", "下雪")] { assert_eq!(got(t, "天气").as_deref(), Some(w), "{t}") }
+        for t in ["小周住在城中村，每天骑车去上班", "他在农村长大"] { assert_ne!(got(t, "地点").as_deref(), Some("村里"), "{t}") } assert_eq!(got("奶奶一个人住在村里", "地点").as_deref(), Some("村里"));
+    }
     /// 地方认长的那个，连着写的算一处；只是提到、像、梦见的不算。天气时段变过的，不能拿一种套全片
     #[test] fn where_and_when() {
         for (t, want) in [("小满在旧书店里找到一封信", "旧书店"), ("巷口的面馆里，师傅在揉面", "巷口的面馆"), ("探店：巷口面馆，跟着师傅看", "巷口面馆"), ("老人在海边的小店里等了一整天", "海边的小店"), ("凌晨三点在便利店门口吃泡面", "便利店"), ("他在那家书店等她", "书店"), ("小满走进便利店买伞，她跑回家里，妈妈在厨房等她", "便利店 家里 厨房"), ("她从没去过海边", ""), ("外婆说：“我在车站等你。”", ""), ("她靠在这棵树上", ""), ("他在旧书店坐下，书店里没有别人", "旧书店")] { assert_eq!(places(t).join(" "), want, "{t}") }

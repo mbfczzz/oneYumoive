@@ -63,14 +63,16 @@ fn cut_at(t: &str, marks: &str) -> Vec<String> {
 }
 /// 两句接成一段：“你怎么不开灯？”后面不再多一个句号
 fn join(l: &[String]) -> String { let mut o = String::new(); for x in l.iter().filter(|x| !x.trim().is_empty()) { if !o.is_empty() { o = stop(o.trim_end_matches('。')) } o += x.trim() } o }
+/// 后半句是没写主语的“说：‘……’”（“小雅揉揉眼睛，说：‘谢谢师傅。’”）：和前半句是同一个人的同一个动作，不从逗号拆开
+fn says_on(b: &str) -> bool { static SAYS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^(?:(?:轻轻|慢慢|悄悄|默默|大声|小声|低声|轻声|高声|柔声|厉声|连声|立刻|马上|随即|转身|回头|抬头|低头|点头|摇头|微笑着?|苦笑着?|冷笑着?|笑着|哭着|喘着气?|红着眼|没好气|认真|平静|温柔|小心|开口|继续|缓缓|淡淡|赶紧|连忙|急忙|再次|只|又|便|就|才|还|也|却|然后|接着|最后|终于|忽然|突然)地?)*(?:说|问|喊|答|叫|吼|道|嚷|骂|念|嘀咕|嘟囔)(?:了一句|了句|道|着)?[：:]\s*“").unwrap()); SAYS.is_match(b) }
 /// 把一段话拆成最多 n 个能单独拍的小段：先按句号，不够再按逗号；引号里的话不拆开
 pub fn spread(text: &str, n: usize) -> Vec<String> {
     // “雨停的时候”“因为堵车”自己拍不成一镜，跟着后半句走
-    let half = |t: &str| { let n = t.chars().count(); let bare = n <= 9 && !crate::who::doing(t) && ["夜", "晚上", "早上", "早晨", "清晨", "傍晚", "黄昏", "中午", "下午", "上午", "午后", "凌晨", "天", "周末", "里", "中", "上", "下", "旁", "边", "外", "内"].iter().any(|w| t.ends_with(w)); bare || ["的时候", "之后", "以后", "之前", "以前", "那天", "当天", "这天", "有一天", "这时", "此时", "当时", "后来"].iter().any(|w| t.ends_with(w)) || n > 2 && t.ends_with('时') || n > 2 && t.ends_with('后') && !["门后", "身后", "背后", "墙后", "树后", "窗后", "幕后"].iter().any(|w| t.ends_with(w)) || ["因为", "由于", "虽然", "尽管", "如果", "要是", "为了", "每当", "只要", "就在", "正当", "随着"].iter().any(|w| t.starts_with(w)) };
+    let half = |t: &str| { let n = t.chars().count(); let bare = n <= 9 && !crate::who::doing(t) && ["夜", "晚上", "早上", "早晨", "清晨", "傍晚", "黄昏", "中午", "下午", "上午", "午后", "凌晨", "天", "周末", "里", "中", "上", "下", "旁", "边", "外", "内"].iter().any(|w| t.ends_with(w)); bare || ["的时候", "之后", "以后", "之前", "以前", "那天", "当天", "这天", "有一天", "这时", "此时", "当时", "后来"].iter().any(|w| t.ends_with(w)) || n > 2 && t.ends_with('时') || n > 2 && t.ends_with('后') && !["门后", "身后", "背后", "墙后", "树后", "窗后", "幕后"].iter().any(|w| t.ends_with(w)) || ["因为", "由于", "虽然", "尽管", "如果", "要是", "为了", "每当", "只要", "就在", "正当", "随着"].iter().any(|w| t.starts_with(w)) || ["就这样", "于是", "然后", "结果", "没想到", "谁知道"].contains(&t) /* 这几个字自己拍不成一镜 */ };
     let mut v = sentences(text); let n = n.max(1); let mut i = 0; while i + 1 < v.len() { if half(&v[i]) && !v[i].contains(['，', '“']) { let a = v.remove(i); v[i] = format!("{a}，{}", v[i]) } else { i += 1 } }
     while v.len() < n {
         // 从最长的一句里，挑离中间最近的逗号切开
-        let best = v.iter().enumerate().filter_map(|(i, t)| { let p = cut_at(t, "，,"); if p.len() < 2 { return None } let all: usize = p.iter().map(|x| x.chars().count()).sum(); (1..p.len()).map(|k| (p[..k].join("，"), p[k..].join("，"))).filter(|(a, b)| a.chars().count() >= 3 && b.chars().count() >= 3 && !half(a.rsplit('，').next().unwrap_or(a))).min_by_key(|(a, _)| (a.chars().count() * 2).abs_diff(all)).map(|x| (i, all, x)) }).max_by_key(|x| x.1);
+        let best = v.iter().enumerate().filter_map(|(i, t)| { let p = cut_at(t, "，,"); if p.len() < 2 { return None } let all: usize = p.iter().map(|x| x.chars().count()).sum(); (1..p.len()).map(|k| (p[..k].join("，"), p[k..].join("，"))).filter(|(a, b)| a.chars().count() >= 3 && b.chars().count() >= 3 && !half(a.rsplit('，').next().unwrap_or(a)) && !says_on(b)).min_by_key(|(a, _)| (a.chars().count() * 2).abs_diff(all)).map(|x| (i, all, x)) }).max_by_key(|x| x.1);
         let Some((i, _, (a, b))) = best else { break }; v.splice(i..=i, [a, b]);
     }
     while v.len() > n { let i = (0..v.len() - 1).min_by_key(|i| v[*i].chars().count() + v[i + 1].chars().count()).unwrap(); let b = v.remove(i + 1); v[i] = join(&[std::mem::take(&mut v[i]), b]) }
@@ -103,8 +105,8 @@ fn share(total: i64, least: &[i64], want: &[i64]) -> Vec<i64> {
 }
 /// 拍的是东西，没有人
 fn things(d: &Doc) -> bool { lexicon::item("types", &d.video_type)["nopeople"] == true || (d.actors.is_empty() && !subject(d).is_empty()) }
-/// 从头到尾没提到过人：拍的是风景
-pub fn nobody(d: &Doc) -> bool { d.actors.is_empty() && !d.facts.iter().any(|f| f.label == "人物") && { let firm = ["公司", "企业", "品牌", "工厂", "产品", "机构", "学校", "宣传"].iter().any(|w| d.custom_type.contains(w)); let t: String = d.form.get(&d.video_type).into_iter().flat_map(|m| m.values()).chain(d.scenes.iter().map(|s| &s.event)).chain(d.shots.iter().map(|s| &s.action)).cloned().chain([&d.story.goal, &d.story.obstacle, &d.story.low, &d.story.turn, &d.story.moment, &d.story.ending].map(|x| x.clone())).collect(); let t = ["空无一人", "没有人", "无人", "机器人"].iter().chain(if firm { &["我们", "你们", "您", "客户"][..] } else { &[] }).fold(t, |t, w| t.replace(w, "")); !t.trim().is_empty() && !["外公", "老公", "公主", "公子"].iter().any(|w| t.contains(w)) && !t.contains(|c| "他她我你您们人谁孩客师爷奶爸妈婆叔舅姑姨父母兄弟姐妹友郎娘儿女".contains(c)) } }
+/// 从头到尾没提到过人：拍的是风景。“谁”是在问，不算提到了人（“一条河一路上遇见了谁”）
+pub fn nobody(d: &Doc) -> bool { d.actors.is_empty() && !d.facts.iter().any(|f| f.label == "人物") && { let firm = ["公司", "企业", "品牌", "工厂", "产品", "机构", "学校", "宣传"].iter().any(|w| d.custom_type.contains(w)); let t: String = d.form.get(&d.video_type).into_iter().flat_map(|m| m.values()).chain(d.scenes.iter().map(|s| &s.event)).chain(d.shots.iter().map(|s| &s.action)).cloned().chain([&d.story.goal, &d.story.obstacle, &d.story.low, &d.story.turn, &d.story.moment, &d.story.ending].map(|x| x.clone())).collect(); let t = ["空无一人", "没有人", "无人", "机器人"].iter().chain(if firm { &["我们", "你们", "您", "客户"][..] } else { &[] }).fold(t, |t, w| t.replace(w, "")); !t.trim().is_empty() && !["外公", "老公", "公主", "公子"].iter().any(|w| t.contains(w)) && !t.contains(|c| "他她我你您们人孩客师爷奶爸妈婆叔舅姑姨父母兄弟姐妹友郎娘儿女".contains(c)) } }
 /// 全片最后一镜没有内容可写时，怎么收
 fn close(d: &Doc, place: &str) -> Beat {
     let sure = !place.trim().is_empty(); let (t, x, c) = if things(d) { ("定格", format!("{}停在画面中央，画面停住", or(&subject(d), "主体")), "固定机位，画面停留") } else if d.video_type == "talk" { ("收尾", format!("{}说完最后一句，看着镜头停一下", lead(d)), "中近景，固定机位") } else if nobody(d) { ("收住", if sure { format!("画面停在{place}的远景上，慢慢静下来") } else { "画面停在远景上，慢慢静下来".into() }, "大全景，缓慢拉远") } else { ("背影", if sure { format!("{}的背影，再往前是{place}", lead(d)) } else { format!("{}的背影，画面留着一段距离", lead(d)) }, "固定机位，画面停留") };
@@ -114,7 +116,7 @@ fn close(d: &Doc, place: &str) -> Beat {
 fn cover(d: &Doc, k: usize, place: &str) -> Beat {
     let (who, thing) = (lead(d), subject(d)); let sure = !place.trim().is_empty(); let place = place.trim();
     let l: Vec<(&str, String, &str)> = if things(d) { let x = or(&thing, "主体"); vec![("全貌", format!("{x}的全貌，轮廓和大小一眼看清"), "缓慢推近"), ("换个角度", format!("换一个角度看{x}的轮廓"), "缓慢环绕半圈"), ("质感", format!("贴近看{x}的表面和接缝"), "微距横移"), ("用起来", format!("一只手拿起{x}，再稳稳放下"), "固定机位，焦点跟手"), ("光线", format!("光从侧面扫过{x}"), "固定机位")] }
-    else if d.video_type == "talk" && d.actors.is_empty() && !answer(d, "script").is_empty() { vec![("换个画面", "换一个画面，仍然和这几句话对应".into(), "中近景，缓慢平移"), ("细节", "贴近看画面里的细节，配合旁白".into(), "近景，固定机位"), ("全貌", "拉开看全貌，配合旁白".into(), "中景，固定机位")] }
+    else if d.video_type == "talk" && d.actors.is_empty() && !answer(d, "script").is_empty() { vec![("换个画面", "换一个画面，接着上一镜讲的内容，不出现新的东西".into(), "中近景，缓慢平移"), ("细节", "贴近看画面里的细节，配合旁白".into(), "近景，固定机位"), ("全貌", "拉开看全貌，配合旁白".into(), "中景，固定机位")] }
     else if d.video_type == "talk" { vec![("近一点", format!("{who}换到近一点的景别，继续对着镜头讲"), "中近景，固定机位"), ("侧一点", format!("{who}侧过一点身，仍然看着镜头讲，手势跟着语气走"), "近景，固定机位"), ("站定", format!("{who}站定，继续对着镜头讲"), "中景，固定机位")] } // 口播
     else if nobody(d) { vec![("全景", if sure { format!("拉开看全景，看清{place}的样子") } else { "拉开看全景，交代四周的环境".into() }, "大全景，缓慢推近"), ("细处", "贴近看画面里最小的动静".into(), "特写，焦点慢慢移动"), ("光线", "光线一点点变化，影子跟着移动".into(), "固定机位"), ("换个角度", "换一个角度，从低处往上看".into(), "低机位，缓慢上摇"), ("空镜", if sure { format!("只有{place}的空镜，留出一口气") } else { "空镜，留出一口气".into() }, "固定机位，画面停留")] }
     else { vec![("全景", if sure { format!("拉开看全景，看清{place}有多大、{who}站在哪里") } else { format!("拉开看全景，交代{who}身处的环境") }, "大全景，缓慢推近"), ("神情", format!("近看{who}的神情"), "近景，焦点跟住眼睛"), ("手上的动作", format!("{who}手上和脚下的动作"), "特写，跟着动作移动"), ("看见的东西", if sure { format!("顺着{who}的目光看过去，{place}的细节") } else { format!("顺着{who}的目光看过去，看清那里有什么") }, "主观视角，缓慢横移"), ("侧面", format!("从侧面跟着{who}，动作不停"), "侧面跟拍"), ("片刻停顿", format!("{who}停了一下，呼吸和眼神都看得清"), "固定机位，中近景"), ("背影", if sure { format!("{who}的背影，再往前是{place}") } else { format!("{who}的背影，画面留着一段距离") }, "背后跟拍，保持距离"), ("空镜", if sure { format!("只有{place}的空镜，留出一口气") } else { "没有人的空镜，留出一口气".into() }, "固定机位，画面停留")] };
@@ -151,7 +153,9 @@ fn pieces(t: &str, total: i64) -> Vec<String> { let most = (total / 3000).max(1)
 /// “见外婆一面”“时间来不及了”：只答了几个字，拍成看得见的一镜
 fn framed(d: &Doc, t: &str, goal: bool) -> String {
     static WANT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^(?:[他她我]|主角)?(?:最|就|只|一心)*(?:想要?|希望|打算|要)").unwrap()); let who = lead(d); let who = if who == "画面里的人" { "主角".into() } else { who }; let x = t.trim().trim_end_matches(['。', '！']); if x.chars().count() > 14 || x.contains(['，', '“', '。']) || things(d) || nobody(d) { return t.into() }
-    if goal { format!("{who}出场，心里想的是：{}", WANT.replace(x.strip_prefix(who.as_str()).unwrap_or(x), "")) } else { format!("挡在{who}面前的是：{x}") }
+    // “想赶在天黑前到家”去掉“想”；“想念奶奶”“想起了妈妈”“想通了”“要命”里的是词的一部分，不去
+    let y = x.strip_prefix(who.as_str()).unwrap_or(x); let cut = WANT.find(y).filter(|m| { let (w, r) = (m.as_str(), &y[m.end()..]); !r.is_empty() && !r.starts_with('的') /* “想要的只是一个拥抱” */ && !(w.ends_with('想') && r.starts_with(['念', '起', '通', '到', '象', '法', '必', '不', '开', '家', '着', '过', '了', '来', '去'])) && !(w.ends_with('要') && !w.ends_with("想要") && r.starts_with(['命', '紧', '么', '不', '是', '求', '害', '点', '素', '好', '价', '领', '塞'])) }).map_or(0, |m| m.end());
+    if goal { format!("{who}出场，心里想的是：{}", &y[cut..]) } else { format!("挡在{who}面前的是：{x}") }
 }
 /// 把要拍的几件事排进 total：够拍就按各自要多久分；拍不满先放长，再把只答了几个字的（spare：在最前面还是后三分之一）拍出来，还空着的才补全景、神情和空镜。last：全片到这里结束
 fn lay(d: &Doc, mut own: Vec<Beat>, spare: Vec<(bool, Beat)>, total: i64, place: &str, last: bool, k: &mut usize) -> Vec<(Beat, i64)> {
@@ -1114,7 +1118,8 @@ pub fn place_words(d: &Doc, s: &Scene) -> String {
     let name = s.place.name.trim(); let mut p: Vec<String> = [&s.place.name, &s.place.desc, &s.place.note].iter().enumerate().filter(|(i, x)| !x.is_empty() && !(*i == 0 && s.place.desc.trim().starts_with(name))).map(|(_, x)| x.to_string()).collect();
     p.extend(s.env.iter().filter(|e| e.name != s.place.name).map(|e| e.text.clone())); p.dedup();
     for (label, cat) in [("时间", "env.time"), ("天气", "env.weather")] { if let Some(f) = d.facts.iter().find(|f| f.label == label && f.status == "confirmed" && !f.value.is_empty()) && !p.is_empty() && !s.env.iter().any(|e| e.id.starts_with(cat)) && !p.iter().any(|x| x.contains(&f.value)) { p.push(f.value.clone()) } }
-    p.join("，")
+    // 每一样后面自己带的句号、逗号先去掉再连，不然连出“。，”
+    p.iter().map(|x| x.trim().trim_end_matches(['。', '，', '；', '、', '.', ',', ';'])).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("，")
 }
 /// 这件事写在这一场的哪一镜：两个字两个字地比，对上一半才算
 fn told_in(d: &Doc, what: &str, scene: &str) -> Option<usize> {
@@ -1139,6 +1144,8 @@ fn homes(d: &Doc, item: &str) -> Option<Vec<usize>> {
     let asks = &lexicon::EXTRAS["asks"]; let like: Vec<&str> = asks[item].as_array()?.iter().filter_map(|x| x.as_str()).collect(); let l: Vec<usize> = d.shots.iter().enumerate().filter(|(_, s)| words(s).iter().any(|t| like.iter().any(|w| t.contains(w)))).map(|(i, _)| i).collect(); if !l.is_empty() { return Some(l) }
     let all: Vec<&String> = d.checks.get(&d.video_type)?.iter().filter(|x| asks[x.as_str()].is_array()).collect(); Some(vec![all.iter().position(|x| *x == item)? * d.shots.len() / all.len()])
 }
+/// 这条整片的要求是不是画面做得到的：音乐、字幕、旁白、节奏、结尾、时长这些不是，不发给视频模型
+pub fn pictured(x: &str) -> bool { !["音乐", "配乐", "BGM", "bgm", "钢琴", "吉他", "歌", "字幕", "旁白", "配音", "声音", "语速", "念", "片头", "片尾", "水印", "标志", "logo", "LOGO", "结尾", "结局", "开头", "反转", "悬念", "剧情", "故事", "节奏", "剪辑", "转场", "时长", "分钟", "秒", "预算", "便宜", "尽快"].iter().any(|w| x.contains(w)) }
 /// 片子拍的东西和必须守住的要求：商品名、不能变的地方、on 这几镜里要拍到的内容
 fn rules(d: &Doc, on: &[usize]) -> String {
     let t = lexicon::item("types", &d.video_type); let mut o = vec![];
@@ -1147,7 +1154,7 @@ fn rules(d: &Doc, on: &[usize]) -> String {
     if let Some(c) = d.checks.get(&d.video_type) { let c: Vec<&str> = c.iter().map(|x| x.as_str()).filter(|x| !["复用角色", "沿用场景", "带货植入"].contains(x) && (d.shots.is_empty() || homes(d, x).is_none_or(|l| l.iter().any(|i| on.contains(i))))).collect(); if !c.is_empty() { o.push(format!("{}：{}", if d.video_type == "visit" { "必须拍到" } else { "要做到" }, c.join("、"))) } }
     if let Some(r) = t["radio"]["k"].as_str().map(|k| answer(d, k)).filter(|r| !r.is_empty()) { o.push(format!("方式：{r}")) }
     // 对整部片说过的要求。音乐、字幕、节奏、反转这些不是一段画面能做到的，不发
-    let mood: Vec<&str> = d.facts.iter().filter(|f| f.label == "要求" && f.status == "confirmed").flat_map(|f| f.value.split(['；', ';'])).map(str::trim).filter(|x| !x.is_empty() && !["音乐", "配乐", "BGM", "bgm", "钢琴", "吉他", "歌", "字幕", "旁白", "配音", "声音", "语速", "念", "片头", "片尾", "水印", "标志", "logo", "LOGO", "结尾", "结局", "开头", "反转", "悬念", "剧情", "故事", "节奏", "剪辑", "转场", "时长", "分钟", "秒", "预算", "便宜", "尽快"].iter().any(|w| x.contains(w))).collect(); if !mood.is_empty() { o.push(format!("整片感觉：{}", mood.join("；"))) }
+    let mood: Vec<&str> = d.facts.iter().filter(|f| f.label == "要求" && f.status == "confirmed").flat_map(|f| f.value.split(['；', ';'])).map(str::trim).filter(|x| !x.is_empty() && pictured(x)).collect(); if !mood.is_empty() { o.push(format!("整片感觉：{}", mood.join("；"))) }
     o.join("\n")
 }
 /// 一个人的表演：由什么触发 → 依次怎么变 → 看着谁 → 对方怎么回应
@@ -1226,7 +1233,7 @@ fn compose(d: &Doc, on: &[usize], start: i64, end: i64, tool: &str) -> (Vec<Stri
     if !must.is_empty() { full.push(format!("要求\n{must}")) } if !people.is_empty() { full.push(format!("角色\n{people}")) } if !spots.is_empty() { full.push(format!("场景\n{}", spots.join("\n"))) }
     full.extend(list.iter().cloned());
     let told = || !unsaid(d, Some(on)).is_empty(); // 画面里写着有人说话，就不能又说“不加对白”
-    full.push(format!("总计 {} 秒，{} 镜，时间连续。{}", sec(end - start), list.len(), if d.lines.iter().any(|l| !l.text.trim().is_empty() && l.start_ms < end && (d.shots.is_empty() || on.iter().any(|&i| spoken(l, &d.shots[i])))) { "台词保留原词。" } else if d.video_type == "talk" { "只讲这个主题，不加别的对白。" } else if told() { "只说画面里写到的话，不加别的对白。" } else { "不加对白。" }));
+    full.push(format!("总计 {} 秒，{} 镜，时间连续。{}", sec(end - start), list.len(), if d.lines.iter().any(|l| !l.text.trim().is_empty() && l.start_ms < end && (d.shots.is_empty() || on.iter().any(|&i| spoken(l, &d.shots[i])))) { "台词保留原词。" } else if d.video_type == "talk" { "这一段没有台词，画面接着上面讲的内容，不加对白。" } else if told() { "只说画面里写到的话，不加别的对白。" } else { "不加对白。" }));
     (list, full.join("\n\n"))
 }
 /// 只拍其中几镜时发给模型的文字
@@ -1264,6 +1271,11 @@ pub fn impact(d: &Doc, kind: &str, id: &str, scene_id: &str) -> Value {
 mod tests {
     use super::*;
     use crate::brief::{tests::*, FIG1, FIG2};
+    /// “谁”是在问，不算提到了人：记录一条河的片子，补的镜头拍景，不拍“画面里的人”
+    #[test] fn asking_who_is_not_a_person() {
+        let mut d = Doc::blank(); d.video_type = "docu".into(); d.form.entry("docu".into()).or_default().insert("idea".into(), "记录一条河从雪山到入海，一路上遇见了谁".into()); assert!(nobody(&d)); assert!(cover(&d, 0, "").text.contains("全景") && !(0..5).any(|k| cover(&d, k, "").text.contains("画面里的人")));
+        d.form.get_mut("docu").unwrap().insert("idea".into(), "记录一条河，河边住着一位老人".into()); assert!(!nobody(&d));
+    }
     /// 三档：入门级只有一场一镜，跟着片长和人物走；发出去的是提示词原文加后缀；只查它用得到的几样；超过这一档的上限给两条路
     #[test] fn the_three_levels() {
         let mut d = Doc::blank(); crate::story::graded(&mut d, "entry", "  小周把最后一个饭团递给阿宁  ").unwrap();
@@ -1301,7 +1313,7 @@ mod tests {
             let go = |d: &mut Doc| { let old = d.clone(); (d.scenes, d.shots) = propose(d); if let Some(l) = script_lines(d) { d.lines = l } reseat(&old, d); crate::story::voice_over(d) }; let (mut done, mut full) = (false, false);
             for p in ops { let (k, v) = p.trim().split_once(' ').unwrap_or((p.trim(), "")); match k {
                 "答" => { let (k, v) = v.split_once('=').unwrap(); let t = d.video_type.clone(); d.form.entry(t).or_default().insert(k.into(), v.into()); crate::api::story_sync(&mut d) }
-                "聊" => { let q = crate::brief::next_question(&d).map(|q| q["key"].as_str().unwrap().to_string()).unwrap_or_default(); let h = crate::story::heard(&mut d, v, &q); crate::api::story_sync(&mut d); hear(&mut d, &h.rest); o += &format!("  聊[{q}] {v} → {} 余：{}\n", h.say, h.rest) }
+                "聊" => { let q = crate::brief::next_question(&d).map(|q| q["key"].as_str().unwrap().to_string()).unwrap_or_default(); let h = crate::story::heard(&mut d, v, &q); d.chat.push(Msg { id: format!("T{:02}", d.chat.len() + 1), role: "user".into(), text: v.to_string(), key: if h.skip { format!("skip:{q}") } else { q.clone() }, ..Default::default() }); crate::api::story_sync(&mut d); hear(&mut d, &h.rest); d.chat.push(Msg { id: format!("T{:02}", d.chat.len() + 1), role: "ai".into(), text: if h.say.is_empty() { "（接着问下一题）".into() } else { h.say.clone() }, ..Default::default() }); /* 每句都有回话，下一句才知道是不是在答我们刚问的那一句 */ o += &format!("  聊[{q}] {v} → {} 余：{}\n", h.say, h.rest) }
                 "改名" => { let (a, b) = v.split_once('=').unwrap(); let x = d.actors.iter_mut().find(|x| x.name == a).unwrap(); x.alias.push(a.into()); x.name = b.into() }
                 "片长" => d.duration_ms = v.parse::<i64>().unwrap() * 1000, "锁" => { let n: usize = v.parse().unwrap(); d.shots[n - 1].locked = true }, "全文" => full = true, "排" => { go(&mut d); show(&d, &mut o) } _ => panic!("不认识：{k}") } done = k == "排" || k == "全文" && done }
             if !done { go(&mut d); show(&d, &mut o) } if full { for l in prompts(&d).1.lines() { o += &format!("     ┆ {l}").trim_end().to_string(); o.push('\n') } } o })

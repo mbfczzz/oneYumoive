@@ -629,3 +629,10 @@ dialog.lvstage::backdrop{background:#000000f0;-webkit-backdrop-filter:blur(26px)
 @media(max-width:860px){.lvstage .in{width:100%}.lvrow{grid-template-columns:1fr;gap:12px;perspective:none}.lvscreen,.lvscreen:nth-child(n){--ry:0deg;--tz:0px;aspect-ratio:auto;transform:none}.lvscreen .pic::after{background:linear-gradient(90deg,#000000e6 0,#000000a6 52%,#00000040)}.lvscreen .t{position:relative;left:auto;right:auto;bottom:auto;padding:40px 20px 54px;gap:4px}.lvscreen .t b{font-size:24px}.lvscreen .line{display:none}.lvstage h2{font-size:26px;margin-bottom:18px}.lvstage{padding-top:64px}.lvscreen .no{left:20px;top:16px}.lvscreen .enter{left:20px;right:20px;bottom:16px}.lvscreen .has{max-height:none;opacity:1}.lvscreen .spill{display:none}}
 @media(hover:none){.lvscreen .has{max-height:none;opacity:1}}
 @media(prefers-reduced-motion:reduce){.lvscreen{animation:none;transition:opacity .2s}.lvscreen .pic :is(img,video),.lvscreen .has{transition:none}}
+
+/* 建议那一行的“采用　不要”：两个挨在一起，窄屏上要换行就一起换，不上下叠成两行 */
+.kv .acts{display:inline-flex;gap:2px;white-space:nowrap;margin-left:8px;vertical-align:baseline}.kv .acts .link{margin-left:0}
+/* 词库的分类：组名一栏、分类一栏；分类多了换行，第二行接在第一行下面，不跑到组名底下 */
+.catrow{display:grid;grid-template-columns:74px minmax(0,1fr);align-items:baseline;margin-top:8px}.catrow>div{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px}.catrow .link{margin-left:0}
+/* 窄屏上一排选项放不下换了行：每一行都撑满，落单的那一个不缩在左边 */
+@media(max-width:860px){main .seg{display:flex;flex-wrap:wrap}main .seg .chip{flex:1 1 auto;justify-content:center;text-align:center}}
