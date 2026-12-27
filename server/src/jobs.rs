@@ -61,7 +61,7 @@ fn payload(a: &App, d: &Doc, m: &Model, ids: &[String], start: i64, end: i64, ti
     let mut add = |x: &str, w: String, say: String, refs: &mut Vec<(String, String)>, left: &mut Vec<String>| { if x.is_empty() { return } if let Some(k) = refs.iter().position(|r| r.0 == x) { if !refs[k].1.split("；也是").any(|y| y == w) { refs[k].1 += &format!("；也是{w}"); told[k] += &format!("，也是{say}") } } else if refs.len() < m.refs { refs.push((x.into(), w)); told.push(say) } else if !left.contains(&w) { left.push(w) } };
     let d = &plan::settle(d); let shots: Vec<&Shot> = d.shots.iter().filter(|s| ids.contains(&s.id)).collect(); let all = |x: &Shot| d.shots.iter().position(|y| y.id == x.id).unwrap_or(0);
     // 一次拍完全片的，用得上人改写过的全文；只拍其中几镜的，按分镜重新整理
-    let text = if d.level == "entry" { plan::entry_text(d) } else if !d.prompts.edited.is_empty() && ids.len() == d.shots.len() { d.prompts.edited.clone() } else { plan::part(d, ids, start, end) };
+    let text = if d.level == "entry" { plan::entry_text(d) } else if !d.prompts.edited.trim().is_empty() && ids.len() == d.shots.len() { d.prompts.edited.clone() } else { plan::part(d, ids, start, end) };
     let mode = if plain || m.mode == "text" { "text_to_video" } else if m.mode == "frames" {
         // 首帧得是头一镜的画面，尾帧得是最后一镜的：拿别的镜头来顶，片子会从半截开始
         let pic = |s: Option<&&Shot>| s.map(|s| s.still.clone()).filter(|x| !x.is_empty());

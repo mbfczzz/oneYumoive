@@ -1281,7 +1281,7 @@ pub fn prompts(d: &Doc) -> (Vec<ShotPrompt>, String) {
     if d.level == "entry" { let t = entry_text(d); return (d.shots.iter().enumerate().map(|(i, s)| ShotPrompt { id: s.id.clone(), n: i + 1, title: s.title.clone(), start_ms: s.start_ms, end_ms: s.end_ms, text: t.clone(), single: t.clone() }).collect(), t) }
     let d = &settle(d); let (list, full) = compose(d, &(0..d.shots.len()).collect::<Vec<_>>(), 0, d.duration_ms, &d.platform);
     let list = d.shots.iter().zip(list).enumerate().map(|(i, (s, text))| ShotPrompt { id: s.id.clone(), n: i + 1, title: s.title.clone(), start_ms: s.start_ms, end_ms: s.end_ms, text, single: compose(d, &[i], s.start_ms, s.end_ms, "").1 }).collect();
-    (list, if d.prompts.edited.is_empty() { full } else { d.prompts.edited.clone() })
+    (list, if d.prompts.edited.trim().is_empty() { full } else { d.prompts.edited.clone() })
 }
 
 /// 改一处会影响哪些镜头（PPT 64 页）

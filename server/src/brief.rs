@@ -13,7 +13,8 @@ re!(SECS, r"(第\s*)?(\d+(?:\.\d+)?|[零一二两三四五六七八九十百]{1,
 re!(FIGHT, r"^\s*的?[^，。；\n]{0,8}(?:打斗|对打|打戏|武打|武戏|动作戏|对决|大战|激战)[^，。；\n]{0,4}(?:[，。；\n]|$)");
 re!(MINS, r"(\d+|[一两二三四五六七八九十])\s*分(?:钟)?(?:(\d+)\s*秒)?");
 re!(TOTAL_AFTER, r"^\s*(?:的|左右|钟)?[^，。；\n]{0,12}(?:提示词|视频|短片|成片|影片|分镜|镜头稿|片子|微电影|短剧)");
-re!(TOTAL_BEFORE, r"(?:总时长|总长|片长|全片|总计|一共|共计|时长)[^，。；\n]{0,4}$");
+// “一共 40 秒”是片长，“一共吃了 40 秒”不是
+re!(TOTAL_BEFORE, r"(?:总时长|总长|片长|全片|时长)[^，。；\n]{0,4}$|(?:总计|一共|共计)(?:是|为|要|拍|有|约|大约|大概|控制在|[：:\s])*$");
 re!(ROLE, r"角色\s*([A-Za-z])");
 re!(WEAPON, r"角色\s*([A-Za-z])\s*(?:的武器是|手里拿着|手持|拿着|握着|使用|用|持|拿|使)(?:一[把杆柄根支])?([^，。、；\s]{0,4}?(?:剑|刀|枪|棍|斧|锤|弓|鞭|戟|匕首|扇))");
 re!(POS, r"角色\s*([A-Za-z])[^，。；\n]{0,6}?(?:在|位于|处于|出现在)[^，。；\n]{0,8}?((?:左|右)?(?:上|下)?(?:方|角|侧|边)?(?:前景|背景|空中)?)(?:[，。；、\s]|$|的)");
@@ -132,7 +133,7 @@ pub fn parse(text: &str, raw_id: &str) -> Parsed {
         let before = m.get(piece(g.start()).0..g.start()).unwrap_or("");
         if s.get(1).is_some() || s.get(3).is_some() { times.push((true, ms, g.range())); }
         // “15秒打斗，写实风格”说的是整片多长；“来回打斗2秒”是这一下打多久
-        else if TOTAL_AFTER.is_match(after) || TOTAL_BEFORE.is_match(before) || FIGHT.find(after).is_some_and(|x| !x.as_str().contains('后')) && (before.trim().is_empty() || ASK.is_match(before) || hear::asking(before)) { total = Some((ms, g.range())); }
+        else if TOTAL_AFTER.is_match(after) && !before.trim_end().ends_with(['了', '过', '着']) /* “刷了 30 秒的视频”是故事里的事 */ || TOTAL_BEFORE.is_match(before) || FIGHT.find(after).is_some_and(|x| !x.as_str().contains('后')) && (before.trim().is_empty() || ASK.is_match(before) || hear::asking(before)) { total = Some((ms, g.range())); }
         else { times.push((false, ms, g.range())); }
     }
     if total.is_none() {
@@ -389,7 +390,7 @@ pub fn facts(text: &str) -> Vec<(String, String, String)> {
     let folk = who::people(text); if let Some(f) = folk.iter().min_by_key(|f| f.at) { out.push(("人物".into(), who::join(&folk.iter().map(|f| f.name.clone()).collect::<Vec<_>>()), sent(f.at))) }
     let m = &mask(text)[..]; let real = |p: usize, w: &str| real(m, &folk, p, w);
     if let Some((p, v)) = spots(text, m, &folk).into_iter().next() { out.push(("地点".into(), v, sent(p))) }
-    let not = |p: usize, w: &str| ["没", "没有", "不", "不再", "别"].iter().any(|x| m[..p].ends_with(x)) || w == "大风" && m[p + w.len()..].starts_with(['车', '扇', '衣', '筝']); // “没下雨”“大风车”
+    let not = |p: usize, w: &str| ["没", "没有", "不", "不再", "别"].iter().any(|x| m[..p].ends_with(x)) || w == "雪停" || w == "大风" && m[p + w.len()..].starts_with(['车', '扇', '衣', '筝']); // “没下雨”“大风车”；“雪停了”不是在下雪，留在表里只为认出天气变过
     for (label, words) in [("天气", SKY), ("时间", HOUR), ("结局", ENDS)] { if let Some((v, p)) = words.iter().filter_map(|(w, v)| m.match_indices(w).map(|x| x.0).find(|p| real(*p, w) && (label == "结局" || !not(*p, w))).map(|p| (*v, p))).next() { out.push((label.into(), v.into(), sent(p))) } }
     out
 }
@@ -564,7 +565,7 @@ pub mod tests {
     #[test]
     fn everyday_facts() {
         let told = |t: &str| { let f = facts(t); let g = |l: &str| f.iter().find(|x| x.0 == l).map_or("", |x| x.1.as_str()).to_string(); (g("时间"), g("天气")) };
-        for (t, a, b) in [("中午下着雪，林晚在车站等人", "中午", "下雪"), ("有雾的早上，林晚在码头等船", "早上", "有雾"), ("黄昏刮着风，林晚站在桥上", "黄昏", "刮风"), ("黎明，渔船一条条出海", "黎明", ""), ("夜晚狂风大作，灯塔还亮着", "晚上", "刮风"), ("今天没下雨，他还是带了伞", "", ""), ("路上没有雾，看得很远", "", ""), ("孩子们围着大风车转", "", ""), ("海边日出，一只海鸥飞过", "清晨", ""), ("阴天的午后，咖啡店里没有人", "下午", "阴天")] { assert_eq!(told(t), (a.to_string(), b.to_string()), "{t}") }
+        for (t, a, b) in [("中午下着雪，林晚在车站等人", "中午", "下雪"), ("有雾的早上，林晚在码头等船", "早上", "有雾"), ("黄昏刮着风，林晚站在桥上", "黄昏", "刮风"), ("黎明，渔船一条条出海", "黎明", ""), ("夜晚狂风大作，灯塔还亮着", "晚上", "刮风"), ("今天没下雨，他还是带了伞", "", ""), ("雪停了，老周出门扫雪", "", ""), ("路上没有雾，看得很远", "", ""), ("孩子们围着大风车转", "", ""), ("海边日出，一只海鸥飞过", "清晨", ""), ("阴天的午后，咖啡店里没有人", "下午", "阴天")] { assert_eq!(told(t), (a.to_string(), b.to_string()), "{t}") }
         let f = facts("那天雨特别大。我去码头送妹妹，赶到的时候船已经开了。");
         assert!(f.iter().any(|x| x.0 == "人物" && x.1 == "我和妹妹") && f.iter().any(|x| x.0 == "地点" && x.1 == "码头") && f.iter().any(|x| x.0 == "天气" && x.1 == "大雨"));
         let f = facts("雨夜，林川跑到码头，想把相机还给妹妹"); assert_eq!((f[0].1.as_str(), f.iter().any(|x| x.1 == "下雨"), f.iter().any(|x| x.1 == "晚上")), ("林川和妹妹", true, true));
