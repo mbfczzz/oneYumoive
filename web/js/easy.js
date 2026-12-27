@@ -118,7 +118,7 @@ function finder() {
   box.aim = (list, at) => {
     const all = at ? [...list.filter((t) => t.cat !== at.cat), at] : list, pic = (at && drawn(at)) || basis(all)
     for (const k of ['move', 'grade', 'pace']) { const t = all.find((x) => x.cat === k), n = t && (acted(t)?.[1] || (drawn(t) && t.id.slice(-1))); n ? (box.dataset[k] = n) : delete box.dataset[k] }
-    say.textContent = at ? `${at.text.startsWith(at.name) ? '' : `${at.name}　`}${at.text.replace(/。$/, '')}` : all.length ? all.map((t) => t.name).join(' · ') : '划过下面的选项，先看看是什么感觉'
+    say.textContent = at ? `${at.text.startsWith(at.name) ? '' : `${at.name}　`}${at.text.replace(/。$/, '')}` : all.length ? all.slice(0, all.length > 5 ? 4 : 5).map((t) => t.name).join(' · ') + (all.length > 5 ? ` 等 ${all.length} 个` : '') /* 全部的名字上面那排写着，这里不铺满画面 */ : '划过下面的选项，先看看是什么感觉'
     const p = at && posed(at); pip.classList.toggle('in', !!p); if (p) pip.replaceChildren(h('img', { src: p, alt: '' }))
     if (pic === now) return; now = pic; const old = [...cam.children], m = h('img', { src: src(pic), alt: '', decoding: 'async' }), go = () => { if (now !== pic) return m.remove(); m.classList.add('on'); box.closest('.mon')?.light?.(m, true); setTimeout(() => old.forEach((x) => x.remove()), 460) }
     cam.append(m); m.decode().then(go, go)
@@ -147,7 +147,7 @@ S.say = (dv, ex) => {
   const names = d.actors.map((a) => a.name).filter(Boolean), put = (t) => { const seen = box.dataset.used, a = seen ? box.selectionStart : box.value.length, b = seen ? box.selectionEnd : a; box.setRangeText(t, a, b, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); box.focus() }; box.addEventListener('focus', () => { box.dataset.used = 1 })
   // 拍法：选上的跟在提示词后面，一个一个能去掉；下面按类别挑，划过先在取景器里看
   const cam = monitor(finder, { key: `finder:${G.p.id}`, cls: 'eye' }), view = cam.querySelector('.finder'), chosen = h('div', { class: 'tokens' }), deck = h('div', { class: 'deck' })
-  const pick = (t) => { const l = D().tails || [], has = on(t); if (!has && l.length >= 12) return toast('拍法最多选 12 个。先去掉一个。', true); save({ tails: has ? l.filter((x) => x.id !== t.id) : [...l.filter((x) => MANY.includes(t.cat) || full(x).cat !== t.cat), { id: t.id, v: t.v, name: t.name, text: t.text, by: '', to: '', span: '' }] }); draw(has ? null : t) }
+  const pick = (t) => { const l = D().tails || [], has = on(t); save({ tails: has ? l.filter((x) => x.id !== t.id) : [...l.filter((x) => MANY.includes(t.cat) || full(x).cat !== t.cat), { id: t.id, v: t.v, name: t.name, text: t.text, by: '', to: '', span: '' }] }); draw(has ? null : t) }
   const face = (t, under) => { const p = posed(t); if (p) return h('img', { src: p, alt: '', loading: 'lazy' }); const [k, n] = acted(t) || [], pic = drawn(t) || (k && under); return pic && h('span', { class: 'finder mini', ...(k && { [`data-${k}`]: n }) }, h('span', { class: 'cam' }, img(pic, '', 'on', 640)), h('i', { class: 'veil' })) }
   const opt = (t, under) => { const pic = face(t, under), yes = on(t), many = MANY.includes(t.cat); return h('button', { class: `pick opt${pic ? ' poster' : ' rule'}${yes ? ' on' : ''}`, type: 'button', role: many ? 'checkbox' : 'radio', 'aria-checked': String(yes), 'aria-label': `${t.name}：${t.text}`, 'data-tail': t.id, onclick: act(() => pick(t)) }, pic || null, h('div', { class: 'cap' }, t.name), !pic && h('p', {}, t.text), (many || !pic) && h('i', { class: 'dot sq', 'aria-hidden': 'true' })) }
   function draw(at) {

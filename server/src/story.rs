@@ -120,7 +120,7 @@ pub fn grade(old: &Doc, d: &mut Doc, made: bool) -> Result<(), String> {
     if !["", "entry", "plus", "master"].contains(&d.level.as_str()) { return Err("没有这一档。".into()) }
     if rank(&d.level) < rank(&old.level) { return Err("档位只能往上升。想用更简单的一档，请新建一部影片。".into()) }
     if d.level == "master" { d.level.clear() }
-    if d.ask.chars().count() > 4000 { return Err("提示词最多 4000 字。".into()) } if d.tails.len() > 12 { return Err("拍法最多选 12 个。".into()) }
+    if d.ask.chars().count() > 4000 { return Err("提示词最多 4000 字。".into()) } if d.tails.len() > 200 { return Err("拍法太多了。".into()) } // 页面上不限个数，这里只挡乱传的
     if old.level == "entry" && d.level != "entry" {
         // 升上去以后照新一档的步骤走：还没拍过的，那一镜只是个空架子，拿掉重新排；拍过的留着，把提示词写进去。类型让他自己选
         let (text, tails) = (d.ask.trim().to_string(), d.tails.clone()); if d.timeline.is_empty() && !made && d.shots.iter().all(|s| s.still.is_empty() && !s.edited && !s.locked) { d.shots.clear() } else if let Some(s) = d.shots.first_mut() { if s.action.is_empty() { s.action = text } if s.picks.is_empty() { s.picks = tails } }
