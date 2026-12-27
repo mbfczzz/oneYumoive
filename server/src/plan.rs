@@ -308,7 +308,7 @@ pub fn keep_own(d: &Doc, shots: Vec<Shot>, whole: bool) -> Vec<Shot> {
     let mine: Vec<&Shot> = d.shots.iter().filter(|o| (o.locked || o.edited) && (whole || v.iter().any(|s| s.scene_id == o.scene_id))).collect(); if mine.is_empty() || v.is_empty() { return v }
     // 口播和打斗的时间是跟着句子、动作定死的：留下的那一镜原来在第几秒，现在还在第几秒
     if d.video_type == "talk" && !answer(d, "script").is_empty() || d.video_type == "action" && !d.events.is_empty() { return overlay(v, &mine) }
-    let total: std::collections::BTreeMap<String, i64> = v.iter().fold(Default::default(), |mut m, s| { *m.entry(s.scene_id.clone()).or_insert(0) += s.end_ms - s.start_ms; m }); let from = v[0].start_ms; let mut held: std::collections::BTreeSet<String> = Default::default();
+    let mut total: std::collections::BTreeMap<String, i64> = v.iter().fold(Default::default(), |mut m, s| { *m.entry(s.scene_id.clone()).or_insert(0) += s.end_ms - s.start_ms; m }); let mut order: Vec<String> = vec![]; for s in &v { if !order.contains(&s.scene_id) { order.push(s.scene_id.clone()) } } let from = v[0].start_ms; let mut held: std::collections::BTreeSet<String> = Default::default();
     for o in mine {
         let k = d.shots.iter().position(|x| x.id == o.id).unwrap(); let free = |s: &Shot| !held.contains(&s.id);
         // 写着同一件事的那一镜；没有就同编号的
@@ -321,8 +321,15 @@ pub fn keep_own(d: &Doc, shots: Vec<Shot>, whole: bool) -> Vec<Shot> {
         for (before, t) in more { let x = Shot { id: format!("{}x{}", o.id, crate::app::token(2)), title: short(&t, 8), actors: vec![], action: t, start_ms: a, end_ms: z, still: String::new(), still_prev: vec![], still_ok: false, ..was.clone() }; let i = v.iter().position(|s| s.id == o.id).unwrap(); v.insert(if before { i } else { i + 1 }, x) }
         v.retain(|s| held.contains(&s.id) || { let t = clean(&s.action); t.chars().count() < 4 || !own.contains(&t) });
     }
+    // 整部一起重排时，留下的镜头把一场挤满了，就向宽裕的场借时间：整部片还是那么长。没留下的镜头每个算两秒，占位的可以不要
+    if whole {
+        let bare = |sc: &str| v.iter().filter(|s| s.scene_id == sc).map(|s| if held.contains(&s.id) { s.end_ms - s.start_ms } else if s.filler { 0 } else { 2000 }).sum::<i64>(); let spare: Vec<i64> = order.iter().map(|sc| total[sc] - bare(sc)).collect();
+        let deal = |n: i64, w: Vec<i64>| { let mut on: Vec<usize> = (0..w.len()).filter(|i| w[*i] > 0).collect(); on.sort_by_key(|i| std::cmp::Reverse(w[*i])); on.truncate((n / 1000).max(1) as usize); /* 整秒整秒地借 */ let l = split(n, &on.iter().map(|i| w[*i]).collect::<Vec<_>>()); let mut o = vec![0; w.len()]; for (i, x) in on.into_iter().zip(l) { o[i] = x } o };
+        let (room, lack): (Vec<i64>, Vec<i64>) = spare.iter().map(|x| ((*x).max(0), (-x).max(0))).unzip(); let n = room.iter().sum::<i64>().min(lack.iter().sum());
+        if n > 0 { for ((sc, give), get) in order.iter().zip(deal(n, room)).zip(deal(n, lack)) { *total.get_mut(sc).unwrap() += get - give } }
+    }
     // 每一场的时长不变：别的镜头让出时间，实在放不下先去掉占位的
-    let mut out: Vec<Shot> = vec![]; let mut t = from; let mut order: Vec<String> = vec![]; for s in &v { if !order.contains(&s.scene_id) { order.push(s.scene_id.clone()) } }
+    let mut out: Vec<Shot> = vec![]; let mut t = from;
     for sc in order {
         let mut l: Vec<Shot> = v.iter().filter(|s| s.scene_id == sc).cloned().collect(); let all = total.get(&sc).copied().unwrap_or(0); let len = |s: &Shot| s.end_ms - s.start_ms;
         loop { let rest = all - l.iter().filter(|s| held.contains(&s.id)).map(len).sum::<i64>(); let n = l.iter().filter(|s| !held.contains(&s.id)).count() as i64; if n == 0 || rest >= n * 2000 { break } let Some(i) = l.iter().position(|s| s.filler && !held.contains(&s.id)) else { break }; l.remove(i); }
@@ -334,6 +341,11 @@ pub fn keep_own(d: &Doc, shots: Vec<Shot>, whole: bool) -> Vec<Shot> {
         let mut it = lens.into_iter(); for s in &mut l { let n = if held.contains(&s.id) { len(s) } else { it.next().unwrap_or(1000) }; s.start_ms = t; t += n; s.end_ms = t } out.extend(l)
     }
     out
+}
+/// 留下的镜头可能让哪一场变长了、别的场让出了时间：分场的起止跟着镜头走。总长对不上的不动，由检查去问
+fn fit_scenes(scenes: &mut [Scene], shots: &[Shot]) {
+    if shots.last().map(|x| x.end_ms) != scenes.last().map(|x| x.end_ms) { return }
+    for s in scenes { let mut l = shots.iter().filter(|x| x.scene_id == s.id); if let Some(a) = l.next() { s.start_ms = a.start_ms; s.end_ms = l.last().unwrap_or(a).end_ms } }
 }
 /// 留下的镜头钉在原来的时间上，新排的镜头填它们之间的空
 fn overlay(v: Vec<Shot>, mine: &[&Shot]) -> Vec<Shot> {
@@ -432,18 +444,25 @@ pub fn propose(d: &Doc) -> (Vec<Scene>, Vec<Shot>) {
             seek_places(d, &mut scenes); for (i, (s, l)) in scenes.iter().zip(rows).enumerate() { shots.extend(film_scene(d, s, l, i + 1 == n, &mut k)) } tag(d, &mut shots, true)
         }
     }
-    seek_places(d, &mut scenes); link_states(&mut shots); if !fight { shots = cap(d, shots, SHOT_MAX) } let mut shots = keep_own(d, shots, true); if !fight && shots.iter().any(|s| s.locked || s.edited) { tag(d, &mut shots, false) } relink(d, &mut shots); (scenes, shots)
+    seek_places(d, &mut scenes); link_states(&mut shots); if !fight { shots = cap(d, shots, SHOT_MAX) } let mut shots = keep_own(d, shots, true); fit_scenes(&mut scenes, &shots); if !fight && shots.iter().any(|s| s.locked || s.edited) { tag(d, &mut shots, false) } relink(d, &mut shots); (scenes, shots)
 }
 /// 还没定地点的场，填上故事里明说的那一处，分段拍的时候每一段才知道是在哪里。全片只有一场的，说到不止一处就不填；分了场的看这一场自己说到的，没再提就还在上一场那里，离开了的不接
 fn seek_places(d: &Doc, scenes: &mut [Scene]) {
     if !scenes.iter().any(|s| s.place == Place::default()) { return } let fact = |l: &str| d.facts.iter().find(|f| f.label == l && f.status == "confirmed" && !f.value.trim().is_empty()).map(|f| f.value.trim().to_string());
     if let [s] = scenes { let all = if d.video_type == "talk" { vec![] } else { crate::brief::places(&sources(d)) }; let (told, one) = (fact("地点"), all.len() < 2); if let Some(name) = told.filter(|f| one || !all.iter().any(|x| x.contains(f.as_str()) || f.contains(x.as_str()))).or_else(|| all.into_iter().next().filter(|_| one)) { s.place.name = name }
-        for l in ["天气", "时间"] { if let Some(p) = fact(l).map(|v| lexicon::pick(&v)).filter(|p| p.id.starts_with("env.") && !s.env.iter().any(|e| e.id.rsplit_once('.').map(|x| x.0) == p.id.rsplit_once('.').map(|x| x.0))) { s.env.push(p) } } return }
+        for l in ["天气", "时间"] { if let Some(p) = fact(l).map(|v| lexicon::pick(&v)).filter(|p| p.id.starts_with("env.") && !s.env.iter().any(|e| e.id.rsplit_once('.').map(|x| x.0) == p.id.rsplit_once('.').map(|x| x.0))) {
+            // 下着雪的中午没有直射的阳光：只写时段，不写晒着太阳的那半句
+            let dull = ["正午", "午后"].contains(&p.name.as_str()) && s.env.iter().any(|e| ["小雨", "暴雨", "飘雪", "薄雾", "阴天"].contains(&e.name.as_str())); s.env.push(if dull { Pick { text: p.name.clone(), ..p } } else { p }) } } return }
     let known: Vec<Place> = scenes.iter().map(|s| s.place.clone()).filter(|p| !p.name.is_empty()).collect(); let mut now = Place::default(); // 同一处已经配好的图和描述一起沿用
     for s in scenes.iter_mut() { if s.place != Place::default() { now.clone_from(&s.place); continue } let l = crate::brief::places(&s.event); if let [x] = &l[..] { now = known.iter().find(|p| p.name == *x).cloned().unwrap_or_else(|| Place { name: x.clone(), ..Default::default() }) } else if l.len() > 1 || ["离开", "出发", "上路", "回家", "走出", "搬走", "搬到", "来到", "启程", "赶往", "一路"].iter().any(|w| s.event.contains(w)) { now = Place::default() } s.place.clone_from(&now) }
 }
-/// 两场拍的是同一处、同一种天气光线：一张场景图够用
-pub fn same_place(a: &Scene, b: &Scene) -> bool { let env = |s: &Scene| s.env.iter().map(|e| e.text.clone()).collect::<std::collections::BTreeSet<_>>(); !a.place.name.trim().is_empty() && a.place.name == b.place.name && a.place.desc == b.place.desc && a.place.note == b.place.note && env(a) == env(b) }
+/// 两场拍的是同一处、同一种天气光线：a 这一场用 b 的场景图就够。a 自己没写描述的（或者是图库顺手填的）跟着 b；写了不一样的，就是另一个样子
+pub fn same_place(a: &Scene, b: &Scene) -> bool {
+    let env = |s: &Scene| s.env.iter().map(|e| e.text.clone()).collect::<std::collections::BTreeSet<_>>(); let lib = |t: &str| t.is_empty() || lexicon::CATALOG["places"].as_array().is_some_and(|l| l.iter().any(|x| x["words"] == t)); let near = |x: &str, y: &str| x.trim().is_empty() || x.trim() == y.trim();
+    !a.place.name.trim().is_empty() && a.place.name.trim() == b.place.name.trim() && (near(&a.place.desc, &b.place.desc) || lib(a.place.desc.trim()) && lib(b.place.desc.trim())) && near(&a.place.note, &b.place.note) && env(a) == env(b)
+}
+/// 用上同一处那一场的图；自己没写描述的，描述也跟着它
+pub fn share_place(s: &mut Scene, asset: &str, from: &Scene) { s.place.asset = asset.into(); if s.place.desc.trim().is_empty() { s.place.desc.clone_from(&from.place.desc) } }
 /// 天气、时段变过的，不拿一种套到全片
 fn settled_facts(d: &Doc) -> Vec<Fact> { let on = |f: &Fact| ["天气", "时间"].contains(&&f.label[..]); if !d.facts.iter().any(on) { return d.facts.clone() } let all = sources(d); d.facts.iter().filter(|f| !on(f) || crate::brief::steady(&all, &f.label, &f.value)).cloned().collect() }
 /// “第 20 秒反击”：说了时刻的那一镜，就从那一刻开始
@@ -474,7 +493,7 @@ pub fn adopt_story(d: &Doc, scenes: Vec<Scene>, shots: Vec<Shot>, w: &[i64]) -> 
     let (mut scenes, mut shots) = (scenes, shots); let total = d.duration_ms.max(1000); let sum = w.iter().sum::<i64>().max(1); let least: Vec<i64> = shots.iter().map(|s| speech_ms(d, &s.action).max(1000)).collect(); let want: Vec<i64> = w.iter().zip(&least).map(|(x, a)| (x * total / sum).max(*a)).collect(); let lens = share(total, &least, &want); let mut t = 0; for (s, l) in shots.iter_mut().zip(&lens) { s.start_ms = t; t += l; s.end_ms = t }
     for s in &mut scenes { let own: Vec<&Shot> = shots.iter().filter(|x| x.scene_id == s.id).collect(); if let (Some(a), Some(b)) = (own.first(), own.last()) { s.start_ms = a.start_ms; s.end_ms = b.end_ms } s.planned = told(s) }
     for s in &scenes { if let Some(l) = shots.iter_mut().rev().find(|x| x.scene_id == s.id) { if l.state_out.is_empty() { carry_on(s, l) } } }
-    link_states(&mut shots); let mut shots = cap(&Doc { scenes: scenes.clone(), ..d.clone() }, shots, SHOT_MAX); tag(d, &mut shots, false); let mut shots = keep_own(d, shots, true); relink(d, &mut shots); (scenes, shots)
+    link_states(&mut shots); let mut shots = cap(&Doc { scenes: scenes.clone(), ..d.clone() }, shots, SHOT_MAX); tag(d, &mut shots, false); let mut shots = keep_own(d, shots, true); fit_scenes(&mut scenes, &shots); relink(d, &mut shots); (scenes, shots)
 }
 /// 从一句话里取镜名：多出几个字就整句用，实在长才截，截了的带省略号
 pub fn short(t: &str, n: usize) -> String { let s = t.split(['，', '。', ',']).next().unwrap_or(t); if s.chars().count() <= n + 4 && s.matches('“').count() == s.matches('”').count() { return s.into() } let s = s.split('“').next().map(|x| x.trim_end_matches(['：', ':'])).filter(|x| x.chars().count() > 1).unwrap_or(s); if s.chars().count() <= n + 4 { s.into() } else { s.chars().take(n).collect::<String>() + "…" } }
@@ -587,7 +606,7 @@ pub fn easy(d: &mut Doc) {
     if d.shots.is_empty() { d.shots.push(Shot { id: format!("{sid}-H01"), title: "全片".into(), ..Default::default() }) }
     let all: Vec<String> = d.actors.iter().map(|a| a.id.clone()).collect(); let s = &mut d.shots[0]; s.scene_id = sid; s.start_ms = 0; s.end_ms = ms; s.actors = all;
 }
-/// 入门级发给模型的文字：开头一句交代片长、质感、风格和画幅，然后是用户写的提示词原文，最后是选的后缀
+/// 入门级发给模型的文字：开头一句交代片长、质感、风格和画幅，然后是用户写的提示词原文，最后是选的拍法
 pub fn entry_text(d: &Doc) -> String {
     let tails: Vec<&str> = d.tails.iter().map(|p| if p.text.trim().is_empty() { p.name.trim() } else { p.text.trim() }.trim_end_matches('。')).filter(|x| !x.is_empty()).collect();
     [head(d, d.duration_ms), d.ask.trim().to_string(), if tails.is_empty() { String::new() } else { format!("{}。", tails.join("，")) }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n")
@@ -1067,6 +1086,13 @@ pub fn rehang(old: &Doc, cur: &Doc, scenes: &mut [Scene], shots: &mut [Shot]) {
 }
 /// 不含文字稿本身的内容指纹：判断分镜在改写文字稿、确认要求之后有没有变
 pub fn content(d: &Doc) -> String { if d.prompts.edited.is_empty() { fingerprint(d) } else { fingerprint(&Doc { prompts: Prompts::default(), ..d.clone() }) } }
+/// 全文改写之后分镜又变过：整片一次生成会发那份旧文字，要说清楚
+pub fn old_text(d: &Doc) -> bool { !d.prompts.edited.is_empty() && !d.prompts.hash.is_empty() && d.prompts.hash != content(d) }
+/// 点开过“编辑全文”、一个字没改的，不算改写：分镜变了，文字跟着变。以前的版本一点开就存下来了
+pub fn own_full(was: &Doc, d: &mut Doc) {
+    if d.prompts.edited.is_empty() || d.prompts.edited != was.prompts.edited || content(was) == content(d) { return }
+    if prompts(&Doc { prompts: Prompts::default(), ..was.clone() }).1.trim() == was.prompts.edited.trim() { d.prompts = Prompts::default() }
+}
 pub fn shape(d: &Doc) -> &'static str { match d.aspect.as_str() { "9:16" => "竖屏 9:16", "1:1" => "方形 1:1", _ => "横屏 16:9" } }
 fn mixed(d: &Doc) -> String { if d.medium == "mix" { format!("人物用{}，场景用{}，特效用{}。", or(&d.mix.people, "真人"), or(&d.mix.scene, "手绘"), or(&d.mix.fx, "手绘")) } else { String::new() } }
 fn head(d: &Doc, ms: i64) -> String {
@@ -1127,6 +1153,8 @@ pub fn place_words(d: &Doc, s: &Scene) -> String {
     // 每一样后面自己带的句号、逗号先去掉再连，不然连出“。，”
     p.iter().map(|x| x.trim().trim_end_matches(['。', '，', '；', '、', '.', ',', ';'])).filter(|x| !x.is_empty()).collect::<Vec<_>>().join("，")
 }
+/// 写进镜头提示词的场景：地点和环境；都没有定的，至少把故事里说过的时间、天气写上，不然拍出来不下雪
+fn spot_words(d: &Doc, s: &Scene) -> String { let w = place_words(d, s); if !w.is_empty() { return w } ["时间", "天气"].iter().filter_map(|l| d.facts.iter().find(|f| f.label == *l && f.status == "confirmed" && !f.value.trim().is_empty()).map(|f| f.value.trim())).collect::<Vec<_>>().join("，") }
 /// 这件事写在这一场的哪一镜：两个字两个字地比，对上一半才算
 fn told_in(d: &Doc, what: &str, scene: &str) -> Option<usize> {
     let two = |t: &str| { let c: Vec<char> = t.chars().filter(|c| c.is_alphanumeric()).collect(); c.windows(2).map(|w| (w[0], w[1])).collect::<std::collections::BTreeSet<_>>() }; let want = two(what);
@@ -1198,7 +1226,7 @@ pub fn frame(d: &Doc, i: usize) -> String {
     let d = &settle(d); let s = &d.shots[i]; let end = |x: &str| x.trim().trim_end_matches('。').to_string();
     let mut o = vec![format!("一张电影画面，{} 构图，只有这一个镜头、这一个瞬间，动作刚刚展开。{}", shape(d), mixed(d))];
     let must = rules(d, &[]); if !must.is_empty() { o.push(must) }
-    let place = d.scene(&s.scene_id).map(|x| place_words(d, x)).unwrap_or_default(); if !place.is_empty() { o.push(format!("场景：{}。", end(&place))) }
+    let place = d.scene(&s.scene_id).map(|x| spot_words(d, x)).unwrap_or_default(); if !place.is_empty() { o.push(format!("场景：{}。", end(&place))) }
     let start = opening(d, i); if !start.is_empty() { o.push(format!("开头的样子：{start}。")) }
     // 参考图不一定发得出去，每个人是谁、长什么样也写上；还没有造型的，长相在“出镜”里已经有了
     let who: Vec<String> = cast_of(d, i).into_iter().filter_map(|a| { let l: Vec<String> = [&a.relation, &a.features].iter().enumerate().filter(|(k, _)| *k == 0 || !s.prompt.is_empty() || !s.actors.contains(&a.id) || d.look_for(a, &s.scene_id).is_some()).map(|(_, x)| end(x)).filter(|x| !x.is_empty()).collect(); (!l.is_empty()).then(|| format!("{}（{}）", d.name_of(&a.id), l.join("，"))) }).collect(); if !who.is_empty() { o.push(format!("人物：{}。", who.join("；"))) }
@@ -1227,8 +1255,8 @@ fn shot_body(d: &Doc, i: usize, on: &[usize], start: i64, end: i64) -> String {
 fn compose(d: &Doc, on: &[usize], start: i64, end: i64, tool: &str) -> (Vec<String>, String) {
     let must = rules(d, on);
     // 只写真的拍到的地方，照先后排；不止一处的，每一镜都写明在哪一处。同名不同景（白天、夜里）的，把话写全
-    let mut spots: Vec<String> = vec![]; for s in d.scenes.iter().filter(|s| d.shots.is_empty() || on.iter().any(|&i| d.shots[i].scene_id == s.id)) { let w = place_words(d, s); if !w.is_empty() && !spots.contains(&w) { spots.push(w) } }
-    let at = |s: &Shot| -> String { let Some(x) = d.scene(&s.scene_id).filter(|_| spots.len() > 1) else { return String::new() }; let (w, n) = (place_words(d, x), x.place.name.trim()); if w.is_empty() { return String::new() }
+    let mut spots: Vec<String> = vec![]; for s in d.scenes.iter().filter(|s| d.shots.is_empty() || on.iter().any(|&i| d.shots[i].scene_id == s.id)) { let w = spot_words(d, s); if !w.is_empty() && !spots.contains(&w) { spots.push(w) } }
+    let at = |s: &Shot| -> String { let Some(x) = d.scene(&s.scene_id).filter(|_| spots.len() > 1) else { return String::new() }; let (w, n) = (spot_words(d, x), x.place.name.trim()); if w.is_empty() { return String::new() }
         format!("场景：{}。\n", if !n.is_empty() && spots.iter().filter(|p| p.split('，').next() == Some(n)).count() == 1 { n } else { w.trim_end_matches('。') }) };
     let list: Vec<String> = on.iter().enumerate().map(|(k, &i)| { let s = &d.shots[i]; let (a, z) = (s.start_ms - start, s.end_ms.min(end) - start); let o = opening(d, i);
         // 自己写了整段的，照原文；他没写进去的台词补在后面，不然片子里没人开口，字幕却有
@@ -1285,7 +1313,7 @@ mod tests {
         let mut d = Doc::blank(); d.video_type = "docu".into(); d.form.entry("docu".into()).or_default().insert("idea".into(), "记录一条河从雪山到入海，一路上遇见了谁".into()); assert!(nobody(&d)); assert!(cover(&d, 0, "").text.contains("全景") && !(0..5).any(|k| cover(&d, k, "").text.contains("画面里的人")));
         d.form.get_mut("docu").unwrap().insert("idea".into(), "记录一条河，河边住着一位老人".into()); assert!(!nobody(&d));
     }
-    /// 三档：入门级只有一场一镜，跟着片长和人物走；发出去的是提示词原文加后缀；只查它用得到的几样；超过这一档的上限给两条路
+    /// 三档：入门级只有一场一镜，跟着片长和人物走；发出去的是提示词原文加拍法；只查它用得到的几样；超过这一档的上限给两条路
     #[test] fn the_three_levels() {
         let mut d = Doc::blank(); crate::story::graded(&mut d, "entry", "  小周把最后一个饭团递给阿宁  ").unwrap();
         assert_eq!((d.level.as_str(), d.duration_ms, d.scenes.len(), d.shots.len(), d.shots[0].end_ms, d.ask.as_str(), d.last_step.as_str()), ("entry", 10_000, 1, 1, 10_000, "小周把最后一个饭团递给阿宁", "look"));
@@ -1383,6 +1411,22 @@ mod tests {
         let d = film(180000);
         assert_eq!(d.scenes.iter().map(|s| (s.end_ms - s.start_ms) / 1000).collect::<Vec<_>>(), [18, 32, 30, 25, 45, 30]);
         for ms in [30000, 60000, 7500, 95000] { let d = film(ms); assert_eq!(d.shots.last().unwrap().end_ms, ms); assert!(!check(&d).iter().any(|i| i.kind == "time")) }
+    }
+    /// 点开过“编辑全文”、一个字没改的：分镜变了，文字跟着变；真改过的留着，报价时说明是旧的
+    #[test]
+    fn an_untouched_full_text_is_not_a_rewrite() {
+        let base = film(30_000); let full = prompts(&base).1; let put = |t: &str| { let mut d = base.clone(); d.prompts = Prompts { edited: t.into(), hash: content(&base), confirmed: true }; d }; let next = |d: &Doc| { let mut n = d.clone(); n.shots[1].action = "他把红色围巾系在栏杆上".into(); own_full(d, &mut n); n };
+        let n = next(&put(&full)); assert!(n.prompts == Prompts::default() && !old_text(&n)); assert!(prompts(&n).1.contains("红色围巾"));
+        let mine = put(&format!("{full}\n结尾停在路灯上。")); assert!(!old_text(&mine)); let n = next(&mine); assert!(n.prompts.edited.ends_with("结尾停在路灯上。") && old_text(&n));
+        let mut same = put(&full); same.title = "换个片名".into(); let was = put(&full); own_full(&was, &mut same); assert_eq!(same.prompts.edited, full); // 分镜没变的不动
+    }
+    /// 锁着、改过的几镜另存成长片时可能全挤进同一场：别的场让出时间，镜头合计、分场合计都还等于片长，留下的一镜不少、秒数不变
+    #[test]
+    fn a_crowded_scene_borrows_time() {
+        let base = film(45000); for mask in 1u32..64 { let mut d = base.clone(); for (k, s) in d.shots.iter_mut().enumerate() { if mask >> k & 1 == 1 { if k % 2 == 1 { s.locked = true } else { s.edited = true; s.action += "，他停了一下" } } }
+            for ms in [180_000, 90_000, 60_000] { let n = resized(&d, ms); if n.shots.iter().all(|s| s.locked || s.edited) { continue } /* 全是留下的：不自作主张加镜头，由检查去问 */ let sum = |l: Vec<(i64, i64)>| l.iter().map(|x| x.1 - x.0).sum::<i64>(); assert_eq!((sum(n.shots.iter().map(|s| (s.start_ms, s.end_ms)).collect()), sum(n.scenes.iter().map(|s| (s.start_ms, s.end_ms)).collect())), (ms, ms), "{mask:b} {ms}");
+                assert!(n.shots.windows(2).all(|w| w[0].end_ms == w[1].start_ms) && n.shots.iter().all(|s| s.end_ms - s.start_ms >= 1000), "{mask:b} {ms}"); for s in &n.scenes { let l: Vec<&Shot> = n.shots.iter().filter(|x| x.scene_id == s.id).collect(); assert!(l.first().unwrap().start_ms == s.start_ms && l.last().unwrap().end_ms == s.end_ms, "{mask:b} {ms} {}", s.id) }
+                for o in d.shots.iter().filter(|s| s.locked || s.edited) { assert!(n.shots.iter().any(|s| s.id == o.id && s.action == o.action && s.end_ms - s.start_ms == o.end_ms - o.start_ms), "{mask:b} {ms} {}", o.id) } } }
     }
     #[test]
     fn c4_c5_c6_schedules() {
@@ -1594,7 +1638,7 @@ mod tests {
         let ids: Vec<String> = mine.iter().map(|s| s.id.clone()).collect(); let t = part(&d, &ids, mine[0].start_ms, mine.last().unwrap().end_ms); assert_eq!((t.matches("运镜法则：").count(), t.matches("打斗法则：").count()), (1, 1), "{t}"); assert!(t.contains(inertia.text.trim().trim_end_matches('。')) && t.contains(solid.text.trim().trim_end_matches('。')), "{t}");
         // 别的场没有选法则：那一段里不出现
         let other: Vec<String> = n.shots.iter().filter(|s| s.scene_id != sid).map(|s| s.id.clone()).take(1).collect(); let o = n.shots.iter().find(|s| s.id == other[0]).unwrap(); assert!(!part(&d, &other, o.start_ms, o.end_ms).contains("法则："));
-        // 入门级：动作分镜、打斗这两类后缀可以选几个，都接在提示词后面
+        // 入门级：动作分镜、打斗这两类拍法可以选几个，都接在提示词后面
         let mut e = Doc::blank(); e.level = "entry".into(); e.ask = "两个人在屋顶对打".into(); e.medium = "live".into(); e.style_id = "hollywood".into(); e.duration_ms = 10_000; easy(&mut e); e.tails = vec![lexicon::pick("日式动作分镜"), lexicon::pick("招招打实"), lexicon::pick("一招做全")]; assert!(e.tails.iter().all(|t| t.id.starts_with("tail.")), "{:?}", e.tails.iter().map(|t| &t.id).collect::<Vec<_>>()); let t = entry_text(&e); assert!(e.tails.iter().all(|x| t.contains(x.text.trim().trim_end_matches('。'))), "{t}");
     }
     #[test]

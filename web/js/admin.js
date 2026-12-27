@@ -1,7 +1,7 @@
 // 管理后台：概览、用户、生成记录、点数流水、日志。词库也归在这一栏里，页面本身在 main.js
 import { G, h, api, get, post, toast, modal, confirm, btn, link, badge, kv, chips, select, check, field, act, loading, icon, bytes } from './core.js'
 import { copy as toClip } from './create.js'
-import { GEL, topper, stat, ava, ktag, coin, hd, prop } from './art.js'
+import { GEL, topper, stat, ava, ktag, coin, hd, prop, kvi } from './art.js'
 /** 每一页：名字、颜色、图标、页头上的实物 */
 const NAV = [['overview', '概览', 'blue', 'chart', 'sheet'], ['users', '用户', 'red', 'users', 'rack'], ['records', '生成记录', 'teal', 'film', 'cabinet'], ['models', '模型', 'violet', 'lens', 'camera'], ['points', '点数流水', 'amber', 'coins', 'tokens'], ['logs', '日志', 'sand', 'page', 'paste'], ['lexicon', '词库', 'orange', 'marks', 'marks']]
 /** 后台一页的页头 */
@@ -211,11 +211,12 @@ async function points(ok) {
 
 // ---------- 日志 ----------
 const LEVEL = { info: ['done', '正常'], warn: ['warn', '提醒'], error: ['failed', '报错'] }
-const LOGS = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at, true) }, { t: '类别', c: 'nw', f: (r) => ktag(...({ login: ['key', 'amber'], admin: ['shield', 'red'], work: ['slate', 'blue'] }[r.kind] || ['gear', 'sand']), r.kind_name) }, { t: '级别', c: 'nw', f: (r) => state(...(LEVEL[r.level] || LEVEL.info)) }, { t: '用户', c: 'who', f: (r) => r.name || (r.kind === 'system' ? '系统' : '未知') }, { t: '操作', c: 'wide', f: (r) => [h('b', {}, r.act, r.via && h('em', {}, `经${r.via}`)), h('small', {}, [r.detail, r.n > 1 && `${num(r.n)} 次`].filter(Boolean).join('，'))] }, { t: 'IP', c: 'nw opt', f: (r) => r.ip || '' }]
+const KINDOF = { login: ['key', 'amber'], admin: ['shield', 'red'], work: ['slate', 'blue'], system: ['gear', 'sand'] }
+const LOGS = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at, true) }, { t: '类别', c: 'nw', f: (r) => ktag(...(KINDOF[r.kind] || KINDOF.system), r.kind_name) }, { t: '级别', c: 'nw', f: (r) => state(...(LEVEL[r.level] || LEVEL.info)) }, { t: '用户', c: 'who', f: (r) => r.name || (r.kind === 'system' ? '系统' : '未知') }, { t: '操作', c: 'wide', f: (r) => [h('b', {}, r.act, r.via && h('em', {}, `经${r.via}`)), h('small', {}, [r.detail, r.n > 1 && `${num(r.n)} 次`].filter(Boolean).join('，'))] }, { t: 'IP', c: 'nw opt', f: (r) => r.ip || '' }]
 async function logs(ok) {
   const us = await people('logs'); if (!ok()) return
   return browse('logs', '日志', '/admin/logs', { hint: '搜索操作、详情、用户', filters: (f, set) => [select([['', '所有类别'], ['login', '登录'], ['admin', '管理操作'], ['work', '创作操作'], ['system', '系统']], f.kind || '', set('kind'), '', '类别'), select([['', '所有级别'], ['info', '正常'], ['warn', '提醒'], ['error', '报错']], f.level || '', set('level'), '', '级别'), select(us, f.user || '', set('user'), '', '用户'), select(RANGE, f.days || '', set('days'), '', '时间')], columns: LOGS(), empty: '还没有日志。从这个版本开始记录。', sum: (v) => h('p', { class: 'sum' }, `日志保留 ${v.days} 天。`),
-    open: (r) => modal(r.act, h('div', { class: 'rec' }, kv('时间', clock(r.at, true)), kv('类别', r.kind_name), kv('级别', state(...(LEVEL[r.level] || LEVEL.info))), kv('用户', r.name || (r.kind === 'system' ? '系统' : '未知')), r.via && kv('经由', r.via), r.n > 1 && kv('次数', `${num(r.n)} 次`), r.ip && kv('IP', r.ip), r.detail && h('p', { class: 'pre small' }, r.detail)), [['关闭', null]]) })
+    open: (r) => modal(r.act, h('div', { class: 'rec' }, h('div', { class: 'kvs' }, kvi('timer', 'orange', '时间', clock(r.at, true)), kvi(...(KINDOF[r.kind] || KINDOF.system), '类别', r.kind_name), kvi('flag', { warn: 'amber', error: 'red' }[r.level] || 'green', '级别', (LEVEL[r.level] || LEVEL.info)[1]), kvi('user', 'rose', '用户', r.name ? h('span', { class: 'whoc' }, ava(r.name), r.name) : r.kind === 'system' ? '系统' : '未知'), r.via && kvi('chat', 'green', '经由', r.via), r.n > 1 && kvi('list', 'violet', '次数', `${num(r.n)} 次`), r.ip && kvi('globe', 'blue', 'IP', r.ip)), r.detail && h('p', { class: 'pre small' }, r.detail)), [['关闭', null]]) })
 }
 
 /** 打开后台的一页。ok 说明人还停在这一页 */

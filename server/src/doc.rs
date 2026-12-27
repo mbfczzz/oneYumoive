@@ -34,15 +34,15 @@ model! {
         #[serde(skip_serializing_if = "Vec::is_empty")] mute: Vec<String>,
         /// 档位：entry 入门级（两步出片，45 秒以内）、plus 精品级（2 分钟以内）；空着或 master 是大师级（全部步骤）。以前的片子都是空的
         #[serde(skip_serializing_if = "String::is_empty")] level: String,
-        /// 入门级：用户写的提示词原文，和选的后缀（镜头、光线、氛围…）。下单时现拼成发给模型的文字
+        /// 入门级：用户写的提示词原文，和选的拍法（镜头、光线、氛围…）。下单时现拼成发给模型的文字
         #[serde(skip_serializing_if = "String::is_empty")] ask: String,
         #[serde(skip_serializing_if = "Vec::is_empty")] tails: Vec<Pick>,
         /// 入门级：把哪一次拍的当成片。没挑过就用最新拍好的
         #[serde(skip_serializing_if = "Film::unset")] film: Film,
     }
     Mix { people: String, scene: String, fx: String }
-    /// job：挑的那一次；last：挑的时候最新的是哪一次，后来又拍好了新的就用新的
-    Film { job: String, last: String }
+    /// job：挑的那一次；last：挑的时候最新的是哪一次，后来又拍好了新的就用新的。came：另存来的片子，从原片带过来的那一段，在这一份里没有生成记录
+    Film { job: String, last: String, #[serde(skip_serializing_if = "String::is_empty")] came: String }
     Msg { id: String, role: String, text: String, options: Vec<String>, picked: String, key: String }
     /// source: user（原话）| pick（勾选）| ai（建议）；status: confirmed | suggested | rejected
     Fact { id: String, label: String, value: String, source: String, status: String, quote: String }
@@ -103,12 +103,15 @@ impl Actor {
     /// 穿哪套。没有专门选过的，就是第一套正式的造型，全片都穿它
     pub fn worn(&self) -> Vec<Wear> { if !self.wear.is_empty() { return self.wear.clone() } self.looks.iter().find(|l| l.trial.is_empty()).map(|l| Wear { look_id: l.id.clone(), scope: "all".into(), scene_id: String::new() }).into_iter().collect() }
 }
-impl Film { fn unset(&self) -> bool { self.job.is_empty() } }
+impl Film { fn unset(&self) -> bool { self.job.is_empty() && self.came.is_empty() } }
 impl Place { /// 这一处的图：主图在前，后面是补充的
     pub fn pics(&self) -> impl Iterator<Item = &String> { std::iter::once(&self.asset).chain(self.more.iter().map(|m| &m.asset)).filter(|x| !x.is_empty()) } }
 impl Doc {
-    /// 拿哪张图当这部片的封面：头一张分镜图，没有就用场景图
-    pub fn cover(&self) -> String { self.shots.iter().map(|s| s.still.clone()).chain(self.scenes.iter().map(|s| s.place.asset.clone())).find(|x| !x.is_empty()).unwrap_or_default() }
+    /// 拿哪张图当这部片的封面：头一张分镜图、场景图、粗剪里的头一段、人物图，有哪样用哪样。入门级没有分镜图，拍好了就用片子自己的画面，不用参考图
+    pub fn cover(&self) -> String {
+        let cut = || self.timeline.iter().map(|c| &c.asset); let own = cut().take(if self.level == "entry" { usize::MAX } else { 0 });
+        own.chain(self.shots.iter().map(|s| &s.still)).chain(self.scenes.iter().map(|s| &s.place.asset)).chain(cut()).chain(self.actors.iter().flat_map(|a| a.looks.iter().map(|l| &l.asset).chain([&a.photo]))).find(|x| !x.is_empty()).cloned().unwrap_or_default()
+    }
     pub fn blank() -> Self {
         Doc {
             title: "未命名影片".into(),
@@ -152,6 +155,8 @@ impl Doc {
     }
 }
 
+/// 台词改了：字幕里存着的字和改之前的台词一样，就是没有亲手改过，清空它，照旧跟着台词走
+pub fn own_subs(was: &Doc, d: &mut Doc) { if was.lines != d.lines { for s in &mut d.audio.subs { if was.lines.iter().any(|l| l.id == s.line_id && l.text.trim() == s.text.trim()) { s.text.clear() } } } }
 /// 改了名字的人，旧名字留着：故事和镜头里写的还是旧的，不留就会当成另一个人。现在是别人名字的，不留
 pub fn keep_names(was: &[Actor], d: &mut Doc) {
     let mut text: Option<String> = None;

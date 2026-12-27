@@ -54,6 +54,8 @@ addEventListener('popstate', () => { if (opened() && narrow() && !history.state?
 addEventListener('resize', () => { if (el && !opened()) shape(false); veil() })
 // 不宽不窄的屏幕上它浮在页面上，点旁边就收起
 addEventListener('pointerdown', (e) => { if (opened() && matchMedia('(min-width:861px) and (max-width:999px)').matches && !e.target.closest('.mate,dialog,#toast,.mate-btn,yy-pop')) toggle(false) })
+/** 打开它，把这句话放进输入框；发不发由他 */
+export function ask(text) { toggle(true); if (text && !input.value.trim()) { input.value = text; grow() } input.focus() }
 /** 首页那句话直接交给它 */
 export async function give(text) { toggle(true); await load(); if (chat?.entries.length && !chat.busy) await call('new'); text ? await send(text) : input.focus() }
 

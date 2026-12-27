@@ -203,10 +203,10 @@ pub fn pinned(s: &Sub) -> bool { s.start_ms >= 0 && s.end_ms > s.start_ms }
 /// 字幕按实际语音时长定起止；用户手动改过的以用户为准
 pub fn subs(d: &Doc) -> Vec<Sub> {
     let mut v: Vec<Sub> = d.lines.iter().filter(|l| !l.text.trim().is_empty() && !(l.actor_id == "narrator" && d.language.narrator == "off")).filter_map(|l| {
-        // 亲手改过起止的照他定的；只改过字的（起止是 -1），时间照旧跟着台词走，剪了片段也跟着动
-        let hand = d.audio.subs.iter().find(|s| s.line_id == l.id); if let Some(s) = hand.filter(|s| pinned(s)) { return Some(s.clone()) }
+        // 亲手改过起止的照他定的；只改过字的（起止是 -1），时间照旧跟着台词走，剪了片段也跟着动。字没有改过的（存成空的），一直用台词现在的那句
+        let hand = d.audio.subs.iter().find(|s| s.line_id == l.id); let text: String = hand.map(|x| x.text.trim()).filter(|x| !x.is_empty()).unwrap_or(l.text.trim()).into(); if let Some(s) = hand.filter(|s| pinned(s)) { return Some(Sub { text, ..s.clone() }) }
         let e = speech::estimate(d, l); let s = if d.timeline.is_empty() { l.start_ms } else { line_at(d, l)? };
-        Some(Sub { line_id: l.id.clone(), text: hand.map(|x| x.text.trim()).filter(|x| !x.is_empty()).unwrap_or(l.text.trim()).into(), start_ms: s, end_ms: s + e.ms.max(700) })
+        Some(Sub { line_id: l.id.clone(), text, start_ms: s, end_ms: s + e.ms.max(700) })
     }).collect();
     v.sort_by_key(|s| s.start_ms); v
 }
@@ -334,6 +334,9 @@ mod tests {
         d.timeline = vec![Clip { id: "c1".into(), end_ms: 10_000, out_ms: 10_000, asset: "ast_x".into(), ..Default::default() }]; d.audio.subs = vec![Sub { line_id: "D01".into(), text: "船，开了。".into(), start_ms: -1, end_ms: -1 }];
         let at = |d: &Doc| { let s = &subs(d)[0]; (s.text.clone(), s.start_ms) }; assert_eq!(at(&d), ("船，开了。".to_string(), 6000)); d.timeline[0].in_ms = 3000; assert_eq!(at(&d), ("船，开了。".to_string(), 3000));
         d.audio.subs[0] = Sub { line_id: "D01".into(), text: "船，开了。".into(), start_ms: 4000, end_ms: 5500 }; assert_eq!(at(&d), ("船，开了。".to_string(), 4000));
+        // 只挪过时间的：台词后来改了，字幕也是新的。以前挪时间会把当时的字一起存下，和改之前的台词一样的，不算改过
+        d.audio.subs[0].text.clear(); d.lines[0].text = "船早就开了。".into(); assert_eq!(at(&d), ("船早就开了。".to_string(), 4000)); assert!(srt(&d).contains("船早就开了"));
+        let mut was = d.clone(); was.audio.subs[0].text = "船早就开了。".into(); let mut now = was.clone(); now.lines[0].text = "船没有开。".into(); crate::doc::own_subs(&was, &mut now); assert_eq!(at(&now), ("船没有开。".to_string(), 4000)); was.audio.subs[0].text = "船，开了！".into(); let mut now = was.clone(); now.lines[0].text = "船没有开。".into(); crate::doc::own_subs(&was, &mut now); assert_eq!(at(&now).0, "船，开了！");
     }
     #[test] fn a_line_survives_a_small_trim() {
         let mut d = Doc::blank(); d.duration_ms = 10_000; let l = |id: &str, who: &str, a: i64, b: i64| Line { id: id.into(), actor_id: who.into(), text: "还能修好吗".into(), start_ms: a, end_ms: b, ..Default::default() }; d.lines = vec![l("D1", "C1", 2000, 5000), l("D2", "C1", 6000, 8000), l("N1", "narrator", 100, 900)];

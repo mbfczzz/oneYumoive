@@ -120,7 +120,7 @@ pub fn grade(old: &Doc, d: &mut Doc, made: bool) -> Result<(), String> {
     if !["", "entry", "plus", "master"].contains(&d.level.as_str()) { return Err("没有这一档。".into()) }
     if rank(&d.level) < rank(&old.level) { return Err("档位只能往上升。想用更简单的一档，请新建一部影片。".into()) }
     if d.level == "master" { d.level.clear() }
-    if d.ask.chars().count() > 4000 { return Err("提示词最多 4000 字。".into()) } if d.tails.len() > 12 { return Err("后缀最多选 12 个。".into()) }
+    if d.ask.chars().count() > 4000 { return Err("提示词最多 4000 字。".into()) } if d.tails.len() > 12 { return Err("拍法最多选 12 个。".into()) }
     if old.level == "entry" && d.level != "entry" {
         // 升上去以后照新一档的步骤走：还没拍过的，那一镜只是个空架子，拿掉重新排；拍过的留着，把提示词写进去。类型让他自己选
         let (text, tails) = (d.ask.trim().to_string(), d.tails.clone()); if d.timeline.is_empty() && !made && d.shots.iter().all(|s| s.still.is_empty() && !s.edited && !s.locked) { d.shots.clear() } else if let Some(s) = d.shots.first_mut() { if s.action.is_empty() { s.action = text } if s.picks.is_empty() { s.picks = tails } }
@@ -557,7 +557,7 @@ mod tests {
         let (r, _, _) = put(q.seq, json!({"level": "plus"})).unwrap(); assert_eq!((r.doc.level.as_str(), r.doc.shots.len(), r.doc.video_type.as_str(), r.doc.ask.as_str(), r.doc.last_step.as_str(), r.doc.duration_ms), ("plus", 0, "", "海边日出，海鸥飞过", "type", 20_000));
         assert!(format!("{:?}", put(r.seq, json!({"level": "entry"})).err().unwrap()).contains("只能往上升"));
         let (s, _, _) = put(r.seq, json!({"level": "master"})).unwrap(); assert_eq!(s.doc.level, ""); assert!(put(s.seq, json!({"level": "plus"})).is_err());
-        // 下过单、还没排进粗剪就升：那一镜也留着，选过的后缀跟过去；“画面”那一场改叫第 1 场
+        // 下过单、还没排进粗剪就升：那一镜也留着，选过的拍法跟过去；“画面”那一场改叫第 1 场
         let mut d = Doc::blank(); graded(&mut d, "entry", "海边日出，一只海鸥飞过").unwrap(); assert_eq!(d.title, "海边日出"); d.tails = vec![lexicon::pick("逆光")]; let old = d.clone(); d.level = "plus".into(); grade(&old, &mut d, true).unwrap(); assert_eq!((d.shots.len(), d.shots[0].action.as_str(), d.shots[0].picks.len(), d.scenes[0].title.as_str()), (1, "海边日出，一只海鸥飞过", 1, "第 1 场"));
         let mut d = old.clone(); d.level = "plus".into(); grade(&old, &mut d, false).unwrap(); assert!(d.shots.is_empty());
         // 停在“成片”那一页升档：回到选类型，不留在这一档没有的页上

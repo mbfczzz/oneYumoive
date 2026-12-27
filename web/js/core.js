@@ -64,6 +64,8 @@ export const nid = (list, p) => { for (;;) { const id = p + Math.random().toStri
 export const clone = (x) => JSON.parse(JSON.stringify(x))
 export const find = (l, id) => (l || []).find((x) => x.id === id)
 export const catName = (list, id) => find(G.cat.catalog[list], id)?.name || ''
+/** 这部片是哪一类：自定义的用他自己起的名字，还没起的给 none */
+export const kindName = (d, none = '') => (d.video_type === 'custom' ? (d.custom_type || '').trim() || none : catName('types', d.video_type))
 
 /** 提示放进浏览器的顶层，每来一条就重新抬到最上面，开着对话框也看得见 */
 /** 底下摆着胶片、台词轨、选项条的，提示停在它们上面：刚点过的那一格不盖住 */
@@ -432,7 +434,7 @@ export const unpin = () => { for (const done of [...pins.values()]) done(null) }
 
 // ---------- 两边改了同一处 ----------
 /** 一处叫什么：FIELD 是整部片的几栏，PART 是一条里面的几栏 */
-const FIELD = { level: '档位', ask: '提示词', tails: '后缀', film: '哪一次当成片', title: '片名', video_type: '影片类型', custom_type: '影片类型', medium: '呈现方式', mix: '混合方式', style_id: '画风', duration_ms: '片长', aspect: '画幅', one_take: '一镜到底', segmented: '分段', output: '先拿到什么', platform: '目标平台', resolution: '清晰度', checks: '要做到的', chat: '对话', facts: '已记下的内容', story: '故事主线', actors: '角色', props: '道具', scenes: '场次', shots: '镜头', lines: '台词', language: '语言和旁白', raw: '原文', parse: '原文核对', events: '动作', constraints: '时间要求', brief: '创作要求', prompts: '镜头提示词', model: '视频模型', timeline: '粗剪', audio: '声音', sheets: '交付物', prev: '上一集' }
+const FIELD = { level: '档位', ask: '提示词', tails: '拍法', film: '哪一次当成片', title: '片名', video_type: '影片类型', custom_type: '影片类型', medium: '呈现方式', mix: '混合方式', style_id: '画风', duration_ms: '片长', aspect: '画幅', one_take: '一镜到底', segmented: '分段', output: '先拿到什么', platform: '目标平台', resolution: '清晰度', checks: '要做到的', chat: '对话', facts: '已记下的内容', story: '故事主线', actors: '角色', props: '道具', scenes: '场次', shots: '镜头', lines: '台词', language: '语言和旁白', raw: '原文', parse: '原文核对', events: '动作', constraints: '时间要求', brief: '创作要求', prompts: '镜头提示词', model: '视频模型', timeline: '粗剪', audio: '声音', sheets: '交付物', prev: '上一集' }
 const PART = { title: '名称', name: '名称', label: '名称', text: '文字', value: '内容', desc: '描述', note: '说明', people: '人物', scene: '场景', fx: '音效', goal: '目标', obstacle: '阻碍', low: '低点', turn: '转折', moment: '最想拍好的瞬间', ending: '结局', ending_title: '结局名称', relation: '关系', features: '外形特征', photo: '参考照片', consent: '使用许可', role: '叙事身份', stance: '立场', traits: '性格', behavior: '性格怎么演', worry: '顾虑', history: '经历', bottom_line: '底线', ability: '能力与限制', looks: '造型', wear: '穿哪套', trial: '试画', position: '位置', distance: '远近', facing: '朝向', scale: '大小', weapon: '武器', weapon_follows: '武器跟随本人', fx_source: '特效从哪里来', fx_note: '特效说明', keep_injury: '保留受伤', owner: '由谁拿着', purpose: '作用', event: '发生的事', carry: '下一场接住', place: '场景', asset: '画面', more: '局部图', env: '天气和光线', picks: '动作和运镜', changes: '人物变化', knows: '谁知道了什么', before: '之前', after: '之后', who: '谁', actor_id: '说话人', actors: '出镜的人', action: '动作', camera: '运镜', light: '光线', sound: '声音', state_in: '开场衔接', state_out: '结束时的状态', still: '画面', acting: '表演', prompt: '自己写的提示词', locked: '锁定', edited: '亲手改过', lang: '语言', tone: '语气', speed: '语速', voice: '音色', audio: '声音', off: '画外音', default: '全片语言', dialect: '方言', narrator: '旁白', rates: '语速校准', status: '是否采用', result: '结果', effect: '效果', at_ms: '固定时刻', ms: '时间', duration_ms: '固定时长', est_ms: '预计几秒', must_keep: '必须保留', start_ms: '开始', end_ms: '结束', in_ms: '从', out_ms: '到', transition: '接法', overlap_ms: '重叠', lead_ms: '声音先入', source: '来源', duck: '说话时降低音乐', keep_fx: '保留环境声', music: '配乐', music_volume: '配乐音量', volume: '音量', sub_pos: '字幕位置', sub_check: '检查字幕', subs: '字幕', shot_id: '放在哪一镜', scene_id: '哪一场', by: '谁出招', to: '对谁', span: '从哪里到哪里', actor: '谁做的', target: '对谁', quote: '原话', kind: '哪一种' }
 const CODE = { speed: { slow: '慢速', natural: '自然', fast: '稍快' }, transition: { cut: '硬切', dissolve: '叠化' }, source: { orig: '保留原声', dub: '单独配音' }, sub_pos: { top: '顶部', bottom: '底部' }, narrator: { on: '加旁白', off: '不加旁白' }, output: { text: '只要镜头提示词', stills: '先看关键帧', video: '继续制作视频' }, status: { confirmed: '采用', rejected: '不采用', suggested: '还没定' }, scope: { all: '全片', from: '从这一场起', only: '只这一场' } }
 /** 存的是编号的几栏：换成它的名字 */
@@ -455,7 +457,7 @@ const where = (path) => {
   return out.filter(Boolean).join(' › ')
 }
 /** 网站自己记的几栏，不拿来问人：跟着手上这一份走 */
-const QUIET = /\/(origin|planned|hash|confirmed(_seq|_version)?|v|trial|from|raw_id|event_id|job_id|still_prev)$|^\/facts\/[^/]+\/source$|^\/timeline\/[^/]+\/prev$|^\/last_/
+const QUIET = /\/(origin|planned|hash|confirmed(_seq|_version)?|v|trial|from|raw_id|event_id|job_id|still_prev)$|^\/facts\/[^/]+\/source$|^\/timeline\/[^/]+\/prev$|^\/film(\/|$)|^\/last_/
 /** 几栏算一处的：一句的声音和它的时长、来历，一镜的画面和它确认过没有。选了哪一边，这几栏就都用那一边的，不会一半用这边、一半用那边。[在哪里, 拿哪一栏说话, 有哪几栏] */
 const SETS = [['lines/*', 'audio', 'audio audio_ms audio_for original_voice heard'], ['shots/*', 'still', 'still still_ok still_prev'], ['scenes/*/place', 'asset', 'name desc asset'], ['timeline/*', 'asset', 'asset prev in_ms out_ms start_ms end_ms job_id title'], ['brief', 'text', 'text edited hash confirmed_seq confirmed_version'], ['prompts', 'edited', 'edited hash confirmed']].map(([at, main, l]) => [RegExp(`^(/${at.replace(/\*/g, '[^/]+')}/)(${l.replace(/ /g, '|')})$`), main, l.split(' ')])
 /** 这一栏归哪一处。撞上的长短、时刻和片长一起问；一边把整场删了的，里面撞上的镜头和台词都归这一场。docs 是两边的稿子 */

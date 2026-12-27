@@ -88,7 +88,7 @@ export async function drawBatch(title, groups, hint) {
 
 // ---------- 单镜试拍 ----------
 /** 模型一次带不下的参考图、还没有图的首帧：下单前说清楚 */
-export const leftOut = (q) => { const l = [...new Set(q.segments.flatMap((s) => s.left || []))]; return l.length > 0 && banner(h('span', {}, h('b', {}, `有 ${l.length} 张参考图这次没带上：`), `${l.join('；')}。`, l.some((x) => /^首帧/.test(x)) ? '先画好那一镜的分镜图，开头才接得上。' : '超过了这个模型一次能收的张数，这几样只按文字来拍。想都带上，可以分段生成，或换一个能多收几张的模型。')) }
+export const leftOut = (q) => { const l = [...new Set(q.segments.flatMap((s) => s.left || []))]; return l.length > 0 && banner(h('span', {}, h('b', {}, `有 ${l.length} 张参考图这次没带上：`), `${l.join('；')}。`, l.some((x) => /^首帧/.test(x)) ? '先画好那一镜的分镜图，开头才接得上。' : `超过了这个模型一次能收的张数，这几样只按文字来拍。想都带上，${G.p?.doc.level === 'entry' ? '换' : '可以分段生成，或换'}一个能多收几张的模型。`)) }
 /** 同一镜用几个模型各拍一次，比完再决定整片用哪个 */
 export async function trial(models, tier) {
   const d = D(), s = { shot: d.shots.find((x) => x.still)?.id || d.shots[0].id, on: models.filter((m) => m.usable && m.id !== 'preview').slice(0, 2).map((m) => m.id) }, list = models.filter((m) => m.usable && m.id !== 'preview')

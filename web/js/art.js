@@ -137,6 +137,8 @@ export const kvi = (ic, c, k, v) => h('div', { class: 'kvi', style: `--c:${GEL[c
 /** 一张票：片名、要用多少点、怎么算的、还剩多少；副券上是规格 */
 export const tix = (title, points, calc, foot, cells) => h('div', { class: 'price tkt' }, h('div', { class: 'l' }, h('small', {}, title), h('p', {}, h('b', {}, String(points)), '点', calc && h('i', {}, calc)), h('small', {}, foot)), h('div', { class: 'r' }, cells.filter(Boolean).map((x) => h('span', {}, x)), h('i', { class: 'code', 'aria-hidden': 'true' })))
 export const rest = (have, use, did = '拍') => (have < use ? `现在有 ${have} 点，还差 ${use - have} 点` : `现在有 ${have} 点，${did}完还剩 ${have - use} 点`)
+/** 表单里的一行：左边一枚带颜色的图标，右边是名目和要填的，字写在线上。外面那层加上 fine */
+export const fi = (ic, c, e) => h('div', { class: 'fi', style: `--c:${GEL[c]}` }, h('i', { 'aria-hidden': 'true' }, icon(ic, 17)), e)
 /** 一格开关：图标、名字、一句说明 */
 export const keepit = (ic, t, x, on, f) => h('button', { type: 'button', class: `keepit${on ? ' on' : ''}`, 'aria-pressed': String(!!on), onclick: act(() => f(!on)) }, icon(ic, 20), h('span', {}, t, x && h('small', {}, x)))
 
@@ -145,6 +147,8 @@ export const keepit = (ic, t, x, on, f) => h('button', { type: 'button', class: 
 const PLACE = ['scene-dock', 'scene-camera', 'scene-bridge', 'scene-seacity', 'scene-station'], ALIAS = { 'fight.deflect.side': 'fight.deflect.1' }
 export const termPic = (t) => {
   if (!t || t.custom || t.v > 1) return ''; const id = ALIAS[t.id] || t.id, [g, c, n] = id.split('.'); if (!n || g === 'own') return ''
+  // 入门级的拍法：动作、打斗的在 img/term；景别、光线、节奏用取景器里那几张大图；运镜、调色是取景器里演出来的，没有图，用图标
+  if (g === 'tail' && !['action', 'fight'].includes(c)) return ['shot', 'light', 'pace'].includes(c) ? thumb(`lib:tail-${c}-${n}`) : ''
   return g === 'env' && c === 'place' ? thumb(`lib:${PLACE[n - 1]}`) : `/img/term/${id}.webp?v=3`
 }
 export const termOf = (id) => G.cat?.terms.find((t) => t.id === id)

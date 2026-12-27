@@ -46,7 +46,7 @@ pub struct Len { pub at: Range<usize>, /** 说了时长、听不准是多少的�
 /// 一段话里说到的时长。“十分感人”“三分糖”“4S 店”“iPhone 5s”“第 3 秒”“30 秒后”都不是
 pub fn lengths(t: &str) -> Vec<Len> {
     re!(LEN, r"(\d+(?:\.\d+)?|[零一二两三四五六七八九十百半几]+)(?:\s*(?:到|至|-|–|—|~|～)\s*(?:\d+(?:\.\d+)?|[零一二两三四五六七八九十百]+))?\s*(个半小时|个?小时|分钟|分半钟?|分|秒钟|秒|min(?:ute)?s?\b|sec(?:ond)?s?\b|s\b|S\b|s|S)(?:\s*(\d+|[零一二两三四五六七八九十]+)\s*秒钟?|\s*(\d+)(?:[，。；、\s的]|$)|(半)钟?)?");
-    re!(LEAD, r"(?:(?:不超过|不要超过|别超过|不能超过|控制在|不多于|少于|小于|最多|最长|至多|大概|大约|大致|约|差不多|总共|一共|全长|总长|总时长|时长|片长|长度|时间|长|为|是|在|[：:])\s*)+$"); re!(TAIL, r"^\s*(?:钟)?(?:以内|之内|左右|上下|内|以下)?"); re!(FILM, r"^\s*的?\s*(?:竖|横|方|短|视|微|影|片|广|带|口|宣|纪|动|故|剧|MV|vlog|Vlog|左右|以内|之内|内)");
+    re!(LEAD, r"(?:(?:不超过|不要超过|别超过|不能超过|控制在|不多于|少于|小于|最多|最长|至多|大概|大约|大致|约|差不多|总共|一共|共|全长|总长|总时长|时长|片长|长度|时间|长|为|是|在|[：:])\s*)+$"); re!(TAIL, r"^\s*(?:钟)?(?:以内|之内|左右|上下|内|以下)?"); re!(FILM, r"^\s*的?\s*(?:竖|横|方|短|视|微|影|片|广|带|口|宣|纪|动|故|剧|MV|vlog|Vlog|左右|以内|之内|内)");
     let mut v: Vec<Len> = vec![]; for c in LEN.captures_iter(t) {
         let g = c.get(0).unwrap(); let unit = &c[2]; let end = c.get(4).map_or(g.end(), |x| x.end()); let (before, after) = (t[..g.start()].trim_end(), &t[end..]); let latin = unit.starts_with(['s', 'S', 'm']); let more = c.get(3).or(c.get(4)).is_some() || c.get(5).is_some();
         if ends(before, &["第", "每", "每隔", "前", "最后", "头", "后", "隔", "等了", "过了", "倒数", "满分", "得", "得了", "打", "打了", "考", "考了", "扣", "扣了"]) || c[1].starts_with('半') && unit.starts_with('个') { continue }
@@ -273,13 +273,21 @@ fn sell(p: &str) -> Option<(String, &'static str)> {
     let deal = ["卖", "带货", "推广", "种草", "安利"].contains(&verb); let x = if deal { x.strip_prefix("一个").or_else(|| x.strip_prefix("这个")).or_else(|| x.strip_prefix("一种")).filter(|r| size(r) >= 2).map(String::from).unwrap_or(x) } else { x }; let core = x.rsplit('的').next().unwrap_or(&x).to_string(); if !deal && (has(&core, &["人", "故事", "家乡", "城市", "学校", "公司", "村", "文化", "历史", "风景", "景点", "自己", "生活", "过程", "方法", "技巧", "作品", "舞", "才艺", "成长", "怎么", "如何", "为什么"]) || c.get(2).is_none() && !GOODS.iter().any(|g| core.contains(g))) { return None }
     let own = c[3].trim_end_matches('的'); let x = if !own.is_empty() && !c[3].ends_with('的') { format!("{own}{x}") } else if own.is_empty() { x } else if ["新出", "新上", "最新", "刚出"].iter().any(|w| own.ends_with(w)) { x } else { format!("{own}的{x}") }; Some((x, if deal || verb == "推荐" { "commerce" } else { "product" }))
 }
-/// 有人用空格代替逗号：“3D 国漫风格 45秒 少年在崖边练剑”。单独成词的要求拆出来；数字和单位之间的空格先去掉
+/// 有人用空格代替逗号：“3D 国漫风格 45秒 少年在崖边练剑”。单独成词的要求拆出来；数字和单位之间的空格不算隔开。
+/// “红灯还有 8 秒，她冲了出去”是故事里的话，空格只是排版留的，不拆：挨着别的要求、跟在“短片”后面的几秒才算片长；前面还在讲故事的，只认一开头和最末尾说的那种
 fn spaced(t: &str) -> String {
-    re!(UNIT, r"(\d|[23][dD])[ \t]+(秒|分|s\b|S\b|国漫|卡通|动画)"); let hanc = |c: Option<char>| c.is_some_and(han); let set = |w: &str| w.chars().any(|c| c.is_alphanumeric()) && eat(w).is_some_and(|e| !e.ks.is_empty());
-    UNIT.replace_all(t, "$1$2").split_inclusive(['，', '。', '；', '！', '？', ',', ';', '!', '?', '\n']).map(|p| {
-        let p = &match p.rfind(veiled).map(|i| p.split_at(i + 3)) { Some((a, b)) if set(b.trim_end_matches(['，', '。', '；', '！', '？', ',', ';', '!', '?', '\n'])) => format!("{a}，{b}"), _ => p.to_string() }[..]; let body = p.trim_end_matches(['，', '。', '；', '！', '？', ',', ';', '!', '?', '\n']); let end = &p[body.len()..]; let l: Vec<&str> = body.split_whitespace().collect(); if l.len() < 2 { return p.to_string() }
-        let good = |i: usize| set(l[i]) && !(i > 0 && l[i - 1].ends_with(|c: char| c.is_ascii_alphabetic()) && l[i].starts_with(|c: char| c.is_ascii_digit()) && l[i].len() < 4) && !(i + 1 < l.len() && l[i + 1].starts_with('的')); if shell(body, true).is_some_and(|s| !s.ks.is_empty()) || eat(body).is_some_and(|e| !e.ks.is_empty()) { return p.to_string() }
-        let mut o = l[0].to_string(); for i in 1..l.len() { let glue = hanc(l[i - 1].chars().last()) && hanc(l[i].chars().next()) && !l[i].starts_with('的'); o.push(if good(i - 1) || good(i) || glue { '，' } else { ' ' }); o += l[i] } o + end }).collect()
+    re!(UNIT, r"([23][dD])[ \t]+(国漫|卡通|动画)"); re!(NUM, r"(\d)[ \t]+(秒|分|s\b|S\b)"); re!(MIN, r"(分钟?|小时)[ \t]+(\d)"); re!(DUR, r"^\d+(?:\.\d+)?\x{1}?(?:秒|分|[sS]\b|min)");
+    re!(TOLD, r"(?:[了过着停等约近隔每前后第共差剩到]|持续|大概|整整|足足|长达|至少|最多|超过|只有|还有|剩下|过去|倒计时|倒数|慢动作|定格|沉默|静止|憋气|坚持|用时|耗时|历时)$"); re!(FILM, r"(?:短片|视频|微电影|影片|片子|纪录片|短剧|广告|宣传片|预告片|动画|口播|剧情|故事|[Vv]log|VLOG|MV)$");
+    const STOPS: [char; 11] = ['，', '。', '；', '！', '？', ',', ';', '!', '?', '\n', '\r']; let hanc = |c: Option<char>| c.is_some_and(han); let solid = |w: &str| w.replace('\u{1}', ""); let set = |w: &str| w.chars().any(|c| c.is_alphanumeric()) && eat(&solid(w)).is_some_and(|e| !e.ks.is_empty());
+    let t = MIN.replace_all(&NUM.replace_all(&UNIT.replace_all(t, "$1$2"), "$1\u{1}$2"), "$1\u{1}$2").into_owned(); let parts: Vec<&str> = t.split_inclusive(STOPS).collect(); let full = |p: &&str| p.chars().any(|c| c.is_alphanumeric()); let (first, last) = (parts.iter().position(full), parts.iter().rposition(full));
+    parts.iter().enumerate().map(|(k, p)| {
+        let p = &match p.rfind(veiled).map(|i| p.split_at(i + 3)) { Some((a, b)) if set(b.trim_end_matches(STOPS)) => format!("{a}，{b}"), _ => p.to_string() }[..]; let body = p.trim_end_matches(STOPS); let end = &p[body.len()..]; let l: Vec<&str> = body.split_whitespace().collect(); if l.len() < 2 { return p.to_string() }
+        if shell(&solid(body), true).is_some_and(|s| !s.ks.is_empty()) || eat(&solid(body)).is_some_and(|e| !e.ks.is_empty()) { return p.to_string() }
+        let long = |i: usize| { let secs = l[i].split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse::<i64>().ok()).unwrap_or(0) * if l[i].contains('分') { 60 } else { 1 };
+            if i > 0 && (set(l[i - 1]) || FILM.is_match(l[i - 1])) || l.get(i + 1).is_some_and(|x| set(x)) { return true } if i == 0 { return Some(k) == first } if TOLD.is_match(l[i - 1]) { return false }
+            if Some(k) == last { secs >= 10 } else { Some(k) == first && secs >= 15 && !l[i - 1].contains(['他', '她', '它', '我', '你']) } };
+        let good = |i: usize| set(l[i]) && (!DUR.is_match(l[i]) || long(i)) && !(i > 0 && l[i - 1].ends_with(|c: char| c.is_ascii_alphabetic()) && l[i].starts_with(|c: char| c.is_ascii_digit()) && solid(l[i]).len() < 4) && !(i + 1 < l.len() && l[i + 1].starts_with('的'));
+        let mut o = l[0].to_string(); for i in 1..l.len() { let glue = hanc(l[i - 1].chars().last()) && hanc(l[i].chars().next()) && !l[i].starts_with('的'); o.push(if good(i - 1) || good(i) || glue { '，' } else { ' ' }); o += l[i] } o + end }).collect::<String>().replace('\u{1}', " ")
 }
 /// 片名写在书名号里：开头单独一个《归途》，或者“叫《归途》的短片”“短片《归途》”
 fn named(t: &str) -> (String, String) {
@@ -426,6 +434,12 @@ mod tests {
     #[test]
     fn what_the_film_is_called() {
         for (t, want) in [("镜头1：5秒后，老周推开店门。镜头2：女孩抱着相机跑进来。镜头3：两人隔着柜台对视。", "老周推开店门"), ("第二天，女孩来取相机，老周把修好的相机递给她", "女孩来取相机"), ("三年后，她回到了那座小城", "她回到了那座小城"), ("小满在旧书店里说：“还记得我吗？那年夏天，我在这里躲雨。”", "小满在旧书店里"), ("小满在旧书店里大声问店主：“还记得我吗？”", "小满在旧书店里大声问店主"), ("他对她说：“走吧。”", "他对她说"), ("老人笑着说：“好。”", "老人笑着说"), ("一个女孩在便利店门口躲雨，等到了一把伞", "一个女孩在便利店门口躲雨"), ("一支讲外婆的短片，30秒", "外婆"), ("陈阿婆在巷口卖了三十年豆花，每天凌晨三点起来", "陈阿婆在巷口卖了三十年豆花"), ("科幻短片，2088年，人类第一次收到外星信号", "人类第一次收到外星信号"), ("20秒的打斗分镜，带时间轴。角色A持双刀，角色B赤手空拳。", "角色A对战角色B")] { assert_eq!(title(&read(t)), want, "{t}") }
+    }
+    /// “2 秒”前面按排版留了空格：是一句话里的，一个字不动，也不当成片长；用空格代替逗号的设置照样听得出来
+    #[test]
+    fn a_space_before_a_number_is_not_a_comma() {
+        for t in ["第 8 秒黑衣人从屋顶跳下，持续 2 秒。两人交手。", "身后的雷声响了 2 秒。他停下来，喘了 3 秒气。", "他盯着门看了整整 10 秒，没有动。", "灯灭了大约 5 秒。屋里一点声音也没有。", "红灯还有 8 秒，她已经冲了出去。", "倒计时 10 秒，全场安静下来。", "比赛只剩 6 秒，他投出最后一球。", "他看了一眼表，还差 30 秒，火车就要进站。", "他站了 1 分 20 秒，没有人说话。", "枪声过去 7 秒，她才睁开眼。", "他在雨里站了 20 秒。", "他推开门，屋里的灯闪 3 秒，灭了。"] { let w = read(t); assert_eq!((w.rest.trim_end_matches('。'), w.ms), (t.trim_end_matches('。'), 0), "{t}") }
+        for (t, ms, rest) in [("少年在崖边练剑 45 秒", 45_000, "少年在崖边练剑"), ("3D 国漫风格 45 秒 少年在崖边练剑", 45_000, "少年在崖边练剑"), ("拍一个 30 秒 竖屏 林晚在咖啡店等人", 30_000, "林晚在咖啡店等人"), ("60 秒 林晚在咖啡店等人", 60_000, "林晚在咖啡店等人"), ("全片共 30 秒，竖屏。林晚在咖啡店等人", 30_000, "林晚在咖啡店等人"), ("林晚推开旧书店的门，抬头看见他，愣住了 30 秒 竖屏", 30_000, "林晚推开旧书店的门，抬头看见他，愣住了")] { let w = read(t); assert_eq!((w.rest.as_str(), w.ms), (rest, ms), "{t}") }
     }
     #[test]
     fn how_long_is_it() {
