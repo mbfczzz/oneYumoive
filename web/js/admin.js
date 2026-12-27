@@ -1,7 +1,11 @@
 // 管理后台：概览、用户、生成记录、点数流水、日志。词库也归在这一栏里，页面本身在 main.js
-import { G, h, api, get, post, toast, modal, confirm, btn, link, badge, kv, chips, select, check, field, act, loading, icon } from './core.js'
+import { G, h, api, get, post, toast, modal, confirm, btn, link, badge, kv, chips, select, check, field, act, loading, icon, bytes } from './core.js'
 import { copy as toClip } from './create.js'
-const NAV = [['overview', '概览'], ['users', '用户'], ['records', '生成记录'], ['models', '模型'], ['points', '点数流水'], ['logs', '日志'], ['lexicon', '词库']]
+import { GEL, topper, stat, ava, ktag, coin, hd, prop } from './art.js'
+/** 每一页：名字、颜色、图标、页头上的实物 */
+const NAV = [['overview', '概览', 'blue', 'chart', 'sheet'], ['users', '用户', 'red', 'users', 'rack'], ['records', '生成记录', 'teal', 'film', 'cabinet'], ['models', '模型', 'violet', 'lens', 'camera'], ['points', '点数流水', 'amber', 'coins', 'tokens'], ['logs', '日志', 'sand', 'page', 'paste'], ['lexicon', '词库', 'orange', 'marks', 'marks']]
+/** 后台一页的页头 */
+export const cover = (k, ...ops) => { const [, n, c, ic, p] = NAV.find((x) => x[0] === k); return topper(c, ic, n, p, '', ...ops) }
 /** main.js 给的：外框、菜单、改名和改密码的弹窗、重画本页 */
 let M = {}
 export const setup = (m) => (M = m)
@@ -26,16 +30,14 @@ async function each(l, f, done) {
 }
 export const knows = (p) => p.length === 1 || (p.length === 2 && NAV.some(([k]) => k === p[1] && k !== 'lexicon')) || (p.length === 3 && p[1] === 'users')
 /** 后台页面的外框：左边一列分页，右边是内容 */
-export const desk = (at, body) => { const e = h('div', { class: 'desk' }, h('nav', { class: 'desk-nav', 'aria-label': '管理后台' }, h('b', { 'aria-hidden': 'true' }, '管理后台'), NAV.map(([k, n]) => h('a', { href: k === 'lexicon' ? '#/lexicon' : `#/admin/${k}`, 'aria-current': k === at ? 'page' : null }, n))), h('div', { class: 'desk-body' }, body)); requestAnimationFrame(() => { const n = e.firstChild, a = n.querySelector('[aria-current]'); if (a) n.scrollLeft = a.offsetLeft - (n.clientWidth - a.offsetWidth) / 2 }); return e }
+export const desk = (at, body) => { const me = NAV.find(([k]) => k === at) || NAV[0], e = h('div', { class: 'desk gel', style: `--gel:${GEL[me[2]]};--pic:url(${prop(me[4])})` }, h('nav', { class: 'desk-nav', 'aria-label': '管理后台' }, h('b', { 'aria-hidden': 'true' }, '管理后台'), NAV.map(([k, n, c, ic]) => h('a', { href: k === 'lexicon' ? '#/lexicon' : `#/admin/${k}`, style: `--c:${GEL[c]}`, 'aria-current': k === at ? 'page' : null }, h('i', { 'aria-hidden': 'true' }, icon(ic, 16)), n))), h('div', { class: 'desk-body' }, body)); requestAnimationFrame(() => { const n = e.firstChild, a = n.querySelector('[aria-current]'); if (a) n.scrollLeft = a.offsetLeft - (n.clientWidth - a.offsetWidth) / 2 }); return e }
 
 const num = (n) => Number(n || 0).toLocaleString()
 const tz = () => new Date().getTimezoneOffset()
-const size = (b) => (b >= 1 << 30 ? `${(b / 2 ** 30).toFixed(1)} GB` : b >= 1 << 20 ? `${Math.round(b / 2 ** 20)} MB` : b ? `${Math.max(1, Math.round(b / 1024))} KB` : '0')
 const pad = (n) => String(n).padStart(2, '0')
 const clock = (t, s) => { const d = new Date(t), y = d.getFullYear() === new Date().getFullYear() ? '' : `${d.getFullYear()}-`; return `${y}${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}${s ? ':' + pad(d.getSeconds()) : ''}` }
 const ago = (t) => { if (!t) return '还没来过'; const m = (Date.now() - t) / 60000; return m < 6 ? '刚刚' : m < 60 ? `${Math.floor(m)} 分钟前` : m < 1440 ? `${Math.floor(m / 60)} 小时前` : m < 43200 ? `${Math.floor(m / 1440)} 天前` : new Date(t).toLocaleDateString('zh-CN') }
 const took = (r) => { const s = Math.round((r.updated - r.at) / 1000); return r.status === 'running' || r.kind === 'export' || s < 1 ? '' : s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${s % 60} 秒` }
-const head = (t, ...x) => h('div', { class: 'head' }, h('h1', {}, t), x)
 const state = (s, t) => h('span', { class: `st-${s}` }, h('i', { 'aria-hidden': 'true' }), t)
 const STAGE = { queued: '排队中', submitting: '正在提交', running: '生成中', unknown: '正在核对', done: '完成', failed: '失败', cancelled: '已取消' }
 const nobody = (r) => r.name || (/^s_/.test(r.kind) ? '工作室' : '已删除的用户')
@@ -60,7 +62,7 @@ function browse(key, title, path, { filters, columns, open, sum, empty, live, hi
   }
   const filtered = () => Object.entries(f).some(([k, v]) => k !== 'page' && v), set = (k) => (v) => { f[k] = v; f.page = 1; load() }; let wait = 0
   const find = h('input', { type: 'search', placeholder: hint, 'aria-label': `搜索${title}`, value: f.q || '', oninput: (e) => { clearTimeout(wait); wait = setTimeout(() => set('q')(e.target.value.trim()), 300) } })
-  load(); return [head(title, total, save), h('div', { class: 'sift' }, find, filters(f, set)), box]
+  load(); return [cover(key, total, save), h('div', { class: 'sift' }, find, filters(f, set)), box]
 }
 /** 用户筛选的选项。名单取不到也不耽误看记录；筛着的人已经删掉时，也照样列着他 */
 const people = async (key) => { const l = await get('/users').catch((e) => { if (e.status === 401) throw e; return [] }), id = F[key]?.user; return [['', '所有用户'], ...l.map((u) => [u.id, u.name]), ...(id && !l.some((u) => u.id === id) ? [[id, l.length ? '已删除的用户' : '选中的用户']] : [])] }
@@ -71,20 +73,19 @@ function chart(v) {
   const max = Math.max(4, ...v.chart.map((d) => d.done + d.failed)), step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 5000, 10000].find((s) => max / s <= 4) || Math.ceil(max / 4), top = Math.ceil(max / step) * step, day = (t) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}` }
   const tip = h('div', { class: 'bars-tip', hidden: true }), each = v.days > 7 ? 5 : 1
   const show = (d, e) => { const b = e.currentTarget; tip.hidden = false; tip.replaceChildren(h('b', {}, day(d.at)), h('span', {}, `做成 ${num(d.done)}`), h('span', {}, `失败 ${num(d.failed)}`), h('span', {}, `用掉 ${num(d.points)} 点`)); const x = b.offsetLeft, side = x - tip.offsetWidth - 8; tip.style.left = `${side >= 0 ? side : x + b.offsetWidth + 8}px` }
-  return h('figure', { class: 'bars' }, h('figcaption', {}, h('b', {}, '每天的生成量'), h('span', {}, h('i', {}), '做成'), h('span', {}, h('i', { class: 'x' }), '失败')),
+  return h('figure', { class: 'bars' }, h('figcaption', {}, hd('每天的生成量', 'bars'), h('span', {}, h('i', {}), '做成'), h('span', {}, h('i', { class: 'x' }), '失败')),
     h('div', { class: 'bars-in' }, h('div', { class: 'bars-y', 'aria-hidden': 'true' }, Array.from({ length: top / step + 1 }, (_, i) => h('span', { style: `bottom:${(i * step / top) * 100}%` }, num(i * step)))),
       h('div', { class: 'bars-x' }, v.chart.map((d, i) => h('div', { class: 'day', tabindex: '0', role: 'img', 'aria-label': `${day(d.at)}，做成 ${d.done}，失败 ${d.failed}，用掉 ${d.points} 点`, onpointerenter: (e) => show(d, e), onfocus: (e) => show(d, e), onpointerleave: () => (tip.hidden = true), onblur: () => (tip.hidden = true) }, h('div', {}, d.failed > 0 && h('i', { class: 'x', style: `height:${(d.failed / top) * 100}%` }), d.done > 0 && h('i', { style: `height:${(d.done / top) * 100}%` })), h('small', { 'aria-hidden': 'true' }, (v.chart.length - 1 - i) % each === 0 ? day(d.at) : ''))), tip)))
 }
 async function overview(ok) {
   const days = mind('overview').days || '7', v = await get(`/admin/overview?${query({ days })}`); if (!ok()) return
   const all = v.done + v.failed, rate = all ? `${Math.round((v.done / all) * 1000) / 10}%` : '还没有', to = (page, f) => () => go(page, f)
-  const stat = (t, n, sub, go) => h(go ? 'button' : 'div', { class: 'stat', type: go ? 'button' : null, onclick: go || null }, h('span', {}, t), h('strong', {}, n), h('small', {}, sub))
-  return [head('概览', chips([['7', '最近 7 天'], ['30', '最近 30 天']], days, (x) => { mind('overview', { days: x }); M.again() })),
-    h('div', { class: 'stats' }, stat('用户', num(v.users), `新来 ${num(v.new_users)}，活跃 ${num(v.active)}`, to('users', {})), stat('生成', num(all), v.running ? `${num(v.running)} 条正在进行` : '现在没有在生成的', to('records', { days })), stat('成功率', rate, `失败 ${num(v.failed)} 条`, to('records', { days, status: 'failed' })), stat('用掉的点数', num(v.spent), '已扣除退回的', to('points', { days, dir: 'out' }))),
+  return [cover('overview', chips([['7', '最近 7 天'], ['30', '最近 30 天']], days, (x) => { mind('overview', { days: x }); M.again() })),
+    h('div', { class: 'stats3' }, stat('users', 'red', '用户', num(v.users), `新来 ${num(v.new_users)}，活跃 ${num(v.active)}`, to('users', {})), stat('film', 'blue', '生成', num(all), v.running ? `${num(v.running)} 条正在进行` : '现在没有在生成的', to('records', { days })), stat('check', 'green', '成功率', rate, `失败 ${num(v.failed)} 条`, to('records', { days, status: 'failed' }), all ? v.done / all : 0), stat('coins', 'amber', '用掉的点数', num(v.spent), '已扣除退回的', to('points', { days, dir: 'out' }))),
     h('section', { class: 'card' }, chart(v)),
-    h('div', { class: 'g2' }, h('section', { class: 'card' }, h('h2', {}, '最近失败'), v.fails.length ? h('div', { class: 'mini' }, v.fails.map((x) => h('button', { type: 'button', onclick: act(() => detail(x.id, M.again)) }, h('b', {}, x.title || x.kind), h('span', {}, x.error || '没有给出原因'), h('small', {}, `${x.name}，${x.kind}，${clock(x.at)}`)))) : h('p', { class: 'dim' }, '这段时间没有失败的生成。')),
-      h('section', { class: 'card' }, h('h2', {}, '用得最多'), v.top.length ? h('div', { class: 'rank' }, v.top.map((x) => h('div', {}, x.user ? h('a', { href: `#/admin/users/${x.user}` }, x.name) : h('span', {}, x.name), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${(x.n / v.top[0].n) * 100}%` })), h('b', {}, `${num(x.n)} 次`), h('small', {}, `${num(x.points)} 点`)))) : h('p', { class: 'dim' }, '这段时间还没有人生成。'))),
-    h('section', { class: 'card' }, h('h2', {}, '系统状态'), h('div', { class: 'sys' }, kv('中转站', v.relay ? '已接入' : h('a', { class: 'link', href: '#/settings' }, '还没接入，去设置')), kv('工作室引擎', v.engine ? '正常' : '没有启动', v.engine ? '' : 'red'), kv('磁盘剩余', `${size(v.free)} / ${size(v.size)}`, v.size && v.free / v.size < 0.1 ? 'red' : ''), kv('今天的报错', v.errors ? h('button', { class: 'link', type: 'button', onclick: to('logs', { level: 'error', days: '1' }) }, `${num(v.errors)} 条，去看看`) : '没有'), kv('今天登录失败', v.bad_logins ? h('button', { class: 'link', type: 'button', onclick: to('logs', { kind: 'login', level: 'warn', days: '1' }) }, `${num(v.bad_logins)} 次，去看看`) : '没有'), kv('影片总数', num(v.films))))]
+    h('div', { class: 'g2' }, h('section', { class: 'card' }, hd('最近失败', 'flag'), v.fails.length ? h('div', { class: 'mini' }, v.fails.map((x) => h('button', { type: 'button', onclick: act(() => detail(x.id, M.again)) }, h('b', {}, x.title || x.kind), h('span', {}, x.error || '没有给出原因'), h('small', {}, `${x.name}，${x.kind}，${clock(x.at)}`)))) : h('p', { class: 'dim' }, '这段时间没有失败的生成。')),
+      h('section', { class: 'card' }, hd('用得最多', 'star'), v.top.length ? h('div', { class: 'rank' }, v.top.map((x) => h('div', {}, x.user ? h('a', { href: `#/admin/users/${x.user}` }, ava(x.name), x.name) : h('span', {}, ava(x.name), x.name), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${(x.n / v.top[0].n) * 100}%` })), h('b', {}, `${num(x.n)} 次`), h('small', {}, `${num(x.points)} 点`)))) : h('p', { class: 'dim' }, '这段时间还没有人生成。'))),
+    h('section', { class: 'card' }, hd('系统状态', 'gear'), h('div', { class: 'sys' }, kv('中转站', v.relay ? '已接入' : h('a', { class: 'link', href: '#/settings' }, '还没接入，去设置')), kv('工作室引擎', v.engine ? '正常' : '没有启动', v.engine ? '' : 'red'), kv('磁盘剩余', `${bytes(v.free)} / ${bytes(v.size)}`, v.size && v.free / v.size < 0.1 ? 'red' : ''), kv('今天的报错', v.errors ? h('button', { class: 'link', type: 'button', onclick: to('logs', { level: 'error', days: '1' }) }, `${num(v.errors)} 条，去看看`) : '没有'), kv('今天登录失败', v.bad_logins ? h('button', { class: 'link', type: 'button', onclick: to('logs', { kind: 'login', level: 'warn', days: '1' }) }, `${num(v.bad_logins)} 次，去看看`) : '没有'), kv('影片总数', num(v.films))))]
 }
 
 // ---------- 用户 ----------
@@ -121,31 +122,36 @@ async function users(ok) {
     const tick = (label, yes, go) => h('input', { type: 'checkbox', 'aria-label': label, checked: yes, onchange: (e) => { go(e.target.checked); draw() } }), wide = f.q || f.role || f.off
     n.textContent = v.length === l.length ? `共 ${num(l.length)} 人` : `${num(v.length)} / ${num(l.length)} 人`
     keep(() => box, () => box.replaceChildren(v.length ? table([{ t: tick('全选', v.every((u) => on.has(u.id)), (y) => v.forEach((u) => (y ? on.add(u.id) : on.delete(u.id)))), c: 'pickbox', f: (u) => tick(`选中 ${u.name}`, on.has(u.id), (y) => (y ? on.add(u.id) : on.delete(u.id))) },
-      { t: '用户', c: 'who', f: (u) => [h('a', { href: `#/admin/users/${u.id}` }, u.name), tags(u)] }, { t: '点数', c: 'n', f: (u) => num(u.points) }, { t: '用掉', c: 'n', f: (u) => num(u.used) }, { t: '影片', c: 'n', f: (u) => num(u.films) }, { t: '占用空间', c: 'n', f: (u) => size(u.bytes) }, { t: '上次来', c: 'lab nw', f: (u) => ago(u.seen) }, { t: '加入时间', c: 'opt nw', f: (u) => new Date(u.created).toLocaleDateString('zh-CN') }, { t: '', c: 'more', f: (u) => M.menu(actions(u), u.name) }], v, (u) => (location.hash = `#/admin/users/${u.id}`)) : h('div', { class: 'none' }, h('p', {}, '没有符合条件的用户。'), wide && btn('清除筛选', () => { mind('users', { sort: f.sort }); M.again() }, 's'))))
+      { t: '用户', c: 'who', f: (u) => h('div', { class: 'whoc' }, ava(u.name), h('a', { href: `#/admin/users/${u.id}` }, u.name), tags(u)) }, { t: '点数', c: 'n', f: (u) => num(u.points) }, { t: '用掉', c: 'n', f: (u) => num(u.used) }, { t: '影片', c: 'n', f: (u) => num(u.films) }, { t: '占用空间', c: 'n', f: (u) => bytes(u.bytes) }, { t: '上次来', c: 'lab nw', f: (u) => ago(u.seen) }, { t: '加入时间', c: 'opt nw', f: (u) => new Date(u.created).toLocaleDateString('zh-CN') }, { t: '', c: 'more', f: (u) => M.menu(actions(u), u.name) }], v, (u) => (location.hash = `#/admin/users/${u.id}`)) : h('div', { class: 'none' }, h('p', {}, '没有符合条件的用户。'), wide && btn('清除筛选', () => { mind('users', { sort: f.sort }); M.again() }, 's'))))
     const p = l.filter((u) => on.has(u.id)), can = (off) => p.some((u) => u.id !== G.me.id && u.off !== off); bar.hidden = !p.length
     keep(() => bar, () => bar.replaceChildren(...[h('span', {}, `选中 ${p.length} 人`), btn('调整点数', () => grant(p), 's'), can(true) && btn('停用', flip(true), 's'), can(false) && btn('恢复使用', flip(false), 's'), link('取消选择', () => { on.clear(); draw() })].filter(Boolean)))
   }
   const by = (k, list, label) => select(list, f[k] || list[0][0], (x) => { f[k] = x; draw() }, '', label)
-  draw(); return [head('用户', n, btn('导出表格', save, 's'), btn('添加用户', add, 'p s')), h('div', { class: 'sift' }, h('input', { type: 'search', placeholder: '搜索用户名', 'aria-label': '搜索用户名', value: f.q || '', oninput: (e) => { f.q = e.target.value.trim(); draw() } }), by('role', [['', '所有身份'], ['admin', '管理员'], ['member', '普通成员']], '身份'), by('off', [['', '所有状态'], ['0', '正常'], ['1', '已停用']], '状态'), by('sort', [['new', '最近加入'], ['seen', '最近来过'], ['points', '点数最多'], ['used', '用得最多'], ['bytes', '占用最多']], '排序')), bar, box]
+  draw(); return [cover('users', n, btn('导出表格', save, 's'), btn('添加用户', add, 'p s')), h('div', { class: 'sift' }, h('input', { type: 'search', placeholder: '搜索用户名', 'aria-label': '搜索用户名', value: f.q || '', oninput: (e) => { f.q = e.target.value.trim(); draw() } }), by('role', [['', '所有身份'], ['admin', '管理员'], ['member', '普通成员']], '身份'), by('off', [['', '所有状态'], ['0', '正常'], ['1', '已停用']], '状态'), by('sort', [['new', '最近加入'], ['seen', '最近来过'], ['points', '点数最多'], ['used', '用得最多'], ['bytes', '占用最多']], '排序')), bar, box]
 }
+/** 一张表的名字：图标和颜色跟着左边那一栏 */
+const named = (t, page) => { const [, , c, ic] = NAV.find((x) => x[0] === page); return h('h2', { style: `--c:${GEL[c]}` }, icon(ic, 18), t) }
 async function person(id, ok) {
   const [u, use, rec, led, log] = await Promise.all([get(`/admin/users/${id}`), get(`/admin/models?user=${id}`), get(`/admin/records?user=${id}`), get(`/admin/ledger?user=${id}`), get(`/admin/logs?user=${id}`)]); if (!ok()) return
-  const more = (page) => h('button', { class: 'link', type: 'button', onclick: () => go(page, { user: id }) }, '查看全部'), sec = (t, page, v, cols, none, open) => h('section', { class: 'card' }, h('div', { class: 'head sm' }, h('h2', {}, t), v.total > 5 && more(page)), v.items.length ? table(cols, v.items.slice(0, 5), open) : h('p', { class: 'dim' }, none)), r = u.records
-  return [h('a', { class: 'back', href: '#/admin/users' }, '‹ 所有用户'), h('div', { class: 'head' }, h('h1', {}, u.name), h('span', { class: 'tags' }, tags(u)), btn('调整点数', () => grant([u]), 'p s'), M.menu(actions(u).slice(1), u.name)),
-    h('div', { class: 'stats' }, [['可用点数', num(u.points), `生成一共用掉 ${num(u.used)}`], ['生成', num(Object.values(r).reduce((a, b) => a + b, 0)), `做成 ${num(r.done)}，失败 ${num(r.failed)}`], ['影片', num(u.films), u.binned ? `回收站里还有 ${num(u.binned)} 部` : `素材占用 ${size(u.bytes)}`], ['登录中的设备', num(u.devices), `上次来：${ago(u.seen)}`]].map(([a, b, c]) => h('div', { class: 'stat' }, h('span', {}, a), h('strong', {}, b), h('small', {}, c)))),
-    h('section', { class: 'card' }, h('div', { class: 'head sm' }, h('h2', {}, '用过的模型')), use.length ? uses(use, { user: id }) : h('p', { class: 'dim' }, '还没有用过模型。')),
+  const more = (page) => h('button', { class: 'link', type: 'button', onclick: () => go(page, { user: id }) }, '查看全部'), sec = (t, page, v, cols, none, open) => h('section', { class: 'card' }, h('div', { class: 'head sm' }, named(t, page), v.total > 5 && more(page)), v.items.length ? table(cols, v.items.slice(0, 5), open) : h('p', { class: 'dim' }, none)), r = u.records
+  return [h('a', { class: 'back', href: '#/admin/users' }, '‹ 所有用户'), h('div', { class: 'head person' }, ava(u.name), h('h1', {}, u.name), h('span', { class: 'tags' }, tags(u)), btn('调整点数', () => grant([u]), 'p s'), M.menu(actions(u).slice(1), u.name)),
+    h('div', { class: 'stats3' }, stat('coins', 'amber', '可用点数', num(u.points), `生成一共用掉 ${num(u.used)}`), stat('film', 'blue', '生成', num(Object.values(r).reduce((a, b) => a + b, 0)), `做成 ${num(r.done)}，失败 ${num(r.failed)}`), stat('slate', 'violet', '影片', num(u.films), u.binned ? `回收站里还有 ${num(u.binned)} 部` : `素材占用 ${bytes(u.bytes)}`), stat('screen', 'teal', '登录中的设备', num(u.devices), `上次来：${ago(u.seen)}`)),
+    h('section', { class: 'card' }, h('div', { class: 'head sm' }, named('用过的模型', 'models')), use.length ? uses(use, { user: id }) : h('p', { class: 'dim' }, '还没有用过模型。')),
     sec('最近生成', 'records', rec, RECORD().filter((c) => c.t !== '用户'), '还没有生成过。', (x) => detail(x.id, M.again)), sec('点数流水', 'points', led, POINTS.filter((c) => c.t !== '用户'), '没有点数记录。'), sec('操作日志', 'logs', log, LOGS().filter((c) => c.t !== '用户'), '还没有操作记录。'),
     h('p', { class: 'dim small' }, `${new Date(u.created).toLocaleDateString('zh-CN')} 加入`)]
 }
 
 // ---------- 生成记录 ----------
-const RECORD = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { href: `#/admin/users/${r.user}` }, r.name) : nobody(r)) }, { t: '类型', c: 'nw', f: (r) => r.kind_name }, { t: '内容', c: 'wide', f: (r) => h('div', { class: 'has-thumb' }, thumb(r), h('div', {}, h('b', {}, r.title || '没有标题'), h('small', {}, r.error || [r.film && `《${r.film}》`, r.model].filter(Boolean).join('　')))) }, { t: '结果', c: 'nw', f: (r) => state(r.status, STAGE[r.stage] || r.status_name) }, { t: '点数', c: 'n', f: (r) => num(r.points) }]
+/** 每一类生成的图标和颜色 */
+const SORT2 = { video: ['film', 'blue'], redo: ['again', 'blue'], trial: ['split', 'violet'], image: ['image', 'rose'], voice: ['mic', 'green'], music: ['music', 'rose'], fx: ['ear', 'teal'], text: ['page', 'sand'], preview: ['frames', 'teal'], export: ['screen', 'amber'], s_image: ['image', 'rose'], s_video: ['camera', 'blue'], s_edit: ['wand', 'violet'], s_upscale: ['crop', 'violet'], s_audio: ['ear', 'green'] }
+const RECORD = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { class: 'whoc', href: `#/admin/users/${r.user}` }, ava(r.name), h('span', {}, r.name)) : nobody(r)) }, { t: '类型', c: 'nw', f: (r) => ktag(...(SORT2[r.kind] || ['spark', 'sand']), r.kind_name) }, { t: '内容', c: 'wide', f: (r) => h('div', { class: 'has-thumb' }, thumb(r), h('div', {}, h('b', {}, r.title || '没有标题'), h('small', {}, r.error || [r.film && `《${r.film}》`, r.model].filter(Boolean).join('　')))) }, { t: '结果', c: 'nw', f: (r) => state(r.status, STAGE[r.stage] || r.status_name) }, { t: '点数', c: 'n', f: (r) => num(r.points) }]
 /** 列表里的小图：图片和视频放缩略图，声音放图标，还没有结果的留空 */
 const thumb = (r) => h('span', { class: 'thumb', 'aria-hidden': 'true' }, r.file && !/^(export|voice|music|fx)$/.test(r.kind) ? h('img', { src: `/api/admin/records/${r.id}/file?w=320`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : icon(/^(voice|music|fx|s_audio)$/.test(r.kind) ? 'wave' : 'play'))
 const PARAM = { ratio: '画幅', aspect_ratio: '画幅', size: '尺寸', image_size: '尺寸', resolution: '清晰度', duration: '时长', seconds: '时长', max_duration_seconds: '最长', mode: '生成方式', n: '张数', num_images: '张数', quality: '质量', voice: '音色', speed: '语速', seed: '随机种子', audio: '同时出声音', generate_audio: '同时出声音', with_audio: '同时出声音', response_format: '格式', output_format: '格式', fps: '帧率', target_fps: '帧率', negative_prompt: '不要出现', scale: '放大倍数' }
 const MODES = { text_to_video: '按文字生成', image_to_video: '从首帧图生成', keyframe: '首尾帧', keyframes: '首尾帧', reference_to_video: '参考图生成', omni_ref: '参考图生成', multi_ref: '参考图生成', first_last_frame: '首尾帧', omni_dubbing: '按描述生成声音', video_edit: '改视频', t2v: '按文字生成', i2v: '从首帧图生成' }
 const said = (k, v) => (v === true ? '是' : v === false ? '否' : k === 'mode' ? MODES[v] || v : /^(duration|seconds|max_duration_seconds)$/.test(k) && !isNaN(v) ? `${v} 秒` : String(v))
-const part = (t, n, ...x) => h('section', { class: 'gen' }, h('h3', {}, t, n ? h('small', {}, n) : ''), x)
+const PART = { 生成结果: ['screen', 'orange'], 提示词: ['pen', 'amber'], 输入素材: ['image', 'rose'], 生成参数: ['gear', 'violet'], 模型调用: ['lens', 'blue'], 技术信息: ['key', 'sand'] }
+const part = (t, n, ...x) => { const [ic, c] = PART[t] || ['page', 'sand']; return h('section', { class: 'gen' }, h('h3', { style: `--c:${GEL[c]}` }, icon(ic, 17), t, n ? h('small', {}, n) : ''), x) }
 const gone = (t) => h('p', { class: 'gen-none' }, t)
 const copy = (t) => link('复制', () => toClip(t))
 /** 看一份素材或成品：图片点开看原图；打不开就说已经失效 */
@@ -172,21 +178,21 @@ async function detail(id, done) {
     part('生成参数', '', h('dl', { class: 'gen-set' }, cells.map(([k, x]) => h('div', {}, h('dt', {}, k), h('dd', {}, x))))),
     r.model_id && r.model_id !== 'preview' && part('模型调用', '请求和返回', r.calls.length ? r.calls.map((c, i) => wire(c, c.method === 'POST' && i === 0)) : gone(wait ? '还没有提交' : '没有留下调用记录：这条早于这个版本，或已超过 90 天')),
     part('技术信息', '', kv('记录编号', h('code', {}, r.id)), r.task && kv('中转站任务号', h('code', {}, r.task)), r.model_id && kv('模型编号', h('code', {}, r.model_id)), r.note && kv('备注', r.note)),
-    h('p', { class: 'dim small' }, '密钥已隐藏，太长的内容截短了。')), [wait && ['停下，不生成了', 'stop'], ['关闭', null, 'p']].filter(Boolean), true)
+    h('p', { class: 'dim small' }, '密钥已隐藏，太长的内容截短了。')), [wait && ['停下，不生成了', 'stop'], ['关闭', null]].filter(Boolean), true)
   if (v === 'stop' && (await confirm('停下这一条？', `“${r.title}”还在排队。停下后不会生成，点数会退回给对方。`, '停下'))) { await post(`/admin/records/${id}/stop`); toast('已停下，点数退回了。'); await done?.() }
 }
 
 // ---------- 按模型统计 ----------
 /** 一个模型一行：成功、失败、进行中的比例，次数和点数。点一行看它的生成记录 */
-const uses = (l, f, who) => h('div', { class: 'uses' }, l.map((m) => { const w = (n) => `width:${(n / m.calls) * 100}%`; return h('button', { type: 'button', onclick: () => go('records', { ...f, model: m.id }) }, h('span', { class: 'use-n' }, h('b', {}, m.name), h('small', {}, m.kinds.join('、'))),
+const uses = (l, f, who) => h('div', { class: 'uses' }, l.map((m) => { const w = (n) => `width:${(n / m.calls) * 100}%`; return h('button', { type: 'button', onclick: () => go('records', { ...f, model: m.id }) }, h('span', { class: 'use-n' }, h('i', { class: 'glass g-multi', 'aria-hidden': 'true' }), h('b', {}, m.name), h('small', {}, m.kinds.join('、'))),
   h('span', { class: 'use-b', role: 'img', 'aria-label': `成功 ${m.done}，失败 ${m.failed}，进行中 ${m.running}` }, h('i', { style: w(m.done) }), h('i', { class: 'x', style: w(m.failed) }), h('i', { class: 'r', style: w(m.running) })),
   h('span', { class: 'use-s' }, [`成功 ${num(m.done)}`, `失败 ${num(m.failed)}`, m.running && `进行中 ${num(m.running)}`, m.ms && `平均等 ${Math.max(1, Math.round(m.ms / 1000))} 秒`, who && m.users && `${num(m.users)} 人用过`, `最近 ${clock(m.last)}`].filter(Boolean).map((t) => h('span', {}, t))),
   h('span', { class: 'use-f' }, h('b', {}, `${num(m.calls)} 次`), h('small', {}, `${num(m.points)} 点`))) }))
 async function models(ok) {
   const f = mind('models'), l = await get(`/admin/models?${query({ days: f.days, user: f.user })}`), us = await people('models'); if (!ok()) return
-  const sum = (k) => l.reduce((a, m) => a + m[k], 0), end = sum('done') + sum('failed'), set = (k) => (v) => { mind('models', { ...f, [k]: v }); M.again() }, stat = (t, n, s) => h('div', { class: 'stat' }, h('span', {}, t), h('strong', {}, n), h('small', {}, s))
-  return [head('模型', badge(`用过 ${num(l.length)} 个`), h('a', { class: 'btn s', href: '#/settings' }, '选用模型')), h('div', { class: 'sift' }, select(us, f.user || '', set('user'), '', '用户'), select(RANGE, f.days || '', set('days'), '', '时间')),
-    l.length ? [h('div', { class: 'stats' }, stat('用过的模型', num(l.length), '点一个看它的记录'), stat('生成', num(sum('calls')), sum('running') ? `${num(sum('running'))} 条正在进行` : '现在没有在生成的'), stat('成功率', end ? `${Math.round((sum('done') / end) * 1000) / 10}%` : '还没有', `失败 ${num(sum('failed'))} 条`), stat('用掉的点数', num(sum('points')), '已扣除退回的')), h('section', { class: 'card' }, uses(l, { user: f.user || '', days: f.days || '' }, !f.user))]
+  const sum = (k) => l.reduce((a, m) => a + m[k], 0), end = sum('done') + sum('failed'), set = (k) => (v) => { mind('models', { ...f, [k]: v }); M.again() }
+  return [cover('models', badge(`用过 ${num(l.length)} 个`), h('a', { class: 'btn s', href: '#/settings' }, '选用模型')), h('div', { class: 'sift' }, select(us, f.user || '', set('user'), '', '用户'), select(RANGE, f.days || '', set('days'), '', '时间')),
+    l.length ? [h('div', { class: 'stats3' }, stat('lens', 'violet', '用过的模型', num(l.length), '点一个看它的记录'), stat('film', 'blue', '生成', num(sum('calls')), sum('running') ? `${num(sum('running'))} 条正在进行` : '现在没有在生成的'), stat('check', 'green', '成功率', end ? `${Math.round((sum('done') / end) * 1000) / 10}%` : '还没有', `失败 ${num(sum('failed'))} 条`, null, end ? sum('done') / end : 0), stat('coins', 'amber', '用掉的点数', num(sum('points')), '已扣除退回的')), h('section', { class: 'card' }, uses(l, { user: f.user || '', days: f.days || '' }, !f.user))]
       : h('div', { class: 'none' }, h('p', {}, f.user || f.days ? '这个范围里还没有用过模型。' : '还没有人用过模型。生成图片、视频或声音后，会按模型统计在这里。'), (f.user || f.days) && btn('清除筛选', () => { mind('models', { user: '', days: '' }); M.again() }, 's'))]
 }
 async function records(ok) {
@@ -197,7 +203,7 @@ async function records(ok) {
 }
 
 // ---------- 点数流水 ----------
-const POINTS = [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { href: `#/admin/users/${r.user}` }, r.name) : '已删除的用户') }, { t: '原因', c: 'wide', f: (r) => r.reason }, { t: '点数', c: 'n', f: (r) => `${r.delta > 0 ? '+' : '−'}${num(Math.abs(r.delta))}` }]
+const POINTS = [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { class: 'whoc', href: `#/admin/users/${r.user}` }, ava(r.name), h('span', {}, r.name)) : '已删除的用户') }, { t: '原因', c: 'wide', f: (r) => ktag(...coin(r.reason, r.delta), r.reason) }, { t: '点数', c: 'n', f: (r) => h('b', { class: r.delta > 0 ? 'plus3' : null }, `${r.delta > 0 ? '+' : '−'}${num(Math.abs(r.delta))}`) }]
 async function points(ok) {
   const us = await people('points'); if (!ok()) return
   return browse('points', '点数流水', '/admin/ledger', { hint: '搜索原因、用户', filters: (f, set) => [select(us, f.user || '', set('user'), '', '用户'), select([['', '增加和扣减'], ['in', '只看增加'], ['out', '只看扣减']], f.dir || '', set('dir'), '', '方向'), select(RANGE, f.days || '', set('days'), '', '时间')], columns: POINTS, empty: '还没有点数记录。', sum: (v) => h('p', { class: 'sum' }, '合计增加 ', h('b', {}, num(v.got)), '，扣减 ', h('b', {}, num(v.used))) })
@@ -205,11 +211,11 @@ async function points(ok) {
 
 // ---------- 日志 ----------
 const LEVEL = { info: ['done', '正常'], warn: ['warn', '提醒'], error: ['failed', '报错'] }
-const LOGS = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at, true) }, { t: '类别', c: 'nw', f: (r) => r.kind_name }, { t: '级别', c: 'nw', f: (r) => state(...(LEVEL[r.level] || LEVEL.info)) }, { t: '用户', c: 'who', f: (r) => r.name || (r.kind === 'system' ? '系统' : '未知') }, { t: '操作', c: 'wide', f: (r) => [h('b', {}, r.act, r.via && h('em', {}, `经${r.via}`)), h('small', {}, [r.detail, r.n > 1 && `${num(r.n)} 次`].filter(Boolean).join('，'))] }, { t: 'IP', c: 'nw opt', f: (r) => r.ip || '' }]
+const LOGS = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at, true) }, { t: '类别', c: 'nw', f: (r) => ktag(...({ login: ['key', 'amber'], admin: ['shield', 'red'], work: ['slate', 'blue'] }[r.kind] || ['gear', 'sand']), r.kind_name) }, { t: '级别', c: 'nw', f: (r) => state(...(LEVEL[r.level] || LEVEL.info)) }, { t: '用户', c: 'who', f: (r) => r.name || (r.kind === 'system' ? '系统' : '未知') }, { t: '操作', c: 'wide', f: (r) => [h('b', {}, r.act, r.via && h('em', {}, `经${r.via}`)), h('small', {}, [r.detail, r.n > 1 && `${num(r.n)} 次`].filter(Boolean).join('，'))] }, { t: 'IP', c: 'nw opt', f: (r) => r.ip || '' }]
 async function logs(ok) {
   const us = await people('logs'); if (!ok()) return
   return browse('logs', '日志', '/admin/logs', { hint: '搜索操作、详情、用户', filters: (f, set) => [select([['', '所有类别'], ['login', '登录'], ['admin', '管理操作'], ['work', '创作操作'], ['system', '系统']], f.kind || '', set('kind'), '', '类别'), select([['', '所有级别'], ['info', '正常'], ['warn', '提醒'], ['error', '报错']], f.level || '', set('level'), '', '级别'), select(us, f.user || '', set('user'), '', '用户'), select(RANGE, f.days || '', set('days'), '', '时间')], columns: LOGS(), empty: '还没有日志。从这个版本开始记录。', sum: (v) => h('p', { class: 'sum' }, `日志保留 ${v.days} 天。`),
-    open: (r) => modal(r.act, h('div', { class: 'rec' }, kv('时间', clock(r.at, true)), kv('类别', r.kind_name), kv('级别', state(...(LEVEL[r.level] || LEVEL.info))), kv('用户', r.name || (r.kind === 'system' ? '系统' : '未知')), r.via && kv('经由', r.via), r.n > 1 && kv('次数', `${num(r.n)} 次`), r.ip && kv('IP', r.ip), r.detail && h('p', { class: 'pre small' }, r.detail)), [['关闭', null, 'p']]) })
+    open: (r) => modal(r.act, h('div', { class: 'rec' }, kv('时间', clock(r.at, true)), kv('类别', r.kind_name), kv('级别', state(...(LEVEL[r.level] || LEVEL.info))), kv('用户', r.name || (r.kind === 'system' ? '系统' : '未知')), r.via && kv('经由', r.via), r.n > 1 && kv('次数', `${num(r.n)} 次`), r.ip && kv('IP', r.ip), r.detail && h('p', { class: 'pre small' }, r.detail)), [['关闭', null]]) })
 }
 
 /** 打开后台的一页。ok 说明人还停在这一页 */

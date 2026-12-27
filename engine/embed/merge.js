@@ -10,7 +10,10 @@ const api = async (method, path, body) => {
   if (!r.ok) throw new Error(v.error || '主站没有回应，请稍后再试。')
   return v
 }
-const picture = (id) => (!id ? null : id.startsWith('lib:') ? `/img/hd/${id.slice(4)}.jpg` : `/api/assets/${id}`)
+// ?v= matches PIC in web/js/core.js: bump both when the built-in pictures change, or browsers keep the old ones for a day
+const PIC = '?v=2'
+// the 960-wide copies: these show in tiles of a few hundred pixels
+const picture = (id) => (!id ? null : id.startsWith('lib:') ? `/img/md/${id.slice(4)}.webp${PIC}` : `/api/assets/${id}?w=640`)
 export const mainFilms = async () => {
   if (!inSite) return []
   return (await api('GET', '/projects')).map((p) => {
@@ -31,7 +34,7 @@ export const studioWay = (kind) => {
     const d = document.createElement('dialog')
     d.className = 'way'
     d.setAttribute('aria-label', '想怎么做？')
-    d.innerHTML = `<h2>${kind === 'ad' ? '这支广告片' : '这部短片'}想怎么做？</h2><div><button type="button" data-way="guide"><i style="background-image:url(/img/hd/type-film.jpg)"></i><b>一步步引导</b><span>按顺序选画风、角色、场景和台词，每段一次生成，自动排好粗剪。适合第一次做。</span></button><button type="button" data-way="studio"><i style="background-image:url(/img/hd/scene-camera.jpg)"></i><b>自己写剧本</b><span>写好剧本或让助手写，一个镜头拍几条，挑满意的留下。适合想逐镜把关。</span></button></div><button type="button" class="btn" data-way="">取消</button>`
+    d.innerHTML = `<h2>${kind === 'ad' ? '这支广告片' : '这部短片'}想怎么做？</h2><div><button type="button" data-way="guide"><i style="background-image:url(/img/md/type-film.webp${PIC})"></i><b>一步步引导</b><span>按顺序选画风、角色、场景和台词，每段一次生成，自动排好粗剪。适合第一次做。</span></button><button type="button" data-way="studio"><i style="background-image:url(/img/md/scene-camera.webp${PIC})"></i><b>自己写剧本</b><span>写好剧本或让助手写，一个镜头拍几条，挑满意的留下。适合想逐镜把关。</span></button></div><button type="button" class="btn" data-way="">取消</button>`
     const end = (way) => {
       d.close()
       d.remove()

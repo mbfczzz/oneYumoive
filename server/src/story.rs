@@ -106,8 +106,9 @@ pub fn graded(d: &mut Doc, level: &str, text: &str) -> Result<(), String> {
     match level {
         "master" => {} "plus" => d.level = "plus".into(),
         "entry" => { d.level = "entry".into(); d.video_type = "custom".into(); d.custom_type = EASY.into(); d.duration_ms = 10_000; d.ask = text.trim().chars().take(4000).collect(); d.last_step = "look".into(); plan::easy(d);
-            // 片名取提示词的头一句，不然列表里一排“未命名影片”
-            let t: String = d.ask.split(['，', '。', '！', '？', '；', '\n', ',', '.', '!', '?']).next().unwrap_or("").trim().chars().take(14).collect(); if !t.is_empty() { d.title = t } }
+            // 片名取提示词里头一个像话的短句（“傍晚，父亲关掉……”取后半句，不取“傍晚”），不然列表里一排“未命名影片”
+            let l: Vec<&str> = d.ask.split(['，', '。', '！', '？', '；', '\n', ',', '.', '!', '?']).map(str::trim).filter(|x| !x.is_empty()).collect();
+            let t: String = l.iter().take(4).find(|x| x.chars().count() >= 4).map_or_else(|| l.iter().take(2).copied().collect::<Vec<_>>().join("，"), |x| x.to_string()).chars().take(14).collect(); if !t.is_empty() { d.title = t } }
         _ => return Err("没有这一档。".into()),
     }
     Ok(())
@@ -124,7 +125,7 @@ pub fn grade(old: &Doc, d: &mut Doc, made: bool) -> Result<(), String> {
         // 升上去以后照新一档的步骤走：还没拍过的，那一镜只是个空架子，拿掉重新排；拍过的留着，把提示词写进去。类型让他自己选
         let (text, tails) = (d.ask.trim().to_string(), d.tails.clone()); if d.timeline.is_empty() && !made && d.shots.iter().all(|s| s.still.is_empty() && !s.edited && !s.locked) { d.shots.clear() } else if let Some(s) = d.shots.first_mut() { if s.action.is_empty() { s.action = text } if s.picks.is_empty() { s.picks = tails } }
         for s in &mut d.scenes { if s.title == "画面" { s.title = if s.place.name.trim().is_empty() { "第 1 场".into() } else { s.place.name.trim().into() } } }
-        if d.video_type == "custom" && d.custom_type == EASY { d.video_type.clear(); d.custom_type.clear() } if d.last_step == "look" || d.last_step == "say" { d.last_step = "type".into() }
+        if d.video_type == "custom" && d.custom_type == EASY { d.video_type.clear(); d.custom_type.clear() } if ["look", "say", "film"].contains(&d.last_step.as_str()) { d.last_step = "type".into() }
     }
     plan::easy(d); Ok(())
 }
@@ -262,8 +263,8 @@ fn order(d: &mut Doc, text: &str, asked: bool) -> Order {
     if SMALL.is_match(t) { return done("这句没有记进片子。这里只记影片的内容；要是它本来就是片子里的一句话，加上引号再说一遍。".into()) }
     // 刚回过“加人要连是谁一起说”，下一句整个就是一个人（“邻居李婶”“王阿姨啊”“阿强，小满的同学”“叫她阿芳吧”）：这就是在说要加谁。别的话照平常听
     if adding(d) && t.chars().count() <= 20 && !t.contains(['“', '：', ':']) { match add_who(d, t, true) { Order::No => {} o => return o } }
-    if DOIT.is_match(t) { return done("这里只记你说的内容，不替你编。想找人帮着出主意，点页面上方的“助手”问它。".into()) }
-    if ty != "talk" && META.is_match(t) { return done("这句没有记进片子。这里只记影片的内容，不评片子；想找人商量，点页面上方的“助手”问它。要是它本来就是片子里的一句话，加上引号再说一遍。".into()) }
+    if DOIT.is_match(t) { return done("这里只记你说的内容，不替你编。想找人帮着出主意，问一问“助手”。".into()) }
+    if ty != "talk" && META.is_match(t) { return done("这句没有记进片子。这里只记影片的内容，不评片子；想找人商量，问一问“助手”。要是它本来就是片子里的一句话，加上引号再说一遍。".into()) }
     // 没括起来的名字：像在问的（“叫什么好呢”）、分不清“叫做”的“做”算不算名字的（“叫做自己”）、只剩一个“了”的，都不改，说清楚怎么说；说的是画面上标题的样子（“标题改成红色”）、“标题叫醒了所有人”这样的话，是内容
     if let Some(c) = RETITLE.captures(t) { const HOW: &str = "片名没有改，这句也没有记进故事。要改片名，把名字用书名号括起来说，比如“片名改成《等你回家》”。";
         let x = match c.get(2).or(c.get(3)) { Some(m) => m.as_str().trim().to_string(), None => { let (verb, x) = (&c[1], past(&c[1], c[4].trim())); if COLOR.is_match(x) || verb == "叫" && x.starts_with(['醒', '住', '停', '来', '去', '出', '起', '到', '喊', '嚷', '卖', '好', '苦']) { return Order::No } /* “叫人难忘”“叫大家别走”分不清是片名还是“让人……”：不改，说怎么说 */ if VAGUE.is_match(x) || verb == "叫做" || verb == "叫" && (x.starts_with('人') || x.starts_with("大家")) || x.is_empty() || x == "了" { return done(HOW.into()) }
@@ -381,7 +382,7 @@ pub fn heard(d: &mut Doc, text: &str, key: &str) -> Heard {
     let words: Vec<&str> = text.split(['，', ',', '。', ' ']).filter(|x| !x.is_empty()).collect(); let all = |r: &[&Regex]| !words.is_empty() && words.iter().all(|x| r.iter().any(|r| r.is_match(x)));
     // “故事就停在……吗？”“对”：不换结局
     if !picked { if all(&[&*NOD]) { return if key == "ending" && !last_line(d).is_empty() { quick("好，就停在那里。", true) } else { Heard::default() } } if all(&[&*NOD, &*PASS]) { return if key.is_empty() || hinted(d) { Heard::default() } else { quick("好，这一项先空着，不替你编。", true) } }
-        if Regex::new(r"^(?:再|更|稍微|尽量|能不能|要|想)*(?:短|长)(?:一)?(?:点儿?|些)[吧的。]*$").unwrap().is_match(text) { return quick(&format!("要多长，直接说秒数，比如“改成 20 秒”。现在是 {} 秒。", plan::sec(d.duration_ms)), false) } /* 口播、带货、产品、探店里“怎么使用”“多少钱”常常就是要讲的话：点明了是视频、导出、点数这些才算在问操作 */ if text.chars().count() <= 40 && HELP.is_match(text) && !text.contains('“') && (!["talk", "commerce", "product", "visit"].contains(&d.video_type.as_str()) || ["视频", "片子", "成片", "导出", "下载", "充值", "付费", "付款", "积分", "点数", "按钮", "下一步"].iter().any(|w| text.contains(w))) { return quick("这句没有记进片子：这里只记影片的内容。操作上的事，点页面上方的“助手”问它；要是它本来就是片子里的一句话，加上引号再说一遍。", false) } }
+        if Regex::new(r"^(?:再|更|稍微|尽量|能不能|要|想)*(?:短|长)(?:一)?(?:点儿?|些)[吧的。]*$").unwrap().is_match(text) { return quick(&format!("要多长，直接说秒数，比如“改成 20 秒”。现在是 {} 秒。", plan::sec(d.duration_ms)), false) } /* 口播、带货、产品、探店里“怎么使用”“多少钱”常常就是要讲的话：点明了是视频、导出、点数这些才算在问操作 */ if text.chars().count() <= 40 && HELP.is_match(text) && !text.contains('“') && (!["talk", "commerce", "product", "visit"].contains(&d.video_type.as_str()) || ["视频", "片子", "成片", "导出", "下载", "充值", "付费", "付款", "积分", "点数", "按钮", "下一步"].iter().any(|w| text.contains(w))) { return quick("这句没有记进片子：这里只记影片的内容。操作上的事，问一问“助手”；要是它本来就是片子里的一句话，加上引号再说一遍。", false) } }
     // 说的是改哪里、或者在闲聊：不当成故事内容。带着内容的（“加一个人：他在楼下等”），去掉那层壳接在故事后面，不算在回答眼下的问题
     let asked = !key.is_empty(); let (lead, left) = match if picked { None } else { several(d, text, asked) } { Some((s, r)) if r.is_empty() => return quick(&s, false), Some((s, r)) => (s, r), None => (String::new(), text.to_string()) }; let text = &left[..];
     let (own, pre, forced) = match if picked { Order::No } else { order(d, text, asked) } { Order::Done(s) => return quick(&format!("{lead}{s}"), false), Order::Tale(t, p) => (t, p, true), Order::No => (text.to_string(), lead, false) }; let (text, key) = (&own[..], if forced { "" } else { key });
@@ -559,6 +560,8 @@ mod tests {
         // 下过单、还没排进粗剪就升：那一镜也留着，选过的后缀跟过去；“画面”那一场改叫第 1 场
         let mut d = Doc::blank(); graded(&mut d, "entry", "海边日出，一只海鸥飞过").unwrap(); assert_eq!(d.title, "海边日出"); d.tails = vec![lexicon::pick("逆光")]; let old = d.clone(); d.level = "plus".into(); grade(&old, &mut d, true).unwrap(); assert_eq!((d.shots.len(), d.shots[0].action.as_str(), d.shots[0].picks.len(), d.scenes[0].title.as_str()), (1, "海边日出，一只海鸥飞过", 1, "第 1 场"));
         let mut d = old.clone(); d.level = "plus".into(); grade(&old, &mut d, false).unwrap(); assert!(d.shots.is_empty());
+        // 停在“成片”那一页升档：回到选类型，不留在这一档没有的页上
+        let mut was = old.clone(); was.last_step = "film".into(); let mut d = was.clone(); d.level = "plus".into(); grade(&was, &mut d, true).unwrap(); assert_eq!(d.last_step, "type");
         // 拍过了再升：那一镜留着，提示词写进去
         let mut d = Doc::blank(); graded(&mut d, "entry", "雨夜码头").unwrap(); d.timeline.push(Clip { id: "K1".into(), ..Default::default() }); let p = new_project(&a.db(), &u, &d).unwrap(); let id = p.id.clone();
         let (t, _, _) = crate::app::patch(&mut a.db(), &u, &id, p.seq, &json!({"level": "master"}), &json!({})).unwrap(); assert_eq!((t.doc.shots.len(), t.doc.shots[0].action.as_str(), t.doc.level.as_str()), (1, "雨夜码头", ""));

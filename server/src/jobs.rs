@@ -316,7 +316,7 @@ pub async fn adopt(u: User, State(a): State<S>, P((id, idx)): P<(String, i64)>, 
         takes.retain(|t| t != want); if !old.is_empty() { takes.insert(0, old) } tx.execute("UPDATE segments SET asset=?1,candidate=CASE WHEN candidate=?1 THEN '' ELSE candidate END,takes=?2,status='done',error='' WHERE job=?3 AND idx=?4", params![want, json!(takes).to_string(), id, idx])?; tx.commit()?;
     }
     let clip = format!("{id}-{idx}"); let ms = meta(&a, want)["ms"].as_i64().unwrap_or(0);
-    let p = a.edit(&u.id, j["project"].as_str().unwrap(), |d| if let Some(c) = d.timeline.iter_mut().find(|c| c.id == clip) { if !c.asset.is_empty() { c.prev.insert(0, c.asset.clone()) } c.prev.retain(|x| x != want); c.asset = want.into(); let slot = c.end_ms - c.start_ms; if c.out_ms == 0 { c.out_ms = slot } if ms > 0 { c.out_ms = c.out_ms.min(ms.max(slot)) } })?;
+    let p = a.edit(&u.id, j["project"].as_str().unwrap(), |d| if let Some(c) = d.timeline.iter_mut().find(|c| c.id == clip) { if !c.asset.is_empty() { c.prev.insert(0, c.asset.clone()) } c.prev.retain(|x| x != want); c.asset = want.into(); let slot = c.end_ms - c.start_ms; if c.out_ms == 0 { c.out_ms = slot } crate::media::reach(c, ms); if ms > 0 { c.out_ms = c.out_ms.min(ms.max(slot)) } })?;
     Ok(Json(p.view()))
 }
 pub fn meta(a: &App, id: &str) -> Value { a.db().query_row("SELECT meta FROM assets WHERE id=?", [id], |r| r.get::<_, String>(0)).optional().ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null) }

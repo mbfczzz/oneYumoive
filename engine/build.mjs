@@ -43,14 +43,15 @@ const web = {
     const name = /assets\/(?:pages|workflows|audio)\/([\w-]+)\.webp$/.exec(source)?.[1]
     if (!name) return
     if (!ART[name]) throw new Error(`IV Studio changed: no picture chosen for ${name}`)
-    return path.join(here, '../web/img/hd', `${ART[name]}.jpg`)
+    // the 960-wide copies: these sit in cards and page headers, the full-size ones made each page megabytes
+    return path.join(here, '../web/img/md', `${ART[name]}.webp`)
   },
   transform(code, id) {
     if (!id.includes('/iv-studio/src/')) return
     // the red eye behind the pages goes
     if (id.endsWith('.css')) return restyle(code.replace(/url\('\.\/assets\/eye(?:-closed)?\.webp'\)/g, 'none'))
     const out = code.replaceAll('ivfile://', '/studio/proto/ivfile/').replaceAll('ivmedia://', '/studio/proto/ivmedia/')
-    if (id.endsWith('/renderer/src/main.jsx')) return `import ${JSON.stringify(path.join(iv, 'src/preload/index.js'))}\n${out.replace("import App from './App'", `import ${JSON.stringify(at('embed/embed.css'))}\nimport ${JSON.stringify(at('embed/zh.js'))}\nimport App from './App'`)}`
+    if (id.endsWith('/renderer/src/main.jsx')) return `import ${JSON.stringify(path.join(iv, 'src/preload/index.js'))}\n${out.replace("import App from './App'", `import ${JSON.stringify(at('embed/embed.css'))}\nimport ${JSON.stringify(at('embed/look.css'))}\nimport ${JSON.stringify(at('embed/zh.js'))}\nimport App from './App'`)}`
     return out === code ? undefined : out
   },
   transformIndexHtml: (html) => html.replace(/content="default-src[^"]*"/, `content="${CSP}"`).replace('</head>', '<script src="/studio/boot.js"></script><script type="module" src="/js/pop.js"></script></head>')

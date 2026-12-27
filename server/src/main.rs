@@ -50,8 +50,8 @@ async fn main() -> Result<()> {
     // 忘了管理员密码：在服务器上重设
     if let [_, cmd, name] = &std::env::args().collect::<Vec<_>>()[..] { if cmd != "reset-password" { anyhow::bail!("用法：yiyuchengying reset-password 用户名") }
         let p = app::token(6); if let Err(e) = app::set_password(&a, name, &p) { anyhow::bail!("{}", e.1["error"].as_str().unwrap_or("没有成功")) } a.log("warn", "admin", ("", name), "在服务器上重设密码", ""); admin::flush(&a); println!("{name} 的新密码：{p}\n登录后请在“设置”里改掉。"); return Ok(()) }
-    // 随附图优先用高清版，发给模型当参考也更清楚
-    for f in Web::iter().filter(|f| f.starts_with("img/") && !f.starts_with("img/hd/") && !f.starts_with("img/wall/") && !f.starts_with("img/md/")) { let n = &f[4..]; std::fs::write(a.dir.join("lib").join(n), Web::get(&format!("img/hd/{n}")).or(Web::get(&f)).unwrap().data)?; }
+    // 随附图装进 data/lib：页面上的大图、发给模型当参考的，都是这一份
+    for f in Web::iter().filter(|f| f.starts_with("img/hd/")) { std::fs::write(a.dir.join("lib").join(&f[7..]), Web::get(&f).unwrap().data)?; }
     // 先占住端口再干活：同一份数据不小心又开了一个服务时，后开的这个马上退出，不会去动前一个正在做的单子
     let l = tokio::net::TcpListener::bind(&addr).await.with_context(|| format!("端口 {addr} 打不开，可能已被占用"))?;
     { let a = a.clone(); let s = a.secret.iter().map(|b| format!("{b:02x}")).collect::<String>(); tokio::spawn(async move { a.engine.supervise(app::hash(&format!("engine-{s}"))).await }); } relay::resume(&a); tokio::spawn(jobs::worker(a.clone())); tokio::spawn(live::worker(a.clone())); tokio::spawn(admin::worker(a.clone()));

@@ -529,12 +529,14 @@ fn opening(d: &Doc, i: usize) -> String {
 /// 这一镜要不要跟模型交代这个人长什么样
 fn in_shot(d: &Doc, i: usize, a: &Actor) -> bool { shows(d, &d.shots[i], a) || cast_of(d, i).iter().any(|x| x.id == a.id) || names(d, &opening(d, i), a) }
 
-/// 整场选的招式和运镜，按顺序落到这一场的各镜；单独写给某一镜的不重复放
+/// 法则（镜头惯性、招招到位……）管的是整场怎么拍，不是哪一镜的一个动作
+fn law(p: &Pick) -> bool { p.id.contains(".rule.") }
+/// 整场选的招式和运镜，按顺序落到这一场的各镜；单独写给某一镜的不重复放。法则留在场上，这一场的每一段都带着
 pub fn settle(d: &Doc) -> Doc {
     let mut n = d.clone(); n.facts = settled_facts(d);
     for sc in &d.scenes { let own: Vec<usize> = d.shots.iter().enumerate().filter(|(_, s)| s.scene_id == sc.id).map(|(i, _)| i).collect(); if own.is_empty() { continue }
-        let free: Vec<&Pick> = sc.picks.iter().filter(|p| !own.iter().any(|i| d.shots[*i].picks.iter().any(|x| x.id == p.id))).collect(); for (k, p) in free.iter().enumerate() { n.shots[own[k * own.len() / free.len()]].picks.push((*p).clone()) } }
-    for s in &mut n.scenes { if n.shots.iter().any(|x| x.scene_id == s.id) { s.picks.clear() } }
+        let free: Vec<&Pick> = sc.picks.iter().filter(|p| !law(p) && !own.iter().any(|i| d.shots[*i].picks.iter().any(|x| x.id == p.id))).collect(); for (k, p) in free.iter().enumerate() { n.shots[own[k * own.len() / free.len()]].picks.push((*p).clone()) } }
+    for s in &mut n.scenes { if n.shots.iter().any(|x| x.scene_id == s.id) { s.picks.retain(law) } }
     // 台词表里有的话，画面里只留“女孩问”，原词和时间由台词那一行说，改过的台词也就不会和旧话一起发；时间已经排进镜头；字幕是后期加的
     for l in d.lines.iter().filter(|l| l.text.trim().is_empty() && !l.quote.trim().is_empty()) { for s in &mut n.shots { for t in [&mut s.action, &mut s.title, &mut s.prompt] { if t.contains(l.quote.trim()) { *t = hush(d, t, l.quote.trim()) } } } }
     for s in &mut n.shots { for l in d.lines.iter().filter(|l| !l.text.trim().is_empty()) { let (q, t) = (quote_of(l), l.text.trim()); for x in [q, t] { if s.action.contains(x) { s.action = unquote(&s.action, x) } if s.title.contains(x) { s.title = unquote(&s.title, x) } } if q != t && s.prompt.contains(q) { s.prompt = s.prompt.replace(q, t) } } s.action = untimed(&s.action); if s.note.starts_with("后期字幕：") { s.note.clear() } } n
@@ -1155,6 +1157,9 @@ fn rules(d: &Doc, on: &[usize]) -> String {
     if let Some(r) = t["radio"]["k"].as_str().map(|k| answer(d, k)).filter(|r| !r.is_empty()) { o.push(format!("方式：{r}")) }
     // 对整部片说过的要求。音乐、字幕、节奏、反转这些不是一段画面能做到的，不发
     let mood: Vec<&str> = d.facts.iter().filter(|f| f.label == "要求" && f.status == "confirmed").flat_map(|f| f.value.split(['；', ';'])).map(str::trim).filter(|x| !x.is_empty() && pictured(x)).collect(); if !mood.is_empty() { o.push(format!("整片感觉：{}", mood.join("；"))) }
+    // 这一段所在的场定下的法则：每一镜都照着来，在这里说一遍，不一镜一镜重复
+    let mut laws: Vec<&Pick> = vec![]; for s in d.scenes.iter().filter(|s| d.shots.is_empty() || on.iter().any(|&i| d.shots[i].scene_id == s.id)) { for p in s.picks.iter().filter(|p| law(p)) { if !laws.iter().any(|x| x.id == p.id) { laws.push(p) } } }
+    for (name, cam) in [("运镜法则", true), ("打斗法则", false)] { let l: Vec<&str> = laws.iter().filter(|p| p.id.starts_with("cam.") == cam).map(|p| p.text.trim().trim_end_matches('。')).collect(); if !l.is_empty() { o.push(format!("{name}：{}", l.join("；"))) } }
     o.join("\n")
 }
 /// 一个人的表演：由什么触发 → 依次怎么变 → 看着谁 → 对方怎么回应
@@ -1575,6 +1580,18 @@ mod tests {
         // 分在不同场次就不打断
         let mut d = before; d.scenes[1].picks = vec![lexicon::pick("快速切镜")]; d.scenes[2].picks = vec![lexicon::pick("一镜到底")];
         assert!(!check(&d).iter().any(|i| i.kind == "conflict"));
+    }
+    /// 法则（镜头惯性、招招到位）管的是整场怎么拍：留在场上，不分到哪一镜；这一场的每一段都带着，只说一遍。招式照旧落到镜头上
+    #[test]
+    fn rules_stay_on_the_scene() {
+        let mut d = film(180000); let (inertia, solid, elbow) = (lexicon::pick("镜头惯性"), lexicon::pick("招招到位"), lexicon::pick("肘击截停")); assert!(inertia.id.starts_with("cam.rule.") && solid.id.starts_with("fight.rule.") && elbow.id.starts_with("fight.close."), "{} {} {}", inertia.id, solid.id, elbow.id);
+        let sid = d.scenes[1].id.clone(); d.scenes[1].picks = vec![inertia.clone(), solid.clone(), elbow.clone()]; let n = settle(&d); let mine: Vec<&Shot> = n.shots.iter().filter(|s| s.scene_id == sid).collect(); assert!(!mine.is_empty());
+        assert_eq!(n.scenes[1].picks.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [inertia.id.as_str(), solid.id.as_str()]); assert!(mine.iter().all(|s| s.picks.iter().all(|p| !p.id.contains(".rule."))) && mine.iter().filter(|s| s.picks.iter().any(|p| p.id == elbow.id)).count() == 1);
+        let ids: Vec<String> = mine.iter().map(|s| s.id.clone()).collect(); let t = part(&d, &ids, mine[0].start_ms, mine.last().unwrap().end_ms); assert_eq!((t.matches("运镜法则：").count(), t.matches("打斗法则：").count()), (1, 1), "{t}"); assert!(t.contains(inertia.text.trim().trim_end_matches('。')) && t.contains(solid.text.trim().trim_end_matches('。')), "{t}");
+        // 别的场没有选法则：那一段里不出现
+        let other: Vec<String> = n.shots.iter().filter(|s| s.scene_id != sid).map(|s| s.id.clone()).take(1).collect(); let o = n.shots.iter().find(|s| s.id == other[0]).unwrap(); assert!(!part(&d, &other, o.start_ms, o.end_ms).contains("法则："));
+        // 入门级：动作分镜、打斗这两类后缀可以选几个，都接在提示词后面
+        let mut e = Doc::blank(); e.level = "entry".into(); e.ask = "两个人在屋顶对打".into(); e.medium = "live".into(); e.style_id = "hollywood".into(); e.duration_ms = 10_000; easy(&mut e); e.tails = vec![lexicon::pick("日式动作分镜"), lexicon::pick("招招打实"), lexicon::pick("一招做全")]; assert!(e.tails.iter().all(|t| t.id.starts_with("tail.")), "{:?}", e.tails.iter().map(|t| &t.id).collect::<Vec<_>>()); let t = entry_text(&e); assert!(e.tails.iter().all(|x| t.contains(x.text.trim().trim_end_matches('。'))), "{t}");
     }
     #[test]
     fn c3_recognition_from_scene_four() {

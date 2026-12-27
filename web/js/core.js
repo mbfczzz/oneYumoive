@@ -16,15 +16,24 @@ export function h(tag, props, ...kids) {
   for (const c of kids.flat(9)) if (c != null && c !== false) e.append(c.nodeType ? c : String(c))
   return e
 }
-export const src = (id, dl) => !id ? '' : id[0] === '/' ? id : id.startsWith('lib:') ? `/img/hd/${id.slice(4)}.jpg` : `/api/assets/${id}${dl ? '?download' : ''}`
-/** 缩略图地址：随附图有现成的小图，自己的素材让服务端缩到指定宽度（320、640、1280）；视频素材得到的是开头一帧。大画面仍用 src() 的原图 */
-export const thumb = (id, w = 640) => !id ? '' : id[0] === '/' ? id : id.startsWith('lib:') ? `/img/md/${id.slice(4)}.webp` : `/api/assets/${id}?w=${w}`
+/** 随附图的版本号：图的地址不变、浏览器会把旧图存上一天，所以换过图就把它加一，访客看到的才是新图 */
+export const PIC = '?v=2'
+/** 随附图的大图多数是 1672 宽；这几张不是 16:9 的窄一些，告诉浏览器实际的宽度 */
+const WIDE = { 'act-desert': 1536, 'act-punch': 1536, 'look-origin': 1536, 'actor-ahe': 1254, 'actor-linchuan': 1254 }
+/** 目录里写的图名补成能用的编号：随附的带上 lib:，管理员上传的、自己画的原样 */
+export const full = (p) => (/^(\/|ast_|lib:)/.test(p) ? p : 'lib:' + p)
+export const src = (id, dl) => !id ? '' : id[0] === '/' ? id : id.startsWith('lib:') ? `/img/hd/${id.slice(4)}.jpg${PIC}` : `/api/assets/${id}${dl ? '?download' : ''}`
+/** 缩略图地址：随附图有两档，960 宽的小图和原尺寸的大图，要 900 以上的就给大图；自己的素材让服务端缩到指定宽度（320、640、1280）；
+ *  视频素材得到的是开头一帧。大画面仍用 src() 的原图 */
+export const thumb = (id, w = 640) => !id ? '' : id[0] === '/' ? id : id.startsWith('lib:') ? (w > 900 ? src(id) : `/img/md/${id.slice(4)}.webp${PIC}`) : `/api/assets/${id}?w=${w}`
 /** 这部片自己的画面：分镜图、场景图，都没有就用第一段片子开头那一帧。还没有画面就是空：说的是这部片，不拿示例图充数 */
 export const ownPic = (d) => { const a = d.shots.find((s) => s.still)?.still || d.scenes.find((s) => s.place.asset)?.place.asset, c = d.timeline.find((x) => x.asset); return a ? src(a) : c ? thumb(c.asset, 1280) : '' }
 /** 一张图。w 给了就用缩略图（列表、卡片、胶片条），不给就是原图（大画面）；带 thumb 样式的小图自动用最小一档。
  *  640 这一档同时给出 1280 的大一号，高分屏和超宽屏上浏览器会自己挑清楚的那张。
  *  第一次见到的图先不显示，载好了淡入；这次打开网站以来载入过的直接出现，页面重画时不会闪 */
 const SEEN = new Set()
+/** 哪些图的格子比估的大、要用大的那张（地址 → 实际宽度）：页面重画时直接按它挑，不再先下小的又换一次 */
+const ROOMY = new Map()
 /** 随附图里哪些已经配了短片（管理员在“设置 → 活的画面”里做的）：名字 → 版本号。当装饰用的图（选项卡片、满屏背景、首页画面墙）标上以后，
  *  live.js 让它动起来；分镜图、封面这些“用户自己的内容”不标，免得让人以为那个镜头已经拍出来了 */
 export const LIVE = {}
@@ -34,13 +43,18 @@ export const liveUrl = (name, small) => (LIVE[name] ? `/live/${name}${small ? '.
 export const living = (e, name, small) => { if (name && LIVE[name]) { e.dataset.live = liveUrl(name, small); e.dataset.liveLoop = '' } return e }
 export const img = (id, alt = '', cls = '', w = 0) => {
   if (!id) return h('div', { class: 'ph ' + cls })
-  const t = w || /\bthumb\b/.test(cls) ? w || 320 : 0, url = t ? thumb(id, t) : src(id), big = t === 640 && id[0] !== '/' ? (id.startsWith('lib:') ? `${src(id)} 1600w` : `${thumb(id, 1280)} 1280w`) : ''
-  const e = h('img', { src: url, srcset: big ? `${url} 640w, ${big}` : null, sizes: big ? '(min-width:900px) 30vw, 46vw' : null, alt, class: cls, loading: 'lazy', decoding: 'async' })
+  const lib = id.startsWith('lib:'), t = w || /\bthumb\b/.test(cls) ? w || 320 : 0, url = t ? thumb(id, t) : src(id), big = t === 640 && id[0] !== '/' ? (lib ? `${src(id)} ${WIDE[id.slice(4)] || 1672}w` : `${thumb(id, 1280)} 1280w`) : ''
+  // 卡片最宽也就五百来像素：窗口再宽也按 480 算，两倍屏上正好用小图，不会一页十几张都去下大图
+  const e = h('img', { src: url, srcset: big ? `${url} ${lib ? 960 : 640}w, ${big}` : null, sizes: big ? ROOMY.get(url) || '(min-width:1600px) 480px, (min-width:900px) 30vw, 46vw' : null, alt, class: cls, loading: 'lazy', decoding: 'async' })
+  // sizes 只是估的。格子实际比小图大出一截时（很宽的高分屏、手机上占满一行的场景图），照实际宽度再挑一次，浏览器会换成大的那张
+  if (big && !ROOMY.has(url)) e.addEventListener('load', () => { if (e.currentSrc.endsWith(url) && e.clientWidth * (window.devicePixelRatio || 1) > (lib ? 960 : 640) * 1.25) { ROOMY.set(url, `${Math.ceil(e.clientWidth)}px`); e.sizes = ROOMY.get(url) } }, { once: true })
   if (!SEEN.has(url)) { e.classList.add('yet'); e.addEventListener('load', () => { SEEN.add(url); e.classList.remove('yet'); e.classList.add('came') }, { once: true }); e.addEventListener('error', () => e.classList.remove('yet'), { once: true }) }
   return e
 }
 export const tc = (ms) => `${String(Math.floor(ms / 60000)).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
 export const sec = (ms) => String(Math.round(ms / 100) / 10)
+/** 文件多大 */
+export const bytes = (n) => (n >= 1 << 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : n >= 1 << 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : n ? `${Math.max(1, Math.round(n / 1024))} KB` : '0')
 export const when = (t) => { const m = (Date.now() - t) / 60000; return m < 1 ? '刚刚' : m < 60 ? `${Math.floor(m)} 分钟前` : m < 1440 ? `${Math.floor(m / 60)} 小时前` : new Date(t).toLocaleDateString('zh-CN') }
 /** 新的一条取个编号。不接着最大的号往下排：两台设备同时各加一条会撞成同一个，只能留下一条；删掉的号又用回来，晚到的配音、画面会挂错地方 */
 export const nid = (list, p) => { for (;;) { const id = p + Math.random().toString(16).slice(2, 8).padEnd(6, '0'); if (!find(list, id)) return id } }
@@ -84,10 +98,23 @@ function missing(l) { modal(`还差 ${l.length} 项`, (close) => h('div', {}, l.
 // pending：改了还没存的几栏；under：这几栏动之前的样子；tried：送出去没等到回应、说不准存没存上的几批，各有编号
 // seen：别处改的已经合进来了，页面还没重画，屏幕上仍是这一份；blind：人照着这旧样子改了别处也改过的地方（from 是他看见的，them 是别处的；mine 是页面重画那一刻手上的样子，再往后改的都是看着新内容改的，不用问），存之前先问
 let pending = {}, under = {}, tried = [], seen = null, blind = null, timer = 0, flying = null, status = 'ok', listeners = new Set()
+/** 只是记一笔看到哪一步了，不算人的改动：不说“正在保存” */
+const aside = (o) => Object.keys(o).every((k) => k.startsWith('last_'))
 export const onStatus = (f) => { listeners = new Set([f]); f(status) }
 const mark = (s) => { status = s; listeners.forEach((f) => f(s)) }
-export let render = () => {}
-export const setRender = (f) => (render = f)
+let draw = () => {}
+export const setRender = (f) => (draw = f)
+/** 重画。按下鼠标的那一刻，正在改的框会先失去焦点、存下来、要求重画——按钮要是这时候换掉，这一下就白点了：先欠着，等这一下点完再画 */
+export const render = (beat) => { if (!pressing()) return draw(beat); if (!owed) { owed = { beat, at: location.hash }; owed.p = new Promise((f) => (owed.done = f)); wait() } return owed.p }
+/** 同样的道理：要把眼前的东西换掉的，等这一下点完再做 */
+export const lifted = (f) => { if (!pressing()) return f(); held0.push(f); wait() }
+/** 从按下到 click 发出来都算按着（手机上抬手以后才轮到失去焦点和 click）。最多等 1.2 秒 */
+let press = 0, owed = null, hold = 0; const held0 = [], pressing = () => press > 0 && Date.now() - press < 15000, wait = () => (hold ||= setTimeout(pay, 1200))
+function pay() { clearTimeout(hold); hold = press = 0; for (const f of held0.splice(0)) f(); const o = owed; owed = null; if (o) o.done(o.at === location.hash ? draw(o.beat) : undefined) }
+const letgo = (ms) => { const my = press; if (my) setTimeout(() => { if (press === my) pay() }, ms) }
+addEventListener('pointerdown', (e) => { press = e.button ? 0 : Date.now() }, true); addEventListener('pointerup', (e) => letgo(e.pointerType === 'mouse' ? 0 : 250), true); addEventListener('click', () => letgo(0), true)
+for (const t of ['pointercancel', 'contextmenu', 'blur']) addEventListener(t, (e) => { if (t !== 'blur' || e.target === window) letgo(0) }, true)
+addEventListener('change', (e) => { if (e.target.matches?.('select')) press = 0 }, true) // 系统自带的下拉会吃掉抬手那一下
 
 // ---------- 什么时候重画 ----------
 // 人自己点出来的重画马上画（render）。后台来的（别处改了、图画好了、定时看进度）走 refresh：手上正有事就先记着，停手了再画，不把打了一半的字、选了一半的拼音冲掉
@@ -99,13 +126,13 @@ const keys = () => !!window.visualViewport && visualViewport.height * visualView
 /** 字打到一半。边打边存的框，停手 8 秒就不算了：重画不会丢字，光标也放得回去；要按回车或离开才存的框，还有手机键盘开着的时候，一直等到离开 */
 const typing = () => !!typed && typed === document.activeElement && !(typed.saves && Date.now() - touched > 8000 && !keys())
 /** 手上正有事：拼音选到一半，字打到一半，对着话筒说话，鼠标还按着，手机键盘开着，开着弹窗、下拉或菜单 */
-const mid = () => composing() || talking > 0 || Date.now() - down < 15000 || !!$('dialog[open],select[data-open],#app .menu [aria-expanded=true]') || typing() || (keys() && inApp(document.activeElement))
+const mid = () => composing() || talking > 0 || Date.now() - down < 15000 || !!$('dialog[open],select[data-open],#app .menu [aria-expanded=true],#app .fact.edit') || typing() || (keys() && inApp(document.activeElement))
 /** beat：定时来看一眼的，人刚点进输入框、还没开始打字，也先让着 */
 export function refresh(beat) { if (!G.p) return; if (!mid() && !(beat === true && inApp(document.activeElement) && Date.now() - touched < 8000)) return render(beat === true); late = true; soon(2000, beat) }
 /** 欠着的（late 是没画的，behind 是没去看别处改了什么）等手停了补上 */
 const soon = (ms = 120, beat) => { clearTimeout(later); if (late || behind) later = setTimeout(() => (behind ? pull() : refresh(beat)), ms) }
 /** 正要按最新的内容画：欠着的那一次重画不用补了。drawn：影片这一页已经画上了 */
-export const fresh = (drawn) => { late = false; if (drawn) { seen = null; if (blind) blind.mine ||= { ...G.p.doc } } soon() }
+export const fresh = (drawn) => { late = false; if (owed) { const o = owed; owed = null; o.done() } if (drawn) { seen = null; if (blind) blind.mine ||= { ...G.p.doc } } soon() }
 /** 拼音选到一半时整页不能换掉，等它落定 */
 export const settled = async () => { while (composing()) await nap(60) }
 /** 要弹出来打断人的东西，等他把手上这几个字打完、话说完：页面上的、弹窗里的输入框都算 */
@@ -116,7 +143,7 @@ for (const t of ['focusin', 'keydown', 'input', 'pointerdown', 'change']) addEve
 for (const t of ['keydown', 'input']) addEventListener(t, (e) => { if (isBox(e.target)) keyed = Date.now() }, true)
 addEventListener('compositionstart', (e) => (ime = isBox(e.target) ? e.target : null), true); addEventListener('compositionend', () => (ime = null), true)
 addEventListener('focusout', (e) => { if (e.target === typed) typed = null; soon() }, true)
-addEventListener('pointerdown', () => (down = Date.now()), true); for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { down = 0; soon() }, true); addEventListener('blur', (e) => { if (e.target === window) down = 0 })
+addEventListener('pointerdown', (e) => (down = e.button ? 0 : Date.now()), true); for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { down = 0; soon() }, true); addEventListener('blur', (e) => { if (e.target === window) down = 0 })
 
 // ---------- 合并 ----------
 const plain = (o) => o && typeof o === 'object' && !Array.isArray(o)
@@ -273,7 +300,7 @@ export function save(patch, delay = 500, known) {
   if (!G.p) return; const d = G.p.doc
   if (seen) { const hit = [], now = merge(d, { ...d, ...patch }, seen, {}, hit); if (!known && hit.some((p) => !QUIET.test(p))) blind ||= { from: seen, them: { ...d } }; seen = now }
   for (const k in patch) if (!(k in pending)) under[k] = clone(d[k] ?? null)
-  Object.assign(d, patch); Object.assign(pending, clone(patch)); G.d = null; mark('saving'); clearTimeout(timer); timer = setTimeout(() => flush().catch(() => {}), delay)
+  Object.assign(d, patch); Object.assign(pending, clone(patch)); G.d = null; if (!aside(pending)) mark('saving'); clearTimeout(timer); timer = setTimeout(() => flush().catch(() => {}), delay)
 }
 /** 改一条：k 是哪一栏（lines、shots…），f 是要换的几栏，或者照原来那条给出新的一条（第二个参数是整张列表）。
  *  别处刚把它删了、屏幕上还看得见的，当作在屏幕上那一份里改的：连它的镜头、台词一起放回来，存之前会问留不留。屏幕上也没有了，返回 false */
@@ -292,7 +319,7 @@ export async function flush() {
     try {
       if (blind) { await recall(); if (G.p?.id !== id) return }
       if (tried.length) { const asked = await catchUp(); if (asked === undefined) return; if (asked) render(); else refresh(); if (!Object.keys(pending).length) return mark('ok') }
-      let v, own = true; batch = sent = pending; was = under; pending = {}; under = {}; const quiet = Object.keys(sent).every((k) => k.startsWith('last_'))
+      let v, own = true; batch = sent = pending; was = under; pending = {}; under = {}; const quiet = aside(sent)
       try { v = await api('PATCH', `/projects/${id}`, { id: key, base: G.p.seq, patch: batch, choices: { '/last_step': 'mine', '/last_device': 'mine' } }); sent = null } catch (e) {
         // 两边改了同一处；或者离开太久，服务端已经没有那一份旧稿可比。都在这边合到最新的一份上，跟着再存一次。再存的时候断了网，选过的也已经在手上了，不会重问
         if (!['conflict', 'too_old'].includes(e.code) || !e.project?.doc) throw e
@@ -301,9 +328,9 @@ export async function flush() {
       // 等回应的这会儿可能已经换上了更新的一份，那就不倒退
       // 改了台词，镜头里写着的那一句也跟着变：服务端把整份带回来，照着换上，不算别处改的
       if (G.p?.id === id && v.seq >= G.p.seq) { if (v.doc) { const asked = await onto(v); if (asked === undefined) return; if (v.merged && (!own || asked || !quiet)) toast('已合并别处刚做的改动。'); if (asked) render(); else refresh() } else Object.assign(G.p, { seq: v.seq, version: v.version }) }
-      mark(Object.keys(pending).length ? 'saving' : 'ok')
+      mark(aside(pending) ? 'ok' : 'saving')
     } catch (e) {
-      const no = e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status); if (G.p?.id !== id) throw e; put(); mark('bad'); if (batch && (!e.status || e.status >= 500 || e.status === 408)) tried.push({ id: key, patch: batch })
+      const no = e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status); if (G.p?.id !== id) throw e; put(); mark(aside(pending) ? 'ok' : 'bad'); if (batch && (!e.status || e.status >= 500 || e.status === 408)) tried.push({ id: key, patch: batch })
       // 只有服务端明说不收的（内容不对、影片不在了）才放下手上的改动；断网、服务端忙、页面自己出错，都留着再存。401 等重新登录
       if (no) { toast(e.message, true); pending = {}; under = {}; tried = []; blind = null; const v = await get(`/projects/${id}`); if (G.p?.id === id) { swap(v); mark('ok'); refresh() } } else if (e.status !== 401) timer = setTimeout(() => flush().catch(() => {}), 4000)
       throw e
@@ -362,7 +389,7 @@ const held = new Set()
  *  unsaved：框里有没有改过还没存的。有的话，按 Esc、点“取消”先问一句；换了页、按了后退问不了，关掉以后返回 'left'，由打开它的那边存上 */
 export function modal(title, body, acts, wide, calm, unsaved) {
   return new Promise((ok) => {
-    const d = h('dialog', { class: wide ? 'wide' : '', 'aria-label': title }), from = document.activeElement, caret = isBox(from) && /text|search/.test(from.type) && [from.selectionStart, from.selectionEnd]; let busy = false, left = false, asking = false; if (unsaved) held.add(unsaved)
+    const [mk, gel] = G.mark?.(title) || [], d = h('dialog', { class: `gel${wide ? ' wide' : ''}`, style: gel ? `--gel:${gel}` : null, 'aria-label': title }), from = document.activeElement, caret = isBox(from) && /text|search/.test(from.type) && [from.selectionStart, from.selectionEnd]; let busy = false, left = false, asking = false; if (unsaved) held.add(unsaved)
     // 浏览器会把焦点还给原来那一格，光标却落在最前面：放回打到的地方
     const shut = () => { if (!d.isConnected) return; held.delete(unsaved); d.close(); d.remove(); if (caret && document.activeElement === from) from.setSelectionRange(...caret); soon() }, close = (v) => { const on = d.isConnected; shut(); ok(v); return on }, wait = () => toast('正在处理，稍等一下。')
     const quit = async (v) => { if (!unsaved?.()) return close(v); if (asking) return; asking = true; const off = await modal('刚才改的还没有保存', h('p', {}, '现在关掉，这次改的内容就没有了。'), [['不保存，关掉', 'off'], ['接着改', null, 'p']]); asking = false; if (off) close(v) }
@@ -375,7 +402,7 @@ export function modal(title, body, acts, wide, calm, unsaved) {
       busy = b.disabled = false; d.removeAttribute('aria-busy'); if (r !== false) close(r ?? true); else if (left) ok(null); else back?.()
     }
     d.leave = () => { if (!busy) return close(unsaved?.() ? 'left' : null); left = true; shut() }
-    d.append(h('h2', calm ? { tabindex: -1, autofocus: true } : {}, title), h('div', {}, typeof body === 'function' ? body((v) => (busy ? wait() : close(v))) : body), h('div', { class: 'acts' }, (acts || [['关闭', null]]).map(([t, v, c]) => h('button', { class: 'btn ' + (c || ''), type: 'button', onclick: (e) => run(e, v) }, t))))
+    d.append(h('h2', calm ? { tabindex: -1, autofocus: true } : {}, mk && h('i', { class: 'mk', 'aria-hidden': 'true' }, icon(mk, 19)), h('span', {}, title)), h('div', {}, typeof body === 'function' ? body((v) => (busy ? wait() : close(v))) : body), h('div', { class: 'acts' }, (acts || [['关闭', null]]).map(([t, v, c]) => h('button', { class: 'btn ' + (c || ''), type: 'button', onclick: (e) => run(e, v) }, t))))
     d.addEventListener('cancel', (e) => { e.preventDefault(); busy ? wait() : quit(null) }); d.addEventListener('close', () => d.isConnected && d.leave()) // 连按两次 Esc，浏览器会不问页面直接关
     // 只有一行的输入框里按回车，等于点主按钮
     d.addEventListener('keydown', (e) => { if (e.key !== 'Enter' || e.isComposing || !e.target.matches('input:not([type=checkbox],[type=radio],[type=search],[type=range])') || e.target.closest('form')) return; const b = d.querySelector('.acts .btn.p'); if (b && !b.disabled) { e.preventDefault(); b.click() } })
@@ -459,13 +486,13 @@ async function askConflict(list, theirs) {
   }
   const name = (k, l) => { if (k !== 'time') { const x = docs.map((d) => dig(d, k.split('/').slice(0, 3).join('/'))).find(Boolean), t = x?.name || x?.title; return where(kin(k, l, docs).length > 1 ? k.replace(/^(\/brief|\/prompts|\/scenes\/[^/]+\/place)\/[^/]+$/, '$1') : k).replace(/删掉的那一[位场镜]/, (s) => (t ? `“${t}”` : s)) } const on = (r) => l.some((p) => r.test(p)); return [on(/^\/duration_ms/) && '片长', on(/^\/(shots|scenes)/) && '镜头长短', on(/^\/lines/) && '台词时刻'].filter(Boolean).join('、') }
   // 按 Esc 不算选过，要点了才走
-  while (!(await modal('别处也改了同一个地方', () => h('div', {}, h('p', { class: 'dim', style: 'margin-bottom:16px' }, '可能是另一台设备、助手，或者刚做好的图和配音。其他不冲突的改动已经合并，下面几处请选择留哪一份。'), [...sets].map(([k, l]) => { const box = h('div', { class: 'card' }); const draw = () => box.replaceChildren(h('h3', {}, name(k, l)), ...[['mine', '我刚改的'], ['server', '别处改的']].map(([who, t]) => h('button', { type: 'button', class: 'row ' + (pick[k] === who ? 'on' : ''), onclick: () => { pick[k] = who; draw() } }, h('i', { class: 'dot', 'aria-hidden': 'true' }), h('div', {}, h('b', {}, t), show(k, l, who))))); draw(); return box })), [['按选择保存', true, 'p']], false, true))) await nap(200)
+  while (!(await modal('别处也改了同一个地方', () => h('div', {}, h('p', { class: 'dim', style: 'margin-bottom:16px' }, '可能是另一台设备、助手，或者刚做好的图和配音。其他不冲突的改动已经合并，下面几处请选择留哪一份。'), [...sets].map(([k, l]) => { const box = h('div', { class: 'card' }); const draw = () => box.replaceChildren(G.hd(name(k, l), 'layers'), ...[['mine', '我刚改的'], ['server', '别处改的']].map(([who, t]) => h('button', { type: 'button', class: 'row ' + (pick[k] === who ? 'on' : ''), onclick: () => { pick[k] = who; draw() } }, h('i', { class: 'dot', 'aria-hidden': 'true' }), h('div', {}, h('b', {}, t), show(k, l, who))))); draw(); return box })), [['按选择保存', true, 'p']], false, true))) await nap(200)
   return Object.fromEntries([...sets].flatMap(([k, l]) => kin(k, l, docs).map((p) => [p, pick[k]])))
 }
 
 // ---------- 图标 ----------
 // 一套线性图标：16 格、1.5 线宽、圆头，跟着文字颜色走
-const ICON = { x: '<path d="M4 4l8 8M12 4l-8 8"/>', up: '<path d="M8 12.8V3.4M4.2 7 8 3.2 11.8 7"/>', down: '<path d="M8 2.9v7.4M5 7.5l3 2.9 3-2.9M2.9 13h10.2"/>', clock: '<circle cx="8" cy="8" r="5.4"/><path d="M8 4.9V8l2.1 1.4"/>', grid: '<path d="M2.9 2.9h4v4h-4zM9.1 2.9h4v4h-4zM2.9 9.1h4v4h-4zM9.1 9.1h4v4h-4z"/>', clip: '<path d="M12.9 7.6 8 12.5a3 3 0 0 1-4.3-4.3l5-5a2 2 0 0 1 2.9 2.9l-5 5a1 1 0 0 1-1.4-1.4l4.6-4.6"/>', eye: '<path d="M1.8 8S4 3.9 8 3.9 14.2 8 14.2 8 12 12.1 8 12.1 1.8 8 1.8 8z"/><circle cx="8" cy="8" r="1.9"/>', eyeoff: '<path d="M1.8 8S4 3.9 8 3.9 14.2 8 14.2 8 12 12.1 8 12.1 1.8 8 1.8 8zM3 3l10 10"/>', chat: '<path d="M3 3.4h10v7.2H7.4L4.4 13v-2.4H3z"/>', plus: '<path d="M8 3.2v9.6M3.2 8h9.6"/>', play: '<path d="M5.2 3.4v9.2L12.6 8z" fill="currentColor"/>', more: '<g fill="currentColor" stroke="none"><circle cx="3.2" cy="8" r="1.35"/><circle cx="8" cy="8" r="1.35"/><circle cx="12.8" cy="8" r="1.35"/></g>', check: '<path d="M3.4 8.5l3 3 6.2-7"/>', left: '<path d="M9.8 3.6 5.4 8l4.4 4.4"/>', right: '<path d="M6.2 3.6 10.6 8l-4.4 4.4"/>', trash: '<path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4.3 4.4l.6 8.7h6.2l.6-8.7M6.8 7v3.6M9.2 7v3.6"/>', edit: '<path d="M3 13l.6-2.8 7-7a1.4 1.4 0 0 1 2.1 2.1l-7 7z"/>', mic: '<rect x="6" y="2.2" width="4" height="7" rx="2"/><path d="M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v1.9"/>', upload: '<path d="M8 10.4V3M5 5.8 8 2.9l3 2.9M2.9 10.6v2.5h10.2v-2.5"/>', copy: '<rect x="5.6" y="5.6" width="7.6" height="7.6" rx="1.6"/><path d="M10.4 5.6V4.2a1.4 1.4 0 0 0-1.4-1.4H4.2a1.4 1.4 0 0 0-1.4 1.4V9a1.4 1.4 0 0 0 1.4 1.4h1.4"/>', lock: '<rect x="3.4" y="7" width="9.2" height="6.4" rx="1.5"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7"/>', alert: '<path d="M8 4.6v4M8 11.2v.1"/><circle cx="8" cy="8" r="5.8"/>', wave: '<path d="M2.6 6.8v2.4M5.3 4.6v6.8M8 2.8v10.4M10.7 4.6v6.8M13.4 6.8v2.4"/>' }
+export const ICON = { share: '<path d="M8 10V2.4M5.1 5 8 2.2 10.9 5M4.4 7.4H3.2v6.4h9.6V7.4h-1.2"/>', pause: '<path d="M5.7 3.6v8.8M10.3 3.6v8.8"/>', again: '<path d="M12.9 8a4.9 4.9 0 1 1-1.6-3.6M12.9 2.7v2.8h-2.8"/>', sound: '<path d="M2.7 6.3h2.1L8 3.7v8.6L4.8 9.7H2.7z"/><path d="M10.4 6.1a2.7 2.7 0 0 1 0 3.8M12.3 4.3a5.2 5.2 0 0 1 0 7.4"/>', mute: '<path d="M2.7 6.3h2.1L8 3.7v8.6L4.8 9.7H2.7z"/><path d="M10.6 6.4l3.1 3.2M13.7 6.4l-3.1 3.2"/>', full: '<path d="M3 6.1V3h3.1M9.9 3H13v3.1M13 9.9V13H9.9M6.1 13H3V9.9"/>', user: '<circle cx="8" cy="5.5" r="2.7"/><path d="M2.9 13.3c.6-2.6 2.6-4 5.1-4s4.5 1.4 5.1 4"/>', image: '<rect x="2.3" y="3.1" width="11.4" height="9.8" rx="1.9"/><path d="M2.6 10.9l3.2-3.1 2.5 2.3 1.9-1.7 3.3 3"/><circle cx="10.5" cy="6.2" r=".95"/>', x: '<path d="M4 4l8 8M12 4l-8 8"/>', up: '<path d="M8 12.8V3.4M4.2 7 8 3.2 11.8 7"/>', dn: '<path d="M8 3.2v9.4M4.2 9 8 12.8 11.8 9"/>', down: '<path d="M8 2.9v7.4M5 7.5l3 2.9 3-2.9M2.9 13h10.2"/>', clock: '<circle cx="8" cy="8" r="5.4"/><path d="M8 4.9V8l2.1 1.4"/>', grid: '<path d="M2.9 2.9h4v4h-4zM9.1 2.9h4v4h-4zM2.9 9.1h4v4h-4zM9.1 9.1h4v4h-4z"/>', clip: '<path d="M12.9 7.6 8 12.5a3 3 0 0 1-4.3-4.3l5-5a2 2 0 0 1 2.9 2.9l-5 5a1 1 0 0 1-1.4-1.4l4.6-4.6"/>', eye: '<path d="M1.8 8S4 3.9 8 3.9 14.2 8 14.2 8 12 12.1 8 12.1 1.8 8 1.8 8z"/><circle cx="8" cy="8" r="1.9"/>', eyeoff: '<path d="M1.8 8S4 3.9 8 3.9 14.2 8 14.2 8 12 12.1 8 12.1 1.8 8 1.8 8zM3 3l10 10"/>', chat: '<path d="M3 3.4h10v7.2H7.4L4.4 13v-2.4H3z"/>', plus: '<path d="M8 3.2v9.6M3.2 8h9.6"/>', play: '<path d="M5.2 3.4v9.2L12.6 8z" fill="currentColor"/>', more: '<g fill="currentColor" stroke="none"><circle cx="3.2" cy="8" r="1.35"/><circle cx="8" cy="8" r="1.35"/><circle cx="12.8" cy="8" r="1.35"/></g>', check: '<path d="M3.4 8.5l3 3 6.2-7"/>', left: '<path d="M9.8 3.6 5.4 8l4.4 4.4"/>', right: '<path d="M6.2 3.6 10.6 8l-4.4 4.4"/>', trash: '<path d="M2.8 4.4h10.4M6.2 4.4V2.9h3.6v1.5M4.3 4.4l.6 8.7h6.2l.6-8.7M6.8 7v3.6M9.2 7v3.6"/>', edit: '<path d="M3 13l.6-2.8 7-7a1.4 1.4 0 0 1 2.1 2.1l-7 7z"/>', mic: '<rect x="6" y="2.2" width="4" height="7" rx="2"/><path d="M3.6 7.6a4.4 4.4 0 0 0 8.8 0M8 12v1.9"/>', upload: '<path d="M8 10.4V3M5 5.8 8 2.9l3 2.9M2.9 10.6v2.5h10.2v-2.5"/>', copy: '<rect x="5.6" y="5.6" width="7.6" height="7.6" rx="1.6"/><path d="M10.4 5.6V4.2a1.4 1.4 0 0 0-1.4-1.4H4.2a1.4 1.4 0 0 0-1.4 1.4V9a1.4 1.4 0 0 0 1.4 1.4h1.4"/>', lock: '<rect x="3.4" y="7" width="9.2" height="6.4" rx="1.5"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7"/>', alert: '<path d="M8 4.6v4M8 11.2v.1"/><circle cx="8" cy="8" r="5.8"/>', wave: '<path d="M2.6 6.8v2.4M5.3 4.6v6.8M8 2.8v10.4M10.7 4.6v6.8M13.4 6.8v2.4"/>' }
 export const icon = (n, s = 16) => { const e = document.createElement('span'); e.className = 'ic'; e.setAttribute('aria-hidden', 'true'); e.innerHTML = `<svg viewBox="0 0 16 16" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${ICON[n]}</svg>`; return e }
 const LEAD = [[/^＋\s*/, 'plus', 1], [/^▶\s*/, 'play', 1], [/^上传(?!或)/, 'upload'], [/^上传或/, 'upload'], [/^复制/, 'copy'], [/^录原声/, 'mic'], [/^配音$/, 'wave'], [/^编辑全文/, 'edit']]
 /** 按钮文字：开头的符号换成图标，常见动作带上对应图标 */
@@ -478,7 +505,7 @@ addEventListener('keydown', (e) => { if (e.isComposing || e.keyCode === 229) e.s
 export const HOTKEY = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘ + 回车' : 'Ctrl + 回车'
 addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.defaultPrevented || e.isComposing) return
-  const d = [...document.querySelectorAll('dialog[open]')].pop(), b = d ? [...d.querySelectorAll('.acts .btn.p')].pop() : [...document.querySelectorAll('footer.bar .btn.p')].filter((x) => x.offsetParent).pop()
+  const d = [...document.querySelectorAll('dialog[open]')].pop(), b = d ? [...d.querySelectorAll('.acts .btn.p')].pop() : [...document.querySelectorAll('footer.bar .btn.p, .hollow>.flex .btn.p')].filter((x) => x.offsetParent).pop()
   if (b && !b.disabled) { e.preventDefault(); b.click() }
 })
 // 单选组用方向键切换
@@ -525,18 +552,23 @@ export const levelCap = (k) => ({ entry: 45000, plus: 120000 })[k] || 3600000
 /** 上次选的那一档；一次都没选过的是空的 */
 export const myLevel = () => (LEVELS.some((l) => l[0] === localStorage.yy_level) ? localStorage.yy_level : '')
 export const banner = (t, w, ...x) => h('div', { class: 'banner' + (w ? ' w' : '') }, t, ...x)
-export const kv = (k, v, c = '') => h('div', { class: 'kv' }, h('span', {}, k), h('span', { class: c }, v))
+export const kv = (k, v, c = '') => h('div', { class: 'kv' }, h('span', {}, G.glyph?.(k), k), h('span', { class: c }, v))
 export const chip = (t, on, f, multi, dis) => h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', role: multi ? 'checkbox' : 'radio', 'aria-checked': String(!!on), disabled: dis, onclick: act(f) }, t)
 export const chips = (list, val, f, multi) => h('div', { class: 'chips' + (multi ? '' : ' seg'), role: multi ? 'group' : 'radiogroup' }, list.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; const on = multi ? (val || []).includes(v) : val === v; return chip(t, on, () => f(multi ? (on ? val.filter((x) => x !== v) : [...(val || []), v]) : v), multi) }))
-export const card = (o, on, f, extra) => h('button', { class: 'pick' + (o.img !== undefined ? ' poster' : '') + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(!!on), onclick: act(f) }, o.img !== undefined && (o.img && !/^(lib:|ast_|\/)/.test(o.img) ? living(img('lib:' + o.img, '', '', 640), o.img, true) : img(o.img, '', '', 640)), o.tag && h('span', { class: 'tag' }, o.tag), h('div', { class: 'cap' }, h('i', { class: 'dot', 'aria-hidden': 'true' }), o.name), o.sub && h('p', { class: 'sub' }, o.sub), extra)
+export const card = (o, on, f, extra) => h('button', { class: 'pick' + (o.img !== undefined ? ' poster' : '') + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(!!on), 'data-pic': o.img ? full(o.img) : null, 'data-words': o.words && o.words !== o.name ? o.words : null, onclick: act(f) }, o.img !== undefined && (o.img && !/^(lib:|ast_|\/)/.test(o.img) ? living(img('lib:' + o.img, '', '', 640), o.img, true) : img(o.img, '', '', 640)), o.tag && h('span', { class: 'tag' }, o.tag), h('div', { class: 'cap' }, h('i', { class: 'dot', 'aria-hidden': 'true' }), o.name), o.sub && h('p', { class: 'sub' }, o.sub), extra)
 export const opt = (t, hint, on, f) => h('button', { class: 'row' + (on ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': String(!!on), onclick: act(f) }, h('i', { class: 'dot', 'aria-hidden': 'true' }), h('span', {}, t), hint && h('span', { class: 'hint' }, hint))
 export const select = (list, val, f, cls = '', label = '') => h('select', { class: cls, 'aria-label': label, onchange: (e) => f(e.target.value) }, list.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v, selected: v === val }, t) }))
 export const check = (t, on, f) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: on, onchange: (e) => f(e.target.checked) }), h('span', {}, t))
-export const field = (label, val, f, o = {}) => { const id = 'f' + Math.random().toString(36).slice(2, 9); const e = h(o.area ? 'textarea' : 'input', { id, 'data-n': Array.isArray(label) ? label[0] : label, ...(o.area ? { rows: o.rows || 3 } : { type: o.type || 'text' }), value: val ?? '', placeholder: o.ph || '', maxlength: o.max, name: o.name, autocomplete: o.auto || (o.type === 'password' ? 'new-password' : null), required: o.req, autofocus: o.focus, oninput: (x) => f(x.target.value) }); const eye = o.type === 'password' && h('button', { class: 'link', type: 'button', 'aria-pressed': 'false', onclick: () => { const on = e.type === 'password'; e.type = on ? 'text' : 'password'; eye.textContent = on ? '隐藏' : '显示'; eye.setAttribute('aria-pressed', String(on)) } }, '显示'); return h('div', { class: 'fld' }, label && h('label', { class: 'f', for: id }, label, o.mic && h('span', { class: 'right', style: 'float:right' }, mic(e))), eye ? h('div', { class: 'secret' }, e, eye) : e, !label && o.mic && h('div', { style: 'margin-top:8px' }, mic(e))) }
+/** 每一格的名目配什么图标。括号里的说明不算 */
+const SIGN = { 用户名: 'user', 姓名: 'user', 名字或称呼: 'user', 名称: 'edit', 和其他人的关系: 'chain', 外形特征: 'smile', 造型描述: 'hanger', 特殊情况: 'alert', 武器: 'sword', 大小: 'height', 地点: 'pin', 场次名: 'slate', 画面描述: 'image', 画面里会看到什么: 'image', 空间位置: 'compass', 再补一句: 'edit', '性格怎么演出来？': 'mask', 目标: 'target', 顾虑: 'cloud', 底线和例外: 'shield', 能力与限制: 'bolt', 经历: 'hourglass', 目标平台: 'screen', 口播原稿: 'mic', 初始化码: 'key', 初始密码: 'lock', 新密码: 'lock', 现在的密码: 'lock', 中转站地址: 'link', 密钥: 'key', 本站公网地址: 'globe', 原因: 'edit', '拍的是什么？': 'camera', 大约几秒: 'clock', 适用范围: 'target', 用户看到的名称: 'eye', 写入镜头的动作描述: 'bolt', 另外可用的音色名: 'wave', 别名: 'quote', 不能同时使用的词: 'split', 每一张都要注意的: 'alert', 自己写整段提示词: 'edit', 用一个词说说是什么片子: 'film' }
+const signOf = (label, ic) => { const n = ic || SIGN[String(Array.isArray(label) ? label[0] : label || '').replace(/（.*$/, '').trim()]; return n && ICON[n] ? icon(n, 15) : null }
+export const field = (label, val, f, o = {}) => { const id = 'f' + Math.random().toString(36).slice(2, 9); const e = h(o.area ? 'textarea' : 'input', { id, 'data-n': Array.isArray(label) ? label[0] : label, ...(o.area ? { rows: o.rows || 3 } : { type: o.type || 'text' }), value: val ?? '', placeholder: o.ph || '', maxlength: o.max, name: o.name, autocomplete: o.auto || (o.type === 'password' ? 'new-password' : null), required: o.req, autofocus: o.focus, oninput: (x) => f(x.target.value) }); const eye = o.type === 'password' && h('button', { class: 'link', type: 'button', 'aria-pressed': 'false', onclick: () => { const on = e.type === 'password'; e.type = on ? 'text' : 'password'; eye.textContent = on ? '隐藏' : '显示'; eye.setAttribute('aria-pressed', String(on)) } }, '显示'); return h('div', { class: 'fld' }, label && h('label', { class: 'f', for: id }, signOf(label, o.ic), label, o.mic && h('span', { class: 'right', style: 'float:right' }, mic(e))), eye ? h('div', { class: 'secret' }, e, eye) : e, !label && o.mic && h('div', { style: 'margin-top:8px' }, mic(e))) }
 /** 空页面：把片子里现成的画面叠成一小摞，再说一句话 */
-export const hollow = (t) => { const d = G.p?.doc, own = [...new Set([...(d?.shots || []).map((s) => s.still), ...(d?.scenes || []).map((s) => s.place?.asset)].filter(Boolean))]; return h('div', { class: 'hollow' }, h('div', { class: 'fan', 'aria-hidden': 'true', 'data-depth': '' }, [...own, 'lib:scene-station', 'lib:still-1', 'lib:scene-dock'].slice(0, 3).map((x) => img(x, '', '', 640))), h('p', {}, t)) }
+export const hollow = (t) => h('div', { class: 'hollow' }, G.p ? h('i', { class: 'propic', 'aria-hidden': 'true' }) : fan(), h('p', {}, t))
+/** 叠着的三张画面：有自己的片子就放自己的，没有的放随附的 */
+export const fan = () => { const d = G.p?.doc, own = [...new Set([...(d?.shots || []).map((s) => s.still), ...(d?.scenes || []).map((s) => s.place?.asset)].filter(Boolean))]; return h('div', { class: 'fan', 'aria-hidden': 'true', 'data-depth': '' }, [...own, 'lib:scene-station', 'lib:still-1', 'lib:scene-dock'].slice(0, 3).map((x) => img(x, '', '', 640))) }
 /** 胶片条里的一格：宽度按时长 */
-export const frame1 = (s, i, on, f) => h('button', { type: 'button', class: 'fr' + (on ? ' on' : ''), style: `flex-grow:${Math.max(1, (s.end_ms - s.start_ms) / 1000)}`, title: s.title, 'aria-label': `镜头 ${i + 1} ${s.title}`, 'aria-pressed': String(!!on), onclick: act(f) }, ((p) => p && img(p, '', '', 320))(s.still || find(G.p.doc.scenes, s.scene_id)?.place.asset), h('span', {}, String(i + 1).padStart(2, '0'), h('i', {}, `${sec(s.end_ms - s.start_ms)}″`)))
+export const frame1 = (s, i, on, f) => h('button', { type: 'button', class: 'fr' + (on ? ' on' : ''), style: `flex-grow:${Math.max(1, (s.end_ms - s.start_ms) / 1000)}`, title: s.title, 'aria-label': `镜头 ${i + 1} ${s.title}`, 'aria-pressed': String(!!on), onclick: act(f) }, ((p) => p && (s.tile ? h('b', { class: 'tile', style: `background-image:url(${thumb(p, 320)})` }) : img(p, '', '', 320)))(s.still || find(G.p.doc.scenes, s.scene_id)?.place.asset), h('span', {}, String(i + 1).padStart(2, '0'), h('i', {}, `${sec(s.end_ms - s.start_ms)}″`)))
 export const loading = (t = '正在载入…') => h('div', { class: 'loading ing', role: 'status' }, t)
 
 // ---------- 语音输入 ----------
@@ -545,7 +577,7 @@ let ear = null
 /** 只转文字。没有权限或浏览器不支持时照常打字，内容不受影响。
  *  说着的时候点了别的选项，整页会重画：接着写进新画的同一格，按钮也跟过去。那一格不在了（换了步骤、关了弹窗）就停下，最后说的那几个字还是放进去 */
 export function mic(target, label = '说话输入') {
-  const b = h('button', { class: 'link', type: 'button', 'data-mic': '', onclick: async () => {
+  const b = h('button', { class: 'link', type: 'button', 'data-mic': '', title: label, onclick: async () => {
     if (ear?.b === b) return ear.rec.stop()
     const R = window.SpeechRecognition || window.webkitSpeechRecognition
     if (!R) return modal('这个浏览器不能把说话转成文字', h('div', {}, h('p', {}, '语音转文字由浏览器完成，目前 Chrome、Edge 和 Safari 支持。'), h('p', { class: 'dim' }, '手机上也可以点输入法键盘自带的话筒来说。已经填的内容都在。')))
@@ -562,7 +594,7 @@ export function mic(target, label = '说话输入') {
     rec.onerror = (e) => toast(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? '没有麦克风权限。可以继续打字，已填的内容都在。' : '没有听清，请再试一次或直接打字。')
     rec.onend = over; ear = me; speaking(true); b.listen(true); try { rec.start() } catch { over() }
   } })
-  b.box = target; b.listen = (on) => b.replaceChildren(...(on ? [h('i', { class: 'pulse' }), '停止'] : [icon('mic'), label])); b.listen(false); return b
+  b.box = target; b.listen = (on) => b.replaceChildren(...(on ? [h('i', { class: 'pulse' }), '停止'] : [icon('mic'), h('span', {}, label)])); b.listen(false); return b
 }
 
 // ---------- 上传 ----------
@@ -590,10 +622,11 @@ export const ACCEPT = { image: 'image/jpeg,image/png,image/webp', audio: 'audio/
 export async function pickImage(title, { lib = [], target, note = '', wanted = () => true } = {}) {
   await flush(); const p = G.p
   const mine = (await get(`/projects/${p.id}/assets`)).filter((a) => a.kind === 'image'); let drawing = null, chose = false; if (G.p?.id !== p.id) return null
-  const v = await modal(title, (close) => h('div', {},
-    h('div', { class: 'flex' }, btn('上传图片', async () => { const v = await upload('image', await pickFile(ACCEPT.image)); if (v && !close(v.id)) toast(KEPT) }), target && btn('用模型画一张', () => { drawing = drawImage(target, note, false, '采用这一张', () => !chose && wanted()); return drawing.then((a) => a && close(a)) })),
-    mine.length > 0 && [h('h3', {}, '本片素材'), h('div', { class: 'g4' }, mine.map((a) => card({ img: a.id, name: a.name.length > 24 ? `${a.name.slice(0, 23)}…` : a.name }, false, () => close(a.id))))],
-    lib.length > 0 && [h('h3', {}, '图库'), h('div', { class: 'g4' }, lib.map((o) => card(o, false, () => close('lib:' + o.img))))]), [['取消', null]], true)
+  // 上传、用模型画，和现成的图排在一起，各占一格
+  const tile = (ic, t, x, f) => h('button', { type: 'button', class: 'pick uptile', onclick: act(f) }, h('i', { 'aria-hidden': 'true' }, icon(ic, 22)), h('b', {}, t), h('small', {}, x))
+  const v = await modal(title, (close) => { const ways = [tile('upload', '上传图片', 'JPG、PNG、WebP', async () => { const v = await upload('image', await pickFile(ACCEPT.image)); if (v && !close(v.id)) toast(KEPT) }), target && tile('wand', '用模型画一张', '画好先给你看', () => { drawing = drawImage(target, note, false, '采用这一张', () => !chose && wanted()); return drawing.then((a) => a && close(a)) })]; return h('div', {},
+    mine.length > 0 && [G.hd('本片素材', 'folder'), h('div', { class: 'g4' }, ways, mine.map((a) => card({ img: a.id, name: a.name.length > 24 ? `${a.name.slice(0, 23)}…` : a.name }, false, () => close(a.id))))],
+    (lib.length > 0 || !mine.length) && [lib.length > 0 && G.hd('图库', 'image'), h('div', { class: 'g4' }, !mine.length && ways, lib.map((o) => card(o, false, () => close('lib:' + o.img))))]) }, [['取消', null]], true)
   // 等图的时候把这个框关了，也不能白画：画好以后点“采用这一张”照样算数。等的时候已经挑了别的，那张画好了只说一声
   chose = !!v; return v || (drawing ? drawing.catch(() => null) : null)
 }
@@ -609,12 +642,14 @@ export const outdated = (e) => { if (!['quote_expired', 'quote_stale'].includes(
 export const following = new Set()
 /** 等一张图画完，返回那一格的结果。为什么还在排队，第一次知道的时候说一声 */
 export async function drawn(id) { let told = false; following.add(id); try { for (;;) { await nap(2500); let v; try { v = await get('/jobs/' + id) } catch (e) { if (e.net) continue; throw e } const g = v.segments[0]; if (g.status === 'queued' && g.error && !told) { told = true; toast(g.error) } if (['done', 'failed', 'cancelled'].includes(g.status)) return g } } finally { following.delete(id) } }
+/** 要画的这一处，现在放着哪张图 */
+const picNow = (d, t) => (t.type === 'still' ? find(d.shots, t.shot_id)?.still : t.type === 'scene' && !t.part ? find(d.scenes, t.scene_id)?.place.asset : '') || ''
 /** 画图：选模型 → 报价 → 确认 → 等结果。wanted：画好的时候还要不要 */
 export async function drawImage(target, note = '', keep = false, yes = '采用这一张', wanted = () => true) {
   await flush(); const p = G.p, models = await imageModels(); if (!models || G.p?.id !== p.id) return null
   const s = { model: models[0].id, note, no_refs: false }, price = () => post('/quotes', { kind: 'image', project_id: p.id, target, model: s.model, prompt: s.note, keep_layout: keep, no_refs: s.no_refs })
-  let j = null, q = await modal('画一张图', h('div', {}, field('想要的画面或修改要求', s.note, (v) => (s.note = v), { area: 1, ph: '例如：先愣住，再笑' }), h('label', { class: 'f' }, '生图模型'), select(models.map((m) => [m.id, m.name]), s.model, (v) => (s.model = v)), check('只用文字生成（不发送参考图）', false, (v) => (s.no_refs = v))), [['取消', null], ['查看费用', price, 'p']])
-  while (q && G.p?.id === p.id) { const { id } = q, rid = uuid(); j = await modal('确认画这一张', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), kv('模型', q.model), G.me.admin && kv('中转站另收', q.provider), kv('消耗点数', `${q.points} 点（余 ${q.balance} 点）`, 'gold'), h('p', { class: 'dim small pre' }, q.prompt), q.refs.length > 0 && h('p', { class: 'small' }, `会把 ${q.refs.length} 张参考图发给这个模型。`)), [['取消', null], ['确认生成', () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch(outdated), 'p']]); if (!j?.outdated) break; q = await price() }
+  let j = null, now = picNow(p.doc, target), q = await modal(now ? '重画这一张' : '画一张图', h('div', { class: now ? 'shotbox' : 'shotbox one' }, now && h('div', { class: 'see' }, h('div', { class: 'media' }, img(now), h('span', { class: 'tag' }, '现在这张'))), h('div', { class: 'put' }, field(now ? '想改成什么样' : '想要的画面', s.note, (v) => (s.note = v), { area: 1, rows: now ? 3 : 2, ph: '例如：先愣住，再笑' }), h('label', { class: 'f' }, '生图模型'), select(models.map((m) => [m.id, m.name]), s.model, (v) => (s.model = v)), check('只用文字生成，不发送参考图', false, (v) => (s.no_refs = v)), now && h('p', { class: 'dim small', style: 'margin-top:14px' }, '画好以后先给你看，点了采用才会换掉。'))), [['取消', null], ['查看费用', price, 'p']], !!now)
+  while (q && G.p?.id === p.id) { const { id } = q, rid = uuid(); j = await modal('确认画这一张', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), G.tix(q.title || '一张图', q.points, '', G.rest(q.balance, q.points, '画'), ['1 张', p.doc.aspect]), kv('模型', q.model), q.refs.length > 0 && kv('参考图', G.pile(q.refs)), G.me.admin && kv('中转站另收', (q.provider || '').replace(/^中转站\s*/, '')), h('details', { style: 'margin-top:14px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), h('p', { class: 'dim small pre', style: 'margin-top:10px' }, q.prompt))), [['取消', null], ['确认生成', () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch(outdated), 'p']]); if (!j?.outdated) break; q = await price() }
   if (!j?.id) return null
   toast('已提交，画好后会显示在这里。'); const g = await drawn(j.id)
   if (g.status !== 'done') { toast(`${G.p?.id === p.id ? '' : `《${p.doc.title}》`}${g.error || '没有画成，点数已退回。'}`, true); return null }

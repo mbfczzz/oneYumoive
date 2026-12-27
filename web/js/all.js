@@ -1,5 +1,6 @@
 // “全部功能”：把这个网站能做的事列在一处，能搜，点了就到。每一页的右上角都有入口，也可以按 Ctrl+K
-import { G, h, $, get, toast, modal, act } from './core.js'
+import { G, h, $, get, toast, modal, act, icon } from './core.js'
+import { GEL, SET, prop } from './art.js'
 /** main.js 给的：影片的步骤、版本、素材这些动作 */
 let M = {}
 export const setup = (m) => (M = m)
@@ -10,15 +11,24 @@ const MAKE = [['项目', '按步骤拍一部短片或广告', '#/studio/projects
 const TOOL = [['改视频', '换人、换场景、放大、换声音', 'videofix', '换脸 换背景 高清 超分'], ['修帧', '修好手或脸画崩的几帧', 'framerepair', ''], ['重制', '把一段视频拆开再重做', 'rebuild', ''], ['智能剪辑', '交素材，助手帮你剪', 'shinobi', '自动剪辑'], ['关键帧', '几张图连成一段', 'keyframes', '首尾帧'], ['连续镜头', '一个接一个拍下去', 'sequences', ''], ['动物镜头', '像野外纪录片那样拍动物', 'animalcam', '宠物'], ['网站宣传片', '给一个网址，做宣传片', 'sizzle', '广告'], ['卡点短片', '照片跟着音乐切', 'reel', '踩点'], ['音乐视频', '给一首歌拍 MV', 'musicvideo', 'MV'], ['动漫', '动漫风格的短片', 'anime', '动画']].map(([a, b, c, d]) => [a, b, `#/studio/${c}`, d])
 const SOUND = [['音色', '挑声音、克隆声音', 'voices', '配音 克隆'], ['台词', '把字念出来', 'lines', '配音 朗读'], ['音乐', '写一首配乐', 'music', '歌 配乐 BGM'], ['音效', '环境声、动作声', 'sounds', '特效音']].map(([a, b, c, d]) => [a, b, `#/studio/${c}`, d])
 const RUN = [['概览', '用量、成功率、系统状态', 'overview', '统计'], ['用户', '添加、停用、改点数、重设密码', 'users', '成员 权限 充值'], ['生成记录', '谁在什么时候生成了什么', 'records', '失败'], ['模型统计', '每个模型用了几次、成功率、点数', 'models', '调用 用量 模型管理'], ['点数流水', '每一笔增减', 'points', ''], ['日志', '登录和操作记录', 'logs', '审计']].map(([a, b, c, d]) => [a, b, `#/admin/${c}`, d])
+/** 每一条的样子：[色纸, 图标, 道具照片]。影片的步骤用 art.js 里那一套 */
+const LOOKS = { 拍一部影片: ['amber', 'slate', 'camera'], 我的影片: ['blue', 'film', 'reels'], 点数记录: ['amber', 'coins', 'tokens'], 回收站: ['sand', 'trash', 'waste'], 设置: ['blue', 'gear', 'patch'], 助手: ['green', 'chat'], 保存与恢复版本: ['violet', 'layers', 'reels'], 本片素材: ['teal', 'folder', 'shelf'], 另存一份: ['blue', 'copy'],
+  项目: ['amber', 'slate', 'slate'], 新建镜头: ['blue', 'camera', 'camera'], 全部镜头: ['teal', 'frames', 'wall'], 剪辑: ['violet', 'scissors', 'splice'], 'AI 改片段': ['rose', 'wand'], 角色: ['red', 'users', 'rack'], 素材库: ['teal', 'folder', 'shelf'],
+  改视频: ['blue', 'again'], 修帧: ['rose', 'hand'], 重制: ['violet', 'layers'], 智能剪辑: ['violet', 'scissors'], 关键帧: ['teal', 'frames'], 连续镜头: ['blue', 'chain'], 动物镜头: ['green', 'eye'], 网站宣传片: ['blue', 'globe'], 卡点短片: ['rose', 'bars'], 音乐视频: ['rose', 'music'], 动漫: ['amber', 'star'],
+  音色: ['green', 'mic', 'mic'], 台词: ['green', 'quote'], 音乐: ['rose', 'music', 'mixer'], 音效: ['teal', 'ear'],
+  概览: ['blue', 'chart'], 用户: ['red', 'users'], 生成记录: ['teal', 'list', 'cabinet'], 模型统计: ['blue', 'lens'], 点数流水: ['amber', 'coins', 'tokens'], 日志: ['sand', 'page'], 词库: ['violet', 'marks', 'marks'],
+  中转站: ['blue', 'link', 'patch'], 活的画面: ['orange', 'screen'], 工作室设置: ['blue', 'gear'], 存储空间: ['teal', 'folder', 'shelf'], 无痕模式: ['violet', 'moon'], 修改用户名: ['sand', 'edit'], 修改密码: ['amber', 'key'], 退出登录: ['sand', 'door'] }
+/** 每一组的图标和颜色 */
+const BAND = { 开始: ['amber', 'flag'], 创作: ['amber', 'pen'], 分镜: ['teal', 'frames'], 生成: ['red', 'lens'], 剪辑: ['violet', 'scissors'], 成片: ['amber', 'screen'], 影片管理: ['sand', 'folder'], 工作室: ['blue', 'camera'], 工具: ['orange', 'wand'], 声音: ['green', 'faders'], 管理后台: ['red', 'chart'], 系统: ['blue', 'gear'], 账号: ['sand', 'user'] }
 /** 全部条目，按组。没有影片可做时，那一组变灰并说原因 */
 async function groups() {
   const boss = G.me.admin, last = G.p ? { id: G.p.id, title: G.p.doc.title } : (await get('/projects?last').catch(() => []))[0], here = !!G.p, no = !last && '先拍一部影片，再来用这些。', at = (f) => async () => { if (!here) await M.load(last.id); return f() }
-  const film = M.steps().map(([stage, l]) => [stage, l.map(([k, n]) => [n, ABOUT[k] || '', last ? `#/p/${last.id}/${k}` : '', `${stage} ${ALSO[k] || ''}`, no])])
+  const film = M.steps().map(([stage, l]) => [stage, l.map(([k, n]) => [n, ABOUT[k] || '', last ? `#/p/${last.id}/${k}` : '', `${stage} ${ALSO[k] || ''}`, no, SET[k]])])
   const kit = ['影片管理', [['保存与恢复版本', '回到以前的样子', at(M.versions), '历史 撤销', no], ['本片素材', '这部片用到的图、视频和声音', at(M.materials), '文件 上传', no], ['另存一份', '复制一份再改，比如做竖屏版', at(M.copyFilm), '复制', no]]]
   return [['开始', [...HOME, ['助手', '用说的，让助手替你做', M.mate, '聊天 对话 帮忙']]],
     ...film.map(([t, l]) => [`影片：${t}`, l]), kit,
     ...(boss ? [['工作室', MAKE], ['工具', TOOL], ['声音', SOUND], ['管理后台', [...RUN, ['词库', '动作、运镜词条和画风', '#/lexicon', '画风管理']]], ['系统', [['中转站', '接入、选模型、看余额', '#/settings', '密钥 模型 API'], ['活的画面', '首页背景换成会动的短片', '#/settings', '背景 动图'], ['工作室设置', '生成偏好、语言模型', '#/studio/settings', ''], ['存储空间', '占了多少、清理', '#/studio/space', '磁盘 清理'], ['无痕模式', '这段时间的作品不留在列表里', M.incognito, '隐私']]]] : []),
-    ['账号', [['修改用户名', '', M.rename, '改名'], ['修改密码', '', M.password, ''], ['退出登录', '', M.logout, '注销 切换账号']]]].map(([t, l]) => ({ t, l: l.map(([n, d, to, more, why]) => ({ n, d, to, why, key: `${t} ${n} ${d} ${more || ''}`.toLowerCase() })) })).concat({ last })
+    ['账号', [['修改用户名', '', M.rename, '改名'], ['修改密码', '', M.password, ''], ['退出登录', '', M.logout, '注销 切换账号']]]].map(([t, l]) => ({ t, l: l.map(([n, d, to, more, why, set]) => ({ n, d, to, why, look: set || LOOKS[n] || ['sand', 'spark'], key: `${t} ${n} ${d} ${more || ''}`.toLowerCase() })) })).concat({ last })
 }
 let opened = false
 export async function all() {
@@ -33,14 +43,17 @@ export async function all() {
         const w = find.value.toLowerCase().split(/\s+/).filter(Boolean), hit = g.map(({ t, l }) => [t, l.filter((x) => w.every((k) => x.key.includes(k)))]).filter(([, l]) => l.length)
         // 名字对得上的排在前面
         if (w.length) hit.sort((a, b) => b[1].some((x) => x.n.toLowerCase().includes(w[0])) - a[1].some((x) => x.n.toLowerCase().includes(w[0])))
-        box.replaceChildren(...(hit.length ? hit.map(([t, l]) => h('section', {}, h('h3', {}, t), h('div', {}, l.map((x) => h('button', { type: 'button', class: x.why ? 'is-off' : '', 'aria-disabled': x.why ? 'true' : null, title: x.why || null, onclick: () => go(x) }, h('b', {}, x.n), x.d && h('span', {}, x.d)))))) : [h('p', { class: 'dim' }, `没有找到“${find.value.trim()}”。换个说法试试，或者直接问助手。`)]))
+        const tile = ([c, ic, p]) => h('i', { class: p ? 'ph2' : null, 'aria-hidden': 'true', style: p ? `--pic:url(${prop(p)})` : null }, icon(ic, p ? 15 : 21))
+        box.replaceChildren(...(hit.length ? hit.map(([t, l]) => { const [a, b] = t.split('：'), k = BAND[b || a] || ['sand', 'spark']; return h('section', { style: `--c:${GEL[k[0]]}` }, h('h3', {}, icon(k[1], 20), h('span', {}, b && h('small', {}, a), b || a)), h('div', {}, l.map((x) => h('button', { type: 'button', style: `--c:${GEL[x.look[0]]}`, class: x.why ? 'is-off' : x.to === location.hash ? 'here' : '', 'aria-disabled': x.why ? 'true' : null, title: x.why || null, onclick: () => go(x) }, tile(x.look), h('span', {}, h('b', {}, x.n), x.d && h('small', {}, x.d)))))) }) : [h('p', { class: 'dim' }, `没有找到“${find.value.trim()}”。换个说法试试，或者直接问助手。`)]))
       }
       const items = () => [...box.querySelectorAll('button')]
-      const wrap = h('div', { class: 'all-in' }, find, last && !G.p && h('p', { class: 'dim small' }, `影片的步骤和管理，用的是最近的一部：《${last.title}》`), box)
+      const wrap = h('div', { class: 'all-in' }, h('div', { class: 'seekbar' }, find, last && !G.p && h('p', { class: 'dim small' }, `影片的步骤和管理，用的是最近的一部：《${last.title}》`)), box)
       find.oninput = draw
       wrap.addEventListener('keydown', (e) => {
-        const l = items(), i = l.indexOf(document.activeElement)
-        if (e.key === 'ArrowDown') { e.preventDefault(); l[Math.min(i + 1, l.length - 1)]?.focus() } else if (e.key === 'ArrowUp') { e.preventDefault(); i <= 0 ? find.focus() : l[i - 1].focus() } else if (e.key === 'Enter' && e.target === find && !e.isComposing) { e.preventDefault(); e.stopPropagation(); l[0]?.click() }
+        const l = items(), i = l.indexOf(document.activeElement), k = e.key
+        // 上下按版面走：落在上一行、下一行里离得最近的那个；左右挨个走
+        const hop = (d) => { const r = l[i].getBoundingClientRect(), rows = l.map((x) => [x, x.getBoundingClientRect()]).filter(([, q]) => (d > 0 ? q.top > r.bottom - 4 : q.bottom < r.top + 4)); if (!rows.length) return null; const y = d > 0 ? Math.min(...rows.map(([, q]) => q.top)) : Math.max(...rows.map(([, q]) => q.top)); return rows.filter(([, q]) => Math.abs(q.top - y) < 6).sort((a, b) => Math.abs(a[1].left - r.left) - Math.abs(b[1].left - r.left))[0][0] }
+        if (k === 'ArrowDown') { e.preventDefault(); (i < 0 ? l[0] : hop(1))?.focus() } else if (k === 'ArrowUp') { e.preventDefault(); if (i >= 0) (hop(-1) || find).focus() } else if (i >= 0 && (k === 'ArrowRight' || k === 'ArrowLeft')) { e.preventDefault(); l[i + (k === 'ArrowRight' ? 1 : -1)]?.focus() } else if (k === 'Enter' && e.target === find && !e.isComposing) { e.preventDefault(); e.stopPropagation(); l[0]?.click() }
       })
       draw(); return wrap
     }, [['关闭', null]], 'wide')

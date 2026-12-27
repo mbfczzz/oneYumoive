@@ -17,9 +17,16 @@ pub fn size(aspect: &str, res: &str) -> (i64, i64) {
 pub async fn ffmpeg(args: Vec<String>, secs: u64) -> Result<()> {
     let run = Command::new("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-threads", "3", "-filter_complex_threads", "2"]).args(&args).kill_on_drop(true).output();
     let o = tokio::time::timeout(std::time::Duration::from_secs(secs), run).await.context("处理超时")??;
-    if !o.status.success() { let e = String::from_utf8_lossy(&o.stderr); tracing::error!("ffmpeg: {e}"); bail!("视频处理失败：{}", e.lines().last().unwrap_or("未知原因").chars().take(200).collect::<String>()) }
+    if !o.status.success() { tracing::error!("ffmpeg: {}", String::from_utf8_lossy(&o.stderr)); bail!(why(&o)) }
     Ok(())
 }
+/// 它的原话是英文的，记进日志；给人看的说清楚是什么事、接下来怎么办
+fn why(o: &std::process::Output) -> &'static str {
+    let e = String::from_utf8_lossy(&o.stderr); let has = |l: &[&str]| l.iter().any(|x| e.contains(x));
+    if has(&["No space left"]) { "服务器的磁盘满了，清出一些地方再试。" } else if o.status.code().is_none() || has(&["Cannot allocate memory"]) { "服务器这会儿太忙，没有做完，请再试一次。" } else if has(&["Invalid data found", "moov atom not found"]) { "有一段视频或声音已经损坏，打不开。换一段再试。" } else { "视频没有处理成功，请再试一次。还是不行的话告诉管理员，日志里有详细的原因。" }
+}
+/// 换成了一段更短的视频：起点落在它的结尾后面就取不到画面了，往前挪，留的长短不变
+pub fn reach(c: &mut Clip, ms: i64) { if ms > 0 && c.in_ms > ms - 200 { let len = c.out_ms - c.in_ms; c.in_ms = (ms - len).max(0); c.out_ms = c.in_ms + len } }
 /// 文件本身有毛病，再查多少遍都一样。别的错（检查的程序没跑起来、半路被系统停掉）说明不了文件好坏，过一会儿再查就是
 #[derive(Debug)] struct Broken(&'static str);
 impl std::fmt::Display for Broken { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str(self.0) } }
@@ -235,16 +242,18 @@ pub async fn compose(a: &App, d: &Doc, res: &str, burn: bool, out: &Path) -> Res
     if n == 0 { bail!("时间轴是空的，先做自动粗剪。") }
     let dub = d.audio.source != "orig";
     let voices: Vec<(PathBuf, i64)> = if dub { d.lines.iter().filter(|l| !l.audio.is_empty() && !(l.actor_id == "narrator" && d.language.narrator == "off")).filter_map(|l| { let at = d.audio.subs.iter().find(|s| s.line_id == l.id && pinned(s)).map(|s| s.start_ms).or(line_at(d, l))?; Some((file_of(a, &l.audio)?, at)) }).collect() } else { vec![] };
-    let mut args: Vec<String> = vec![]; let mut f = String::new();
+    let mut args: Vec<String> = vec![]; let mut f = String::new(); let mut from = vec![];
     for (i, c) in d.timeline.iter().enumerate() {
         let p = file_of(a, &c.asset).with_context(|| format!("“{}”的视频文件找不到了", c.title))?; let info = probe(&p).await?;
         args.push("-i".into()); args.push(p.to_string_lossy().into());
-        let (s, e) = (c.in_ms as f64 / 1000.0, c.out_ms as f64 / 1000.0); let len = e - s;
-        if len <= 0.05 { bail!("“{}”剪得太短了。", c.title) }
+        let len = (c.out_ms - c.in_ms) as f64 / 1000.0; if len <= 0.05 { bail!("“{}”剪得太短了。", c.title) }
+        // 起点在这段视频的结尾后面（片子是别处换短的）：取不到画面，整部都导不出来。从最后一帧接着停
+        let ms = info["ms"].as_i64().unwrap_or(0); let past = ms > 0 && c.in_ms > ms - 100; let at0 = if past { (ms - 100).max(0) } else { c.in_ms }; from.push(at0); let (s, e) = (at0 as f64 / 1000.0, at0 as f64 / 1000.0 + len); let even = if past { "fps=24," } else { "" };
         // 差得很少的（832×480）、说了要铺满的，裁掉多出来的边；别的留黑边，不裁掉画面
         let (iw, ih) = (info["w"].as_f64().unwrap_or(0.0), info["h"].as_f64().unwrap_or(0.0)); let off = if iw > 0.0 && ih > 0.0 { iw * h as f64 / (ih * w as f64) } else { 1.0 }; let fit = if c.fill || (0.92..=1.09).contains(&off) { format!("increase,crop={w}:{h}") } else { format!("decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2") };
-        f += &format!("[{i}:v]trim=start={s}:end={e},setpts=PTS-STARTPTS,scale={w}:{h}:force_original_aspect_ratio={fit},setsar=1,fps=24,format=yuv420p,tpad=stop_mode=clone:stop_duration={len},trim=duration={len},setpts=PTS-STARTPTS,settb=1/24[v{i}];");
-        if info["audio"] == true { f += &format!("[{i}:a:0]atrim=start={s}:end={e},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration={len}[a{i}];") } else { f += &format!("anullsrc=r=48000:cl=stereo,atrim=duration={len}[a{i}];") }
+        f += &format!("[{i}:v]{even}trim=start={s}:end={e},setpts=PTS-STARTPTS,scale={w}:{h}:force_original_aspect_ratio={fit},setsar=1,fps=24,format=yuv420p,tpad=stop_mode=clone:stop_duration={len},trim=duration={len},setpts=PTS-STARTPTS,settb=1/24[v{i}];");
+        // 剪下来的这一截可能一点声音都没有（它的声音比画面短）：补出来的静音没有时间，得重新数一遍，不然后面接不上
+        if info["audio"] == true { f += &format!("[{i}:a:0]atrim=start={s}:end={e},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,asetpts=N/SR/TB,atrim=duration={len}[a{i}];") } else { f += &format!("anullsrc=r=48000:cl=stereo,atrim=duration={len}[a{i}];") }
     }
     let (mut v, mut au) = ("[v0]".to_string(), "[a0]".to_string());
     for i in 1..n {
@@ -272,7 +281,7 @@ pub async fn compose(a: &App, d: &Doc, res: &str, burn: bool, out: &Path) -> Res
     // 音效：跟着镜头走，剪掉的镜头不响
     for (j, (p, s, v)) in d.audio.fx.iter().filter_map(|x| { let sh = d.shot(&x.shot_id)?; Some((file_of(a, &x.asset)?, map_time(d, (sh.start_ms + x.at_ms).min(sh.end_ms - 1))?, x.volume.clamp(0, 200))) }).enumerate() { args.push("-i".into()); args.push(p.to_string_lossy().into()); f += &format!("[{k}:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={},adelay={s}|{s},apad,atrim=duration={}[fx{j}];", v as f64 / 100.0, total as f64 / 1000.0); mix.push(format!("[fx{j}]")); k += 1 }
     // 声音先入：下一段的声音提前一点响起，画面还停在上一段
-    for (i, c) in d.timeline.iter().enumerate().skip(1) { let l = c.lead_ms.min(c.in_ms).min(at[i]); if l < 80 || (dub && !d.audio.keep_fx) { continue } let p = file_of(a, &c.asset).context("片段找不到了")?; if probe(&p).await?["audio"] != true { continue } args.push("-i".into()); args.push(p.to_string_lossy().into()); let s = at[i] - l; f += &format!("[{k}:a:0]atrim=start={}:end={},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,afade=t=in:d={},adelay={s}|{s},apad,atrim=duration={}[ld{i}];", (c.in_ms - l) as f64 / 1000.0, c.in_ms as f64 / 1000.0, (l as f64 / 1000.0).min(0.2), total as f64 / 1000.0); mix.push(format!("[ld{i}]")); k += 1 }
+    for (i, c) in d.timeline.iter().enumerate().skip(1) { let l = c.lead_ms.min(from[i]).min(at[i]); if l < 80 || (dub && !d.audio.keep_fx) { continue } let p = file_of(a, &c.asset).context("片段找不到了")?; if probe(&p).await?["audio"] != true { continue } args.push("-i".into()); args.push(p.to_string_lossy().into()); let s = at[i] - l; f += &format!("[{k}:a:0]atrim=start={}:end={},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,afade=t=in:d={},adelay={s}|{s},apad,asetpts=N/SR/TB,atrim=duration={}[ld{i}];", (from[i] - l) as f64 / 1000.0, from[i] as f64 / 1000.0, (l as f64 / 1000.0).min(0.2), total as f64 / 1000.0); mix.push(format!("[ld{i}]")); k += 1 }
     f += &format!("{}amix=inputs={}:normalize=0:duration=first,alimiter=limit=0.95[aout];", mix.concat(), mix.len());
     if burn { let p = t.write("s.ass", &ass(d, w, h))?; f += &format!("{v}subtitles=filename='{p}'[vout]") } else { f += &format!("{v}null[vout]") }
     args.push("-filter_complex".into()); args.push(f);
@@ -343,6 +352,15 @@ mod tests {
         let loud = |from: f64, to: f64| { let o = run(&["-i", out.to_str().unwrap(), "-af", &format!("atrim=start={from}:end={to},highpass=f=2500,highpass=f=2500,volumedetect"), "-vn", "-f", "null", "-"]); let s = String::from_utf8_lossy(&o.stderr).to_string(); s.split("mean_volume: ").nth(1).and_then(|x| x.split(' ').next()).and_then(|x| x.parse::<f64>().ok()).unwrap_or_else(|| panic!("{s}")) };
         let (before, at) = (loud(0.2, 0.9), loud(1.05, 1.4)); assert!(at > -30.0 && before < at - 25.0, "音效该在第 1 秒响：之前 {before} 分贝，那一刻 {at} 分贝");
         let len = |kind: &str| { let o = std::process::Command::new("ffprobe").args(["-v", "error", "-select_streams", kind, "-show_entries", "stream=duration", "-of", "csv=p=0", out.to_str().unwrap()]).output().unwrap(); String::from_utf8_lossy(&o.stdout).trim().parse::<f64>().unwrap() }; assert!((len("v:0") - 3.0).abs() < 0.1 && (len("a:0") - len("v:0")).abs() < 0.08, "画面 {} 秒，声音 {} 秒", len("v:0"), len("a:0")); let _ = std::fs::remove_dir_all(dir);
+    }
+    /// 起点落在视频结尾后面的也导得出来：停在最后一帧，长短照旧；声音比画面短的一样
+    #[tokio::test] async fn a_start_past_the_end_still_exports() {
+        use crate::app::tests::{app, has}; let mut c = Clip { in_ms: 6000, out_ms: 9000, ..Default::default() }; reach(&mut c, 5000); assert_eq!((c.in_ms, c.out_ms), (2000, 5000)); reach(&mut c, 5000); assert_eq!((c.in_ms, c.out_ms), (2000, 5000), "放得下的不动"); reach(&mut c, 1000); assert_eq!((c.in_ms, c.out_ms), (0, 3000)); reach(&mut c, 0); assert_eq!(c.out_ms, 3000, "不知道多长的不动");
+        if !has("ffmpeg") || !has("ffprobe") { return } let (a, dir) = app(); let me = crate::app::create_user(&a, "a", "12345678", true, true).unwrap(); let run = |l: &[&str]| std::process::Command::new("ffmpeg").args(["-v", "error", "-y"]).args(l).output().unwrap(); std::fs::create_dir_all(dir.join("assets")).unwrap();
+        for (id, r) in [("ast_a", "12"), ("ast_b", "2")] { let f = dir.join("assets").join(format!("{id}.mp4")); let o = run(&["-f", "lavfi", "-i", &format!("color=c=red:s=320x180:r={r}:d=3"), "-f", "lavfi", "-i", "sine=frequency=300:duration=1", "-pix_fmt", "yuv420p", f.to_str().unwrap()]); assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr)); add_asset(&a, &me, "p", "clip", id, "mp4", 1, &json!({}), id).unwrap(); }
+        let mut d = Doc::blank(); d.audio.source = "orig".into(); d.timeline = [("ast_a", 0, 1000, 0), ("ast_a", 6000, 7500, 0), ("ast_b", 2990, 4000, 300)].iter().enumerate().map(|(i, x)| Clip { id: format!("c{i}"), title: format!("{i}"), asset: x.0.into(), in_ms: x.1, out_ms: x.2, lead_ms: x.3, ..Default::default() }).collect();
+        let out = dir.join("out.mp4"); compose(&a, &d, "480p", false, &out).await.unwrap(); let m = probe(&out).await.unwrap(); assert!((m["ms"].as_i64().unwrap() - 3510).abs() < 100, "{m}");
+        for t in ["1.5", "2.3", "3.2"] { let px = dir.join("px.rgb"); assert!(run(&["-ss", t, "-i", out.to_str().unwrap(), "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", px.to_str().unwrap()]).status.success()); let b = std::fs::read(&px).unwrap(); assert!(b[b.len() / 2 / 3 * 3] > 200, "第 {t} 秒要有画面") } let _ = std::fs::remove_dir_all(dir);
     }
     #[tokio::test] async fn a_clip_can_fill_the_frame() {
         use crate::app::tests::{app, has}; if !has("ffmpeg") || !has("ffprobe") { return } let (a, dir) = app(); let me = crate::app::create_user(&a, "a", "12345678", true, true).unwrap(); let run = |l: &[&str]| std::process::Command::new("ffmpeg").args(["-v", "error", "-y"]).args(l).output().unwrap();

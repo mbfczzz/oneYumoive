@@ -118,7 +118,7 @@ pub async fn mate(u: User, State(a): State<S>) -> R {
 }
 pub async fn mate_do(u: User, State(a): State<S>, P(what): P<String>, axum::Json(b): axum::Json<Value>) -> R {
     if !MATE.contains(&what.as_str()) { return Err(gone()) }
-    a.engine.ipc_as(&a.http, &u.id, &format!("mate:{what}"), json!([if b.is_object() { b } else { json!({}) }]), 60).await.map(axum::Json).map_err(|e| bad(e.replace("IV Studio 引擎", "助手")))
+    let mut b = if b.is_object() { b } else { json!({}) }; b["admin"] = json!(u.admin); /* 是不是管理员以登录状态为准，不听页面发来的 */ a.engine.ipc_as(&a.http, &u.id, &format!("mate:{what}"), json!([b]), 60).await.map(axum::Json).map_err(|e| bad(e.replace("IV Studio 引擎", "助手")))
 }
 pub async fn mate_events(u: User, State(a): State<S>, h: HeaderMap) -> R<Response> { forward(&a, &u, reqwest::Method::GET, "/mate/events".into(), &h, None, false).await }
 const MATE_FILES: &[&str] = &["png", "jpg", "jpeg", "webp", "mp4", "mov", "webm", "wav", "mp3", "m4a", "flac", "ogg", "aac", "txt", "md", "srt", "csv"];

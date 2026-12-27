@@ -1,5 +1,6 @@
 // 工作室页面：功能来自 IV Studio，外框、导航和地址由主站管。页面放在一个常驻的框里，切来切去不丢正在填的内容。
-import { h, $, out } from './core.js'
+import { h, $, out, icon } from './core.js'
+import { GEL } from './art.js'
 export const NAV = [['projects', '项目'], ['create', '镜头'], ['edits', '剪辑'], ['characters', '角色'], ['audio', '声音'], ['workflows', '工具'], ['media', '素材库']]
 // 一个需求一个入口：相近的页面放在同一栏的分页里。带 # 的是主站自己的页面
 const SUB = {
@@ -8,14 +9,17 @@ const SUB = {
   settings: [['#/settings', '中转站与账号'], ['settings', '工作室'], ['space', '存储空间']],
 }
 const UP = { shot: 'create', library: 'create', project: 'projects', edit: 'edits', character: 'characters', voices: 'audio', lines: 'audio', music: 'audio', sounds: 'audio', space: 'settings' }
+/** 每一页的图标和颜色，和 engine/embed/look.css 里写的是同一套 */
+const LOOK = { '': ['compass', 'sand'], projects: ['film', 'orange'], create: ['lens', 'blue'], library: ['frames', 'teal'], edits: ['scissors', 'violet'], characters: ['user', 'red'], audio: ['faders', 'green'], voices: ['mic', 'amber'], lines: ['quote', 'rose'], music: ['music', 'violet'], sounds: ['wave', 'teal'], workflows: ['wand', 'amber'], media: ['folder', 'sand'], settings: ['gear', 'blue'], space: ['layers', 'teal'], '#/settings': ['lens', 'blue'], points: ['coins', 'amber'], bin: ['trash', 'sand'] }
+export const tint = (k) => ({ style: `--c:${GEL[(LOOK[k] || LOOK[''])[1]]}` }), mark = (k, s = 16) => icon((LOOK[k] || LOOK[''])[0], s)
 const PAGES = new Set([...NAV.map((x) => x[0]), ...Object.values(SUB).flat().map((x) => x[0]), 'home', 'space'])
 const TOOLS = ['videofix', 'keyframes', 'sequences', 'sequence', 'animalcam', 'rebuild', 'sizzle', 'framerepair', 'anime', 'shinobi', 'shinobi-film', 'reel', 'musicvideo']
 const tab = (p) => UP[p] || (TOOLS.includes(p) ? 'workflows' : p)
 const name = (p) => p === 'home' ? '助手' : p === 'settings' ? '设置' : [...NAV, ...Object.values(SUB).flat()].find((x) => x[0] === p)?.[1] || name(tab(p) === p ? 'projects' : tab(p))
 /** 主导航。at 是当前页；'' 表示首页 */
-export const bar = (at) => h('nav', { class: 'site', 'aria-label': '主导航' }, [['', '首页'], ...NAV].map(([k, n]) => h('a', { href: k ? `#/studio/${k}` : '#/', 'aria-current': (at === '' ? '' : tab(at)) === k ? 'page' : null }, n)))
+export const bar = (at) => h('nav', { class: 'site', 'aria-label': '主导航' }, [['', '首页'], ...NAV].map(([k, n]) => h('a', { href: k ? `#/studio/${k}` : '#/', ...tint(k), 'aria-current': (at === '' ? '' : tab(at)) === k ? 'page' : null }, mark(k), n)))
 /** 同一栏里的分页 */
-export const subs = (page) => { const t = page[0] === '#' ? 'settings' : tab(page), on = ({ shot: 'library' })[page] || page; return SUB[t] && h('nav', { class: 'subs', 'aria-label': name(t) }, SUB[t].map(([k, n]) => h('a', { href: k[0] === '#' ? k : `#/studio/${k}`, 'aria-current': k === on ? 'page' : null }, n))) }
+export const subs = (page) => { const t = page[0] === '#' ? 'settings' : tab(page), on = ({ shot: 'library' })[page] || page; return SUB[t] && h('nav', { class: 'subs', 'aria-label': name(t) }, SUB[t].map(([k, n]) => h('a', { href: k[0] === '#' ? k : `#/studio/${k}`, ...tint(k), 'aria-current': k === on ? 'page' : null }, mark(k, 15), n))) }
 /** 直接调用工作室的功能 */
 export async function ipc(channel, ...args) { const r = await fetch('/studio/ipc', { method: 'POST', headers: { 'content-type': 'application/json', 'x-yy': '1' }, body: JSON.stringify({ client: 'main', channel, args }) }), v = await r.json().catch(() => ({})); if (r.status === 401) out(); if (!v.ok) throw new Error(v.error || '工作室没有回应。'); return v.value }
 /** 工作室里的图片、视频在主站上的地址 */

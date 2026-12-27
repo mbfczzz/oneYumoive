@@ -96,10 +96,10 @@ mod tests {
     #[test]
     fn lexicon_is_complete() {
         let t = all();
-        assert_eq!(t.len(), 328); assert_eq!(t.iter().filter(|t| t.group == "tail").count(), 27); assert!(scan("逆光下的特写，慢动作").is_empty(), "后缀只给入门级点选，读故事时不认");
+        assert_eq!(t.len(), 369); assert_eq!(t.iter().filter(|t| t.group == "tail").count(), 37); assert!(scan("逆光下的特写，慢动作").is_empty(), "后缀只给入门级点选，读故事时不认");
         let mut ids: Vec<_> = t.iter().map(|t| &t.id).collect();
         ids.sort(); ids.dedup();
-        assert_eq!(ids.len(), 328);
+        assert_eq!(ids.len(), 369);
         assert_eq!(find("侧闪").unwrap().id, "fight.deflect.side");
         assert_eq!(scan("他先侧闪再侧身避让").len(), 1, "不同叫法只写一遍动作");
         for c in EXTRAS["conflicts"].as_array().unwrap() { for k in ["a", "b"] { for n in c[k].as_array().unwrap() { assert!(find(n.as_str().unwrap()).is_some(), "{n}") } } }

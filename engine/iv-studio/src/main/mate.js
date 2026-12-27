@@ -96,7 +96,7 @@ export function setupMates({ handle, person, tell, root, settings, site = proces
     push(r)
     return true
   })
-  handle('mate:send', async ({ text: said, picked = null, files = [], page = null } = {}) => {
+  handle('mate:send', async ({ text: said, picked = null, files = [], page = null, admin = false } = {}) => {
     const r = room()
     recall(r)
     const attached = (Array.isArray(files) ? files : []).slice(0, MAX_ATTACH).flatMap((n) => {
@@ -135,7 +135,7 @@ export function setupMates({ handle, person, tell, root, settings, site = proces
       const dir = path.join(chatsOf(r), current.id)
       turn = startChatTurn({
         dir,
-        message: `${memberLine(page || {})}\n${attachedWords(attached)}${asked ? answerWords(asked, message, clicked) : message}`,
+        message: `${memberLine(page || {}, { admin: admin === true })}\n${attachedWords(attached)}${asked ? answerWords(asked, message, clicked) : message}`,
         answer: !!asked,
         model,
         see,

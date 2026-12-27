@@ -7,6 +7,7 @@ use crate::{media, relay};
 use axum::extract::{Json, Path as P, Query, Request, State};
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use tower::ServiceExt;
@@ -77,11 +78,21 @@ fn file(a: &App, n: &str) -> PathBuf { a.dir.join("live").join(format!("{n}.mp4"
 fn small(a: &App, n: &str) -> PathBuf { a.dir.join("live").join(format!("{n}.s.mp4")) }
 /// 中转站做好、本机还没处理成的原片
 fn raw(a: &App, n: &str) -> PathBuf { a.dir.join("live").join(format!(".{n}.raw.mp4")) }
-fn state(a: &App) -> Value { let mut v = a.kv("live"); if !v.is_object() { v = json!({}) } for k in ["clips", "jobs"] { if !v[k].is_object() { v[k] = json!({}) } } v }
+fn state(a: &App) -> Value { let mut v = a.kv("live"); if !v.is_object() { v = json!({}) } for k in ["clips", "jobs", "of"] { if !v[k].is_object() { v[k] = json!({}) } } v }
 /// 改状态都走这里，一次一个，免得两处同时写把对方的改动盖掉。返回存上了没有
 async fn edit(a: &App, f: impl FnOnce(&mut Value)) -> bool { let _g = LOCK.lock().await; let mut v = state(a); f(&mut v); a.set_kv("live", &v).inspect_err(|e| tracing::warn!("活的画面：状态没有存下来：{e}")).is_ok() }
 /// 做好的短片：名字 → 版本号。换了就变，浏览器不会拿旧的；文件不在了的不算
-pub fn clips(a: &App) -> Value { let v = state(a); json!(v["clips"].as_object().unwrap().iter().filter(|(n, _)| file(a, n).is_file() && small(a, n).is_file()).map(|(n, t)| (n.clone(), t.clone())).collect::<serde_json::Map<_, _>>()) }
+/// 一张随附图现在的指纹（内容摘要的开头）。短片是照着某一版图做的，存的时候记下那一版的指纹（状态里的 of；
+/// 本机没处理成、原片留下来的那一段记在 raw 里，接着处理时用它）：
+/// 以后图换了，照旧图做的短片就不能再盖在新图上。同一个文件没动过就不重算
+fn print(a: &App, n: &str) -> String {
+    static SEEN: std::sync::Mutex<Option<HashMap<PathBuf, (u64, Option<std::time::SystemTime>, String)>>> = std::sync::Mutex::new(None);
+    let f = a.dir.join("lib").join(format!("{n}.jpg")); let Ok(m) = std::fs::metadata(&f) else { return String::new() }; let k = (m.len(), m.modified().ok());
+    let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner()); let c = g.get_or_insert_with(HashMap::new); if let Some(x) = c.get(&f) && (x.0, x.1) == k { return x.2.clone() }
+    let h: String = std::fs::read(&f).map(|b| Sha256::digest(&b)[..8].iter().map(|b| format!("{b:02x}")).collect()).unwrap_or_default(); c.insert(f, (k.0, k.1, h.clone())); h
+}
+/// 能放的短片：两份文件都在，而且是照现在这一版图做的。图换过的不报给浏览器，在“设置”里算没做过
+pub fn clips(a: &App) -> Value { let v = state(a); json!(v["clips"].as_object().unwrap().iter().filter(|(n, _)| file(a, n).is_file() && small(a, n).is_file() && v["of"][n.as_str()].as_str().is_some_and(|x| !x.is_empty() && x == print(a, n))).map(|(n, t)| (n.clone(), t.clone())).collect::<serde_json::Map<_, _>>()) }
 
 fn ready(a: &App) -> Result<(), String> {
     if !relay::on(a) { return Err("还没有接入中转站。先在上面填好中转站地址和密钥。".into()) }
@@ -106,7 +117,7 @@ async fn agreed(a: &App, j: &Value) -> Result<(relay::Model, i64, &'static str),
 }
 /// 把原图居中裁成 16:9 交给模型当第一帧，拿到中转站的任务号和这一段的价格。None：准备的时候管理员说不做了
 async fn begin(a: &App, n: &str, j: &Value) -> Result<Option<(String, Option<f64>)>, String> {
-    let (m, secs, mode) = agreed(a, j).await?; let src = media::file_of(a, &format!("lib:{n}")).ok_or("原图找不到了。")?;
+    let (m, secs, mode) = agreed(a, j).await?; let src = media::file_of(a, &format!("lib:{n}")).ok_or("原图找不到了。")?; let of = print(a, n);
     let dir = a.dir.join("tmp"); std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?; let first = dir.join(format!("live-{n}-{}.jpg", token(4)));
     let cut = media::ffmpeg(["-i", &src.to_string_lossy(), "-vf", "scale=1280:720:force_original_aspect_ratio=increase:flags=lanczos,crop=1280:720", "-frames:v", "1", "-q:v", "2", &first.to_string_lossy()].map(String::from).into(), 60).await.map_err(|e| e.to_string());
     let url = match cut { Ok(()) => relay::share(a, &first).await, Err(e) => Err(e) }; let _ = std::fs::remove_file(&first); let url = url?;
@@ -117,7 +128,7 @@ async fn begin(a: &App, n: &str, j: &Value) -> Result<Option<(String, Option<f64
     // 交之前先记一笔：这时候重启，不会再交第二次；按了停止，也不会把已经花了钱的一段丢掉。记不上（磁盘满了）就先不交。
     // 准备的这会儿撤掉了、又按别的清晰度重新排上的，说好的已经不是手里这一份：也不交，下一轮照新的来
     let (key, cost) = (format!("live-{n}-{}", token(6)), m.points(mode, secs));
-    let mut go = false; let kept = edit(a, |v| if v["jobs"][n] == *j { v["jobs"][n]["sent"] = json!(key); v["jobs"][n]["cost"] = json!(cost); go = true }).await; if !go || !kept { return Ok(None) }
+    let mut go = false; let kept = edit(a, |v| if v["jobs"][n] == *j { v["jobs"][n]["sent"] = json!(key); v["jobs"][n]["cost"] = json!(cost); v["jobs"][n]["of"] = json!(of); go = true }).await; if !go || !kept { return Ok(None) }
     relay::submit(a, "/openapi/v1/generations", &b, &key).await.map(|id| Some((id, cost)))
 }
 /// 成品 → 站里用的短片：居中裁成 16:10、每秒 24 帧、不要声音；开头半秒叠到结尾上，放到头正好接回开头。
@@ -161,7 +172,7 @@ pub async fn worker(a: S) {
         // 走到这里还停在“正在交”的，是上次停机时没交完的：中转站可能已经收单，不能再交；拿原来的编号问回来（relay::resume），问不回来就照实说
         for (n, j) in state(&a)["jobs"].as_object().unwrap().iter().filter(|(_, j)| cut_off(j)) {
             let said = match relay::answer(&a, j["sent"].as_str().unwrap_or("")) { Some(None) => continue, Some(Some(r)) => r, None => Err(relay::UNSURE.into()) };
-            edit(&a, |v| if v["jobs"][n]["sent"] == j["sent"] { match &said { Ok(id) => v["jobs"][n] = json!({"st": "running", "ext": id, "at": now(), "cost": j["cost"]}), Err(e) if relay::busy(e) => again(v, n), Err(e) => v["jobs"][n] = failed(e) } }).await;
+            edit(&a, |v| if v["jobs"][n]["sent"] == j["sent"] { match &said { Ok(id) => v["jobs"][n] = json!({"st": "running", "ext": id, "at": now(), "cost": j["cost"], "of": j["of"]}), Err(e) if relay::busy(e) => again(v, n), Err(e) => v["jobs"][n] = failed(e) } }).await;
         }
         let v = state(&a); let jobs = v["jobs"].as_object().unwrap(); if jobs.is_empty() { continue }
         let running = jobs.values().filter(|j| j["st"] == "running").count();
@@ -174,17 +185,18 @@ pub async fn worker(a: S) {
             };
             // 还没有拿到：接着等，做好了取不下来的隔久一点再取。等得太久、取回来总是打不开的，才算没成
             if end.is_none() { let x = tries.entry(ext.clone()).or_default(); end = x.0.look(&t, bad, j["at"].as_i64().unwrap_or(0), &ext).map(Err); x.1 = if matches!(t, relay::Task::Done { .. }) { now() + x.0.pause() } else { 0 } } if end.is_some() { tries.remove(&ext); }
-            match end { Some(Ok(cost)) => { edit(&a, |v| { v["jobs"].as_object_mut().unwrap().remove(n); v["clips"][n] = json!(now()); if let Some(c) = cost { v["spent"] = json!(v["spent"].as_f64().unwrap_or(0.0) + c) } }).await; } Some(Err(e)) => { edit(&a, |v| if v["jobs"][n].is_object() { v["jobs"][n] = failed(&e) }).await; } None => {} }
+            match end { Some(Ok(cost)) => { let of = j["of"].as_str().filter(|x| !x.is_empty()).map_or_else(|| print(&a, n), String::from); edit(&a, |v| { v["jobs"].as_object_mut().unwrap().remove(n); v["clips"][n] = json!(now()); v["of"][n] = json!(of); if let Some(c) = cost { v["spent"] = json!(v["spent"].as_f64().unwrap_or(0.0) + c) } }).await; } Some(Err(e)) => { let kept = raw(&a, n).is_file(); edit(&a, |v| { if v["jobs"][n].is_object() { v["jobs"][n] = failed(&e) } if kept { v["raw"][n] = j["of"].clone() } }).await; } None => {} }
         }
         if now() >= hold && running < AT_ONCE && let Some((n, j)) = jobs.iter().find(|(_, j)| j["st"] == "queued" && !cut_off(j)) {
             // 上次中转站已经做好、只差本机处理的：接着处理，不再交
-            if raw(&a, n).is_file() { let r = settle(&a, n, &raw(&a, n)).await; edit(&a, |v| match r { Ok(()) => { v["jobs"].as_object_mut().unwrap().remove(n); v["clips"][n] = json!(now()); } Err(e) => v["jobs"][n] = failed(&e) }).await; continue }
+            if raw(&a, n).is_file() { let r = settle(&a, n, &raw(&a, n)).await; let of = v["raw"][n.as_str()].as_str().filter(|x| !x.is_empty()).map_or_else(|| print(&a, n), String::from);
+                edit(&a, |v| match r { Ok(()) => { v["jobs"].as_object_mut().unwrap().remove(n); v["clips"][n] = json!(now()); v["of"][n] = json!(of); if let Some(o) = v["raw"].as_object_mut() { o.remove(n); } } Err(e) => v["jobs"][n] = failed(&e) }).await; continue }
             let r = begin(&a, n, j).await;
             // 中转站说忙：放回去排着，歇一会儿再交，一次比一次久，最多五分钟。连着三十次都这样才算没成
             if let Err(e) = &r && relay::busy(e) && full < 30 { full += 1; hold = now() + (30_000i64 << full.min(4)).min(300_000); edit(&a, |v| again(v, n)).await; continue } full = 0;
             // 这一张交不出去（余额不够、密钥不对、公网地址不通……），后面排着的多半也一样：一起停下，不一张张去碰
             edit(&a, |v| { match &r {
-                Ok(Some((ext, cost))) => v["jobs"][n] = json!({"st": "running", "ext": ext, "at": now(), "cost": cost}), Ok(None) => {}
+                Ok(Some((ext, cost))) => v["jobs"][n] = json!({"st": "running", "ext": ext, "at": now(), "cost": cost, "of": v["jobs"][n]["of"]}), Ok(None) => {}
                 Err(e) => { if v["jobs"][n].is_object() { v["jobs"][n] = failed(e) } for j in v["jobs"].as_object_mut().unwrap().values_mut().filter(|j| j["st"] == "queued" && !cut_off(j)) { *j = failed(HALTED) } } } }).await;
         }
     }
@@ -227,7 +239,7 @@ pub async fn start(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) ->
 /// 说不准扣没扣积分的留着：忘了它们，下一次成批做就会闷头再花一份
 pub async fn stop(Admin(_): Admin, State(a): State<S>, Query(q): Query<std::collections::HashMap<String, String>>) -> R {
     let wipe = q.contains_key("clips");
-    edit(&a, |v| { let l = v["jobs"].as_object_mut().unwrap(); l.retain(|_, j| j["st"] == "running" || cut_off(j) || doubt(j)); for j in l.values_mut().filter(|j| cut_off(j)) { j["stop"] = json!(true) } if wipe { v["clips"] = json!({}) } }).await;
+    edit(&a, |v| { let l = v["jobs"].as_object_mut().unwrap(); l.retain(|_, j| j["st"] == "running" || cut_off(j) || doubt(j)); for j in l.values_mut().filter(|j| cut_off(j)) { j["stop"] = json!(true) } if wipe { v["clips"] = json!({}); v["of"] = json!({}); v["raw"] = json!({}) } }).await;
     if wipe { for e in std::fs::read_dir(a.dir.join("live")).into_iter().flatten().flatten() { let _ = std::fs::remove_file(e.path()); } }
     Ok(Json(show(&a).await))
 }
@@ -255,7 +267,7 @@ mod tests {
         let (a, _d) = crate::app::tests::app(); std::fs::create_dir_all(a.dir.join("lib")).unwrap(); for n in ["still-1", "type-film", "actor-ahe", "cover", "zz-extra"] { std::fs::write(a.dir.join("lib").join(format!("{n}.jpg")), b"x").unwrap(); }
         // 画面墙上的排前面，人像和封面不算
         assert_eq!(names(&a), ["still-1", "type-film", "zz-extra"]);
-        edit(&a, |v| { v["clips"]["still-1"] = json!(5); v["clips"]["gone"] = json!(6); v["jobs"]["type-film"] = json!({"st": "failed", "err": "x"}) }).await;
+        let of = print(&a, "still-1"); edit(&a, |v| { v["clips"]["still-1"] = json!(5); v["of"]["still-1"] = json!(of); v["clips"]["gone"] = json!(6); v["jobs"]["type-film"] = json!({"st": "failed", "err": "x"}) }).await;
         // 文件不在的不报给浏览器
         assert_eq!(clips(&a), json!({})); std::fs::create_dir_all(a.dir.join("live")).unwrap(); std::fs::write(file(&a, "still-1"), b"v").unwrap(); assert_eq!(clips(&a), json!({})); std::fs::write(small(&a, "still-1"), b"v").unwrap(); assert_eq!(clips(&a), json!({"still-1": 5}));
         let s = show(&a).await; assert_eq!((s["total"].as_i64(), s["ready"].as_i64(), s["failed"].as_array().unwrap().len()), (Some(3), Some(1), 1));
@@ -268,6 +280,17 @@ mod tests {
         assert!(s["why"].as_str().unwrap().contains("中转站")); assert_eq!((s["todo"]["wall"].as_i64(), s["todo"]["all"].as_i64()), (Some(1), Some(2)));
         // 逐张的情况：做好的带版本号，没做成的带原因
         let it = |n: &str| s["items"].as_array().unwrap().iter().find(|i| i["name"] == n).cloned().unwrap(); assert_eq!(it("still-1")["v"], 5); assert_eq!((it("type-film")["st"].as_str(), it("type-film")["error"].as_str()), (Some("failed"), Some("x"))); assert!(it("zz-extra")["st"].is_null() && it("zz-extra")["v"].is_null());
+    }
+    /// 短片是照着某一版图做的：图换了，旧短片不再盖上来，在“设置”里算没做过；没记过是照哪一版做的也一样。图换回去就又能放
+    #[tokio::test]
+    async fn a_clip_belongs_to_its_picture() {
+        let (a, d) = crate::app::tests::app(); let pic = a.dir.join("lib/still-1.jpg"); std::fs::create_dir_all(a.dir.join("lib")).unwrap(); std::fs::create_dir_all(a.dir.join("live")).unwrap(); std::fs::write(&pic, b"first").unwrap();
+        for f in [file(&a, "still-1"), small(&a, "still-1")] { std::fs::write(f, b"v").unwrap() } let of = print(&a, "still-1"); assert_eq!(of.len(), 16);
+        edit(&a, |v| v["clips"]["still-1"] = json!(5)).await; assert_eq!(clips(&a), json!({})); edit(&a, |v| v["of"]["still-1"] = json!(of)).await; assert_eq!(clips(&a), json!({"still-1": 5}));
+        std::fs::write(&pic, b"second one").unwrap(); assert_ne!(print(&a, "still-1"), of); assert_eq!(clips(&a), json!({})); let s = show(&a).await; assert_eq!((s["ready"].as_i64(), s["todo"]["wall"].as_i64()), (Some(0), Some(1)));
+        std::fs::write(&pic, b"first").unwrap(); assert_eq!(clips(&a), json!({"still-1": 5})); std::fs::remove_file(&pic).unwrap(); assert_eq!((print(&a, "still-1"), clips(&a)), (String::new(), json!({})));
+        // 全部撤掉时这一笔也清掉
+        std::fs::write(&pic, b"first").unwrap(); let _ = stop(boss(), State(a.clone()), Query([("clips".to_string(), String::new())].into())).await.unwrap(); assert_eq!(state(&a)["of"], json!({})); let _ = std::fs::remove_dir_all(d);
     }
     /// 说不准扣没扣积分的，成批做时跳过，点名才做；前面一张交不出去，后面的先停下，说清楚它们没花积分，真正的原因排前面
     #[tokio::test]
@@ -319,7 +342,7 @@ mod tests {
     /// “先做一张看看”按几次都只做一张；“重做没成的”也包括原来就有短片的那几张
     #[tokio::test] async fn one_means_one() {
         let (a, d) = crate::app::tests::app(); pictures(&a, 20).await; let go = async |b: Value| start(boss(), State(a.clone()), Json(b)).await.unwrap().0["queued"].as_i64().unwrap(); for _ in 0..3 { assert_eq!(go(json!({"which": "one"})).await, 1) }
-        std::fs::create_dir_all(a.dir.join("live")).unwrap(); for n in [file(&a, "still-1"), small(&a, "still-1")] { std::fs::write(n, b"v").unwrap() } edit(&a, |v| *v = json!({"jobs": {"still-1": failed("内容没有通过审核")}, "clips": {"still-1": 5}})).await; assert_eq!(clips(&a), json!({"still-1": 5}));
+        std::fs::create_dir_all(a.dir.join("live")).unwrap(); for n in [file(&a, "still-1"), small(&a, "still-1")] { std::fs::write(n, b"v").unwrap() } let of = print(&a, "still-1"); edit(&a, |v| *v = json!({"jobs": {"still-1": failed("内容没有通过审核")}, "clips": {"still-1": 5}, "of": {"still-1": of}})).await; assert_eq!(clips(&a), json!({"still-1": 5}));
         assert_eq!(go(json!({"which": "one"})).await, 0); assert_eq!(go(json!({"which": "failed"})).await, 1); assert_eq!(state(&a)["jobs"]["still-1"]["st"], "queued"); let _ = std::fs::remove_dir_all(d);
     }
     /// 正在交的时候按了“不做了”：中转站说忙、没有收的，撤掉；没有按的，回去接着排

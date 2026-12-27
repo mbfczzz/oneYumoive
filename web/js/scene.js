@@ -1,7 +1,10 @@
 // 首页的三维画面：飞散的画面 → 走马灯 → 胶片 → 画面墙 → 银幕。原生 WebGL2，不依赖别的库
 // 画法：线性光 → 按镜头光圈算每张画面的虚化 → 高动态画布 → 光晕、暗角、颗粒一起合成
+import { PIC } from './core.js'
 // 按主色的色相排好，相邻画面的颜色才会平滑过渡
 const PICS = 'scene-neon type-bio scene-station act-punch scene-camera end-photo still-4 style-hkneon style-ink scene-bridge look-cyber act-cloud end-shutter still-6 scene-seacity style-cel end-water still-1 still-2 still-3 still-5 scene-dock type-film style-future medium-stopmo act-desert look-ancient type-drama look-rain medium-sketch style-hollywood look-2d'.split(' ')
+/** 画面墙上一张随附图的地址。带着版本号：换过图以后访客那边存着的旧图才会换掉 */
+export const wallPic = (x) => `/img/wall/${x}.webp${PIC}`
 const TAU = Math.PI * 2, PITCH = 1.72
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), mix = (a, b, t) => a + (b - a) * t, ease = (t) => t * t * t * (t * (6 * t - 15) + 10)
 const rnd = (i, k) => { const x = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return x - Math.floor(x) }
@@ -108,7 +111,7 @@ export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, 
   const room = (b, w, h) => { b.w = Math.max(1, w | 0); b.h = Math.max(1, h | 0); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, b.t); gl.texImage2D(gl.TEXTURE_2D, 0, fmt[0], b.w, b.h, 0, fmt[1], fmt[2], null); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v); gl.bindFramebuffer(gl.FRAMEBUFFER, b.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, b.t, 0); if (b.z) { gl.bindRenderbuffer(gl.RENDERBUFFER, b.z); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, b.w, b.h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, b.z) } }
 
   // 贴图：图片到一张、亮一张，没到之前不占位
-  const list = [...covers.slice(0, 12), ...PICS.map((x) => `/img/wall/${x}.webp`)].slice(0, 40), pics = gl.createTexture(), cover = gl.createTexture(), cv = document.createElement('canvas'), cx = cv.getContext('2d'), queue = [], born = new Map(); cv.width = W; cv.height = H
+  const list = [...covers.slice(0, 12), ...PICS.map(wallPic)].slice(0, 40), pics = gl.createTexture(), cover = gl.createTexture(), cv = document.createElement('canvas'), cx = cv.getContext('2d'), queue = [], born = new Map(); cv.width = W; cv.height = H
   const af = gl.getExtension('EXT_texture_filter_anisotropic'), tune = (k) => { gl.texParameteri(k, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(k, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(k, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); if (af) gl.texParameteri(k, af.TEXTURE_MAX_ANISOTROPY_EXT, 8) }
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D_ARRAY, pics); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 8, gl.SRGB8_ALPHA8, W, H, list.length); tune(gl.TEXTURE_2D_ARRAY)
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, cover); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255])); tune(gl.TEXTURE_2D)
@@ -142,7 +145,7 @@ export function stage(el, { at, covers = [], clips = {}, intro = true, dim = 1, 
   }
   const put = ([im, l]) => { const s = Math.max(W / im.width, H / im.height), w = im.width * s, h = im.height * s; cx.drawImage(im, (W - w) / 2, (H - h) / 2, w, h); gl.activeTexture(gl.TEXTURE0); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, l, W, H, 1, gl.RGBA, gl.UNSIGNED_BYTE, cv); fresh.push(l) }
   list.forEach((s, l) => { const im = new Image(); im.onload = () => { if (!dead) { ims[l] = im; queue.push([im, l]); wake() } }; im.src = s })
-  { const im = new Image(); im.onload = () => { if (dead) return; const c2 = document.createElement('canvas'); c2.width = 1505; c2.height = 941; c2.getContext('2d').drawImage(im, (1505 - im.width) / 2, 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, cover); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, c2); gl.generateMipmap(gl.TEXTURE_2D); born.set(-1, -9); wake() }; im.src = '/img/hd/cover.jpg' }
+  { const im = new Image(); im.onload = () => { if (dead) return; const c2 = document.createElement('canvas'); c2.width = 1505; c2.height = 941; c2.getContext('2d').drawImage(im, (1505 - im.width) / 2, 0); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, cover); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, c2); gl.generateMipmap(gl.TEXTURE_2D); born.set(-1, -9); wake() }; im.src = `/img/hd/cover.jpg${PIC}` }
 
   // 一张卡片：横向分 24 格，好弯成弧面
   const vao = gl.createVertexArray(), grid = []; for (let i = 0; i <= 24; i++) grid.push(i / 12 - 1, -1, i / 12 - 1, 1); gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(grid), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
