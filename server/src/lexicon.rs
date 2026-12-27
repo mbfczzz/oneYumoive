@@ -93,6 +93,8 @@ pub fn style_fits(style: &str, medium: &str) -> bool { item("styles", style)["me
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 每种呈现方式至少有两个画风可选，配图三处都在
+    #[test] fn every_medium_has_a_choice_of_styles() { for m in CATALOG["mediums"].as_array().unwrap() { let id = m["id"].as_str().unwrap(); assert!(styles().iter().filter(|s| style_fits(s["id"].as_str().unwrap(), id)).count() >= 2, "{id}") } for s in CATALOG["styles"].as_array().unwrap() { let n = s["img"].as_str().unwrap(); for f in [format!("../web/img/hd/{n}.jpg"), format!("../web/img/md/{n}.webp")] { assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&f).exists(), "{f}") } } }
     #[test]
     fn lexicon_is_complete() {
         let t = all();
