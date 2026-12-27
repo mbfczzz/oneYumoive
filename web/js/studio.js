@@ -1,6 +1,6 @@
 // 工作室页面：功能来自 IV Studio，外框、导航和地址由主站管。页面放在一个常驻的框里，切来切去不丢正在填的内容。
 import { h, $, out, icon } from './core.js'
-import { GEL } from './art.js'
+import { GEL, prop } from './art.js'
 export const NAV = [['projects', '项目'], ['create', '镜头'], ['edits', '剪辑'], ['characters', '角色'], ['audio', '声音'], ['workflows', '工具'], ['media', '素材库']]
 // 一个需求一个入口：相近的页面放在同一栏的分页里。带 # 的是主站自己的页面
 const SUB = {
@@ -61,9 +61,14 @@ function named(e) {
   label = { ...e.detail, id: e.detail.id || null }; const at = /^#\/studio\/([^/?]+)(?:\/([^?]+))?/.exec(location.hash); if (!at) return
   const id = at[2] ? decodeURIComponent(at[2]) : null; if (label.id ? label.id === id : label.page === at[1]) { label.page = at[1]; title(at[1], id) }
 }
+/** 等工作室打开：一样道具、一句话；过了十来秒还没好，给一个重新打开的按钮 */
+function waitRoom() {
+  const slow = h('div', { class: 'slow', hidden: true }, h('p', {}, '比平常慢。工作室可能正在启动，再等一会儿；一直不动就重新打开。'), h('button', { type: 'button', class: 'btn s', onclick: () => location.reload() }, '重新打开')), e = h('div', { class: 'loading' }, h('i', { class: 'propic', 'aria-hidden': 'true', style: `--pic:url(${prop('dolly')})` }), h('b', {}, '正在打开工作室'), slow)
+  return e
+}
 const put = (to) => { asked = Date.now(); frame.contentWindow.__yyOpen(to) }
 function build() {
-  frame = h('iframe', { title: '工作室', src: '/studio/?in=1', allow: 'fullscreen; microphone; clipboard-write; autoplay' }); box = h('div', { class: 'studio', hidden: true }, h('div', { class: 'loading' }, '正在打开…'), frame); document.body.append(box)
+  frame = h('iframe', { title: '工作室', src: '/studio/?in=1', allow: 'fullscreen; microphone; clipboard-write; autoplay' }); box = h('div', { class: 'studio', hidden: true }, waitRoom(), frame); document.body.append(box)
   frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); w.addEventListener('yy:asks', drawAsks); w.addEventListener('iv:agent-done', (e) => { if (!e.detail?.look) dispatchEvent(new CustomEvent('yy:did', { detail: e.detail?.tool })) }); drawAsks(); if (w.__yyPage) moved({ detail: { ...w.__yyPage, first: true } }); if (w.__yyName) named({ detail: w.__yyName }); w.addEventListener('keydown', (e) => { if (allKey(e) && now?.page !== 'edit') { e.preventDefault(); dispatchEvent(new Event('yy:all')) } }) /* 剪辑台里 Ctrl+K 是切开片段 */ }
 }
 export function hide() { if (box) box.hidden = true; clearTimeout(off) }
@@ -95,7 +100,8 @@ async function show(shell, page, id) {
   $('nav.site [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); lay(); onresize = () => { if (!box?.hidden && $('header.top')) lay() }
   title(page, id)
   const want = { page, id: id || null }; if (same(now, want)) return
-  box.classList.add('wait'); try { await ready() } finally { box?.classList.remove('wait') }
+  const slow = box.querySelector('.slow'), late = setTimeout(() => (slow.hidden = false), 12000)
+  box.classList.add('wait'); try { await ready() } finally { clearTimeout(late); slow.hidden = true; box?.classList.remove('wait') }
   // 具体的镜头、项目要有编号才打得开；没有就回到它所在的列表
   if (['shot', 'project', 'edit', 'character', 'shinobi-film'].includes(page) && !id) { page = { shot: 'library', project: 'projects', edit: 'edits', character: 'characters' }[page] || 'workflows'; history.replaceState(null, '', hash({ page })) }
   if (location.hash.startsWith('#/studio') && !same(now, { page, id: id || null })) put({ page, ...(id ? { id } : {}) })

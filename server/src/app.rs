@@ -137,7 +137,13 @@ pub fn patch(db: &mut Connection, owner: &str, id: &str, base: i64, fields: &Val
     let made = next.level != p.doc.level && tx.query_row("SELECT 1 FROM jobs WHERE project=? AND kind!='image' LIMIT 1", [id], |_| Ok(())).optional()?.is_some();
     crate::story::grade(&p.doc, &mut next, made).map_err(bad)?; let more = next != sent;
     if !(1000..=3_600_000).contains(&next.duration_ms) { return Err(bad("时长需要在 1 秒到 60 分钟之间。")) }
-    if next != p.doc { p.doc = next; save_in(&tx, &mut p)?; }
+    // 入门级能放几张参考图由管理员定。原来就放着的留着，只是不能再加
+    if next.level == "entry" { let top = easy_max(&tx); let pics = |d: &Doc| (d.actors.len() as i64, d.scenes.first().map_or(0, |s| s.place.pics().count() as i64)); let (old, new) = (pics(&p.doc), pics(&next)); for (n, was, top, what) in [(new.0, old.0, top.0, "人物图"), (new.1, old.1, top.1, "场景图")] { if n > top && n > was { return Err(bad(format!("入门级的{what}最多放 {top} 张。先去掉一张，或者请管理员在设置里调大。"))) } } }
+    if next != p.doc {
+        // 升了档降不回来：升之前的样子先替人存一版，“保存与恢复版本”里随时能回去。从哪儿升的都一样（片名旁边、提示里的链接、助手）
+        if next.level != p.doc.level { crate::api::keep(&tx, &mut p, &format!("升到{}之前", crate::plan::level_name(&next.level)))?; }
+        p.doc = next; save_in(&tx, &mut p)?;
+    }
     tx.commit()?; Ok((p, merged, more))
 }
 
@@ -181,7 +187,17 @@ fn session(a: &App, h: &HeaderMap, user: &str) -> R<Response> {
 }
 fn text<'a>(v: &'a Value, k: &str) -> &'a str { v[k].as_str().unwrap_or("").trim() }
 fn need_header(h: &HeaderMap) -> R<()> { if h.contains_key("x-yy") { Ok(()) } else { Err(err(403, "csrf", "请求来源不正确。", json!({}))) } }
-pub async fn me(State(a): State<S>, h: HeaderMap, act: Option<axum::Extension<Acting>>) -> R { let n: i64 = a.db().query_row("SELECT count(*) FROM users", [], |r| r.get(0))?; let u = act.map(|x| x.0.0).or_else(|| who(&a, &h)); Ok(Json(json!({"setup": n == 0, "user": u.map(|u| json!({"id": u.id, "name": u.name, "admin": u.admin, "points": u.points})), "live": crate::live::clips(&a)}))) }
+pub async fn me(State(a): State<S>, h: HeaderMap, act: Option<axum::Extension<Acting>>) -> R { let n: i64 = a.db().query_row("SELECT count(*) FROM users", [], |r| r.get(0))?; let u = act.map(|x| x.0.0).or_else(|| who(&a, &h)); Ok(Json(json!({"setup": n == 0, "user": u.map(|u| json!({"id": u.id, "name": u.name, "admin": u.admin, "points": u.points})), "live": crate::live::clips(&a), "easy": easy_json(easy_max(&a.db()))}))) }
+/// 入门级第一步能放几张参考图，最多能调到几张：人物图、场景图
+pub const EASY: (i64, i64) = (9, 5);
+/// 现在定的是几张。管理员在设置里改，没定过就各 1 张
+pub fn easy_max(db: &Connection) -> (i64, i64) { let v: Value = db.query_row("SELECT v FROM kv WHERE k='easy'", [], |r| r.get::<_, String>(0)).optional().ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(); let n = |k: &str, top: i64| v[k].as_i64().unwrap_or(1).clamp(1, top); (n("faces", EASY.0), n("places", EASY.1)) }
+fn easy_json(n: (i64, i64)) -> Value { json!({"faces": n.0, "places": n.1, "top": [EASY.0, EASY.1]}) }
+/// 改入门级能放几张。只给一样的，另一样不动；影片里已经放着的不受影响
+pub async fn set_easy(Admin(u): Admin, State(a): State<S>, Json(b): Json<Value>) -> R {
+    let was = easy_max(&a.db()); let take = |k: &str, was: i64, top: i64| if b[k].is_null() { Ok(was) } else { b[k].as_i64().filter(|n| (1..=top).contains(n)).ok_or_else(|| bad(format!("张数要在 1 到 {top} 之间。"))) }; let now = (take("faces", was.0, EASY.0)?, take("places", was.1, EASY.1)?);
+    if now != was { a.set_kv("easy", &json!({"faces": now.0, "places": now.1}))?; a.did(&u, "admin", "改入门级能放几张参考图", format!("人物图 {} 张，场景图 {} 张", now.0, now.1)); } Ok(Json(easy_json(now)))
+}
 /// 首次使用：凭服务器上生成的初始化码建管理员，避免公网上被人抢先注册
 pub async fn setup(State(a): State<S>, h: HeaderMap, Json(b): Json<Value>) -> R<Response> {
     need_header(&h)?;
@@ -285,6 +301,11 @@ pub async fn ledger(u: User, State(a): State<S>, axum::extract::Query(q): axum::
     let mut v: Vec<Value> = s.query_map(params![u.id, before], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "delta": r.get::<_, i64>(1)?, "reason": r.get::<_, String>(2)?, "ref": r.get::<_, String>(3)?, "at": r.get::<_, i64>(4)?})))?.collect::<std::result::Result<_, _>>()?;
     // 用掉的 = 扣的减去退回的；拿到的 = 开户送的和管理员调的。退回的那一笔两边都不算，和后台一个口径
     let more = v.len() > 40; v.truncate(40); let (got, used): (i64, i64) = db.query_row(&format!("SELECT coalesce(sum(CASE WHEN {0} THEN 0 ELSE delta END),0),coalesce(-sum(CASE WHEN {0} THEN delta ELSE 0 END),0) FROM ledger WHERE user=?", crate::admin::SPENT), [&u.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    // 花在哪部片子上的，带上那部片的封面。先把要的取齐、放开数据库，再逐部拆
+    let job = |x: &Value| x["ref"].as_str().and_then(|r| r.find("job_").map(|i| r[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect::<String>())); let (mut of, mut docs) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+    for id in v.iter().filter_map(job) { if of.contains_key(&id) { continue } let Some(p) = db.query_row("SELECT project FROM jobs WHERE id=?", [&id], |r| r.get::<_, String>(0)).optional()? else { continue }; if !docs.contains_key(&p) { if let Some(d) = db.query_row("SELECT doc FROM projects WHERE id=? AND owner=?", [&p, &u.id], |r| r.get::<_, String>(0)).optional()? { docs.insert(p.clone(), d); } } of.insert(id, p); }
+    drop(s); drop(db); let covers: std::collections::HashMap<_, _> = docs.into_iter().map(|(p, d)| (p, serde_json::from_str::<crate::doc::Doc>(&d).map(|d| d.cover()).unwrap_or_default())).collect();
+    for x in v.iter_mut() { if let Some(c) = job(x).and_then(|id| of.get(&id)).and_then(|p| covers.get(p)).filter(|c| !c.is_empty()) { x["cover"] = json!(c) } }
     Ok(Json(json!({"points": u.points, "items": v, "more": more, "got": got, "used": used})))
 }
 
@@ -326,6 +347,25 @@ pub(crate) mod tests {
     pub(crate) async fn relay(a: &App, list: Value, say: Say) -> Got { let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(); relay_set(a, l.local_addr().unwrap(), list); relay_up(l, say) }
     /// 等到 ok 为止，最多 secs 秒
     pub(crate) async fn until(secs: u64, ok: impl Fn() -> bool) { for _ in 0..secs * 20 { if ok() { return } tokio::time::sleep(std::time::Duration::from_millis(50)).await } panic!("等了 {secs} 秒还没有等到") }
+    /// 入门级能放几张参考图由管理员定：默认各 1 张；调小以后，已经放着的留着、能减不能加；乱填的不收
+    #[tokio::test] async fn how_many_pictures_is_up_to_the_administrator() {
+        let (a, d) = app(); let me = create_user(&a, "a", "12345678", true, true).unwrap(); let boss = || Admin(User { id: me.clone(), name: "a".into(), admin: true, points: 0 }); let set = async |b: Value| set_easy(boss(), State(a.clone()), Json(b)).await.map(|v| v.0).map_err(|e| format!("{:?}", e.1)); assert_eq!(easy_max(&a.db()), (1, 1));
+        let mut f = Doc::blank(); crate::story::graded(&mut f, "entry", "海边").unwrap(); let id = new_project(&a.db(), &me, &f).unwrap().id; let cast = |n: usize| json!({"actors": (0..n).map(|i| json!({"id": format!("C{i:02}"), "name": format!("人物 {i}"), "looks": [{"id": "K1", "asset": "lib:who"}]})).collect::<Vec<_>>()});
+        let put = |v: Value| { let seq = project_in(&a.db(), &me, &id).unwrap().unwrap().seq; patch(&mut a.db(), &me, &id, seq, &v, &json!({})).map(|p| p.0.doc.actors.len()).map_err(|e| format!("{:?}", e.1)) };
+        assert_eq!(put(cast(1)), Ok(1)); assert!(put(cast(2)).unwrap_err().contains("人物图最多放 1 张")); assert_eq!(set(json!({"faces": 3})).await.unwrap(), json!({"faces": 3, "places": 1, "top": [9, 5]})); assert_eq!(put(cast(3)), Ok(3)); assert!(put(cast(4)).is_err());
+        set(json!({"faces": 1})).await.unwrap(); assert_eq!((put(json!({"ask": "海边日出"})), put(cast(2))), (Ok(3), Ok(2))); assert!(put(cast(3)).is_err());
+        let place = |n: usize| { let mut s = json!(project_in(&a.db(), &me, &id).unwrap().unwrap().doc.scenes); s[0]["place"]["asset"] = json!("lib:one"); s[0]["place"]["more"] = json!((1..n).map(|i| json!({"id": format!("M{i:02}"), "asset": format!("lib:p{i}"), "note": "灯塔"})).collect::<Vec<_>>()); json!({"scenes": s}) };
+        assert!(put(place(1)).is_ok() && put(place(2)).unwrap_err().contains("场景图最多放 1 张")); set(json!({"places": 2})).await.unwrap(); assert!(put(place(2)).is_ok() && put(place(3)).is_err());
+        for b in [json!({"faces": 0}), json!({"faces": 10}), json!({"places": 6}), json!({"places": "2"})] { assert!(set(b).await.is_err()) } assert_eq!(easy_max(&a.db()), (1, 2)); let _ = std::fs::remove_dir_all(d);
+    }
+    /// 点数记录：花在哪部片子上，就带上那部片的封面；没有画面的、别人的片子不带
+    #[tokio::test] async fn points_show_the_films_cover() {
+        let (a, d) = app(); let mk = |n: &str| create_user(&a, n, "12345678", false, false).unwrap(); let (me, other) = (mk("a"), mk("b")); let film = |who: &str, still: &str| { let mut doc = Doc::blank(); if !still.is_empty() { doc.shots.push(serde_json::from_value(json!({"id": "K1", "still": still})).unwrap()) } new_project(&a.db(), who, &doc).unwrap().id };
+        let (one, bare, his) = (film(&me, "lib:still-1"), film(&me, ""), film(&other, "lib:still-2")); { let db = a.db(); for (job, p) in [("job_a1", &one), ("job_b2", &bare), ("job_c3", &his)] { db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,'image','m',NULL,NULL,'{}',1,?)", params![job, p, me, format!("q_{job}"), job, now()]).unwrap(); }
+            for (r, n) in [("job_a1", -5), ("refund-job_a1", 2), ("job_b2", -1), ("job_c3", -1), ("voice-x", -1)] { db.execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,?,'x',?,?)", params![me, n, r, now()]).unwrap(); } }
+        let u = User { id: me.clone(), name: "a".into(), admin: false, points: 0 }; let v = ledger(u, State(a.clone()), axum::extract::Query(Default::default())).await.unwrap().0; let at = |r: &str| v["items"].as_array().unwrap().iter().find(|x| x["ref"] == r).unwrap()["cover"].clone();
+        assert_eq!((at("job_a1"), at("refund-job_a1")), (json!("lib:still-1"), json!("lib:still-1"))); for r in ["job_b2", "job_c3", "voice-x"] { assert!(at(r).is_null(), "{r}") } let _ = std::fs::remove_dir_all(d);
+    }
     /// 一边删、一边改同一条，在冲突框里选哪边就是哪边；选“我的”要留着的，回到原来的位置
     #[test] fn a_whole_line_can_be_chosen_either_way() {
         let (a, d) = app(); let me = create_user(&a, "a", "12345678", true, true).unwrap(); let line = |id: &str, t: &str| json!({"id": id, "actor_id": "narrator", "text": t, "start_ms": 0, "end_ms": 1000});

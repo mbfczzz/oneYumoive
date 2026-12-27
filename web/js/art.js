@@ -92,8 +92,8 @@ export const SET = {
 export const gel = (step) => GEL[SET[step]?.[0]] || GEL.sand
 /** 四个阶段各一个图标 */
 export const STAGE = { 创作: 'pen', 分镜: 'frames', 生成: 'lens', 剪辑: 'scissors', 成片: 'screen' }
-/** 道具的照片 */
-export const prop = (k) => `/img/set/${k}.webp${PIC}`
+/** 道具的照片，透明底。换了照片把这里的版本号加一，set.css 和 engine/embed/look.css 里的 ?v= 跟着改 */
+export const prop = (k) => `/img/set/${k}.webp?v=3`
 /** 标题前的小场记板，板面是这一步的颜色和图标。换到这一步时拍杆合一下 */
 export const clap = (step) => h('span', { class: 'clap', 'aria-hidden': 'true' }, h('i', { class: 'stick' }), h('i', { class: 'slab' }, icon(SET[step]?.[1] || 'slate', 19)))
 /** 小标题：前面一个图标，后面可以跟一句说明 */
@@ -145,7 +145,7 @@ export const keepit = (ic, t, x, on, f) => h('button', { type: 'button', class: 
 const PLACE = ['scene-dock', 'scene-camera', 'scene-bridge', 'scene-seacity', 'scene-station'], ALIAS = { 'fight.deflect.side': 'fight.deflect.1' }
 export const termPic = (t) => {
   if (!t || t.custom || t.v > 1) return ''; const id = ALIAS[t.id] || t.id, [g, c, n] = id.split('.'); if (!n || g === 'own') return ''
-  return g === 'env' && c === 'place' ? thumb(`lib:${PLACE[n - 1]}`) : `/img/term/${id}.webp${PIC}`
+  return g === 'env' && c === 'place' ? thumb(`lib:${PLACE[n - 1]}`) : `/img/term/${id}.webp?v=3`
 }
 export const termOf = (id) => G.cat?.terms.find((t) => t.id === id)
 /** 每一组词的图标 */
@@ -202,7 +202,7 @@ export const barOf = (asset) => { const b = tone[asset]?.bar; if (asset && !b) r
 // ---------- 弹窗 ----------
 /** 弹窗标题前的图标和颜色：看标题说的是什么事，头一条对上的算数 */
 const MARK = [
-  [/没有成功|没有保存|不保存|放弃/, 'alert', 'orange'], [/^(删除|撤掉|去掉)|去掉“/, 'trash', 'red'], [/停用|退出登录|断开|停止|停下|取消/, 'hand', 'red'], [/别处也改了/, 'fork', 'violet'], [/^还差|还没处理|没处理/, 'flag', 'orange'], [/积分|这张票|费用/, 'ticket', 'amber'], [/点数/, 'coins', 'amber'],
+  [/^彻底删除|^清空回收站/, 'trash', 'red'],   [/没有成功|没有保存|不保存|放弃/, 'alert', 'orange'], [/^(删除|撤掉|去掉)|去掉“/, 'trash', 'red'], [/停用|退出登录|断开|停止|停下|取消/, 'hand', 'red'], [/别处也改了/, 'fork', 'violet'], [/^还差|还没处理|没处理/, 'flag', 'orange'], [/积分|这张票|费用/, 'ticket', 'amber'], [/点数/, 'coins', 'amber'],
   [/录音|原声|麦克风|说话/, 'mic', 'green'], [/音色/, 'wave', 'green'], [/配乐|音乐/, 'music', 'green'], [/音效|声音/, 'ear', 'green'], [/台词|口播|念|谁说的/, 'quote', 'green'], [/字幕/, 'caption', 'green'], [/管理员|密码/, 'key', 'violet'], [/用户|改名/, 'user', 'blue'],
   [/试拍|比一比|模型/, 'lens', 'blue'], [/造型|想穿|换成“|换装/, 'hanger', 'red'], [/角色|的人|这几位|这一个人|照片/, 'users', 'red'], [/场景|局部图/, 'pin', 'teal'], [/重新生成|重做|另做/, 'again', 'red'], [/片段|粗剪|剪辑台|动作重复|对比|其他版本/, 'scissors', 'violet'], [/版本/, 'layers', 'violet'], [/素材/, 'folder', 'sand'], [/分享/, 'link', 'blue'],
   [/片长/, 'ruler', 'blue'], [/竖屏|横屏|方形|画幅/, 'crop', 'teal'], [/哪一集|短剧/, 'film', 'amber'], [/重写|改写|重新写|写好了|写法|写一份/, 'pen', 'amber'], [/镜头|分镜|镜/, 'frames', 'teal'], [/图|画|短片|逐张/, 'image', 'teal'], [/^改成|是.*画风|大师级/, 'palette', 'rose'], [/生成记录|对话/, 'list', 'blue'], [/词条|这一项/, 'page', 'sand'],

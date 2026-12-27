@@ -51,9 +51,9 @@ impl Engine {
     pub async fn ipc(&self, http: &reqwest::Client, channel: &str, args: Value, secs: u64) -> Result<Value, String> { self.ipc_as(http, "", channel, args, secs).await }
     /// 同上，并说明是谁在用
     pub async fn ipc_as(&self, http: &reqwest::Client, user: &str, channel: &str, args: Value, secs: u64) -> Result<Value, String> {
-        if !self.up.load(Ordering::Relaxed) { return Err("IV Studio 引擎还没有就绪。".into()) }
-        let v: Value = http.post(self.url("/ipc")).header("x-engine-token", &self.token).header("x-yy-user", user).timeout(Duration::from_secs(secs)).json(&json!({"client": "server", "channel": channel, "args": args})).send().await.map_err(|e| { tracing::warn!("引擎没有回应：{e}"); "IV Studio 引擎正在启动或重启，请稍等几秒再试。" })?.json().await.map_err(|e| { tracing::warn!("引擎回应无法识别：{e}"); "IV Studio 引擎没有回应，请稍后再试。" })?;
-        if v["ok"] == true { Ok(v["value"].clone()) } else { Err(v["error"].as_str().unwrap_or("引擎报错").into()) }
+        if !self.up.load(Ordering::Relaxed) { return Err("工作室还没有准备好，请稍等几秒再试。".into()) }
+        let v: Value = http.post(self.url("/ipc")).header("x-engine-token", &self.token).header("x-yy-user", user).timeout(Duration::from_secs(secs)).json(&json!({"client": "server", "channel": channel, "args": args})).send().await.map_err(|e| { tracing::warn!("引擎没有回应：{e}"); "工作室正在启动或重启，请稍等几秒再试。" })?.json().await.map_err(|e| { tracing::warn!("引擎回应无法识别：{e}"); "IV Studio 引擎没有回应，请稍后再试。" })?;
+        if v["ok"] == true { Ok(v["value"].clone()) } else { Err(v["error"].as_str().unwrap_or("工作室报错").into()) }
     }
 }
 
@@ -79,8 +79,8 @@ async fn forward(a: &App, user: &User, method: reqwest::Method, path: String, h:
     let mut q = a.http.request(method, a.engine.url(&path)).header("x-engine-token", &a.engine.token).header("x-yy-user", &user.id);
     for k in [header::RANGE, header::CONTENT_TYPE] { if let Some(v) = h.get(&k) { q = q.header(k, v) } }
     if let Some(b) = body { q = q.body(reqwest::Body::wrap_stream(b.into_data_stream())) }
-    let r = q.send().await.map_err(|_| err(503, "engine", "IV Studio 引擎正在启动或重启，请稍等几秒再试。", json!({})))?;
-    if whole { let (st, ct) = (r.status(), r.headers().get(header::CONTENT_TYPE).cloned()); let b = r.bytes().await.map_err(|_| err(503, "engine", "IV Studio 引擎正在启动或重启，请稍等几秒再试。", json!({})))?; let mut o = Response::builder().status(st).header("x-content-type-options", "nosniff"); if let Some(v) = ct { o = o.header(header::CONTENT_TYPE, v) } return Ok(o.body(Body::from(b))?) }
+    let r = q.send().await.map_err(|_| err(503, "engine", "工作室正在启动或重启，请稍等几秒再试。", json!({})))?;
+    if whole { let (st, ct) = (r.status(), r.headers().get(header::CONTENT_TYPE).cloned()); let b = r.bytes().await.map_err(|_| err(503, "engine", "工作室正在启动或重启，请稍等几秒再试。", json!({})))?; let mut o = Response::builder().status(st).header("x-content-type-options", "nosniff"); if let Some(v) = ct { o = o.header(header::CONTENT_TYPE, v) } return Ok(o.body(Body::from(b))?) }
     let mut o = Response::builder().status(r.status());
     for k in [header::CONTENT_TYPE, header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES, header::CACHE_CONTROL] { if let Some(v) = r.headers().get(&k) { o = o.header(k, v) } }
     Ok(o.header("x-accel-buffering", "no").header("x-content-type-options", "nosniff").body(Body::from_stream(r.bytes_stream()))?)
@@ -114,11 +114,11 @@ pub async fn save_body(body: Body, to: &Path, max: u64) -> R<u64> {
 const MATE: &[&str] = &["new", "open", "remove", "send", "answer", "stop"];
 pub async fn mate(u: User, State(a): State<S>) -> R {
     if !a.engine.up.load(Ordering::Relaxed) { return Ok(axum::Json(json!({"ready": false, "off": true, "chat": null, "chats": []}))) }
-    a.engine.ipc_as(&a.http, &u.id, "mate:status", json!([]), 20).await.map(axum::Json).map_err(|e| bad(e.replace("IV Studio 引擎", "助手")))
+    a.engine.ipc_as(&a.http, &u.id, "mate:status", json!([]), 20).await.map(axum::Json).map_err(|e| bad(e.replace("工作室", "助手")))
 }
 pub async fn mate_do(u: User, State(a): State<S>, P(what): P<String>, axum::Json(b): axum::Json<Value>) -> R {
     if !MATE.contains(&what.as_str()) { return Err(gone()) }
-    let mut b = if b.is_object() { b } else { json!({}) }; b["admin"] = json!(u.admin); /* 是不是管理员以登录状态为准，不听页面发来的 */ a.engine.ipc_as(&a.http, &u.id, &format!("mate:{what}"), json!([b]), 60).await.map(axum::Json).map_err(|e| bad(e.replace("IV Studio 引擎", "助手")))
+    let mut b = if b.is_object() { b } else { json!({}) }; b["admin"] = json!(u.admin); /* 是不是管理员以登录状态为准，不听页面发来的 */ a.engine.ipc_as(&a.http, &u.id, &format!("mate:{what}"), json!([b]), 60).await.map(axum::Json).map_err(|e| bad(e.replace("工作室", "助手")))
 }
 pub async fn mate_events(u: User, State(a): State<S>, h: HeaderMap) -> R<Response> { forward(&a, &u, reqwest::Method::GET, "/mate/events".into(), &h, None, false).await }
 const MATE_FILES: &[&str] = &["png", "jpg", "jpeg", "webp", "mp4", "mov", "webm", "wav", "mp3", "m4a", "flac", "ogg", "aac", "txt", "md", "srt", "csv"];

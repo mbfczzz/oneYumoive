@@ -326,6 +326,10 @@ pub fn keep_own(d: &Doc, shots: Vec<Shot>, whole: bool) -> Vec<Shot> {
     for sc in order {
         let mut l: Vec<Shot> = v.iter().filter(|s| s.scene_id == sc).cloned().collect(); let all = total.get(&sc).copied().unwrap_or(0); let len = |s: &Shot| s.end_ms - s.start_ms;
         loop { let rest = all - l.iter().filter(|s| held.contains(&s.id)).map(len).sum::<i64>(); let n = l.iter().filter(|s| !held.contains(&s.id)).count() as i64; if n == 0 || rest >= n * 2000 { break } let Some(i) = l.iter().position(|s| s.filler && !held.contains(&s.id)) else { break }; l.remove(i); }
+        // 这一场只剩留下的那几镜、又撑不满：补上全景、神情这些，不然镜头合计比片长短一截，要人自己去对齐。全片都是留下的就不补，由检查去问
+        let rest = all - l.iter().map(len).sum::<i64>(); if rest > 0 && l.iter().all(|s| held.contains(&s.id)) && v.iter().any(|s| !held.contains(&s.id)) {
+            if rest < 1000 { if let Some(s) = l.last_mut() { s.end_ms += rest } } else { let place = d.scene(&sc).or(d.scenes.first()).map(|x| x.place.name.clone()).unwrap_or_default(); let mut k = out.len(); let row = lay(d, vec![], vec![], rest, &place, false, &mut k); for mut s in roll(d, &sc, 0, row) { s.id = format!("{}x{}", s.id, crate::app::token(2)); s.actors = cast(d, &s.action); l.push(s) } }
+        }
         let rest = all - l.iter().filter(|s| held.contains(&s.id)).map(len).sum::<i64>(); let other: Vec<usize> = (0..l.len()).filter(|i| !held.contains(&l[*i].id)).collect(); let least: Vec<i64> = other.iter().map(|i| need(d, &l[*i].action).0).collect(); let want: Vec<i64> = other.iter().map(|i| len(&l[*i]).max(1000)).collect(); let lens = share(rest.max(other.len() as i64 * 1000), &least, &want);
         let mut it = lens.into_iter(); for s in &mut l { let n = if held.contains(&s.id) { len(s) } else { it.next().unwrap_or(1000) }; s.start_ms = t; t += n; s.end_ms = t } out.extend(l)
     }
@@ -433,8 +437,8 @@ pub fn propose(d: &Doc) -> (Vec<Scene>, Vec<Shot>) {
 /// 还没定地点的场，填上故事里明说的那一处，分段拍的时候每一段才知道是在哪里。全片只有一场的，说到不止一处就不填；分了场的看这一场自己说到的，没再提就还在上一场那里，离开了的不接
 fn seek_places(d: &Doc, scenes: &mut [Scene]) {
     if !scenes.iter().any(|s| s.place == Place::default()) { return } let fact = |l: &str| d.facts.iter().find(|f| f.label == l && f.status == "confirmed" && !f.value.trim().is_empty()).map(|f| f.value.trim().to_string());
-    if let [s] = scenes { let all = if d.video_type == "talk" { vec![] } else { crate::brief::places(&sources(d)) }; let (told, one) = (fact("地点"), all.len() < 2); let Some(name) = told.filter(|f| one || !all.iter().any(|x| x.contains(f.as_str()) || f.contains(x.as_str()))).or_else(|| all.into_iter().next().filter(|_| one)) else { return };
-        s.place.name = name; for l in ["天气", "时间"] { if let Some(p) = fact(l).map(|v| lexicon::pick(&v)).filter(|p| p.id.starts_with("env.") && !s.env.iter().any(|e| e.id.rsplit_once('.').map(|x| x.0) == p.id.rsplit_once('.').map(|x| x.0))) { s.env.push(p) } } return }
+    if let [s] = scenes { let all = if d.video_type == "talk" { vec![] } else { crate::brief::places(&sources(d)) }; let (told, one) = (fact("地点"), all.len() < 2); if let Some(name) = told.filter(|f| one || !all.iter().any(|x| x.contains(f.as_str()) || f.contains(x.as_str()))).or_else(|| all.into_iter().next().filter(|_| one)) { s.place.name = name }
+        for l in ["天气", "时间"] { if let Some(p) = fact(l).map(|v| lexicon::pick(&v)).filter(|p| p.id.starts_with("env.") && !s.env.iter().any(|e| e.id.rsplit_once('.').map(|x| x.0) == p.id.rsplit_once('.').map(|x| x.0))) { s.env.push(p) } } return }
     let known: Vec<Place> = scenes.iter().map(|s| s.place.clone()).filter(|p| !p.name.is_empty()).collect(); let mut now = Place::default(); // 同一处已经配好的图和描述一起沿用
     for s in scenes.iter_mut() { if s.place != Place::default() { now.clone_from(&s.place); continue } let l = crate::brief::places(&s.event); if let [x] = &l[..] { now = known.iter().find(|p| p.name == *x).cloned().unwrap_or_else(|| Place { name: x.clone(), ..Default::default() }) } else if l.len() > 1 || ["离开", "出发", "上路", "回家", "走出", "搬走", "搬到", "来到", "启程", "赶往", "一路"].iter().any(|w| s.event.contains(w)) { now = Place::default() } s.place.clone_from(&now) }
 }
@@ -1047,7 +1051,7 @@ pub fn fingerprint(d: &Doc) -> String {
     let mut c = d.clone();
     c.chat.clear(); c.timeline.clear(); c.audio = AudioMix::default(); c.last_step.clear(); c.last_device.clear(); c.title.clear(); c.model.clear(); c.prompts = Prompts::default(); c.brief = Brief::default(); c.parse.clear(); c.raw.clear(); c.output.clear(); c.segmented = false; c.facts.retain(|f| f.status == "confirmed");
     for l in &mut c.lines { l.heard = false; l.audio.clear(); l.audio_ms = 0; l.audio_for.clear(); l.voice.clear() }
-    c.sheets.clear(); c.prev.clear(); c.language.voice.clear(); for s in &mut c.scenes { s.edited = false; s.planned.clear() }
+    c.film = Default::default(); c.sheets.clear(); c.prev.clear(); c.language.voice.clear(); for s in &mut c.scenes { s.edited = false; s.planned.clear() }
     for s in &mut c.shots { s.still_prev.clear(); s.still_ok = false; s.edited = false; s.filler = false } c.fit_ms = 0; for l in &mut c.lines { l.over = false }
     let mut h = Sha256::new(); h.update(serde_json::to_vec(&c).unwrap()); h.update(&d.prompts.edited);
     h.finalize().iter().take(12).map(|b| format!("{b:02x}")).collect()

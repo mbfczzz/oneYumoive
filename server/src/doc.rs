@@ -11,7 +11,7 @@ macro_rules! model { ($($(#[$m:meta])* $name:ident { $($(#[$fm:meta])* $f:ident 
 // 后来加的内容，没用到就不写出去：老影片的指纹不变，不会一升级就说“要求改过了”
 fn zero(n: &i64) -> bool { *n == 0 }
 /// 没用到就不写出去的几栏：存的时候认得它们
-pub const LATER: [&str; 6] = ["fit_ms", "goods", "mute", "level", "ask", "tails"];
+pub const LATER: [&str; 7] = ["fit_ms", "goods", "mute", "level", "ask", "tails", "film"];
 fn not(b: &bool) -> bool { !*b }
 model! {
     Doc {
@@ -37,8 +37,12 @@ model! {
         /// 入门级：用户写的提示词原文，和选的后缀（镜头、光线、氛围…）。下单时现拼成发给模型的文字
         #[serde(skip_serializing_if = "String::is_empty")] ask: String,
         #[serde(skip_serializing_if = "Vec::is_empty")] tails: Vec<Pick>,
+        /// 入门级：把哪一次拍的当成片。没挑过就用最新拍好的
+        #[serde(skip_serializing_if = "Film::unset")] film: Film,
     }
     Mix { people: String, scene: String, fx: String }
+    /// job：挑的那一次；last：挑的时候最新的是哪一次，后来又拍好了新的就用新的
+    Film { job: String, last: String }
     Msg { id: String, role: String, text: String, options: Vec<String>, picked: String, key: String }
     /// source: user（原话）| pick（勾选）| ai（建议）；status: confirmed | suggested | rejected
     Fact { id: String, label: String, value: String, source: String, status: String, quote: String }
@@ -99,7 +103,12 @@ impl Actor {
     /// 穿哪套。没有专门选过的，就是第一套正式的造型，全片都穿它
     pub fn worn(&self) -> Vec<Wear> { if !self.wear.is_empty() { return self.wear.clone() } self.looks.iter().find(|l| l.trial.is_empty()).map(|l| Wear { look_id: l.id.clone(), scope: "all".into(), scene_id: String::new() }).into_iter().collect() }
 }
+impl Film { fn unset(&self) -> bool { self.job.is_empty() } }
+impl Place { /// 这一处的图：主图在前，后面是补充的
+    pub fn pics(&self) -> impl Iterator<Item = &String> { std::iter::once(&self.asset).chain(self.more.iter().map(|m| &m.asset)).filter(|x| !x.is_empty()) } }
 impl Doc {
+    /// 拿哪张图当这部片的封面：头一张分镜图，没有就用场景图
+    pub fn cover(&self) -> String { self.shots.iter().map(|s| s.still.clone()).chain(self.scenes.iter().map(|s| s.place.asset.clone())).find(|x| !x.is_empty()).unwrap_or_default() }
     pub fn blank() -> Self {
         Doc {
             title: "未命名影片".into(),

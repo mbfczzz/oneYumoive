@@ -32,9 +32,19 @@ export function play(mon, id) {
 }
 /** 把选好的几个词按先后各演一遍 */
 export async function reel(mon, ids) { for (const id of ids.filter(moves)) { if (!mon.isConnected) return; await play(mon, id); await new Promise((r) => setTimeout(r, 160)) } }
+/** 镜头怎么走，画成一条线：推是四角往里收，拉是往外放，移、升、绕各是一条带箭头的线。160×90 的格子 */
+const WAY = {
+  in: 'M10 7 46 28M150 7 114 28M10 83 46 62M150 83 114 62', out: 'M46 28 10 7M114 28 150 7M46 62 10 83M114 62 150 83', right: 'M18 62H142', left: 'M142 62H18', up: 'M80 80V14', down: 'M80 10V76', orbit: 'M22 52C30 80 130 80 138 52', orbitl: 'M138 52C130 80 30 80 22 52',
+  spiral: 'M80 47C86 42 92 50 84 55 72 62 58 50 66 38 78 22 108 30 108 52 106 78 60 84 38 62', whip: 'M12 34H66M94 34H148M12 56H52M108 56H148', roll: 'M34 70A56 56 0 0 1 126 70', hit: 'M80 30V12M80 60V78M58 45H34M102 45H126M64 31 50 19M96 31 110 19M64 59 50 71M96 59 110 71'
+}
+const LINE = { push: 'in', zoom: 'in', close: 'in', surge: 'in', steps: 'in', breathe: 'in', pull: 'out', wide: 'out', truck: 'right', fast: 'right', stop: 'right', inertia: 'right', swap: 'right', truckl: 'left', rise: 'up', low: 'up', dive: 'down', fall: 'down', top: 'down', orbit: 'orbit', orbitl: 'orbitl', spiral: 'spiral', whip: 'whip', jump: 'whip', tilt: 'roll', quake: 'hit', hit: 'hit', ring: 'hit', freeze: 'hit' }
+const wayOf = (id) => WAY[LINE[moveOf(id || '')]] || ''
+const trace = (e, id) => { const d = wayOf(id); e.dataset.now = id || ''; e.innerHTML = d ? `<svg viewBox="0 0 160 90" fill="none"><defs><marker id="wayend" viewBox="0 0 8 8" refX="5.5" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M1.500 1 6.500 4 1.500 7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker></defs><path d="${d}" marker-end="url(#wayend)"/></svg>` : '' }
+/** 画面上那层路线：平时是选中的最后一个运镜，指着哪个词就换成哪个 */
+export const way = (id) => { const e = h('span', { class: 'way2', 'data-own': id || '', 'aria-hidden': 'true' }); trace(e, id); return e }
 /** 右边指着哪个词，这块大画面就照着动一次。能动的词都算 */
 export function rig(mon) {
-  const on = (e) => { if (!mon.isConnected) return document.removeEventListener('yy-try', on); if (e.detail) play(mon, e.detail) }
+  const on = (e) => { if (!mon.isConnected) return document.removeEventListener('yy-try', on); const w = mon.querySelector('.way2'), id = e.detail && moves(e.detail) ? e.detail : w?.dataset.own; if (w && w.dataset.now !== id) trace(w, id); if (e.detail) play(mon, e.detail) }
   document.addEventListener('yy-try', on); return mon
 }
 

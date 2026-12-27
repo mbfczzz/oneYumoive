@@ -1,5 +1,5 @@
 // 入门级：两步出片。第一步定画面（质感、视频风格、人物图、场景图），第二步写提示词、选后缀、定时长和模型，点“生成视频”确认点数就开拍；拍好了在“成片”里看、下载、再来一次
-import { G, h, get, post, take, save, flush, render, toast, modal, confirm, btn, badge, banner, hollow, link, check, chips, chip, card, kv, img, src, thumb, sec, nid, uuid, find, catName, pickImage, upload, act, icon, mic, amend, outdated } from './core.js'
+import { G, h, api, get, post, take, save, flush, render, toast, modal, confirm, btn, badge, banner, hollow, link, check, chips, chip, card, kv, img, src, thumb, sec, nid, uuid, find, catName, pickImage, upload, act, icon, mic, amend, outdated, MAX, syncMax } from './core.js'
 import { issues } from './create.js'
 import { began, askNotice, leftOut, mins, noteOf } from './kit.js'
 import { monitor, backing, tryOn, shelf } from './deck.js'
@@ -27,8 +27,15 @@ async function shoot(ex) {
   if (!r || r.outdated || G.p?.id !== p.id) return
   G.ui.job = r.id || ''; began(p); toast(r.code === 'same' ? r.message : '已经开始生成，做好会自动显示在这里。'); if (location.hash.endsWith('/film')) render(); else go('film')
 }
-/** 人物图最多放几张：再多，模型分不清谁是谁 */
-const FACES = 3
+/** 场景图：头一张是这一场的主图，再放的记在 more 里，名字写在 note 上 */
+const spotsOf = (d) => { const s = d.scenes[0], p = s?.place || {}, n = p.name || s?.title || '场景'; return p.asset ? [{ asset: p.asset, name: n }, ...(p.more || []).map((m) => ({ id: m.id, asset: m.asset, name: m.note || n }))] : [] }
+/** 右上角写放了几张、能放几张（管理员在设置里定，默认各 1 张）。管理员点它，当场就能改 */
+const tally = (n, max) => { const t = n > max ? `${n} 张` : max === 1 ? (n ? '放好了' : '一张') : n ? `${n} / ${max}` : `最多 ${max} 张`; return G.me.admin ? h('button', { type: 'button', class: 'lim', title: '改这里能放几张', 'aria-label': `${t}，改这里能放几张`, onclick: act(howMany) }, t, icon('gear', 13)) : h('small', {}, t) }
+async function howMany() {
+  const v = { faces: MAX.faces, places: MAX.places }, box = h('div'), draw = () => box.replaceChildren(...[['faces', '人物图', 'users'], ['places', '场景图', 'pin']].flatMap(([k, t, ic], i) => [hd(t, ic, `最多 ${v[k]} 张`), chips(Array.from({ length: MAX.top[i] }, (_, n) => [n + 1, String(n + 1)]), v[k], (x) => { v[k] = x; draw() })]), h('p', { class: 'dim small', style: 'margin-top:16px' }, '对整个网站的入门级生效，在“设置”里也能改。放得越多，模型越难分清谁是谁；有的模型一次只收一两张，带不上的会在报价时说明。')); draw()
+  if (!(await modal('这里能放几张参考图？', box, [['取消', null], ['保存', true, 'p']]))) return
+  syncMax(await api('PUT', '/easy', v)); toast('改好了，现在就生效。'); render()
+}
 /** 图库里现成的人物：两位示例片的主角，加上几套换过衣服的 */
 const PEOPLE = () => [{ img: 'actor-ahe', name: '短发姑娘' }, { img: 'actor-linchuan', name: '蓝雨衣青年' }, ...C().looks]
 /** 入门级一次生成整段，能选这几种时长 */
@@ -43,31 +50,38 @@ const slot = (pics, name, hint, f, drop, wide, span) => h('button', { class: 're
 const ready = (name, l, has, f) => h('div', { class: 'ready', role: 'group', 'aria-label': name }, l.map((o) => { const v = `lib:${o.img}`, on = has(v); return h('button', { type: 'button', class: on ? 'on' : null, 'aria-pressed': String(on), 'aria-label': o.name, title: o.name, onclick: act(() => f(v, on)) }, small2(v)) }))
 /** 放好的一格：整格就是这张图，点图换一张；名字写在图上，直接改；右上角去掉 */
 const filled = (pic, name, tag, ask, rename, swap, drop, wide) => h('div', { class: 'ref' + (wide ? ' land' : '') },
-  h('button', { class: 'pic', type: 'button', title: '点一下换一张', 'aria-label': `${tag}：${name}，点一下换一张`, onclick: act(swap) }, img(pic, name, '', 640)), h('span', { class: 'shade', 'aria-hidden': 'true' }),
+  h('button', { class: 'pic', type: 'button', style: `--src:url(${thumb(pic, 320)})`, title: '点一下换一张', 'aria-label': `${tag}：${name}，点一下换一张`, onclick: act(swap) }, img(pic, name, '', 640)), h('span', { class: 'shade', 'aria-hidden': 'true' }),
   h('label', { class: 'nm' }, h('input', { value: name, 'aria-label': ask, maxlength: 12, placeholder: ask, onchange: (e) => { const v = e.target.value.trim(); if (!v || rename(v) === false) e.target.value = name }, onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) e.target.blur() } }), icon('edit', 13)),
   h('button', { class: 'x', type: 'button', 'aria-label': `去掉${name}`, title: '去掉', onclick: act(async () => { if (matchMedia('(hover:none)').matches && !(await confirm(`去掉“${name}”这张${tag}图？`, '去掉以后可以再加回来。', '去掉', '留着'))) return; await drop() }) }, icon('x', 14)))
 
 S.look = () => {
-  const d = D(), sc = d.scenes[0], place = sc?.place || {}, list = C().styles.filter((s) => (!s.off || s.id === d.style_id) && (d.medium ? s.mediums.includes(d.medium) : s.mediums.some((m) => m !== 'mix')))
+  const d = D(), sc = d.scenes[0], list = C().styles.filter((s) => (!s.off || s.id === d.style_id) && (d.medium ? s.mediums.includes(d.medium) : s.mediums.some((m) => m !== 'mix')))
   const setMedium = (id) => { if (id !== d.medium) redraw({ medium: id, ...(d.style_id && !fits(d.style_id, id) ? { style_id: '' } : {}) }) }
   // 先挑了风格的，质感跟着它来
   const setStyle = (s) => redraw({ style_id: s.id, ...(d.medium && s.mediums.includes(d.medium) ? {} : { medium: s.mediums.find((m) => m !== 'mix') }) })
   // 自己传的人物图要发给视频模型：头一次先问清楚能不能用
   const may = async () => G.ui.mayUse || (G.ui.mayUse = await modal('用这张图里的人', h('div', {}, h('p', {}, '人物图会当作长相和服装的参考，在确认生成时发给你选的视频模型。'), h('p', { class: 'dim' }, '图里是真人的话，请确认是你本人，或者已经得到对方许可。')), [['取消', null], ['确认，可以用', () => true, 'p']]))
   const faces = () => pickImage('选一张人物图', { lib: PEOPLE().map((o) => ({ img: o.img, name: o.name })) })
-  const putFace = (v) => { const l = D().actors; if (l.length >= FACES) return; redraw({ actors: [...l, { id: nid(l, 'C'), name: (() => { for (let n = 1; ; n++) if (!l.some((x) => x.name === `人物 ${n}`)) return `人物 ${n}` })(), relation: '', features: '', looks: [{ id: nid([], 'K'), name: '人物图', desc: '', asset: v, trial: '' }], wear: [], traits: [], weapon_follows: true, origin: 'upload', consent: true }] }) }
+  const setPic = (id, v) => { const x = find(D().actors, id); if (!x) return; const k = x.looks.findIndex((l) => l.asset); amend('actors', id, k < 0 ? { photo: v } : { looks: x.looks.map((l, i) => (i === k ? { ...l, asset: v } : l)) }); render() }
+  // 只能放一张的时候，挑了别的就是换掉它；能放几张的，满了要先去掉一张
+  const putFace = (v) => { const l = D().actors; if (MAX.faces === 1 && l.length === 1) return setPic(l[0].id, v); if (l.length >= MAX.faces) return toast(`人物图最多放 ${MAX.faces} 张。先去掉一张。`, true); redraw({ actors: [...l, { id: nid(l, 'C'), name: (() => { for (let n = 1; ; n++) if (!l.some((x) => x.name === `人物 ${n}`)) return `人物 ${n}` })(), relation: '', features: '', looks: [{ id: nid([], 'K'), name: '人物图', desc: '', asset: v, trial: '' }], wear: [], traits: [], weapon_follows: true, origin: 'upload', consent: true }] }) }
   const mine = (v) => v.startsWith('lib:') || may()
   const addFace = async () => { const p = G.p, v = await faces(); if (v && (await mine(v)) && G.p?.id === p.id) putFace(v) }
   // 把图直接拖到格子上：传上去就用它
   const dropFace = async (file) => { const p = G.p; if (!(await may())) return; const v = await upload('image', file); if (v && G.p?.id === p.id) putFace(v.id) }
-  const swapFace = async (a) => { const p = G.p, v = await faces(); if (!v || !(await mine(v)) || G.p?.id !== p.id) return; const x = find(D().actors, a.id); if (!x) return; const k = x.looks.findIndex((l) => l.asset); amend('actors', a.id, k < 0 ? { photo: v } : { looks: x.looks.map((l, i) => (i === k ? { ...l, asset: v } : l)) }); render() }
-  const putPlace = (v) => { const o = C().places.find((x) => 'lib:' + x.img === v), s = D().scenes[0]; if (!s) return; amend('scenes', s.id, { place: { ...s.place, asset: v, name: o ? o.name : s.place.name || '场景' } }); render() }
+  const swapFace = async (a) => { const p = G.p, v = await faces(); if (v && (await mine(v)) && G.p?.id === p.id) setPic(a.id, v) }
+  // 场景图也一样：头一张是主图，去掉它后面的补上来
+  const setSpots = (l) => { const [a, ...more] = l; amend('scenes', sc.id, { place: { ...D().scenes[0].place, asset: a?.asset || '', ...(a && { name: a.name }), more: more.reduce((o, x) => [...o, { id: x.id || nid([...o, ...more.filter((y) => y.id)], 'M'), asset: x.asset, note: x.name }], []) } }); render() }
+  const nameOf = (v, n) => C().places.find((x) => 'lib:' + x.img === v)?.name || n, putPlace = (v) => { if (!D().scenes[0]) return; const l = spotsOf(D()), one = MAX.places === 1 && l.length < 2; if (!one && l.length >= MAX.places) return toast(`场景图最多放 ${MAX.places} 张。先去掉一张。`, true); setSpots(one ? [{ asset: v, name: nameOf(v, l[0]?.name || D().scenes[0].place.name || '场景') }] : [...l, { asset: v, name: nameOf(v, l.length ? `场景 ${l.length + 1}` : D().scenes[0].place.name || '场景') }]) }
   const setPlace = async () => { const p = G.p, v = await pickImage('选一张场景图', { lib: C().places }); if (v && G.p?.id === p.id) putPlace(v) }
+  const swapSpot = async (i) => { const p = G.p, v = await pickImage('选一张场景图', { lib: C().places }); if (v && G.p?.id === p.id) setSpots(spotsOf(D()).map((x, k) => (k === i ? { ...x, asset: v, name: nameOf(v, x.name) } : x))) }
   const dropPlace = async (file) => { const p = G.p, v = await upload('image', file); if (v && G.p?.id === p.id) putPlace(v.id) }
   // 有鼠标的可以把图拖进来；手机上只有点
   const how = matchMedia('(hover:hover)').matches ? '点一下选，或拖进来' : '点一下上传或选图'
   const face = (a, i) => filled(a.looks.find((l) => l.asset)?.asset || a.photo, a.name, '人物', `第 ${i + 1} 个人物叫什么`, (v) => { if (D().actors.some((x) => x.id !== a.id && x.name === v)) { toast('已经有人叫这个名字了。换一个，提示词里才分得清谁是谁。', true); return false } amend('actors', a.id, { name: v }) }, () => swapFace(a), () => redraw({ actors: D().actors.filter((x) => x.id !== a.id) }))
-  const spot = () => filled(place.asset, place.name, '场景', '这是哪里', (v) => amend('scenes', sc.id, { place: { ...D().scenes[0].place, name: v } }), setPlace, () => { amend('scenes', sc.id, { place: { ...D().scenes[0].place, asset: '' } }); render() }, true)
+  const spots = spotsOf(d), spot = (x, i) => filled(x.asset, x.name, '场景', i ? `第 ${i + 1} 张场景图是哪里` : '这是哪里', (v) => { const l = spotsOf(D()); l[i] = { ...l[i], name: v }; setSpots(l) }, () => swapSpot(i), () => setSpots(spotsOf(D()).filter((_, k) => k !== i)), true)
+  // 一排放几格：能放一张的就一大格，两张、四张的两格，别的三格一排；没放满的那几格连成一块
+  const total = Math.max(MAX.faces, d.actors.length), cf = total === 4 ? 2 : Math.min(3, total), cp = Math.min(2, Math.max(MAX.places, spots.length))
   // 选中的风格铺满整块画布，名字写得很大；划过别的先看看，点下去才换。底下先挑质感、再挑风格，右边放参考图
   const m = find(C().mediums, d.medium), s = find(C().styles, d.style_id), name = h('b', {}, (s || m)?.name || ''), words = h('p', {}, s?.words || ''), stage = h('div', { class: 'media' }, backing((s || m)?.img || 'cover'))
   const row = h('div', { class: 'grid', role: 'radiogroup', 'aria-label': '视频风格' }, list.map((x) => card({ ...x, tag: d.medium ? '' : x.tag }, d.style_id === x.id, () => setStyle(x))))
@@ -76,13 +90,12 @@ S.look = () => {
   const worn = (v) => D().actors.find((a) => a.looks.some((l) => l.asset === v) || a.photo === v)
   return { title: '想拍成什么样子？', head: [badge('第 1 步，共 2 步')], body: h('div', { class: 'g21' }, show,
     h('div', { class: 'card' }, crown('look', '照着谁拍', '可以不放。放了，长相、衣服和环境都照着来'),
-      hd('人物', 'users', d.actors.length ? `${d.actors.length} / ${FACES}` : `最多 ${FACES} 张`), h('div', { class: 'refbox' }, h('div', { class: 'refs' },
-        // 人物最多三张：还没放满的那几格连成一块，点它或者把图拖上去
-        d.actors.map(face), d.actors.length < FACES && slot(['lib:actor-linchuan', 'lib:actor-ahe', 'lib:look-ancient'], d.actors.length ? '再加一个' : '放一张人物图', how, addFace, dropFace, false, FACES - d.actors.length))),
-      ready('图库里的人物', PEOPLE(), (v) => !!worn(v), (v, on) => { if (on) return redraw({ actors: D().actors.filter((x) => x !== worn(v)) }); if (D().actors.length >= FACES) return toast(`人物最多放 ${FACES} 张。先去掉一张。`, true); putFace(v) }),
-      hd('场景', 'pin', '一张'), h('div', { class: 'refbox' }, h('div', { class: 'refs one' }, place.asset ? spot() : slot(C().places.slice(0, 3).map((x) => `lib:${x.img}`), '放一张场景图', how, setPlace, dropPlace, true))),
-      ready('图库里的场景', C().places, (v) => place.asset === v, (v, on) => { if (!on) return putPlace(v); amend('scenes', sc.id, { place: { ...D().scenes[0].place, asset: '' } }); render() }))),
-  status: [catName('mediums', d.medium), catName('styles', d.style_id), d.actors.length > 0 && `${d.actors.length} 张人物图`, place.asset && '1 张场景图'].filter(Boolean).join('　') || '先选质感和风格', next: ['下一步：提示词', () => go('say'), !d.medium || !d.style_id] }
+      hd('人物', 'users', '', tally(d.actors.length, MAX.faces)), h('div', { class: 'refbox' }, h('div', { class: 'refs', 'data-n': cf },
+        d.actors.map(face), d.actors.length < MAX.faces && slot(['lib:actor-linchuan', 'lib:actor-ahe', 'lib:look-ancient'], d.actors.length ? '再加一个' : '放一张人物图', how, addFace, dropFace, false, cf - (d.actors.length % cf)))),
+      ready('图库里的人物', PEOPLE(), (v) => !!worn(v), (v, on) => { if (on) return redraw({ actors: D().actors.filter((x) => x !== worn(v)) }); putFace(v) }),
+      hd('场景', 'pin', '', tally(spots.length, MAX.places)), h('div', { class: 'refbox' }, h('div', { class: 'refs lands', 'data-n': cp }, spots.map(spot), spots.length < MAX.places && slot(C().places.slice(0, 3).map((x) => `lib:${x.img}`), spots.length ? '再加一处' : '放一张场景图', how, setPlace, dropPlace, true, cp - (spots.length % cp)))),
+      ready('图库里的场景', C().places, (v) => spots.some((x) => x.asset === v), (v, on) => { if (on) return setSpots(spotsOf(D()).filter((x) => x.asset !== v)); putPlace(v) }))),
+  status: [catName('mediums', d.medium), catName('styles', d.style_id), d.actors.length > 0 && `${d.actors.length} 张人物图`, spots.length > 0 && `${spots.length} 张场景图`].filter(Boolean).join('　') || '先选质感和风格', next: ['下一步：提示词', () => go('say'), !d.medium || !d.style_id] }
 }
 
 /** 自己的画面：放过的场景图、人物图，都没放就是选的风格 */
@@ -117,10 +130,17 @@ S.say = (dv, ex) => {
   const d = D(), all = tails(), full = (x) => all.find((t) => t.id === x.id) || { cat: '', ...x }, mine = () => (D().tails || []).map(full), on = (t) => mine().some((x) => x.id === t.id)
   const cats = [...new Map(all.map((t) => [t.cat, t.cat_name]))]; if (!cats.some(([c]) => c === G.ui.tail)) G.ui.tail = mine().at(-1)?.cat || cats[0]?.[0] || ''
   const m = find(C().mediums, d.medium), s = find(C().styles, d.style_id), shape = find(C().aspects, d.aspect)?.name || d.aspect
-  const refs = [...d.actors.map((a) => [a.looks.find((l) => l.asset)?.asset || a.photo, a.name]), [d.scenes[0]?.place.asset, d.scenes[0]?.place.name || '场景']].filter((x) => x[0])
-  // 会这样告诉模型：开头一句是选出来的，中间是他写的原话，后面接上后缀
-  const told = h('p', { class: 'told' }), head = `拍一部 ${sec(d.duration_ms)} 秒的影片，${[m?.words, s?.words, shape, d.one_take ? '一镜到底，全程不出现切点' : '可切镜'].filter(Boolean).join('，')}。`, n = h('small', { class: 'dim' })
-  const tell = () => { const t = mine().map((x) => (x.text || x.name).replace(/。$/, '')); told.replaceChildren(h('span', {}, head), h('b', { class: box.value.trim() ? null : 'none' }, box.value.trim() || '（还没写想拍的画面）'), ...(t.length ? [h('span', {}, `${t.join('，')}。`)] : [])); n.textContent = `${[...box.value].length} / 4000` }
+  const refs = [...d.actors.map((a) => [a.looks.find((l) => l.asset)?.asset || a.photo, a.name]), ...spotsOf(d).map((x) => [x.asset, x.name])].filter((x) => x[0])
+  // 模型就在这一页选：默认用推荐的那个；这个时长、画幅拍不了的点不了，写明为什么
+  const lens = [...new Set([...SECS.map((x) => x * 1000), d.duration_ms])].sort((a, b) => a - b), [l, cur, tier] = modelOf(ex, d), takes = cur && ['multi', 'frames'].includes(cur.mode) && refs.length > 0; if (cur && d.model !== cur.id) save({ model: cur.id }, 500, true)
+  // 会这样告诉模型：和真正发出去的一样。先说每张参考图是谁、是哪里（同一张图只发一次），再是服务端拼好的开头、他写的原话、选的后缀
+  const told = h('p', { class: 'told' }), n = h('small', { class: 'dim' }), head = (dv.full || '').split('\n\n')[0]
+  const intro = () => {
+    if (cur?.mode !== 'multi' || G.ui.plain) return ''; const say = new Map(), put = (a, w) => a && (say.has(a) ? say.set(a, `${say.get(a)}，也是${w}`) : say.size < cur.refs && say.set(a, w))
+    for (const a of d.actors) { const x = a.looks.find((k) => k.asset)?.asset; put(x || a.photo, x ? `${a.name}的人物图，全片保持这个长相和服装` : `${a.name}的长相参考${a.looks.length ? '，衣服按文字里写的' : ''}`) }
+    for (const x of spotsOf(d)) put(x.asset, `“${x.name}”的场景图`); return [...say.values()].map((w, i) => `第 ${i + 1} 张参考图 @图${i + 1} 是${w}。`).join('\n')
+  }
+  const tell = () => { const t = (D().tails || []).map((x) => (x.text || x.name).trim().replace(/。+$/, '')).filter(Boolean).join('，') /* 用选的时候存下的那句：词库后来改过的，发出去的还是它 */, v = box.value.trim(), i = intro(); told.replaceChildren(...[i && `${i}\n\n`, head, '\n\n', h('b', { class: v ? null : 'none' }, v || '（还没写想拍的画面）'), t && `\n\n${t}。`].filter(Boolean)); n.textContent = `${[...box.value].length} / 4000` }
   const box = h('textarea', { class: 'ask', rows: 2, 'aria-label': '提示词', 'data-n': '提示词', maxlength: 4000, placeholder: '例如：清晨的海边，浪花一层层拍在礁石上，一只海鸥从画面左边飞过。镜头贴着海面慢慢向前推', value: d.ask || '', oninput: () => { save({ ask: box.value }); tell() } })
   // 点人物的名字，写到光标那里；还没点进去过就接在最后
   const names = d.actors.map((a) => a.name).filter(Boolean), put = (t) => { const seen = box.dataset.used, a = seen ? box.selectionStart : box.value.length, b = seen ? box.selectionEnd : a; box.setRangeText(t, a, b, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); box.focus() }; box.addEventListener('focus', () => { box.dataset.used = 1 })
@@ -138,8 +158,6 @@ S.say = (dv, ex) => {
     chosen.replaceChildren(h('span', { class: 'dim small' }, '后缀'), ...(l.length ? l.map((t) => h('button', { class: 'token', type: 'button', title: t.text, 'aria-label': `去掉后缀：${t.name}`, onclick: () => pick(t) }, posed(t) ? h('img', { src: posed(t), alt: '' }) : drawn(t) ? small2(drawn(t)) : icon(TAIL[t.cat] || 'film', 14), t.name, icon('x', 11))) : [h('span', { class: 'dim small' }, '还没选，在下面挑')])); view.aim(l, at); tell()
   }
   cam.append(deck); draw()
-  // 模型就在这一页选：默认用推荐的那个；这个时长、画幅拍不了的点不了，写明为什么
-  const lens = [...new Set([...SECS.map((x) => x * 1000), d.duration_ms])].sort((a, b) => a - b), [l, cur, tier] = modelOf(ex, d), takes = cur && ['multi', 'frames'].includes(cur.mode) && refs.length > 0; if (cur && d.model !== cur.id) save({ model: cur.id }, 500, true)
   /** 一个模型一颗镜头：能不能拍这个时长和画幅，拍不了的写明为什么 */
   const body = (x) => h('button', { type: 'button', class: `lensc${x === cur ? ' on' : ''}`, disabled: !x.usable, role: 'radio', 'aria-checked': String(x === cur), onclick: () => { G.ui.lens = false; redraw({ model: x.id }) } }, h('i', { class: `lensball g-${x.mode}`, 'aria-hidden': 'true' }), h('span', { class: 'nm2' }, h('b', {}, x.name), x.recommended && h('em', {}, '推荐')), h('span', { class: 'fit' }, x.fit), x.limit && h('span', { class: 'gold small' }, x.limit))
   const blocked = dv.issues.some((x) => x.level === 'block' && x.id !== 'need-ask')
@@ -169,25 +187,26 @@ const spell = (ms) => { const s = Math.max(1, Math.round(ms / 1000)), m = Math.f
 S.film = (dv, ex) => {
   const d = D(), all = (ex || []).filter((x) => x.kind === 'video' && !x.parent), j = all.find((x) => x.id === G.ui.job) || all[0]
   if (!j) return { title: '还没有生成', body: hollow('写好提示词，点“生成视频”，拍好的片子会出现在这里。'), next: ['去写提示词', () => go('say')] }
-  const s = j.segments[0], busy = j.active > 0, done = (x) => x.segments[0].status === 'done' && !!x.segments[0].asset, ok = done(j), own = ownPic(d), spent = Date.now() - j.created, day = (t) => new Date(t).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-  // 最新拍好的这一段排进粗剪：升到精品级以后它还在，接着配音、剪辑
-  if (ok && j === all[0] && G.ui.cutFor !== j.id && !d.timeline.some((c) => c.asset === s.asset)) { G.ui.cutFor = j.id; const p = G.p; flush().then(() => post(`/projects/${p.id}/cut`, { job_id: j.id })).then((v) => { if (G.p?.id === p.id) take(v) }).catch(() => {}) }
-  const mineRef = own.startsWith('lib:style') || own.startsWith('lib:medium') || !(d.scenes[0]?.place.asset || d.actors.length) ? '这是你选的风格' : '这是你放的参考图', used = d.timeline.some((c) => c.asset === s.asset)
+  const s = j.segments[0], busy = j.active > 0, done = (x) => x.segments[0].status === 'done' && !!x.segments[0].asset, lost = (x) => x.segments[0].status === 'done' && !x.segments[0].asset, ok = done(j), gone = lost(j), own = ownPic(d), spent = Date.now() - j.created, day = (t) => new Date(t).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  // 哪一次当成片（服务端在排粗剪时记下）：挑过的就用挑的，挑完又拍好了新的用新的；没挑过用最新的。它排进粗剪，升到精品级以后还在，接着配音、剪辑
+  const last = all.findIndex((x) => x.id === d.film?.last), pick = find(all, d.film?.job), film = all.slice(0, Math.max(0, last)).find(done) || (pick && done(pick) ? pick : done(all[0]) ? all[0] : d.timeline.length ? null : all.find(done))
+  if (film && G.ui.cutFor !== film.id && !d.timeline.some((c) => c.asset === film.segments[0].asset)) { G.ui.cutFor = film.id; const p = G.p; flush().then(() => post(`/projects/${p.id}/cut`, { job_id: film.id })).then((v) => { if (G.p?.id === p.id) take(v) }).catch(() => {}) }
+  const mineRef = own.startsWith('lib:style') || own.startsWith('lib:medium') || !(d.scenes[0]?.place.asset || d.actors.length) ? '这是你选的风格' : '这是你放的参考图', used = film ? film === j : d.timeline.some((c) => c.asset === s.asset)
   // 拍过不止一次：一次一格，点哪格看哪次
-  const takes = all.length > 1 && shelf(h('div', { class: 'grid takes', role: 'radiogroup', 'aria-label': '看哪一次拍的' }, all.map((x, i) => h('button', { class: `pick poster${x === j ? ' on' : ''}${done(x) ? '' : x.active ? ' busy' : ' bad'}`, type: 'button', role: 'radio', 'aria-checked': String(x === j), title: `${day(x.created)}　${x.model}`, onclick: () => { G.ui.job = x.id; render() } }, done(x) ? img(x.segments[0].asset, '', '', 320) : h('div', { class: 'ph' }, x.active ? h('i', { class: 'pulse' }) : icon('alert', 18)), h('div', { class: 'cap' }, `第 ${all.length - i} 次`), h('small', {}, done(x) ? day(x.created) : STATE[x.segments[0].status])))), 'takes')
+  const takes = all.length > 1 && shelf(h('div', { class: 'grid takes', role: 'radiogroup', 'aria-label': '看哪一次拍的' }, all.map((x, i) => h('button', { class: `pick poster${x === j ? ' on' : ''}${done(x) ? '' : x.active ? ' busy' : ' bad'}`, type: 'button', role: 'radio', 'aria-checked': String(x === j), title: `${day(x.created)}　${x.model}`, onclick: () => { G.ui.job = x.id; render() } }, done(x) ? img(x.segments[0].asset, '', '', 320) : h('div', { class: 'ph' }, x.active ? h('i', { class: 'pulse' }) : icon(lost(x) ? 'trash' : 'alert', 18)), x === film && h('span', { class: 'tag' }, '成片'), h('div', { class: 'cap' }, `第 ${all.length - i} 次`), h('small', {}, done(x) ? day(x.created) : lost(x) ? '已删掉' : STATE[x.segments[0].status])))), 'takes')
   const cancel = async () => { if (!(await confirm('取消这次生成？', '还没开始的会直接取消并退回点数。已经交给中转站的不能取消，会继续做完并照常扣费。', '申请取消', '先不取消'))) return; const r = await post(`/jobs/${j.id}/cancel`); toast(r.kept ? '已经交给中转站了，不能取消，会继续做完。' : '已申请取消。'); render() }
   const use = async () => { const p = G.p; await flush(); const v = await post(`/projects/${p.id}/cut`, { job_id: j.id }); if (G.p?.id !== p.id) return; take(v); toast('好，成片换成这一次拍的。'); render() }
-  const why = s.error || (s.status === 'cancelled' ? '这一次取消了。' : '没有拿到视频。')
+  const why = gone ? '这一次拍的视频已经删掉了。' : s.error || (s.status === 'cancelled' ? '这一次取消了。' : '没有拿到视频。')
   const face = ok ? monitor(() => h('video', { src: `${src(s.asset)}#t=0.1`, poster: thumb(s.asset, 1280), controls: true, playsinline: true, preload: 'metadata', 'aria-label': d.title }), { key: `film:${s.asset}`, under: takes })
     : busy ? monitor(() => h('div', { class: 'media wait' }, img(own, '', '', 1280), h('i', { class: 'sweep', 'aria-hidden': 'true' })), { key: `film:wait:${j.id}:${own}`, cls: 'dev', tag: `${mineRef}，片子做好会换成视频`, under: takes })
-      : monitor(h('div', { class: 'media flop' }, img(own, '', '', 1280), h('div', { class: 'no' }, icon('alert', 26), h('p', {}, why), h('small', {}, '没有拍成的点数会退回。'))), { under: takes })
-  const facts = h('div', { class: 'kvs' }, kvi('timer', 'orange', '时长', `${sec(s.end_ms - s.start_ms)} 秒`), kvi('crop', 'teal', '画幅', [j.spec?.aspect || d.aspect, j.spec?.tier].filter(Boolean).join('，')), kvi('lens', 'blue', '模型', j.model), kvi('coins', 'amber', ok ? '用了' : '点数', ok ? `${j.points} 点` : busy ? `${j.points} 点，没拍成会退` : '已退回'), !ok && kvi('camera', 'violet', '开拍', day(j.created))), late = j.usual_ms > 0 && spent > j.usual_ms * 1.15
-  return { poll: busy ? 3000 : 0, title: busy ? (s.status === 'queued' ? '排上队了' : '正在生成') : ok ? '拍好了' : s.status === 'cancelled' ? '这一次取消了' : '这一次没有拍成',
+      : monitor(h('div', { class: 'media flop' }, img(own, '', '', 1280), h('div', { class: 'no' }, icon(gone ? 'trash' : 'alert', 26), h('p', {}, why), h('small', {}, gone ? '是在素材里删的，找不回来，点数也不退。' : '没有拍成的点数会退回。'))), { under: takes })
+  const facts = h('div', { class: 'kvs' }, kvi('timer', 'orange', '时长', `${sec(s.end_ms - s.start_ms)} 秒`), kvi('crop', 'teal', '画幅', [j.spec?.aspect || d.aspect, j.spec?.tier].filter(Boolean).join('，')), kvi('lens', 'blue', '模型', j.model), kvi('coins', 'amber', ok || gone ? '用了' : '点数', ok || gone ? `${j.points} 点` : busy ? `${j.points} 点，没拍成会退` : '已退回'), !ok && kvi('camera', 'violet', '开拍', day(j.created))), late = j.usual_ms > 0 && spent > j.usual_ms * 1.15
+  return { poll: busy ? 3000 : 0, title: busy ? (s.status === 'queued' ? '排上队了' : '正在生成') : ok ? '拍好了' : gone ? '这一次的视频删掉了' : s.status === 'cancelled' ? '这一次取消了' : '这一次没有拍成',
     body: h('div', { class: 'g21' }, face, h('div', { class: 'card' },
-      crown('film', busy ? spell(spent) : ok ? d.title : s.status === 'cancelled' ? '取消了' : '没有拍成', busy ? (late ? '比平常久一点，还在做' : j.usual_ms ? `平常要 ${mins(j.usual_ms)}` : '这个模型头一次用，还不知道要多久') : ok ? `${all.length > 1 ? `第 ${all.length - all.indexOf(j)} 次拍的，` : ''}${day(j.created)}` : '点数会退回'),
+      crown('film', busy ? spell(spent) : ok ? d.title : gone ? '删掉了' : s.status === 'cancelled' ? '取消了' : '没有拍成', busy ? (late ? '比平常久一点，还在做' : j.usual_ms ? `平常要 ${mins(j.usual_ms)}` : '这个模型头一次用，还不知道要多久') : ok ? `${all.length > 1 ? `第 ${all.length - all.indexOf(j)} 次拍的，` : ''}${day(j.created)}` : gone ? (all.some(done) ? '另外几次拍的都还在' : '可以照现在的提示词再拍一次') : '点数会退回'),
       busy && [h('div', { class: 'bar2 live' }, h('i', { style: `width:${j.usual_ms > 0 ? Math.min(95, Math.round((spent / j.usual_ms) * 100)) : 30}%` })), pilled(askNotice(), 'bell')],
       facts, noteOf(s).map((x) => h('p', { class: 'small', style: 'margin-top:10px' }, x)),
-      ok && j !== all[0] && h('p', { class: 'dim' }, '这是之前拍的一次。', used ? '现在的成片用的就是它。' : link('把它当成片', use)),
+      ok && all.length > 1 && (j !== all[0] || !used) && h('p', { class: 'dim' }, j === all[0] ? '这是最新拍的一次。' : '这是之前拍的一次。', used ? '现在的成片用的就是它。' : link('把它当成片', use)),
       ok && h('button', { type: 'button', class: 'nextup', style: `--pic:url(${prop('mixer')})`, onclick: () => G.raise?.() }, h('b', {}, '接着做成精品'), h('small', {}, '加台词、配音、字幕和剪辑，这一段会带过去'), h('span', { class: 'link pill2' }, icon('up', 15), '升到精品级')))),
     status: busy ? '关掉网页也不会停，做好了回来就能看到' : ok ? '之前拍的都留着' : '改一改提示词，或者直接再试一次',
     ...(busy ? { back: ['申请取消', cancel], next: ['下载视频', () => {}, true] } : ok ? { more: ['再生成一次', () => shoot()], back: ['改提示词', () => go('say')], next: ['下载视频', () => { location.href = src(s.asset, true) }] } : { back: ['改提示词', () => go('say')], next: ['再生成一次', () => shoot()] }) }

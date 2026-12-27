@@ -34,7 +34,7 @@ const changes = (log) => log.filter(([m, p]) => ['POST', 'PUT', 'PATCH', 'DELETE
 // good arguments for each action that asks first
 const ARGS = {
   stop_record: { record: 's1' }, sign_out_member: { member: '小林' }, rename_me: { name: '新名' }, change_my_password: {}, add_member: { name: '阿禾' }, rename_member: { member: '小林', name: '林' }, reset_member_password: { member: '小林' }, set_member_role: { member: '小林', admin: true }, switch_member: { member: '小林', on: false }, change_member_points: { member: '小林', points: 5 }, delete_member: { member: '小林' },
-  connect_relay: {}, pick_models: { video: ['v2'] }, disconnect_relay: {}, make_live_pictures: { which: 'wall' }, remove_live_pictures: {}, save_word: { id: 'a.b.c', text: '更快' }, publish_word: { id: 'a.b.c' }, save_look: { id: 's1', name: '暖' }, log_out: {},
+  connect_relay: {}, pick_models: { video: ['v2'] }, disconnect_relay: {}, set_entry_pictures: { characters: 3 }, make_live_pictures: { which: 'wall' }, remove_live_pictures: {}, save_word: { id: 'a.b.c', text: '更快' }, publish_word: { id: 'a.b.c' }, discard_word: { id: 'a.b.c' }, save_look: { id: 's1', name: '暖' }, log_out: {},
   delete_movie: { movie: 'p1' }, purge_movie: { movie: 'p9' }, empty_movie_bin: {}, restore_movie_version: { movie: 'p1', version: 1 }, delete_movie_file: { asset: 'ast_1' }, cancel_movie_job: { job: 'j1' }, draw_movie_pictures: { movie: 'p1', all: true }, make_movie_video: { movie: 'p1', model: 'v1' }, dub_movie_lines: { movie: 'p1' }, make_movie_sound: { movie: 'p1', kind: 'music', text: '安静' }, movie_rough_cut: { movie: 'p1', job: 'j1' }, share_movie: { export: 'e1' }
 }
 const main = Object.values(MAIN_AREAS).flatMap((a) => a.actions)

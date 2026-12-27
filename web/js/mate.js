@@ -1,4 +1,4 @@
-// 助手：停在页面右侧的一栏对话，宽屏上一直开着。它能做的就是这个人自己在网站上做影片能做的事；做到哪部影片，旁边的页面就跟到哪
+// 助手：停在页面右侧的一栏对话，宽屏上默认开着，收起来折成右边一条窄边，点一下又展开。它能做的就是这个人自己在网站上做影片能做的事；做到哪部影片，旁边的页面就跟到哪
 import { G, $, h, api, get, post, toast, act, icon, ib, confirm, dirty, pull, out, when } from './core.js'
 import { GEL, ava, prop } from './art.js'
 
@@ -10,38 +10,48 @@ const did = (t) => DID.find(([re]) => re.test(t)) || [0, 'check', 'sand'], chip 
 let el = null, body = null, input = null, line = null, chat = null, info = null, busy = false, files = [], view = 'chat', nodes = [], hooks = {}, stale = false, changed = false, from = ''
 // 这一轮是不是从这个标签页发出去的：只有它跟着走，别的标签页不动
 let rev = 0, mine = false, led = false, going = ''
+/** 收着的时候它又说了话，还没看 */
+let unread = false
 const FOLLOW = 'yy_mate_follow', OPEN = 'yy_mate_open'
 const follows = () => localStorage.getItem(FOLLOW) !== '0'
 const narrow = () => matchMedia('(max-width:860px)').matches
-/** 宽屏上默认开着，收起过才记着不开；窄一些的屏幕上它会盖住页面，只接着这一次打开过的 */
+/** 宽屏上默认开着，收起过就记着，下次来还是那条窄边；窄一些的屏幕上它会盖住页面，收起就是关掉，只接着这一次打开过的 */
 const wide = () => matchMedia('(min-width:1000px)').matches, wants = () => (wide() ? localStorage.getItem(OPEN) !== '0' : !!sessionStorage[OPEN])
 const asking = () => !!chat?.busy && chat.entries.some((e) => e.kind === 'ask' && !e.answer)
 /** 登录的人都有这一栏。管理员另有工作室里那个助手，管成员、点数、中转站和工作室里的事 */
 export const on = () => !!G.me
-export const opened = () => !!el && !el.hidden
+export const opened = () => !!el && !el.hidden && !el.classList.contains('fold')
 
 // ---------- 按钮：顶栏、制作页左栏、手机顶栏各一个，状态一起变 ----------
-const dress = (b) => { b.setAttribute('aria-expanded', String(opened())); const a = asking() && !opened(); b.toggleAttribute('data-asks', a); b.classList.toggle('busy', !!chat?.busy && !opened()); b.setAttribute('aria-label', a ? '助手，在等你回答' : '助手'); return b }
+const dress = (b) => { b.setAttribute('aria-expanded', String(opened())); const off = !opened(), a = asking() && off, n = unread && off && !a; b.toggleAttribute('data-asks', a); b.toggleAttribute('data-new', n); b.classList.toggle('busy', !!chat?.busy && off); b.setAttribute('aria-label', a ? '助手，在等你回答' : n ? '助手，有新回复' : '助手'); return b }
 export const button = (small) => on() && dress(h('button', { class: `btn s mate-btn${small ? ' ib' : ''}`, type: 'button', title: small ? '助手' : null, onclick: () => toggle() }, icon('chat', 16), !small && '助手'))
-const mark = () => document.querySelectorAll('.mate-btn').forEach(dress)
+const mark = () => {
+  document.querySelectorAll('.mate-btn').forEach(dress); const t = el?.querySelector('.m-tab'); if (!t) return
+  const [st, say] = asking() ? ['ask', '等你点头'] : chat?.busy ? ['run', '正在做'] : unread ? ['new', '有新回复'] : info?.off || (info && !info.ready) ? ['off', info.off ? '正在启动' : '还没接通'] : ['ok', '']
+  t.dataset.st = st; t.querySelector('small').textContent = say; t.setAttribute('aria-label', `展开助手${say ? `，${say}` : ''}`)
+}
 /** 手机上它占满整屏，后面的页面这时不该被点到、被键盘走到 */
 const veil = () => { const a = $('#app'); if (a) a.inert = opened() && narrow() }
+/** 开着、折成窄边、关掉：宽屏上不会真的关掉，页面照着它现在多宽让位（mated、mfold） */
+function shape(want) { const w = wide(), r = document.documentElement.classList; el.hidden = !want && !w; el.classList.toggle('fold', !want && w); r.toggle('mated', want); r.toggle('mfold', !want && w) }
 export function toggle(want = !opened(), back, quiet) {
   if (!el) build()
   // 手机上开着时占一格历史：按返回键是收起它，不是离开这一页
-  if (narrow()) { if (want && el.hidden && !history.state?.mate) { from = location.hash; history.pushState({ mate: 1 }, '') } else if (!want && !back && history.state?.mate && from === location.hash) history.back() }
-  el.hidden = !want; document.documentElement.classList.toggle('mated', want); if (wide()) want ? localStorage.removeItem(OPEN) : localStorage.setItem(OPEN, '0'); else want ? (sessionStorage[OPEN] = 1) : sessionStorage.removeItem(OPEN); mark(); veil(); dispatchEvent(new Event('resize')); $('.work.scene main>.grid .on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
+  if (narrow()) { if (want && !opened() && !history.state?.mate) { from = location.hash; history.pushState({ mate: 1 }, '') } else if (!want && !back && history.state?.mate && from === location.hash) history.back() }
+  shape(want); if (want) unread = false; if (wide()) want ? localStorage.removeItem(OPEN) : localStorage.setItem(OPEN, '0'); else want ? (sessionStorage[OPEN] = 1) : sessionStorage.removeItem(OPEN); mark(); veil(); dispatchEvent(new Event('resize')); $('.work.scene main>.grid .on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
   // 自己开着的（一进来就在）不抢光标：人可能正要在页面上打字
-  if (want) { load(); if (!quiet && matchMedia('(hover:hover)').matches) input.focus() } else if (!quiet) [...document.querySelectorAll('.mate-btn')].find((b) => b.offsetParent)?.focus({ preventScroll: true })
+  if (want) { load(); if (!quiet && matchMedia('(hover:hover)').matches) input.focus() } else if (!quiet) (wide() ? el.querySelector('.m-tab') : [...document.querySelectorAll('.mate-btn')].find((b) => b.offsetParent))?.focus({ preventScroll: true })
 }
 /** 登录后：宽屏上直接开在右边（收起过的除外）；关着但还在干活，按钮上要看得出来 */
 export async function wake(h) { hooks = h; if (!on() || info) return; info = { ready: true, chats: [] }; try { take(await get('/assistant')); if (chat?.busy) listen() } catch { info = null }
   // 助手用不了的时候（没接文本模型、引擎没起来）不自己开着占地方；点按钮还是能打开，里面写着原因
-  if (wants() && info?.ready && !info.off && !opened()) toggle(true, false, true) }
+  if (info?.ready && !info.off && !opened()) { if (wants()) toggle(true, false, true); else if (wide()) toggle(false, false, true) } }
 /** 退出登录或换了人：一点不留 */
-export function drop() { line?.close(); line = null; clearTimeout(again); el?.remove(); el = body = input = chat = info = null; files = []; nodes = []; busy = mine = led = false; rev = 0; stale = changed = false; document.documentElement.classList.remove('mated'); veil() }
+export function drop() { line?.close(); line = null; clearTimeout(again); el?.remove(); el = body = input = chat = info = null; files = []; nodes = []; busy = mine = led = unread = false; rev = 0; stale = changed = false; document.documentElement.classList.remove('mated', 'mfold'); veil() }
 // 被登出时留着没发的话，本人回来还在；主动退出时由 logout 清掉
-addEventListener('popstate', () => { if (opened() && narrow() && !history.state?.mate) toggle(false, true) }); addEventListener('resize', veil)
+addEventListener('popstate', () => { if (opened() && narrow() && !history.state?.mate) toggle(false, true) })
+// 窗口变窄了，窄边收掉；又变宽了，它再出来
+addEventListener('resize', () => { if (el && !opened()) shape(false); veil() })
 // 不宽不窄的屏幕上它浮在页面上，点旁边就收起
 addEventListener('pointerdown', (e) => { if (opened() && matchMedia('(min-width:861px) and (max-width:999px)').matches && !e.target.closest('.mate,dialog,#toast,.mate-btn,yy-pop')) toggle(false) })
 /** 首页那句话直接交给它 */
@@ -61,7 +71,7 @@ function listen() {
   line.onmessage = (e) => {
     const m = JSON.parse(e.data)
     // 断线又接上：中间漏掉的一次取回来
-    if (m.type === 'hello') { if (!first) get('/assistant').then(take, () => {}); first = false } else if (m.type === 'chat') got(m.chat, m.rev); else if (m.type === 'act') step(m); else if (m.type === 'show') shown(m.to); else if (m.type === 'end') { mine = led = false; if (stale || changed) refresh(); changed = false }
+    if (m.type === 'hello') { if (!first) get('/assistant').then(take, () => {}); first = false } else if (m.type === 'chat') got(m.chat, m.rev); else if (m.type === 'act') step(m); else if (m.type === 'show') shown(m.to); else if (m.type === 'end') { if (!opened()) unread = true; mark(); mine = led = false; if (stale || changed) refresh(); changed = false }
   }
   line.onerror = () => { if (line?.readyState === EventSource.CLOSED) { line = null; clearTimeout(again); again = setTimeout(() => { if (on() && el) load() }, 4000) } }
 }
@@ -89,7 +99,10 @@ function refresh(action) { clearTimeout(fresh); fresh = setTimeout(async () => {
 addEventListener('focusout', () => setTimeout(() => { if (stale && el && !typing()) refresh() }, 300))
 function shown(to) { if (!mine) return; if (to === 'logout') return hooks.logout?.(); if (/^#\/(p\/|points$|bin$|settings$|$)/.test(to)) { going = to; to_(to); if (narrow()) toggle(false) } }
 // 人自己换了页：这一轮不再带着走
-addEventListener('hashchange', () => { if (location.hash === going) going = ''; else led = false })
+addEventListener('hashchange', () => { if (location.hash === going) going = ''; else led = false; hint() })
+// 还没说过话的时候，建议跟着眼前这一页换：首页、影片、入门级的影片各是一套
+const hint = () => { if (el && view === 'chat' && !chat?.entries?.length) draw() }
+addEventListener('yy:film', () => hint())
 
 // ---------- 对话 ----------
 const words = (t) => t.split(/(\*\*[^*\n]+\*\*)/).map((x) => (/^\*\*[^*]+\*\*$/.test(x) ? h('strong', {}, x.slice(2, -2)) : x.replace(/`([^`\n]+)`/g, '$1').replace(/\[([^\]\n]+)\]\([^)\n]*\)/g, '$1')))
@@ -116,8 +129,8 @@ const made = (e) => h('div', { class: 'm-made' }, e.files.filter((f) => /^\/(?!\
 const one = (e, answer, idle) => e.kind === 'you' ? h('div', { class: 'm-you' }, e.files?.length > 0 && h('div', { class: 'm-files' }, e.files.map((f) => h('span', {}, f.name))), e.text) : e.kind === 'agent' ? prose(e.text) : e.kind === 'steps' ? steps(e.items) : e.kind === 'ask' ? askCard(e) : e.kind === 'choice' ? choice(e, answer, idle) : e.kind === 'made' ? made(e) : e.kind === 'problem' ? h('p', { class: 'm-bad', role: 'alert' }, icon('alert', 14), h('span', {}, e.text)) : null
 /** 连着的几步并成一行；正等着点头、或者没让做的那一步不算做过，卡片上已经写明 */
 function fold(entries) { const l = []; for (const [i, e] of entries.entries()) { if (e.kind !== 'step') { l.push(e); continue } const next = entries[i + 1]; if (next?.kind === 'ask' && next.answer !== 'allow') continue; const last = l.at(-1); last?.kind === 'steps' ? last.items.push(e) : l.push({ kind: 'steps', items: [e] }) } return l }
-const IDEAS = { film: [['target', 'red', '看看这部片子还缺什么'], ['image', 'teal', '给没有画面的镜头都画上图'], ['curve', 'orange', '把结尾改得更有余味'], ['screen', 'amber', '导出成片']], '': [['slate', 'green', '拍一条 30 秒的咖啡店短片'], ['reel', 'orange', '接着做我上次那部影片'], ['copy', 'violet', '把上一部影片另存一份竖屏版'], ['coins', 'amber', '我还有多少点数']] }
-const blank = () => h('div', { class: 'm-blank' }, LOGO(), h('h3', {}, '想做什么，直接说'), h('p', {}, info?.off ? '助手正在启动，过一会儿再来。' : info && !info.ready ? (G.me?.admin ? '还没有接入文本模型：到“设置”里填好中转站，助手就能用了。' : '网站还没有接入文本模型，助手暂时用不了。请告诉管理员。') : '你能做的都可以交给我。花点数、删东西之前会先问你。'), G.me?.admin && h('p', { class: 'm-also' }, '管理成员、点数、中转站和工作室里的事，交给', h('a', { href: '#/studio/chat' }, '工作室的助手'), '。'), info?.ready && h('div', {}, IDEAS[film() ? 'film' : ''].map(([ic, c, t]) => h('button', { type: 'button', onclick: () => { input.value = t; grow(); input.focus() } }, chip(ic, c, 17), h('span', {}, t)))))
+const IDEAS = { film: [['target', 'red', '看看这部片子还缺什么'], ['image', 'teal', '给没有画面的镜头都画上图'], ['curve', 'orange', '把结尾改得更有余味'], ['screen', 'amber', '导出成片']], entry: [['pen', 'amber', '把提示词写得更有画面感'], ['palette', 'rose', '帮我挑一个合适的画风'], ['ticket', 'orange', '拍这一条要多少点'], ['crop', 'teal', '改成竖屏']], '': [['slate', 'green', '拍一条 30 秒的咖啡店短片'], ['reel', 'orange', '接着做我上次那部影片'], ['copy', 'violet', '把上一部影片另存一份竖屏版'], ['coins', 'amber', '我还有多少点数']] }
+const blank = () => h('div', { class: 'm-blank' }, LOGO(), h('h3', {}, '想做什么，直接说'), h('p', {}, info?.off ? '助手正在启动，过一会儿再来。' : info && !info.ready ? (G.me?.admin ? '还没有接入文本模型：到“设置”里填好中转站，助手就能用了。' : '网站还没有接入文本模型，助手暂时用不了。请告诉管理员。') : '你能做的都可以交给我。花点数、删东西之前会先问你。'), G.me?.admin && h('p', { class: 'm-also' }, '管理成员、点数、中转站和工作室里的事，交给', h('a', { href: '#/studio/chat' }, '工作室的助手'), '。'), info?.ready && h('div', {}, IDEAS[film() ? (G.p?.doc?.level === 'entry' ? 'entry' : 'film') : ''].map(([ic, c, t]) => h('button', { type: 'button', onclick: () => { input.value = t; grow(); input.focus() } }, chip(ic, c, 17), h('span', {}, t)))))
 function past() {
   const l = info?.chats || []
   return h('div', { class: 'm-past' }, h('h3', {}, icon('clock', 17), '以前的对话'), l.length ? l.map((c) => h('div', { class: c.id === chat?.id ? 'on' : '' }, h('button', { type: 'button', disabled: !!chat?.busy && c.id !== chat.id, onclick: act(async () => { if (c.id !== chat?.id) await call('open', { id: c.id }); view = 'chat'; draw() }) }, ava(c.title || '新'), h('b', {}, c.title || '还没有说话'), h('small', {}, when(Date.parse(c.updatedAt)))), ib('trash', '删除这段对话', async () => { if (!(await confirm('删除这段对话？', '只删对话，影片都还在。', '删除'))) return; await call('remove', { id: c.id }); take(await get('/assistant')) }))) : h('p', { class: 'dim' }, '还没有对话。'))
@@ -163,9 +176,12 @@ function build() {
   const eye = h('button', { class: 'link ib m-eye', type: 'button', onclick: () => { localStorage.setItem(FOLLOW, follows() ? '0' : '1'); lit() } }), lit = () => { const y = follows(); eye.replaceChildren(icon(y ? 'eye' : 'eyeoff')); eye.setAttribute('aria-pressed', String(y)); eye.title = y ? '页面跟着助手走：开着' : '页面跟着助手走：关着'; eye.setAttribute('aria-label', '页面跟着助手走') }; lit()
   input = h('textarea', { class: 'm-say', rows: 1, maxlength: 8000, placeholder: '说说想做什么', 'aria-label': '对助手说', oninput: grow, onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send() } } })
   body = h('div', { class: 'm-body', 'aria-live': 'polite' })
-  el = h('aside', { class: 'mate', hidden: true, 'aria-label': '助手', onkeydown: (e) => { if (e.key === 'Escape' && !e.isComposing) toggle(false) }, ondragover: (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault() }, ondrop: (e) => { if (e.dataTransfer.files.length) { e.preventDefault(); attach(e.dataTransfer.files) } } },
-    h('header', {}, LOGO(), h('h2', {}, '助手', h('small', { class: 'm-now', role: 'status' })), G.me?.admin && h('a', { class: 'm-studio', href: '#/studio/chat', title: '管理成员、点数、中转站和工作室里的事，交给工作室的助手' }, '工作室助手'), eye, h('button', { class: 'link ib m-hist', type: 'button', title: '以前的对话', 'aria-label': '以前的对话', onclick: act(async () => { view = view === 'past' ? 'chat' : 'past'; if (view === 'past') take(await get('/assistant')); draw() }) }, icon('clock')), ib('plus', '新对话', async () => { view = 'chat'; if (chat?.entries.length) await call('new'); draw(); input.focus() }), ib('x', '收起助手', () => toggle(false))),
-    body, h('form', { class: 'm-in', onsubmit: (e) => { e.preventDefault(); send() } }, h('div', { class: 'm-ready' }), input, h('div', { class: 'm-row' }, pick, h('button', { class: 'link ib', type: 'button', title: '添加文件', 'aria-label': '添加文件', onclick: () => pick.click() }, icon('clip')), h('span', { class: 'right' }), h('button', { class: 'm-go m-send', 'aria-label': '发送', title: '发送（回车）' }, icon('up', 18)), h('button', { class: 'm-go m-stop', type: 'button', hidden: true, 'aria-label': '停止', title: '停止', onclick: act(() => call('stop')) }, h('i', { 'aria-hidden': 'true' })))))
+  el = h('aside', { class: 'mate', hidden: true, 'aria-label': '助手', onkeydown: (e) => { if (e.key === 'Escape' && !e.isComposing) toggle(false) }, ondragover: (e) => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault() }, ondrop: (e) => { if (e.dataTransfer.files.length) { e.preventDefault(); if (!opened()) toggle(true); attach(e.dataTransfer.files) } } }, h('div', { class: 'm-wrap' },
+    h('header', {}, LOGO(), h('h2', {}, '助手', h('small', { class: 'm-now', role: 'status' })), G.me?.admin && h('a', { class: 'm-studio', href: '#/studio/chat', title: '管理成员、点数、中转站和工作室里的事，交给工作室的助手' }, '工作室助手'), eye, h('button', { class: 'link ib m-hist', type: 'button', title: '以前的对话', 'aria-label': '以前的对话', onclick: act(async () => { view = view === 'past' ? 'chat' : 'past'; if (view === 'past') take(await get('/assistant')); draw() }) }, icon('clock')), ib('plus', '新对话', async () => { view = 'chat'; if (chat?.entries.length) await call('new'); draw(); input.focus() }), h('button', { class: 'link ib m-shut', type: 'button', title: '收起助手', 'aria-label': '收起助手', onclick: () => toggle(false) }, icon('fold'), icon('x'))),
+    body, h('form', { class: 'm-in', onsubmit: (e) => { e.preventDefault(); send() } }, h('div', { class: 'm-ready' }), input, h('div', { class: 'm-row' }, pick, h('button', { class: 'link ib', type: 'button', title: '添加文件', 'aria-label': '添加文件', onclick: () => pick.click() }, icon('clip')), h('span', { class: 'right' }), h('button', { class: 'm-go m-send', 'aria-label': '发送', title: '发送（回车）' }, icon('up', 18)), h('button', { class: 'm-go m-stop', type: 'button', hidden: true, 'aria-label': '停止', title: '停止', onclick: act(() => call('stop')) }, h('i', { 'aria-hidden': 'true' }))))),
+    // 左边沿上的把手：点一下收起；收起以后整条窄边都能点开
+    h('button', { class: 'm-edge', type: 'button', tabindex: -1, title: '收起助手', 'aria-hidden': 'true', onclick: () => toggle(false) }, icon('right', 14)),
+    h('button', { class: 'm-tab', type: 'button', title: '展开助手', 'aria-label': '展开助手', onclick: () => toggle(true) }, LOGO(), h('b', {}, '助手'), h('small', {}), h('i', { 'aria-hidden': 'true' }, icon('left', 15))))
   document.body.append(el)
   // 输入框长高、窗口变矮时，原来看着最后一句的还看着最后一句
   let low = true; body.addEventListener('scroll', () => (low = body.scrollHeight - body.scrollTop - body.clientHeight < 40)); const keep = body; new ResizeObserver(() => { if (low) keep.scrollTop = keep.scrollHeight }).observe(body)
