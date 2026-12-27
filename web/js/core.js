@@ -459,7 +459,7 @@ const where = (path) => {
 /** 网站自己记的几栏，不拿来问人：跟着手上这一份走 */
 const QUIET = /\/(origin|planned|hash|confirmed(_seq|_version)?|v|trial|from|raw_id|event_id|job_id|still_prev)$|^\/facts\/[^/]+\/source$|^\/timeline\/[^/]+\/prev$|^\/film(\/|$)|^\/last_/
 /** 几栏算一处的：一句的声音和它的时长、来历，一镜的画面和它确认过没有。选了哪一边，这几栏就都用那一边的，不会一半用这边、一半用那边。[在哪里, 拿哪一栏说话, 有哪几栏] */
-const SETS = [['lines/*', 'audio', 'audio audio_ms audio_for original_voice heard'], ['shots/*', 'still', 'still still_ok still_prev'], ['scenes/*/place', 'asset', 'name desc asset'], ['timeline/*', 'asset', 'asset prev in_ms out_ms start_ms end_ms job_id title'], ['brief', 'text', 'text edited hash confirmed_seq confirmed_version'], ['prompts', 'edited', 'edited hash confirmed']].map(([at, main, l]) => [RegExp(`^(/${at.replace(/\*/g, '[^/]+')}/)(${l.replace(/ /g, '|')})$`), main, l.split(' ')])
+const SETS = [['lines/*', 'audio', 'audio audio_ms audio_for original_voice heard'], ['shots/*', 'still', 'still still_ok still_prev'], ['scenes/*/place', 'asset', 'name desc asset'], ['timeline/*', 'asset', 'asset prev in_ms out_ms start_ms end_ms job_id title'], ['brief', 'text', 'text edited from hash confirmed_seq confirmed_version'], ['prompts', 'edited', 'edited hash confirmed']].map(([at, main, l]) => [RegExp(`^(/${at.replace(/\*/g, '[^/]+')}/)(${l.replace(/ /g, '|')})$`), main, l.split(' ')])
 /** 这一栏归哪一处。撞上的长短、时刻和片长一起问；一边把整场删了的，里面撞上的镜头和台词都归这一场。docs 是两边的稿子 */
 const knot = (p, docs) => {
   const [, k, id, f] = p.split('/'); if (p === '/duration_ms' || (/^(scenes|shots|lines)$/.test(k) && /^(len|pos)$/.test(f))) return 'time'
@@ -491,6 +491,8 @@ async function askConflict(list, theirs) {
     if (/^\/lines\/[^/]+\/audio$/.test(k)) return say(v == null ? '（已删除）' : has ? `${also('original_voice') ? '录的原声' : '配音'}，${sec(also('audio_ms') || 0)} 秒` : '没有声音')
     if (has && (/\/music$/.test(k) || /^\/audio\/fx\/.*\/asset$/.test(k))) return say('一段声音')
     if (/\/(still|asset|photo)$/.test(k)) return h('div', {}, has ? img(v, '', 'thumb') : say('没有画面'), /\/place\/asset$/.test(k) && say(also('name') || '（还没有名字）'), /^\/timeline\//.test(k) && say(`用第 ${sec(also('in_ms') || 0)} 到 ${sec(also('out_ms') || 0)} 秒`), /\/still$/.test(k) && also('still_ok') && say('已经确认过'))
+    // 整段的长文字：两份只差几处，只摆出不一样的那一段，前后各带几个字
+    const o = at(k, who === 'mine' ? 'server' : 'mine'); if (has && typeof o === 'string' && v.length > 160 && o.length > 160) { let i = 0, j = 0; while (i < v.length && v[i] === o[i]) i++; while (j < v.length - i && j < o.length - i && v[v.length - 1 - j] === o[o.length - 1 - j]) j++; const mid = v.slice(i, v.length - j); return h('div', { class: 'small pre' }, i > 0 && `…${v.slice(Math.max(0, i - 24), i)}`, h('mark', { class: 'diff' }, mid.length > 400 ? `${mid.slice(0, 400)}…` : mid || '（这里删掉了）'), j > 0 && `${v.slice(v.length - j, v.length - j + 24)}…`) }
     const d = side(who), one = v && k.match(/^\/(scenes|actors)\/[^/]+$/)?.[1], n = one ? d.shots.filter((x) => (one === 'scenes' ? x.scene_id === v.id : x.actors.includes(v.id))).length : 0, m = one === 'actors' ? d.lines.filter((x) => x.actor_id === v.id).length : 0, plus = [m && `${m} 句台词`, n && `${n} 个镜头`].filter(Boolean).join('、')
     return say(words(k, v) + (plus ? `（${plus}）` : ''))
   }

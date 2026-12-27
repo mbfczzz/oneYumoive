@@ -88,7 +88,8 @@ model! {
     Event { id: String, actor: String, target: String, text: String, effect: String, result: String, at_ms: i64, duration_ms: i64, est_ms: i64, must_keep: bool, quote: String }
     /// kind: at（某一刻发生）| duration（持续多久）| end（片长）
     Constraint { id: String, kind: String, label: String, ms: i64, event_id: String, locked: bool, quote: String }
-    Brief { text: String, edited: bool, confirmed_seq: i64, confirmed_version: i64, hash: String, keep_lines: bool }
+    /// from：改写全文的时候，自动整理的那份是什么样（指纹）；后来不一样了，说明改写的是旧的
+    Brief { text: String, edited: bool, #[serde(skip_serializing_if = "String::is_empty")] from: String, confirmed_seq: i64, confirmed_version: i64, hash: String, keep_lines: bool }
     Prompts { edited: String, hash: String, confirmed: bool }
     Clip { id: String, title: String, start_ms: i64, end_ms: i64, asset: String, job_id: String, in_ms: i64, out_ms: i64, transition: String, overlap_ms: i64, prev: Vec<String>,
         /// 声音先入：这一段的声音比画面早多少毫秒；fill：片段和成片的画幅不一样时，铺满画面，裁掉多出来的边

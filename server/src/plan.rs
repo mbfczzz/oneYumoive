@@ -762,10 +762,12 @@ fn timeline_issues(d: &Doc, v: &mut Vec<Issue>) {
     if t == d.duration_ms && broken.is_none() { return }
     let mut i = issue("timeline".into(), "block", "time", "outline", format!("分镜合计 {} 秒，成片是 {} 秒", sec(sum), sec(d.duration_ms)), broken.map(|(n, s)| format!("第 {} 镜“{}”{}", n + 1, s.title, if s.end_ms <= s.start_ms { "没有时长。" } else if n == 0 { "没有从头开始。" } else { "和前一镜之间有空当或重叠。" })).unwrap_or_else(|| "镜头时长相加必须等于片长。".into()));
     i.shot_id = broken.map(|x| x.1.id.clone()).unwrap_or_default();
-    let lens = split(d.duration_ms, &d.shots.iter().map(|s| ((s.end_ms - s.start_ms) / 100).max(1)).collect::<Vec<_>>());
+    // 锁定的镜头不动，别的等比让；全锁着的、让不出来的，才一起等比
+    let len = |s: &Shot| s.end_ms - s.start_ms; let kept: i64 = d.shots.iter().filter(|s| s.locked).map(len).sum(); let free = d.shots.iter().filter(|s| !s.locked).count() as i64; let hold = kept > 0 && free > 0 && d.duration_ms - kept >= free * 1000 && d.shots.iter().all(|s| !s.locked || len(s) > 0);
+    let mut some = split(d.duration_ms - if hold { kept } else { 0 }, &d.shots.iter().filter(|s| !hold || !s.locked).map(|s| (len(s) / 100).max(1)).collect::<Vec<_>>()).into_iter(); let lens: Vec<i64> = d.shots.iter().map(|s| if hold && s.locked { len(s) } else { some.next().unwrap_or(1000) }).collect();
     let mut shots = d.shots.clone(); let mut t = 0;
     for (s, l) in shots.iter_mut().zip(&lens) { s.start_ms = t; t += l; s.end_ms = t }
-    i.options.push(Opt { label: "按比例对齐到片长".into(), hint: "每镜等比调整".into(), preview: lens.iter().map(|l| sec(*l)).collect::<Vec<_>>().join(" ＋ ") + &format!(" ＝ {} 秒", sec(d.duration_ms)), patch: along(d, &shots) });
+    i.options.push(Opt { label: "按比例对齐到片长".into(), hint: if hold { "锁定的镜头不动，其余等比调整" } else { "每镜等比调整" }.into(), preview: lens.iter().map(|l| sec(*l)).collect::<Vec<_>>().join(" ＋ ") + &format!(" ＝ {} 秒", sec(d.duration_ms)), patch: along(d, &shots) });
     i.options.push(Opt { label: format!("把片长改成 {} 秒", sec(sum)), hint: "费用会随之变化".into(), preview: format!("成片 {} 秒", sec(sum)), patch: { let mut sh = d.shots.clone(); let mut t = 0; for s in &mut sh { let l = (s.end_ms - s.start_ms).max(500); s.start_ms = t; t += l; s.end_ms = t } let mut p = along(d, &sh); p["duration_ms"] = json!(t); p } });
     v.push(i);
 }
@@ -1119,6 +1121,15 @@ fn actor_line(d: &Doc, a: &Actor, scene: &str) -> String {
     format!("{}：{}", d.name_of(&a.id), if p.is_empty() { "外形待定".into() } else { p.join("；") })
 }
 /// 创作要求：亲手改过的照改过的
+/// 自动整理的那份创作要求的指纹
+pub fn brief_key(d: &Doc) -> String { crate::app::hash(&brief(d)).chars().take(24).collect() }
+/// 改写过创作要求以后，影片又改过：那份全文是旧的
+pub fn old_brief(d: &Doc) -> bool { d.brief.edited && !d.brief.from.is_empty() && d.brief.from != brief_key(d) }
+/// 和提示词全文一样：点开过“编辑全文”、一个字没改的，不算改写，影片变了它跟着变
+pub fn own_brief(was: &Doc, d: &mut Doc) {
+    if !d.brief.edited { return } let reset = |b: &mut Brief| { b.edited = false; b.text.clear(); b.from.clear() }; if d.brief.text.trim().is_empty() { return reset(&mut d.brief) }
+    if was.brief.edited && d.brief.text == was.brief.text { let auto = brief(was); if auto.trim() == was.brief.text.trim() && brief(d) != auto { reset(&mut d.brief) } }
+}
 pub fn asked(d: &Doc) -> String { if d.brief.edited && !d.brief.text.trim().is_empty() { d.brief.text.clone() } else { brief(d) } }
 pub fn brief(d: &Doc) -> String {
     let d = &current(d); let mut o = vec![format!("【成片与画风】\n{}", head(d, d.duration_ms))];
@@ -1411,6 +1422,20 @@ mod tests {
         let d = film(180000);
         assert_eq!(d.scenes.iter().map(|s| (s.end_ms - s.start_ms) / 1000).collect::<Vec<_>>(), [18, 32, 30, 25, 45, 30]);
         for ms in [30000, 60000, 7500, 95000] { let d = film(ms); assert_eq!(d.shots.last().unwrap().end_ms, ms); assert!(!check(&d).iter().any(|i| i.kind == "time")) }
+    }
+    /// 创作要求也一样：点开没改字的跟着影片走；真改过的留着，说明是旧的；删空了等于没改写
+    #[test]
+    fn an_untouched_brief_is_not_a_rewrite() {
+        let base = film(30_000); let put = |t: &str| { let mut d = base.clone(); d.brief.edited = true; d.brief.text = t.into(); d.brief.from = brief_key(&base); d }; let next = |d: &Doc| { let mut n = d.clone(); n.aspect = "9:16".into(); own_brief(d, &mut n); n };
+        let n = next(&put(&brief(&base))); assert!(!n.brief.edited && n.brief.text.is_empty() && !old_brief(&n) && asked(&n).contains("9:16")); let mine = put(&format!("{}\n别拍正脸。", brief(&base))); assert!(!old_brief(&mine)); let n = next(&mine); assert!(n.brief.edited && n.brief.text.ends_with("别拍正脸。") && old_brief(&n));
+        let mut blank = put("  \n"); own_brief(&base, &mut blank); assert!(!blank.brief.edited && blank.brief.from.is_empty());
+    }
+    /// 按比例对齐到片长：锁定的镜头不动，别的让；让不出来才一起等比
+    #[test]
+    fn aligning_leaves_locked_shots_alone() {
+        let mut d = film(45_000); d.shots[1].locked = true; d.shots[3].locked = true; d.duration_ms = 60_000; let go = |d: &Doc| { let i = check(d).into_iter().find(|i| i.id == "timeline").unwrap(); let o = i.options[0].clone(); (o.hint.clone(), serde_json::from_value::<Vec<Shot>>(o.patch["shots"].clone()).unwrap()) };
+        let (hint, l) = go(&d); let len = |s: &Shot| s.end_ms - s.start_ms; assert!(hint.contains("锁定")); assert_eq!((len(&l[1]), len(&l[3]), l.last().unwrap().end_ms), (len(&d.shots[1]), len(&d.shots[3]), 60_000)); assert!(l.windows(2).all(|w| w[0].end_ms == w[1].start_ms));
+        d.duration_ms = 15_000; let (hint, l) = go(&d); assert!(!hint.contains("锁定") && l.last().unwrap().end_ms == 15_000, "{hint}"); // 锁着的就有 13 秒，剩下四镜放不下
     }
     /// 点开过“编辑全文”、一个字没改的：分镜变了，文字跟着变；真改过的留着，报价时说明是旧的
     #[test]
