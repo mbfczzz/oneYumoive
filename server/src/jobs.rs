@@ -32,8 +32,8 @@ pub async fn models(u: User, State(a): State<S>, P(id): P<String>, Query(ask): Q
         json!({"id": m.id, "name": m.name, "mode": m.mode, "fit": fit, "desc": desc, "tiers": m.tiers, "tier": m.tier, "refs": m.refs, "min_ms": m.min_ms, "max_ms": m.max_ms, "points_per_second": m.pps, "cost": cost, "fits": fits, "limit": limit, "usable": ratio && (fits || !d.one_take && !entry), "recommended": best.as_ref() == Some(&m.id)})
     }).collect();
     v.sort_by_key(|m| (m["recommended"] != true, m["usable"] != true));
-    // 他选过的那个已经不在单子里了（关掉、下架、在维护）：叫什么名字，好跟他说清楚
-    let gone = if d.model.is_empty() || d.model == "preview" || v.iter().any(|m| m["id"] == d.model.as_str()) { Value::Null } else { json!(called(&a, &d.model)) }; let shut = if u.admin { relay::shut(&a).await } else { 0 };
+    // 他选过的那个已经不在单子里了：叫什么名字，是关掉了、下架了还是在维护，好跟他说清楚
+    let gone = if d.model.is_empty() || d.model == "preview" || v.iter().any(|m| m["id"] == d.model.as_str()) { Value::Null } else { let (l, c) = relay::shelf(&a).await; json!({"name": called(&a, &d.model), "why": relay::missing(&l, &c, &d.model)}) }; let shut = if u.admin { relay::shut(&a).await } else { 0 };
     Ok(Json(json!({"models": v, "relay": relay::on(&a), "shut": shut, "ask": want, "gone": gone, "public": relay::public(&a).is_some(), "reason": if entry { if multi { "带了人物图或场景图，先推荐能照着参考图拍的模型。" } else { "没有带参考图，按提示词直接生成。" } } else if multi { "本片有多张定妆图、场景图和分镜图，先推荐能同时参考多图的模型。" } else if stills < d.shots.len() { "参考图较少，可用首尾帧方案，或先补齐分镜图。" } else { "参考图不多，可以用首尾帧方案，或直接按文字生成。" }})))
 }
 
@@ -108,11 +108,11 @@ fn payload(a: &App, d: &Doc, m: &Model, ids: &[String], start: i64, end: i64, ti
 /// 英文、数字结尾的名字后面接中文，空一格才好认
 fn apart(n: &str) -> String { if n.ends_with(|c: char| c.is_ascii_alphanumeric()) { format!("{n} ") } else { n.into() } }
 /// 要用的模型已经关掉、下架或者在维护
-fn shut_off(a: &App, id: &str) -> E { if id.is_empty() { bad("请选择一个模型。") } else { err(422, "model_gone", format!("{}现在用不了：已经关掉或者下架了。请换一个模型。", apart(&called(a, id))), json!({})) } }
+async fn shut_off(a: &App, id: &str) -> E { if id.is_empty() { return bad("请选择一个模型。") } let (l, c) = relay::shelf(a).await; let why = relay::missing(&l, &c, id); err(422, "model_gone", format!("{}{why}，{}。", apart(&called(a, id)), if why == "正在维护" { "请先换一个模型，或者过一会儿再来" } else { "请换一个模型" }), json!({"who": called(a, id), "why": why})) }
 pub async fn quote(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     if b["kind"] == "image" { return quote_image(u, a, b).await }
     let p = a.project(&u, b["project_id"].as_str().unwrap_or(""))?; let d = &p.doc;
-    let all = relay::videos(&a).await; let m = all.iter().find(|m| b["model"] == m.id.as_str()).cloned().ok_or_else(|| shut_off(&a, b["model"].as_str().unwrap_or("")))?;
+    let all = relay::videos(&a).await; let Some(m) = all.iter().find(|m| b["model"] == m.id.as_str()).cloned() else { return Err(shut_off(&a, b["model"].as_str().unwrap_or("")).await) };
     let tier = b["tier"].as_str().map(String::from).filter(|t| m.tiers.contains(t)).unwrap_or(m.tier.clone()); let m = m.at(&tier); let paid = m.mode != "stills";
     if d.level == "entry" && !paid { return Err(err(422, "incompatible", "入门级没有分镜图，用不了分镜预演。请选一个视频模型。", json!({}))) }
     if !m.ratio(&d.aspect) { return Err(err(422, "incompatible", format!("{}不支持 {} 画幅。", apart(&m.name), d.aspect), json!({}))) }
@@ -177,9 +177,7 @@ fn shaky(db: &Connection, project: &str, model: &str, redo: Option<(&str, i64)>,
 }
 /// 封装层公布了价格表，能算出这一单扣多少；底层中转站只公布基础价，就不替它算，做完后显示实扣
 fn price(c: f64, sum: Option<f64>) -> String { if let Some(n) = sum { format!("中转站 {} 积分", (n * 100.0).round() / 100.0) } else if c > 0.0 { format!("中转站基础价 {c} 积分，按清晰度和时长结算，做完显示实扣") } else { "以中转站结算为准，做完显示实扣".into() } }
-use relay::pics as cap;
-/// 影片里的图画多大：1K 够用就画 1K，没有才往上
-fn size_of(m: &Value) -> Option<&str> { let l = m["params_schema"]["resolution"].as_array()?; ["1k", "2k"].into_iter().find(|r| l.iter().any(|x| x == r)).or(l.first()?.as_str()) }
+use relay::{pics as cap, size_of};
 /// 能用的生图模型。写的是真会画的那一档，和那一档的价；价格是中转站收的，只给管理员看
 pub async fn image_models(u: User, State(a): State<S>) -> R { Ok(Json(json!(relay::images(&a).await.iter().map(|m| { let t = size_of(m); let c = relay::drawn(m, t.unwrap_or(""), 0).1.filter(|_| u.admin); json!({"id": m["id"], "name": m["name"], "max_refs": cap(m), "tiers": t.into_iter().collect::<Vec<_>>(), "cost": c.map(|c| format!("每张 {c} 积分"))}) }).collect::<Vec<_>>()))) }
 /// 一张图要发给模型的完整请求
@@ -214,7 +212,7 @@ fn or(a: &str, b: &str) -> String { if a.trim().is_empty() { b.into() } else { a
 async fn quote_image(u: User, a: S, b: Value) -> R {
     let p = a.project(&u, b["project_id"].as_str().unwrap_or(""))?; let d = &p.doc; let batch = b["targets"].as_array().cloned(); let list = batch.clone().unwrap_or_else(|| vec![b["target"].clone()]); if list.is_empty() || list.len() > 80 { return Err(bad("一次画 1 到 80 张。")) }
     let have = relay::images(&a).await; if have.is_empty() { return Err(err(422, "not_ready", "还没有可用的生图模型。可以上传图片，或请管理员在“设置 → 用哪些模型”里打开。", json!({}))) } let want = b["model"].as_str().unwrap_or("");
-    let m = have.into_iter().find(|m| want.is_empty() || m["id"] == want).ok_or_else(|| shut_off(&a, want))?;
+    let Some(m) = have.into_iter().find(|m| want.is_empty() || m["id"] == want) else { return Err(shut_off(&a, want).await) };
     let note = b["prompt"].as_str().unwrap_or("").trim(); let mut segs = vec![]; let mut sum = Some(0.0); let mut first = None;
     // 上次说不准扣没扣积分的：成批画的时候先留在外面，一张张画的只提醒；again 是人核对过了，还是要画
     let exp = now() + QUOTE_TTL; let doubt = if b["again"] == true { HashMap::new() } else { doubts(&a.db(), &p.id, d) }; let mut held = vec![]; let unsure = if batch.is_none() { doubt.get(&what(&list[0])).map(|x| x.0.clone()) } else { None };
@@ -240,7 +238,7 @@ pub async fn create(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let (qid, req) = (b["quote_id"].as_str().unwrap_or(""), b["request_id"].as_str().unwrap_or(""));
     if b["confirmed"] != true { return Err(err(422, "confirm", "请先核对费用和素材，再确认生成。", json!({}))) }
     if req.len() < 8 || req.len() > 80 { return Err(bad("缺少请求号。")) }
-    let live: HashSet<String> = relay::videos(&a).await.into_iter().map(|m| m.id).chain(relay::images(&a).await.iter().filter_map(|m| m["id"].as_str().map(String::from))).collect();
+    let (dir, chosen) = relay::shelf(&a).await; let live: HashSet<String> = relay::videos(&a).await.into_iter().map(|m| m.id).chain(relay::images(&a).await.iter().filter_map(|m| m["id"].as_str().map(String::from))).collect();
     let names = a.kv("relay_models"); let name = |id: &str| if id == "preview" { "分镜预演".to_string() } else { names["list"].as_array().and_then(|l| l.iter().find(|m| m["id"] == id)?["name"].as_str().map(String::from)).unwrap_or_else(|| id.into()) };
     let job = {
         let mut db = a.db(); let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -252,7 +250,7 @@ pub async fn create(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
         if q.1 == "video" && plan::fingerprint(&p.doc) != q.3 { return Err(err(409, "quote_stale", "报价之后内容改过了，请重新核对费用。没有产生费用。", json!({}))) }
         let spec: Value = serde_json::from_str(&q.4)?; let id = format!("job_{}", token(8));
         // 报价以后，管理员把这个模型关掉了，或者中转站下架了
-        let uses = if q.1 == "image" { spec["segments"][0]["payload"]["request"]["model"].as_str().unwrap_or("") } else { &q.2 }; if uses != "preview" && !live.contains(uses) { return Err(err(409, "quote_stale", format!("报价以后，{}关掉或者下架了，请换一个模型。没有产生费用。", apart(&name(uses))), json!({}))) }
+        let uses = if q.1 == "image" { spec["segments"][0]["payload"]["request"]["model"].as_str().unwrap_or("") } else { &q.2 }; if uses != "preview" && !live.contains(uses) { return Err(err(409, "quote_stale", format!("报价以后，{}{}，请换一个模型。没有产生费用。", apart(&name(uses)), relay::missing(&dir, &chosen, uses)), json!({}))) }
         // 开着两个页面、连着点两次，都不会为同一样东西花两份钱
         let going: Vec<Going> = { let mut s = tx.prepare("SELECT j.parent,j.parent_idx,s.payload FROM segments s JOIN jobs j ON j.id=s.job WHERE j.project=? AND s.status IN ('queued','submitting','running')")?; s.query_map([&q.0], |r| Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default())))?.collect::<Result<_, _>>()? };
         let same = |m: &str| Err(err(409, "same", format!("{m}没有重复下单，也没有扣点。"), json!({})));
@@ -531,8 +529,8 @@ mod tests {
         let ask = async || quote(me(&u, false), State(a.clone()), Json(json!({"project_id": p, "model": "one"}))).await; let order = async |q: &Value, n: &str| create(me(&u, false), State(a.clone()), Json(json!({"quote_id": q["id"], "request_id": format!("request-{n}"), "confirmed": true}))).await; let points = || a.db().query_row("SELECT points FROM users WHERE id=?", [&u], |r| r.get::<_, i64>(0)).unwrap();
         let q = ask().await.unwrap().0; assert!(q["provider"].is_null()); let had = points(); let id = order(&q, "1").await.unwrap().0["id"].as_str().unwrap().to_string(); assert!(points() < had); a.db().execute("UPDATE segments SET note='中转站计费 12 积分　换过一次线路'", []).unwrap();
         let j = view(&a, &u, &id).unwrap(); assert_eq!((&j["spec"]["provider"], &j["segments"][0]["note"]), (&Value::Null, &json!("换过一次线路"))); a.db().execute("UPDATE users SET admin=1 WHERE id=?", [&u]).unwrap(); let j = view(&a, &u, &id).unwrap(); assert_eq!((&j["spec"]["provider"], &j["segments"][0]["note"]), (&json!("中转站 12 积分"), &json!("中转站计费 12 积分　换过一次线路"))); a.db().execute("UPDATE users SET admin=0 WHERE id=?", [&u]).unwrap(); a.db().execute("UPDATE segments SET status='done'", []).unwrap();
-        let q = ask().await.unwrap().0; let had = points(); let mut c = a.kv("relay"); c["off"] = json!(["one"]); a.set_kv("relay", &c).unwrap(); let e = order(&q, "2").await.unwrap_err(); assert_eq!((e.0.as_u16(), &e.1["code"], points()), (409, &json!("quote_stale"), had)); assert!(e.1["error"].as_str().unwrap().contains("ONE 关掉或者下架了"), "{}", e.1["error"]);
-        let e = ask().await.unwrap_err(); assert_eq!(e.1["code"], "model_gone"); assert!(e.1["error"].as_str().unwrap().contains("ONE")); let v = models(me(&u, false), State(a.clone()), P(p.clone()), Query(HashMap::new())).await.unwrap().0; assert_eq!((&v["gone"], v["models"].as_array().unwrap().len()), (&json!("ONE"), 1));
+        let q = ask().await.unwrap().0; let had = points(); let mut c = a.kv("relay"); c["off"] = json!(["one"]); a.set_kv("relay", &c).unwrap(); let e = order(&q, "2").await.unwrap_err(); assert_eq!((e.0.as_u16(), &e.1["code"], points()), (409, &json!("quote_stale"), had)); assert!(e.1["error"].as_str().unwrap().contains("ONE 关掉了，请换一个模型"), "{}", e.1["error"]);
+        let e = ask().await.unwrap_err(); assert_eq!(e.1["code"], "model_gone"); assert!(e.1["error"].as_str().unwrap().contains("ONE")); let v = models(me(&u, false), State(a.clone()), P(p.clone()), Query(HashMap::new())).await.unwrap().0; assert_eq!((&v["gone"], v["models"].as_array().unwrap().len()), (&json!({"name": "ONE", "why": "关掉了"}), 1));
         // 图片写的是真会画的那一档和它的价
         let l = image_models(me(&boss, true), State(a.clone())).await.unwrap().0; assert_eq!((&l[0]["tiers"], &l[0]["cost"]), (&json!(["1k"]), &json!("每张 4 积分"))); assert!(image_models(me(&u, false), State(a.clone())).await.unwrap().0[0]["cost"].is_null()); let _ = std::fs::remove_dir_all(dir);
     }

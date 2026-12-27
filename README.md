@@ -92,6 +92,7 @@ docker compose pull && docker compose up -d           # 升级，数据保留
 - 只能改现成视频的（编辑、复刻这几款）不在拍片的单子里，工作室的「改视频」会用到
 - 价格表里漏标的清晰度和秒数先不给选：中转站遇到漏标的会按底价收，常常只有 1 积分。漏了哪几档，「管理」里写在那个模型下面；到中转站补上价格，再点「保存并刷新模型」就有了
 - 挑模型时，管理员能看到这部片子中转站大约要收多少积分；成员看不到，他们花的是本站的点数
+- 工作室只认固定的几款（HappyWan、Kling 4.5、Seedance 2.5、Seedream 5.5、GPT Image 2.6 等），用的是中转站里的同款；关掉的在工作室里照样能用，那里只有管理员进得去
 
 用到的接口：`GET /v1/models`、`POST /openapi/v1/generations`（视频）、`POST /v1/images/generations` 和 `/v1/images/edits`、`POST /v1/video/upscale`（放大）、`POST /v1/audio/speech` 和 `/v1/audio/generations`（配音、音乐、音效、翻译配音、人声分离）、`POST /v1/chat/completions`、`GET /v1/tasks/{id}`。
 

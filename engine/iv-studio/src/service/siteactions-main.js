@@ -199,15 +199,17 @@ const settings = {
         }
         if (a.voices !== undefined) show['另外的音色'] = [].concat(a.voices).join('、') || '无'
         if (!Object.keys(show).length) throw new Error('Say what to change: hide, show, first, video, picture, text, speech or voices.')
-        const off = new Set(r.off || [])
-        for (const [v, kind] of [[a.video, 'video'], [a.picture, 'image']]) if (v !== undefined) for (const m of r.models.filter((x) => x.kind === kind)) list(v).includes(m.id) ? off.delete(m.id) : off.add(m.id)
-        for (const id of back) off.delete(id)
-        for (const id of hide) off.add(id)
-        // the order they were put in, those we can't see now (in maintenance) too; then those coming back
-        const order = (v, k, kind) => { const of = (ids) => ids.filter((id) => both.some((m) => m.id === id && m.kind === kind)); return [...new Set([...of(first), ...(v === undefined ? (r.order?.[k]?.length ? r.order[k] : r[k] || []) : list(v)), ...of(back)])].filter((id) => !off.has(id)) }
+        // only what changes is sent, not the whole list: someone else may be changing it too while they read the card
+        const hid = new Set()
+        const shown = new Set(back)
+        for (const [v, kind] of [[a.video, 'video'], [a.picture, 'image']]) if (v !== undefined) for (const m of r.models.filter((x) => x.kind === kind)) if (list(v).includes(m.id)) shown.add(m.id); else if (!back.includes(m.id)) hid.add(m.id)
+        for (const id of hide) hid.add(id) && shown.delete(id)
+        const body = { ...(hid.size ? { hide: [...hid] } : {}), ...(shown.size ? { show: [...shown] } : {}), ...(first.length ? { first } : {}), ...(a.video !== undefined ? { videos: list(a.video) } : {}), ...(a.picture !== undefined ? { images: list(a.picture) } : {}) }
+        if (a.text !== undefined) body.text = String(list(a.text)[0] || '')
+        if (a.speech !== undefined) body.tts = String(list(a.speech)[0] || '')
+        if (a.voices !== undefined) body.voices = list(a.voices)
         await c.ok('改本站能用哪些模型，之后拍片、画图就按这个来，价格以中转站为准。', show)
-        const films = [a.hide, a.show, a.first, a.video, a.picture].some((x) => x !== undefined)
-        return relayView(await c.api('PUT', '/relay', { url: r.url, ...(films ? { videos: order(a.video, 'videos', 'video'), images: order(a.picture, 'images', 'image'), off: [...off] } : {}), ...(a.text !== undefined ? { text: String([].concat(a.text)[0] || '') } : {}), ...(a.speech !== undefined ? { tts: String([].concat(a.speech)[0] || '') } : {}), ...(a.voices !== undefined ? { voices: list(a.voices) } : {}) }))
+        return relayView(await c.api('PUT', '/relay', body))
       }
     },
     { id: 'set_entry_pictures', label: '改了入门级能放几张参考图', does: 'How many reference pictures an entry film (入门级) may have, for the whole site: characters 1-9, scenes 1-5. Only what you name changes; films that already have more keep them.', args: { 'characters?': '1 to 9', 'scenes?': '1 to 5' }, asks: 'change', run: async (a, c) => { const b = {}; if (a.characters !== undefined) b.faces = Number(a.characters); if (a.scenes !== undefined) b.places = Number(a.scenes); if (!Object.keys(b).length) throw new Error('Say how many characters or scenes.'); await c.ok('改入门级能放几张参考图，对整个网站生效。', { ...(b.faces ? { 人物图: `最多 ${b.faces} 张` } : {}), ...(b.places ? { 场景图: `最多 ${b.places} 张` } : {}) }); return c.api('PUT', '/easy', b) } },

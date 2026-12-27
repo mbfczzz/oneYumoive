@@ -401,12 +401,14 @@ fn gap(m: &Value) -> Option<String> {
     let u = &m["params_schema"]["unpriced"]; let nice = |t: &str| t.replace('k', "K"); let nums = |v: &Value| -> Vec<i64> { v.as_array().into_iter().flatten().filter_map(Value::as_i64).collect() };
     let top = |t: Option<&str>| { let v = Model::new(m); match t { Some(t) => v.at(t).secs, _ => v.all }.last().copied().unwrap_or(0) };
     // 缺的都比能选的长：说“超过几秒”；零星缺几个就点名，多了说个范围
-    let say = |n: &[i64], top: i64| match n { [] => None, n if n.iter().all(|x| *x > top) => Some(format!("{top} 秒以上")), n if n.len() < 4 => Some(format!("{} 秒", n.iter().map(i64::to_string).collect::<Vec<_>>().join("、"))), n => Some(format!("{}–{} 秒里的 {} 种", n.iter().min()?, n.iter().max()?, n.len())) };
-    let mut l: Vec<String> = list(&u["tiers"]).iter().map(|t| nice(t)).collect(); l.extend(say(&nums(&u["secs"]), top(None))); for x in u["part"].as_array().into_iter().flatten() { let t = x[0].as_str().unwrap_or(""); l.extend(say(&nums(&x[1]), top(Some(t))).map(|w| format!("{} 的 {w}", nice(t)))) }
+    let say = |n: &[i64], top: i64| match n { [] => None, n if n.iter().all(|x| *x > top) => Some(format!("超过 {top} 秒")), n if n.len() < 4 => Some(format!("{} 秒", n.iter().map(i64::to_string).collect::<Vec<_>>().join("、"))), n => Some(format!("{}–{} 秒里的 {} 种", n.iter().min()?, n.iter().max()?, n.len())) };
+    let mut l: Vec<String> = list(&u["tiers"]).iter().filter(|t| *t != "auto" /* 不是给人选的 */).map(|t| nice(t)).collect(); l.extend(say(&nums(&u["secs"]), top(None))); for x in u["part"].as_array().into_iter().flatten() { let t = x[0].as_str().unwrap_or(""); l.extend(say(&nums(&x[1]), top(Some(t))).map(|w| format!("{} {}{w}", nice(t), if w.starts_with("超过") { "" } else { "的 " }))) }
     (!l.is_empty()).then(|| format!("{}：中转站里没有标价，先不给选", l.join("、")))
 }
 /// 生图模型另写了一个“照着图改最多几张”，比上面的还小就以它为准（Midjourney 只收 2 张）
 fn most(m: &Value, p: &mut Value) { if m["modality"] != "image" { return } if let Some(n) = p["edit_images"]["max"].as_u64().filter(|n| *n > 0) { if !p["ref_limits"].is_object() { p["ref_limits"] = json!({}) } let o = p["ref_limits"]["image"].as_u64().unwrap_or(n); p["ref_limits"]["image"] = json!(n.min(o)) } }
+/// 影片里的图画多大：1K 够用就画 1K，没有才往上
+pub fn size_of(m: &Value) -> Option<&str> { let l = m["params_schema"]["resolution"].as_array()?; ["1k", "2k"].into_iter().find(|r| l.iter().any(|x| x == r)).or(l.first()?.as_str()) }
 /// 生图模型一次最多带几张参考图；只能凭文字画的是 0
 pub fn pics(m: &Value) -> usize { let p = &m["params_schema"]; if p["modes"].as_array().is_some_and(|l| !l.is_empty() && !l.iter().any(|x| x == "i2i")) { 0 } else { p["ref_limits"]["image"].as_u64().unwrap_or(4) as usize } }
 fn amount(v: &Value) -> f64 { v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()).unwrap_or(0.0) }
@@ -519,6 +521,8 @@ pub async fn shelf(a: &App) -> (Vec<Value>, Value) { let l = catalog(a).await; l
 async fn chosen(a: &App, k: &str) -> Vec<Value> { let (l, c) = shelf(a).await; used(&l, &c, k).into_iter().cloned().collect() }
 pub async fn videos(a: &App) -> Vec<Model> { chosen(a, "videos").await.iter().map(Model::new).filter(|m| !m.secs.is_empty()).chain([Model::preview()]).collect() }
 pub async fn images(a: &App) -> Vec<Value> { chosen(a, "images").await }
+/// 选着的那个为什么不在单子里了
+pub fn missing(l: &[Value], c: &Value, id: &str) -> &'static str { match l.iter().find(|m| mid(m) == id) { None => "下架了", _ if list(&c["off"]).iter().any(|i| i == id) => "关掉了", Some(m) if down_for_care(m) => "正在维护", _ => "现在用不了" } }
 /// 中转站里有、但在本站关着的视频模型有几个
 pub async fn shut(a: &App) -> usize { let (l, c) = shelf(a).await; let off = list(&c["off"]); l.iter().filter(|m| is_video(m) && off.contains(&mid(m))).count() }
 /// Seed Audio 没有固定的音色表，声音靠一句话描述。这里备好常用的几种；每一种第一次用到时先做一段样音，之后照着样音念，同一个角色前后才是同一个声音
@@ -547,35 +551,45 @@ fn local(u: &str) -> bool {
 }
 async fn show(a: &App) -> Value {
     let (l, c) = shelf(a).await; let on_ids = |k: &str| -> Vec<String> { used(&l, &c, k).into_iter().map(mid).collect() };
-    let m: Vec<Value> = l.iter().filter(|m| m["modality"] != "video" || is_video(m)).map(|m| { let mut o = json!({"id": m["id"], "name": m["name"], "kind": m["modality"], "cost": tag(m).or(m["credit_cost"].as_f64().filter(|c| *c > 0.0).map(|c| format!("基础价 {c} 积分"))), "voice": if seed_audio(&mid(m)) { json!(VOICES.map(|x| x.0)) } else { m["params_schema"]["voice"].clone() }}); if is_video(m) { let v = Model::new(m); o["note"] = json!(format!("{}–{} 秒　{}　{}", v.min_ms / 1000, v.max_ms / 1000, v.tiers.join(" / "), match v.mode { "multi" => format!("最多 {} 张参考图", v.refs), "frames" => "首尾帧".into(), _ => "只用文字".into() })); for (k, x) in [("mode", json!(v.mode)), ("max_ms", json!(v.max_ms)), ("tiers", json!(v.tiers)), ("refs", json!(v.refs)), ("gap", json!(gap(m)))] { o[k] = x } } else if m["modality"] == "image" { o["tiers"] = json!(list(&m["params_schema"]["resolution"])); o["refs"] = json!(pics(m)) } if down_for_care(m) { o["gap"] = json!("中转站标着维护中，恢复以后才能用") } o }).collect();
-    let mut studio: Vec<Value> = STUDIO.iter().map(|(_, n, w)| json!([n, pick(&l, &c, w).map(|m| m["name"].clone())])).collect();
+    let m: Vec<Value> = l.iter().filter(|m| m["modality"] != "video" || is_video(m)).map(|m| { let mut o = json!({"id": m["id"], "name": m["name"], "kind": m["modality"], "cost": tag(m).or(m["credit_cost"].as_f64().filter(|c| *c > 0.0).map(|c| format!("基础价 {c} 积分"))), "voice": if seed_audio(&mid(m)) { json!(VOICES.map(|x| x.0)) } else { m["params_schema"]["voice"].clone() }}); if is_video(m) { let v = Model::new(m); o["note"] = json!(format!("{}–{} 秒　{}　{}", v.min_ms / 1000, v.max_ms / 1000, v.tiers.join(" / "), match v.mode { "multi" => format!("最多 {} 张参考图", v.refs), "frames" => "首尾帧".into(), _ => "只用文字".into() })); for (k, x) in [("mode", json!(v.mode)), ("max_ms", json!(v.max_ms)), ("tiers", json!(v.tiers)), ("refs", json!(v.refs)), ("gap", json!(gap(m)))] { o[k] = x } } else if m["modality"] == "image" { let t = size_of(m); let one = drawn(m, t.unwrap_or(""), 0).1; if let Some(c) = one { o["cost"] = json!(format!("每张 {c} 积分")) } for (k, x) in [("tiers", json!(t.into_iter().collect::<Vec<_>>())), ("refs", json!(pics(m))), ("gap", json!(gap(m)))] { o[k] = x } } if down_for_care(m) { o["gap"] = json!("中转站标着维护中，恢复以后才能用") } o }).collect();
+    let gone = list(&c["off"]); let mut studio: Vec<Value> = STUDIO.iter().map(|(_, n, w)| { let m = pick(&l, &c, w); json!([n, m.as_ref().map(|m| m["name"].clone()), m.is_some_and(|m| gone.contains(&mid(&m)))]) }).collect();
     let sound = studio_audio(a).await.and_then(|id| l.iter().find(|m| mid(m) == id).map(|m| m["name"].clone())); studio.push(json!(["配音、音乐、音效", sound])); studio.push(json!(["改视频（换人、换背景、重拍一段）", editor(&l).map(|m| m["name"].clone())])); studio.push(json!(["放大视频", upscaler(&l).map(|m| m["name"].clone())]));
     // 封装层才有余额接口
     let bal = if on(a) { call(a, &c, "/v1/balance", None, "", 6).await.ok().filter(|r| r.0 == 200).map(|r| r.1["balance"].clone()) } else { None };
-    json!({"on": on(a), "home": HOME, "balance": bal, "url": c["url"], "has_key": c["key"].is_string(), "public": c["public"], "text": c["text"], "tts": c["tts"], "voices": c["voices"], "videos": on_ids("videos"), "images": on_ids("images"), /* 存着的先后，这会儿看不见的（在维护、临时下架）也在里面 */ "order": {"videos": c["videos"], "images": c["images"]}, "off": c["off"], "models": m, "studio": studio})
+    let was = if on(a) { Value::Null } else { a.kv("relay_was") }; let home = match s(&was, "url") { "" => HOME, u => u }; // 断开以后，那两格还填着原来的
+    json!({"on": on(a), "home": home, "balance": bal, "url": c["url"], "has_key": c["key"].is_string(), "public": if on(a) { &c["public"] } else { &was["public"] }, "text": c["text"], "tts": c["tts"], "voices": c["voices"], "videos": on_ids("videos"), "images": on_ids("images"), /* 存着的先后，这会儿看不见的（在维护、临时下架）也在里面 */ "order": {"videos": c["videos"], "images": c["images"]}, "off": c["off"], "models": m, "studio": studio})
 }
 pub async fn get(u: User, State(a): State<S>) -> R { Ok(Json(if u.admin { show(&a).await } else { json!({"on": on(&a)}) })) }
+/// 改中转站的设置。提到哪一项就只改哪一项，没提的照原来：
+/// url、key、public 是地址、密钥、本站公网地址，提了 url 就向中转站重新取一遍目录；url 空着是断开。
+/// hide、show 是这次关掉、打开的模型，first 是改成默认先用的，都在存着的上面加减：两个人同时在改，谁也盖不掉谁。
+/// off、videos、images 是整份的“关掉哪些”“谁排前面”。text、tts、voices 是文本、配音、音色；text、tts 写 null 是让本站挑一个，空着是不用
 pub async fn set(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) -> R {
-    let known = a.kv("relay_models")["list"].as_array().cloned().unwrap_or_default(); let was = { let c = opened(&a, &known); if c.is_object() { c } else { a.kv("relay_was") } }; // 断开过的，接回来照原来的
-    let url = root(s(&b, "url")); if url.is_empty() { leave(&a, &conf(&a)); let mut w = was; for k in ["url", "key"] { w[k].take(); } a.set_kv("relay_was", &w)?; a.set_kv("relay", &Value::Null)?; a.set_kv("relay_models", &Value::Null)?; sync(&a).await; return Ok(Json(show(&a).await)) }
+    let part = b["url"].is_null(); let old = conf(&a); let url = if part { s(&old, "url").to_string() } else { root(s(&b, "url")) };
+    // 断开过的，接回来照原来的
+    let stored = || { let known = a.kv("relay_models")["list"].as_array().cloned().unwrap_or_default(); let c = opened(&a, &known); if c.is_object() { c } else { a.kv("relay_was") } };
+    if url.is_empty() { if part { return Err(bad("还没有接入中转站，先填好地址和密钥。")) } leave(&a, &old); let mut w = stored(); w["key"].take(); a.set_kv("relay_was", &w)?; a.set_kv("relay", &Value::Null)?; a.set_kv("relay_models", &Value::Null)?; sync(&a).await; return Ok(Json(show(&a).await)) }
     if !http(&url) { return Err(bad("中转站地址要以 http:// 或 https:// 开头。")) }
-    let public = s(if b["public"].is_string() { &b } else { &was }, "public").trim_end_matches('/').to_string(); if !public.is_empty() && (!http(&public) || local(&public)) { return Err(bad("本站公网地址要填外网能打开的网址，本机或内网地址中转站访问不到。")) }
-    let old = conf(&a); let same = old["url"] == url.as_str() || old["url"] == format!("{url}/managed"); let k = if !s(&b, "key").is_empty() { json!(a.seal(s(&b, "key"))) } else if same { old["key"].clone() } else { Value::Null }; // 换了地址就不沿用旧密钥
+    let public = b["public"].as_str().map(|p| p.trim().trim_end_matches('/').to_string()); if public.as_ref().is_some_and(|p| !p.is_empty() && (!http(p) || local(p))) { return Err(bad("本站公网地址要填外网能打开的网址，本机或内网地址中转站访问不到。")) }
+    let same = part || old["url"] == url.as_str() || old["url"] == format!("{url}/managed"); let k = if !part && !s(&b, "key").is_empty() { json!(a.seal(s(&b, "key"))) } else if same { old["key"].clone() } else { Value::Null }; // 换了地址就不沿用旧密钥
     if k.is_null() { return Err(bad("请填写中转站密钥。")) }
-    let mut c = json!({"url": url, "key": k, "public": public}); // 只填了域名时，封装层的接口其实在 /managed 下面
-    let l = match load(&a, &c, 25).await { Ok(l) => l, Err(e) if url.ends_with("/managed") => return Err(err(422, "relay", format!("没有保存：{e}"), json!({}))), Err(e) => { let mut m = c.clone(); m["url"] = json!(format!("{url}/managed")); match load(&a, &m, 25).await { Ok(l) => { c = m; l } Err(x) => return Err(err(422, "relay", format!("没有保存：{}", if x.contains("不认这个密钥") { x } else { e }), json!({}))) } } };
-    // 只说了哪几项就只改哪几项，没说的照原来（换了一家中转站，那边没有的不算）。off 是关掉的；videos、images 只管谁排在前面，头一个是默认先用的。
+    let mut c = json!({"url": url, "key": k}); let kept = a.kv("relay_models")["list"].as_array().cloned().filter(|l| part && !l.is_empty()); let asked = kept.is_none();
+    // 只填了域名时，封装层的接口其实在 /managed 下面
+    let l = match kept { Some(l) => l, None => match load(&a, &c, 25).await { Ok(l) => l, Err(e) if url.ends_with("/managed") => return Err(err(422, "relay", format!("没有保存：{e}"), json!({}))), Err(e) => { let mut m = c.clone(); m["url"] = json!(format!("{url}/managed")); match load(&a, &m, 25).await { Ok(l) => { c = m; l } Err(x) => return Err(err(422, "relay", format!("没有保存：{}", if x.contains("不认这个密钥") { x } else { e }), json!({}))) } } } };
+    // 从这里往下不再等别人：读出存着的、改好、存回去，中间插不进另一个人的改动。换了一家中转站的，那边没有的不算
+    let was = stored(); c["public"] = json!(public.unwrap_or_else(|| s(&was, "public").to_string()));
+    let said = |k: &str| b[k].is_array() && same; let mut off = list(if said("off") { &b["off"] } else { &was["off"] }); let (hide, back) = (list(&b["hide"]), list(&b["show"])); off.retain(|i| !back.contains(i)); for i in hide { if !off.contains(&i) { off.push(i) } }
+    let lead = match &b["first"] { Value::String(x) => vec![x.clone()], x => list(x) };
     // 不能从“要用的”里推出哪些该关：升级时还开着的旧设置页，存的就是以前勾的那两个
-    let said = |k: &str| b[k].is_array() && same; let off = list(if said("off") { &b["off"] } else { &was["off"] });
     for (k, want, n) in LEAD {
-        let on = list(if said(k) { &b[k] } else { &was[k] }); c[k] = json!(if same || on.iter().any(|i| l.iter().any(|m| fits(k, m) && mid(m) == *i)) { on } else { first(&l, |m| fits(k, m), want, n) })
+        let has = |i: &String| l.iter().any(|m| fits(k, m) && mid(m) == *i); let mut on = list(if said(k) { &b[k] } else { &was[k] }); let up: Vec<String> = lead.iter().filter(|i| has(i)).cloned().collect(); on.retain(|i| !up.contains(i)); on.splice(0..0, up);
+        c[k] = json!(if same || on.iter().any(has) { on } else { first(&l, |m| fits(k, m), want, n) })
     }
-    c["off"] = json!(off);
-    // 文本、配音：明说 null 是让本站挑一个，空着是不用
-    let one = |k: &str, kind: &str, pick: Option<String>| { let x = if b.get(k).is_some_and(Value::is_null) { None } else { b[k].as_str().or(was[k].as_str()) }; json!(x.filter(|i| i.is_empty() || same || l.iter().any(|m| m["modality"] == kind && mid(m) == *i)).map(String::from).or(pick)) };
-    c["text"] = one("text", "text", first(&l, |m| m["modality"] == "text", &["gpt-5.5", "gpt-5.4"], 1).into_iter().next());
-    c["tts"] = one("tts", "audio", l.iter().find(|m| m["modality"] == "audio" && mid(m).contains("tts")).or(l.iter().find(|m| m["modality"] == "audio" && seed_audio(&mid(m)))).map(mid));
-    c["voices"] = json!(list(if b["voices"].is_array() { &b["voices"] } else { &was["voices"] })); if on(&a) && home(&a, &old) != home(&a, &c) { leave(&a, &old) } a.set_kv("relay", &c)?; a.set_kv("relay_models", &json!({"at": now(), "list": l}))?; a.set_kv("relay_plain", &Value::Null)?; sync(&a).await; Ok(Json(show(&a).await))
+    c["off"] = json!(off); let mut auto = vec![];
+    let mut one = |k: &str, kind: &str, pick: Option<String>| { let x = if b.get(k).is_some_and(Value::is_null) { None } else { b[k].as_str().or(was[k].as_str()) }; x.filter(|i| i.is_empty() || same || l.iter().any(|m| m["modality"] == kind && mid(m) == *i)).map(String::from).or_else(|| { if pick.is_some() { auto.push(k.to_string()) } pick }) };
+    let text = one("text", "text", first(&l, |m| m["modality"] == "text", &["gpt-5.5", "gpt-5.4"], 1).into_iter().next()); let tts = one("tts", "audio", l.iter().find(|m| m["modality"] == "audio" && mid(m).contains("tts")).or(l.iter().find(|m| m["modality"] == "audio" && seed_audio(&mid(m)))).map(mid)); c["text"] = json!(text); c["tts"] = json!(tts);
+    c["voices"] = json!(list(if b["voices"].is_array() { &b["voices"] } else { &was["voices"] })); if on(&a) && home(&a, &old) != home(&a, &c) { leave(&a, &old) } a.set_kv("relay", &c)?; if asked { a.set_kv("relay_models", &json!({"at": now(), "list": l}))?; a.set_kv("relay_plain", &Value::Null)?; }
+    sync(&a).await; let mut v = show(&a).await; v["auto"] = json!(auto); Ok(Json(v)) // auto：刚才由本站挑的，要跟他说一声
 }
 
 // ---------------------------------------------------------------- 文本
@@ -647,9 +661,9 @@ pub const STUDIO: &[(&str, &str, &[&str])] = &[
     ("google/nano-banana-3", "Nano Banana 3", &["nano-banana-3"]), ("google/nano-banana-2.1", "Nano Banana 2.1", &["nano-banana-2.1"]), ("bytedance/seedream/v5.5/", "Seedream 5.5", &["seedream-5.5"]), ("openai/gpt-image-2.6/", "GPT Image 2.6", &["gpt-image-2.6"]), ("blackforestlabs/flux-3/", "FLUX 3", &["flux-3"]), ("ideogram/v4.6", "Ideogram 4.6", &["ideogram"]),
 ];
 fn pick(l: &[Value], c: &Value, want: &[&str]) -> Option<Value> {
-    // 同一款有好几条线路时：开着的先用，名字正好一样的先用，再看谁排在前面。都关掉了也还给它用：工作室里只有这几款，列在设置里
+    // 同一款有好几条线路时：在维护的不用，开着的先用，名字正好一样的先用，再看谁排在前面。都关掉了也还给它用：工作室里只有这几款，也只有管理员进得去，设置里写着
     let (off, first) = (list(&c["off"]), [list(&c["videos"]), list(&c["images"])].concat()); let ok = |m: &&Value, w: &str| { let i = mid(m).to_lowercase(); (is_video(m) || m["modality"] == "image") && i.contains(w) && (w.contains("flash") || !i.contains("flash")) };
-    let best = |shut: bool| want.iter().find_map(|w| l.iter().filter(|m| ok(m, w) && off.contains(&mid(m)) == shut).min_by_key(|m| { let i = mid(m); (i != *w, first.iter().position(|x| *x == i).unwrap_or(usize::MAX)) })).cloned(); best(false).or_else(|| best(true))
+    let best = |care: bool, shut: bool| want.iter().find_map(|w| l.iter().filter(|m| ok(m, w) && down_for_care(m) == care && off.contains(&mid(m)) == shut).min_by_key(|m| { let i = mid(m); (i != *w, first.iter().position(|x| *x == i).unwrap_or(usize::MAX)) })).cloned(); [(false, false), (false, true), (true, false), (true, true)].into_iter().find_map(|(c, s)| best(c, s))
 }
 /// 这个模型能出的画幅里，最接近 w 比 h 的那个；目录没写能出哪些时返回空
 pub fn shape(m: &Value, w: f64, h: f64) -> Option<String> {
@@ -725,10 +739,12 @@ mod tests {
     #[test] fn a_tier_without_a_price_is_not_offered() {
         let m = |res: Value, secs: Value, c: Value| { let mut m = json!({"id": "v", "name": "V", "modality": "video", "params_schema": {"modes": ["t2v"], "resolution": res, "duration": secs}, "managed_config": c}); m["params_schema"] = narrow(&m); m };
         let x = m(json!(["480p", "720p", "4k"]), json!(["4s", "30s"]), json!({"creditCost": 1, "priceMatrix": {"4s": {"480p": 4, "720p": 8}, "5": {"720P": "10"}}, "priceModifiers": {"duration@480p": {"6s": 7}}}));
-        let v = Model::new(&x); assert_eq!((v.tiers.join(","), v.tier.as_str(), v.secs.clone()), ("480p,720p".into(), "720p", vec![4, 5])); assert_eq!(v.clone().at("480p").secs, [4, 6]); assert_eq!((v.points("t2v", 5), v.clone().at("480p").points("t2v", 6)), (Some(10.0), Some(7.0))); assert_eq!(gap(&x).unwrap(), "4K、6 秒以上、480p 的 5 秒、720p 的 5 秒以上：中转站里没有标价，先不给选");
+        let v = Model::new(&x); assert_eq!((v.tiers.join(","), v.tier.as_str(), v.secs.clone()), ("480p,720p".into(), "720p", vec![4, 5])); assert_eq!(v.clone().at("480p").secs, [4, 6]); assert_eq!((v.points("t2v", 5), v.clone().at("480p").points("t2v", 6)), (Some(10.0), Some(7.0))); assert_eq!(gap(&x).unwrap(), "4K、超过 6 秒、480p 的 5 秒、720p 超过 5 秒：中转站里没有标价，先不给选");
         let x = m(json!(["720p"]), json!(["4s", "8s"]), json!({"creditCost": 1, "pricing": {"4s": {"720p": 8}, "8s": {"720p": 16}}})); assert_eq!((Model::new(&x).secs, gap(&x).unwrap()), (vec![4, 8], "5、6、7 秒：中转站里没有标价，先不给选".into()));
         for c in [json!({"creditCost": 1}), json!({"creditCost": 1, "priceMatrix": {"default": {"1k": 4}}}), json!({"videoBillingMode": "per_request", "pricePerRequestByResolution": {"480p": 6, "720p": 12}, "priceMatrix": {"4s": {"480p": 1}}})] { let x = m(json!(["480p", "720p"]), json!(["4s", "9s"]), c); let v = Model::new(&x); assert_eq!((v.tiers.len(), v.secs.len(), gap(&x)), (2, 6, None)); }
         let pic = |c: Value| narrow(&json!({"modality": "image", "params_schema": {"resolution": ["auto", "1k", "2k"]}, "managed_config": c}))["resolution"].clone(); assert_eq!(pic(json!({"priceMatrix": {"default": {"1k": 4, "2k": 5}}})), json!(["1k", "2k"])); assert_eq!(pic(json!({"creditCost": 1})), json!(["auto", "1k", "2k"]));
+        // 生图漏标的也说得出来；站里写的是真会画的那一档
+        let mut g = json!({"modality": "image", "params_schema": {"resolution": ["1k", "2k", "4k"]}, "managed_config": {"priceMatrix": {"default": {"1k": 4, "2k": 5}}}}); g["params_schema"] = narrow(&g); assert_eq!((gap(&g).unwrap().as_str(), size_of(&g)), ("4K：中转站里没有标价，先不给选", Some("1k"))); g["params_schema"]["unpriced"] = json!({"tiers": ["auto"]}); assert_eq!(gap(&g), None);
     }
     /// 中转站里有的都能用，不用一个个勾；关掉的才不给选；以后新上的自己就在，排在后面
     #[tokio::test] async fn every_model_is_open_until_it_is_shut() {
@@ -739,13 +755,16 @@ mod tests {
         assert_eq!(put(json!({"key": "k"})).await, ["happywan kling-4.5 aa zz", "pic pic2", ""]);
         assert_eq!(put(json!({"videos": ["zz", "happywan", "kling-4.5"], "off": ["aa"]})).await, ["zz happywan kling-4.5", "pic pic2", "aa"]); assert_eq!(videos(&a).await.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), ["zz", "happywan", "kling-4.5", "preview"]); assert_eq!(shut(&a).await, 1);
         MORE.store(true, SeqCst); assert_eq!(put(json!({})).await, ["zz happywan kling-4.5 new", "pic pic2", "aa"]);
+        // 不提地址：只改提到的，不用再问中转站。两个人同时在改，各自只说自己拨了哪几个，谁也盖不掉谁；关掉默认的那个，接着用排第二的
+        let tweak = async |b: Value| { let r = set(Admin(User { id: "u".into(), name: "boss".into(), admin: true, points: 0 }), State(a.clone()), Json(b)).await.map_err(|e| e.1["error"].to_string()).unwrap().0; ["videos", "images", "off"].map(|k| list(&r[k]).join(" ")) }; let asked = a.kv("relay_models")["at"].clone();
+        assert_eq!(tweak(json!({"hide": ["zz"]})).await, ["happywan kling-4.5 new", "pic pic2", "aa zz"]); assert_eq!(tweak(json!({"hide": ["pic"], "show": ["zz"]})).await, ["zz happywan kling-4.5 new", "pic2", "aa pic"]); assert_eq!(tweak(json!({"show": ["pic"], "first": "kling-4.5"})).await, ["kling-4.5 zz happywan new", "pic pic2", "aa"]); assert_eq!(tweak(json!({"first": ["zz", "pic2"]})).await, ["zz kling-4.5 happywan new", "pic2 pic", "aa"]); assert_eq!(a.kv("relay_models")["at"], asked);
         // 只说谁排前面：改的是先后，不去关别的。升级时还开着的旧设置页，存的就只有以前勾着的那两个
         assert_eq!(put(json!({"videos": ["new"], "images": ["pic2"]})).await, ["new kling-4.5 happywan zz", "pic2 pic", "aa"]);
         // 只改一项，别的都照原来；明说 null 才由本站挑
         let rest = || { let c = a.kv("relay"); ["text", "tts", "public"].map(|k| s(&c, k).to_string()).into_iter().chain(list(&c["voices"])).collect::<Vec<_>>().join("|") }; assert_eq!(rest(), "gpt-5.5|my-tts|");
         put(json!({"text": "", "tts": "", "voices": ["阿沉"], "public": "https://film.example.com"})).await; put(json!({"off": ["aa", "zz"]})).await; assert_eq!(rest(), "||https://film.example.com|阿沉"); put(json!({"text": null})).await; assert_eq!(rest(), "gpt-5.5||https://film.example.com|阿沉"); put(json!({"text": "gpt-5.4"})).await;
         // 断开再接上、换一个地址：那边还有的照旧，关掉的不会悄悄打开
-        let now3 = ["new kling-4.5 happywan", "pic2 pic", "aa zz"]; assert_eq!(put(json!({})).await, now3); assert_eq!(put(json!({"url": ""})).await[0], ""); assert!(!on(&a)); assert_eq!(put(json!({"key": "k"})).await, now3); assert_eq!(rest(), "gpt-5.4||https://film.example.com|阿沉");
+        let now3 = ["new kling-4.5 happywan", "pic2 pic", "aa zz"]; assert_eq!(put(json!({})).await, now3); assert_eq!(put(json!({"url": ""})).await[0], ""); assert!(!on(&a)); { let v = show(&a).await; assert_eq!((&v["public"], &v["home"]), (&json!("https://film.example.com"), &json!(format!("http://{at}")))); } assert_eq!(set(Admin(User { id: "u".into(), name: "boss".into(), admin: true, points: 0 }), State(a.clone()), Json(json!({"hide": ["aa"]}))).await.unwrap_err().0.as_u16(), 400); assert_eq!(put(json!({"key": "k"})).await, now3); assert_eq!(rest(), "gpt-5.4||https://film.example.com|阿沉");
         let other = format!("http://localhost:{}", at.port()); assert_eq!(put(json!({"url": other, "key": "k"})).await, now3); assert_eq!((rest().as_str(), s(&a.kv("relay"), "url")), ("gpt-5.4||https://film.example.com|阿沉", other.as_str()));
         let _ = std::fs::remove_dir_all(d);
     }
@@ -788,6 +807,7 @@ mod tests {
     #[test] fn studio_uses_the_same_model_only() {
         let l: Vec<Value> = ["happywan-edit", "happywan-prime", "happywan", "nano-banana-2", "sd-2.5-flash-720p"].iter().map(|i| json!({"id": i, "modality": if i.contains("nano") { "image" } else { "video" }, "params_schema": {"modes": if i.contains("edit") { json!(["video_edit"]) } else { json!(["t2v"]) }}})).collect(); let c = json!({});
         assert_eq!(pick(&l, &c, &["happywan"]).unwrap()["id"], "happywan"); assert!(pick(&l, &c, &["nano-banana-3"]).is_none()); assert!(pick(&l, &c, &["seedance-2.5"]).is_none()); assert_eq!(pick(&l, &c, &["sd-2.5-flash"]).unwrap()["id"], "sd-2.5-flash-720p"); assert_eq!(pick(&l, &json!({"off": ["happywan"]}), &["happywan"]).unwrap()["id"], "happywan-prime"); assert_eq!(pick(&l, &json!({"videos": ["happywan-prime", "happywan"], "off": []}), &["happywan"]).unwrap()["id"], "happywan"); assert_eq!(pick(&l, &json!({"off": ["happywan", "happywan-prime"]}), &["happywan"]).unwrap()["id"], "happywan");
+        let mut l = l; for m in l.iter_mut().filter(|m| m["id"] == "happywan") { m["managed_config"] = json!({"availabilityStatus": "maintenance"}) } assert_eq!(pick(&l, &c, &["happywan"]).unwrap()["id"], "happywan-prime"); assert_eq!(pick(&l, &json!({"off": ["happywan-prime"]}), &["happywan"]).unwrap()["id"], "happywan-prime"); assert_eq!([missing(&l, &c, "happywan"), missing(&l, &json!({"off": ["happywan"]}), "happywan"), missing(&l, &c, "nope")], ["正在维护", "关掉了", "下架了"]);
     }
     #[test] fn tools_say_what_the_relay_can_do() {
         let none = tools(&[json!({"id": "happywan", "modality": "video", "params_schema": {}})], &Value::Null); assert_eq!((&none["edit"]["ready"], &none["upscale"]["ready"], &none["audio"]), (&json!(false), &json!(false), &Value::Null)); assert!(none["edit"]["detail"].as_str().unwrap().contains("支持视频编辑"));

@@ -37,8 +37,8 @@ const fee = (m, ms) => {
   return [n, n < 10 ? n0(n) : Math.ceil(n - 0.01).toLocaleString(), `${ms ? '这一段' : '这部片子'}按 ${big(m.tier)} 拍，中转站大约收 ${n0(n)} 积分。${each}`]
 }
 /** ask 是影片选的那一档：它没有这一档、按别的档算的，价钱旁边写明 */
-const price = (m, ms, ask) => { const f = fee(m, ms); return f?.[1] && h('span', { class: 'fee', title: f[2] }, icon('coins', 14), h('b', {}, f[1]), h('small', {}, `积分${other(m, ask) ? ` · ${big(m.tier)}` : ''}`)) }
-const other = (m, ask) => !!ask && !!m.cost && !!m.tier && m.tier !== ask
+const price = (m, ms, ask) => { const f = fee(m, ms); return f?.[1] && h('span', { class: 'fee', title: f[2] }, icon('coins', 14), h('b', {}, f[1]), h('small', {}, other(m, ask) ? `按 ${big(m.tier)}` : '积分')) }
+const other = (m, ask) => !!ask && !!m.tier && m.id !== 'preview' && m.tier !== ask
 /** 新的在前：先比名字里的版本号，再比名字 */
 const ver = (m) => parseFloat(`${m.name}`.match(/\d+(\.\d+)?/)?.[0] || 0), fresh = (a, b) => ver(b) - ver(a) || a.name.localeCompare(b.name, 'zh', { numeric: true })
 /** 按系列分好层，层的先后照它们在单子里头一次出现的次序。推荐的、能用的排在各层最前 */
@@ -46,8 +46,12 @@ const layers = (l) => { const m = new Map(); for (const x of l) { const f = famO
 const shelf = (f, ...x) => h('section', { class: 'cabi-s', style: `--c:${GEL[f.c]};--n:${f.l.length}` }, h('h3', {}, h('span', {}, f.name), h('small', {}, `${f.l.length} 个`), x), h('div', { class: 'cabi-r' }, f.show || f.l))
 const match = (m, q) => { const t = `${m.name} ${m.id} ${famOf(m).name} ${facts(m).map((x) => x[1]).join(' ')} ${(m.tiers || []).join(' ')}`.toLowerCase(); return q.toLowerCase().split(/\s+/).every((w) => t.includes(w)) }
 const seek = (l, f) => h('input', { type: 'search', class: 'cabi-q', placeholder: l.some((m) => m.max_ms != null) ? '找模型，比如 2.5、1080p' : '找模型，比如 Pro、低价', 'aria-label': '找模型', autocomplete: 'off', oninput: (e) => f(e.target.value.trim()), onkeydown: (e) => { const c = e.key === 'ArrowDown' && e.target.closest('dialog').querySelector('.cabi [data-m]:not(:disabled)'); if (c) { e.preventDefault(); c.focus() } } })
-/** 方向键在卡片之间走；点不了的跳过 */
-const steps = (box) => box.addEventListener('keydown', (e) => { const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], l = [...box.querySelectorAll('[data-m]:not(:disabled)')], i = l.indexOf(e.target); if (!d || i < 0) return; e.preventDefault(); l[(i + d + l.length) % l.length].focus() })
+/** 方向键在卡片之间走，点不了的跳过：左右是前一个、后一个，上下是隔壁那一排里离得最近的 */
+const steps = (box) => box.addEventListener('keydown', (e) => {
+  const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], l = [...box.querySelectorAll('[data-m]:not(:disabled)')], i = l.indexOf(e.target); if (!d || i < 0) return; e.preventDefault()
+  if (/Left|Right/.test(e.key)) return l[(i + d + l.length) % l.length].focus()
+  const at = (x) => { const r = (x.closest('.lensc') || x).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] }, [x0, y0] = at(l[i]), near = l.map((b) => { const [x, y] = at(b); return [Math.round(((y - y0) * d) / 24), Math.abs(x - x0), b] }).filter((n) => n[0] > 0).sort((a, b) => a[0] - b[0] || a[1] - b[1])[0]; near?.[2].focus()
+})
 /** 没几个的时候，弹窗收窄，不摆一大片空的 */
 const roomy = (l) => (l.length > 4 ? 'cabi' : 'cabi few')
 const nothing = (q) => h('p', { class: 'dim cabi-0' }, `没有和“${q}”对得上的模型。`)
@@ -67,7 +71,7 @@ export function cabinet(title, l, { cur = '', max = 1, entry, shut = 0, ms = 0, 
     }
     const sorts = [['', '按系列'], paid && ['fee', '便宜在前'], video && ['len', '最长在前']].filter(Boolean), seg = h('div', { class: 'chips seg', role: 'radiogroup', 'aria-label': '怎么排' }, sorts.map(([k, t]) => h('button', { type: 'button', class: `chip${k === by ? ' on' : ''}`, role: 'radio', 'aria-checked': String(k === by), onclick: (e) => { by = k; for (const b of seg.children) { const y = b === e.currentTarget; b.classList.toggle('on', y); b.setAttribute('aria-checked', String(y)) } draw() } }, t)))
     draw(); steps(box); requestAnimationFrame(() => box.closest('dialog')?.scrollTo(0, 0)) // 焦点落在底下那几个上时，不要一打开就停在半截
-    return h('div', {}, l.length > 6 && h('div', { class: 'cabi-bar' }, seek(l, (v) => { q = v; draw() }), sorts.length > 1 && seg), box, paid && video && ask && h('p', { class: 'dim small cabi-n' }, `积分是${ms ? '这一段' : '这部片子'}中转站大约要收的，按 ${big(ask)} 算${l.some((m) => other(m, ask)) ? '；没有这一档的，旁边写着按哪一档' : ''}。`), shut > 0 && G.me?.admin && h('p', { class: 'dim small cabi-n' }, `还有 ${shut} 个在 `, h('a', { href: '#/settings' }, '设置'), ' 里关着。'))
+    return h('div', {}, l.length > 6 && h('div', { class: 'cabi-bar' }, seek(l, (v) => { q = v; draw() }), sorts.length > 1 && seg), box, paid && video && ask && h('p', { class: 'dim small cabi-n' }, `积分是中转站拍${ms ? '这一段' : '这部片子'}大约收多少，按 ${big(ask)} 算。${l.some((m) => m.usable !== false && other(m, ask)) ? `没有 ${big(ask)} 的，价钱旁边写着按哪一档。` : ''}`), shut > 0 && G.me?.admin && h('p', { class: 'dim small cabi-n' }, `还有 ${shut} 个在 `, h('a', { href: '#/settings' }, '设置'), ' 里关着。'))
   }, many ? [['取消', null], ['就用这几个', () => { if (on.length) return on; toast('至少选一个模型。', true); return false }, 'p']] : [['关闭', null]], true)
 }
 
@@ -76,21 +80,23 @@ const others = (m, l) => l.filter((x) => x.id !== m?.id && x.id !== 'preview')
 /** 别的几家的标识叠成一排：正在用的那一家不重复 */
 const stack = (l, me, n = 4) => h('span', { class: 'stackl', 'aria-hidden': 'true' }, layers(l).filter((f, _, all) => all.length < 2 || !me || f.name !== famOf(me).name).slice(0, n).map((f) => mlogo(f.l[0])))
 /** 他选过的那个现在拍不了、关掉了，先换成了别的：说清楚为什么。影片里记着的还是他选的，改回去就又用上了 */
-export const swapped = (ex, want, cur) => { const m = find(ex?.models || [], want); return !want || !cur || want === cur.id ? '' : m ? `你选的${apart(m.name)}${m.limit.split(/[，。]/)[0]}，先换成${apart(cur.name, true)}。` : ex?.gone ? `你选的${apart(ex.gone)}关掉或者下架了，先换成${apart(cur.name, true)}。` : '' }
+export const swapped = (ex, want, cur) => { const m = find(ex?.models || [], want); return !want || !cur || want === cur.id ? '' : m ? `你选的${apart(m.name)}${m.limit.split(/[，。]/)[0]}，先换成${apart(cur.name, true)}。` : ex?.gone ? `你选的${apart(ex.gone.name)}${ex.gone.why}，先换成${apart(cur.name, true)}。` : '' }
 /** 英文名字夹在中文里，两边各空一格；中文名字不空，后面是句号的（end）也不空 */
 export const apart = (n, end) => `${/^[!-~]/.test(n) ? ' ' : ''}${n}${!end && /[!-~]$/.test(n) ? ' ' : ''}`
 /** say 是名字底下那句话；note 是上面那样的一句提醒；pick(编号) 是换了以后做什么 */
 export function lensNow(m, l, { say, entry, shut, ask, note, pick }) {
-  const rest = others(m, l), open = act(async () => { const id = await cabinet('换一个模型', l.filter((x) => x.id !== 'preview'), { cur: m?.id, entry, shut, ask }); if (id && id !== m?.id) pick(id) })
-  return h('div', { class: 'lensnow' }, m && h('div', { class: 'lensc', onclick: rest.length ? open : null }, mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name), m.recommended && h('em', {}, '推荐')), h('span', { class: 'fit' }, say || m.fit), spec(m, entry), note && h('span', { class: 'gold small' }, note), m.limit && h('span', { class: 'gold small' }, m.limit), price(m, 0, ask)),
+  const low = m && other(m, ask), much = low && fee(m, 0), rest = others(m, l), open = act(async () => { const id = await cabinet('换一个模型', l.filter((x) => x.id !== 'preview'), { cur: m?.id, entry, shut, ask }); if (id && id !== m?.id) pick(id) })
+  return h('div', { class: 'lensnow' }, m && h('div', { class: 'lensc', onclick: rest.length ? open : null }, mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name), m.recommended && h('em', {}, '推荐')), h('span', { class: 'fit' }, say || m.fit), spec(m, entry), note && h('span', { class: 'gold small' }, note), m.limit && h('span', { class: 'gold small' }, m.limit), low ? h('span', { class: 'fit', title: much?.[2] }, `没有 ${big(ask)}，按 ${big(m.tier)} 拍${much?.[1] ? `，中转站大约收 ${much[1]} 积分` : ''}。`) : price(m, 0, ask)),
     rest.length > 0 && h('button', { type: 'button', class: 'lensgo', 'data-key': 'lensgo', onclick: open }, stack(rest, m), h('span', {}, h('b', {}, m ? '换一个模型' : '看看有哪些模型'), h('small', {}, `${m ? '还有' : '一共'} ${rest.length} 个可选`)), icon('right', 16)))
 }
-/** 表单里的一格：现在用哪个，点开换。f(编号) 是换了以后做什么；ms 是只拍这么长的一段，ask 是按哪一档清晰度 */
+/** 表单里的一格：现在用哪个，点开换。f(编号) 是换了以后做什么；ms 是只拍这么长的一段，ask 是按哪一档清晰度。
+ *  报价的时候才知道他选的那个刚被关掉：交给它的 lost(怎么重新取单子)，单子换成新的，先换成头一个能用的，话也说清楚 */
 export function lensField(l, val, f, { title = '换一个模型', ms = 0, ask = '' } = {}) {
   const box = h('div', { class: 'lensf' }), draw = (back) => {
     const m = find(l, val) || l[0], n = l.length - 1, c = fee(m, ms), txt = [...facts(m).map((x) => x[3] || x[1]), c && (ms && c[1] ? `按 ${big(m.tier)} 约 ${c[1]} 积分` : typeof m.cost === 'string' ? m.cost : '')].filter(Boolean).map((x) => h('span', {}, x))
     const b = h('button', { type: 'button', disabled: n < 1, 'aria-label': `模型：${m.name}${n > 0 ? '，点开换一个' : ''}`, onclick: act(async () => { const id = await cabinet(title, l, { cur: m.id, ms, ask }); if (id) { val = id; f(id) } if (box.isConnected) draw(true) }) }, mlogo(m), h('span', {}, h('b', {}, m.name), h('small', {}, txt)), n > 0 && h('em', {}, `换一个（${n}）`), n > 0 && icon('right', 15)); box.replaceChildren(b); if (back) b.focus()
   }
+  box.lost = (again) => async (e) => { if (e.code !== 'model_gone') throw e; const n = await again().catch(() => []), to = n.find((m) => m.usable !== false); if (to) { l = n; val = to.id; f(val); draw(); e.message = `${apart(e.who).trimStart()}${e.why}，先换成${apart(to.name, true)}。` } throw e }
   draw(); return box
 }
 /** 试拍：挑好的几个，一个一格，能去掉；下面一条是“再挑”。ms() 是要拍的那一镜有多长，ask 是影片选的清晰度 */
@@ -100,21 +106,23 @@ export function lensSome(l, on, max, ms, ask, f) {
     box.replaceChildren(...mine.map((m) => h('div', { class: 'lensc', 'data-m': m.id }, mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name)), spec(m), h('button', { type: 'button', class: 'off2', 'aria-label': `去掉${m.name}`, title: '去掉', onclick: () => { on = on.filter((x) => x !== m.id); f(on); draw() } }, icon('x', 13)))),
       ...(rest.length ? [h('button', { type: 'button', class: 'lensgo', onclick: act(async () => { const v = await cabinet(`挑几个来比，最多 ${max} 个`, l, { cur: on, max, ms: ms(), ask }); if (v) { on = v; f(on); draw() } }) }, stack(rest), h('span', {}, h('b', {}, mine.length ? '换几个来比' : '挑几个来比'), h('small', {}, `还有 ${rest.length} 个可选`)), icon('right', 16))] : []))
   }
+  box.lost = (again) => async (e) => { if (e.code !== 'model_gone') throw e; const n = await again().catch(() => []); if (n.length) { l = n; on = on.filter((id) => find(l, id)); f(on); draw(); e.message = `${apart(e.who).trimStart()}${e.why}，已经去掉。` } throw e }
   draw(); return box
 }
 
 // ---------- 设置里：哪些能用，默认先用哪个 ----------
-/** l 是中转站里这一类的全部；off 是关掉的编号；first 是默认先用的。返回 { off, first }；没改、没确定返回空 */
-export function manage(title, l, off, first) {
-  let q = ''; const shut = new Set(off), box = h('div', { class: roomy(l) }), live = () => l.filter((m) => !shut.has(m.id)), lead = () => (find(live(), first) || live()[0])?.id, was = JSON.stringify([[...shut].sort(), lead()]), num = h('p', { class: 'cabi-n' })
+/** l 是中转站里这一类的全部；off 是关掉的编号；order 是存着的先后，头一个开着的就是默认先用的。
+ *  返回这次改了什么：{ hide: 关掉的, show: 打开的, first: 改成默认的, lead: 默认现在是谁 }，别的管理员同时改的不受影响。没改返回 'same'，取消返回空，没确定就换了页返回 'left' */
+export function manage(title, l, off, order) {
+  let q = '', chose = ''; const shut = new Set(off), box = h('div', { class: roomy(l) }), live = () => l.filter((m) => !shut.has(m.id)), lead = () => find(live(), chose)?.id || order.find((i) => find(live(), i)) || live()[0]?.id, was = JSON.stringify([[...shut].sort(), lead()]), num = h('p', { class: 'cabi-n' })
   const flip = (ids, on) => { for (const id of ids) on ? shut.delete(id) : shut.add(id) }
   const draw = (at) => {
     const lea = lead(), s = l.filter((m) => !q || match(m, q)), s0 = layers(s)[0]?.l[0], n = live().length
-    const one = (m) => { const on = !shut.has(m.id); return h('div', { class: `lensc in sw${on ? ' on' : ''}` }, h('button', { type: 'button', class: 'swb', role: 'switch', 'aria-checked': String(on), 'aria-label': m.name, 'data-m': m.id, autofocus: m === s0, onclick: () => { flip([m.id], !on); draw(m.id) } }), mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name)), spec(m), m.gap && h('span', { class: 'gold small' }, m.gap), h('span', { class: 'under2' }, m.cost && h('small', {}, m.cost), on && (m.id === lea ? h('em', {}, '默认先用') : h('button', { type: 'button', class: 'link', onclick: () => { first = m.id; draw(m.id) } }, '设为默认'))), h('i', { class: 'tgl', 'aria-hidden': 'true' })) }
+    const one = (m) => { const on = !shut.has(m.id); return h('div', { class: `lensc in sw${on ? ' on' : ''}` }, h('button', { type: 'button', class: 'swb', role: 'switch', 'aria-checked': String(on), 'aria-label': m.name, 'data-m': m.id, autofocus: m === s0, onclick: () => { flip([m.id], !on); draw(m.id) } }), mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name)), spec(m), m.gap && h('span', { class: 'gold small' }, m.gap), h('span', { class: 'under2' }, m.cost && h('small', {}, m.cost), on && (m.id === lea ? h('em', {}, '默认先用') : h('button', { type: 'button', class: 'link', onclick: () => { chose = m.id; draw(m.id) } }, '设为默认'))), h('i', { class: 'tgl', 'aria-hidden': 'true' })) }
     box.replaceChildren(...(s.length ? layers(s).map((f) => { const ids = f.l.map((m) => m.id), some = ids.some((i) => !shut.has(i)), all = ids.length > 1 && link(some ? '这一系列都关掉' : '这一系列都打开', () => { flip(ids, !some); draw(`*${f.name}`) }); if (all) all.dataset.m = `*${f.name}`; return shelf({ ...f, show: f.l.map(one) }, all) }) : [nothing(q)]))
-    num.replaceChildren(!n ? '一个都没开，就没有模型可用了。' : l.length < 2 ? '只有这一个，开着。' : n < l.length ? `${l.length} 个里开着 ${n} 个，默认先用 ${find(l, lea).name}。` : `${n} 个都开着，默认先用 ${find(l, lea).name}。`, n < l.length ? link('全部打开', () => { flip(l.map((m) => m.id), true); draw() }) : ''); if (at) box.querySelector(`[data-m="${CSS.escape(at)}"]`)?.focus({ preventScroll: true })
+    num.replaceChildren(!n ? '一个都没开，就没有模型可用了。' : l.length < 2 ? '只有这一个，开着。' : n < l.length ? `${l.length} 个里开着 ${n} 个，默认先用 ${find(l, lea).name}。` : `${n} 个都开着，默认先用 ${find(l, lea).name}。`, n < l.length ? link('全部打开', () => { flip(l.map((m) => m.id), true); draw(true) }) : ''); if (at) (at === true ? box.querySelector('.swb') : box.querySelector(`[data-m="${CSS.escape(at)}"]`))?.focus({ preventScroll: true })
   }
-  draw(); steps(box); const now = () => JSON.stringify([[...shut].sort(), lead()])
-  return modal(title, h('div', {}, h('div', { class: 'cabi-bar' }, l.length > 6 && seek(l, (v) => { q = v; draw() }), num), box), [['取消', null], ['确定', () => (now() === was ? null : { off: [...shut], first: lead() || '' }), 'p']], true, false, () => now() !== was)
+  draw(); steps(box); const now = () => JSON.stringify([[...shut].sort(), lead()]), out = () => ({ hide: [...shut].filter((i) => !off.includes(i)), show: off.filter((i) => !shut.has(i)), ...(chose && chose === lead() ? { first: chose } : {}), lead: lead() })
+  return modal(title, h('div', {}, h('div', { class: 'cabi-bar' }, l.length > 6 && seek(l, (v) => { q = v; draw() }), num), box), [['取消', null], ['确定', () => (now() === was ? 'same' : out()), 'p']], true, false, () => now() !== was)
 }
 Object.assign(G, { lensField })
