@@ -99,8 +99,8 @@ fn or(a: &str, b: &str) -> String { if a.is_empty() { b.into() } else { a.into()
 
 /// 一句话开拍：新建影片，读懂要求，再接着问还缺的
 pub async fn start(u: User, a: State<S>, b: Json<Value>) -> R { crate::extra::through(start_all(u, a, b)).await }
-/// 入门级的片子算哪一类：不问类型，开头那句话里就叫“短视频”
-const EASY: &str = "短视频";
+/// 入门级的片子算哪一类：不问类型，开头那句话里就叫“短片”
+const EASY: &str = "短片";
 /// 新建时选的档。大师级就是原来的样子，不另记；入门级带着一句提示词直接开拍
 pub fn graded(d: &mut Doc, level: &str, text: &str) -> Result<(), String> {
     match level {
@@ -125,7 +125,7 @@ pub fn grade(old: &Doc, d: &mut Doc, made: bool) -> Result<(), String> {
         // 升上去以后照新一档的步骤走：还没拍过的，那一镜只是个空架子，拿掉重新排；拍过的留着，把提示词写进去。类型让他自己选
         let (text, tails) = (d.ask.trim().to_string(), d.tails.clone()); if d.timeline.is_empty() && !made && d.shots.iter().all(|s| s.still.is_empty() && !s.edited && !s.locked) { d.shots.clear() } else if let Some(s) = d.shots.first_mut() { if s.action.is_empty() { s.action = text } if s.picks.is_empty() { s.picks = tails } }
         for s in &mut d.scenes { if s.title == "画面" { s.title = if s.place.name.trim().is_empty() { "第 1 场".into() } else { s.place.name.trim().into() } } }
-        if d.video_type == "custom" && d.custom_type == EASY { d.video_type.clear(); d.custom_type.clear() } if ["look", "say", "film"].contains(&d.last_step.as_str()) { d.last_step = "type".into() }
+        if d.video_type == "custom" && [EASY, "短视频" /* 以前叫这个 */].contains(&d.custom_type.as_str()) { d.video_type.clear(); d.custom_type.clear() } if ["look", "say", "film"].contains(&d.last_step.as_str()) { d.last_step = "type".into() }
     }
     plan::easy(d); Ok(())
 }

@@ -1099,7 +1099,7 @@ pub fn shape(d: &Doc) -> &'static str { match d.aspect.as_str() { "9:16" => "竖
 fn mixed(d: &Doc) -> String { if d.medium == "mix" { format!("人物用{}，场景用{}，特效用{}。", or(&d.mix.people, "真人"), or(&d.mix.scene, "手绘"), or(&d.mix.fx, "手绘")) } else { String::new() } }
 fn head(d: &Doc, ms: i64) -> String {
     let (a, mix) = (shape(d), mixed(d));
-    let ty = if d.video_type == "custom" { or(&d.custom_type, "短片") } else { lexicon::name_of("types", &d.video_type) };
+    let ty = if d.level == "entry" { "短片".into() } else if d.video_type == "custom" { or(&d.custom_type, "短片") } else { lexicon::name_of("types", &d.video_type) };
     let parts = [format!("拍一部 {} 秒的{}", sec(ms), or(&ty, "影片")), lexicon::words_of("mediums", &d.medium), lexicon::words_of("styles", &d.style_id), a.into(), if d.one_take { "一镜到底，全程不出现切点" } else { "可切镜" }.into()];
     format!("{}。{mix}", parts.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("，"))
 }
@@ -1333,7 +1333,7 @@ mod tests {
         d.medium = "live".into(); d.style_id = "hollywood".into(); assert!(ids(&d).is_empty(), "{:?}", ids(&d)); d.ask = "  ".into(); assert_eq!(ids(&d), ["need-ask"]); d.ask = "海边日出".into();
         d.style_id = "cel".into(); assert_eq!(ids(&d), ["style-medium"]); d.style_id = "hollywood".into();
         d.tails = vec![lexicon::pick("缓慢推近"), lexicon::pick("逆光")]; assert!(d.tails.iter().all(|t| t.id.starts_with("tail.")), "{:?}", d.tails); let t = entry_text(&d);
-        assert!(t.starts_with("拍一部 30 秒的短视频，真人实拍质感") && t.contains("\n\n海边日出\n\n") && t.ends_with("镜头缓慢向前推近主体，逆光，主体边缘有一圈亮边。"), "{t}");
+        assert!(t.starts_with("拍一部 30 秒的短片，真人实拍质感") && t.contains("\n\n海边日出\n\n") && t.ends_with("镜头缓慢向前推近主体，逆光，主体边缘有一圈亮边。"), "{t}"); { let mut o = d.clone(); o.custom_type = "短视频".into(); assert!(entry_text(&o).starts_with("拍一部 30 秒的短片，")); }
         d.duration_ms = 60_000; easy(&mut d); let i = check(&d); assert_eq!((i.len(), i[0].id.as_str(), i[0].level, i[0].step, i[0].options[0].patch.clone(), i[0].options[1].patch.clone()), (1, "level-long", "block", "say", json!({"duration_ms": 45_000}), json!({"level": "plus"})));
         // 精品级不拍短剧和动作短片，要升上去；别的类型不拦
         let mut p = Doc::blank(); p.level = "plus".into(); p.video_type = "action".into(); assert!(check(&p).iter().any(|i| i.id == "level-type" && i.level == "block" && i.options[0].patch == json!({"level": "master"}))); p.video_type = "film".into(); assert!(!check(&p).iter().any(|i| i.id == "level-type")); p.level.clear(); p.video_type = "action".into(); assert!(!check(&p).iter().any(|i| i.id == "level-type"));
