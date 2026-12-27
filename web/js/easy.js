@@ -1,5 +1,5 @@
 // 入门级：两步出片。第一步定画面（质感、视频风格、人物图、场景图），第二步写提示词、选拍法、定时长和模型，点“生成视频”确认点数就开拍；拍好了在“成片”里看、下载、再来一次
-import { G, h, api, get, post, take, save, flush, render, toast, modal, confirm, btn, badge, banner, hollow, link, check, chips, chip, card, kv, img, src, thumb, sec, nid, uuid, find, catName, pickImage, upload, act, icon, mic, amend, outdated, MAX, syncMax, tierName } from './core.js'
+import { G, h, api, get, post, take, save, flush, render, toast, modal, confirm, btn, badge, banner, hollow, link, check, chips, chip, card, kv, img, src, thumb, sec, nid, uuid, find, catName, pickImage, upload, act, icon, mic, amend, outdated, MAX, syncMax, tierName, requote } from './core.js'
 import { issues } from './create.js'
 import { began, askNotice, leftOut, mins, noteOf, instead, allShut } from './kit.js'
 import { monitor, backing, tryOn, shelf } from './deck.js'
@@ -23,7 +23,7 @@ async function shoot(ex) {
   while (q && G.p?.id === p.id) {
     const { id } = q, rid = uuid(), refs = [...new Map(q.segments.flatMap((s) => s.refs || []).map((x) => [x[0], x[1]]))]
     r = await modal('这张票，确认就开拍', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), note && banner(note, true), tix(p.doc.title ? `《${p.doc.title}》` : '这一条', q.points, '', rest(q.balance, q.points), [`${sec(q.ms)}″`, q.aspect, tierName(q.tier)]), h('div', { class: 'kvs' }, kvi('lens', 'blue', '模型', q.model), refs.length > 0 && kvi('image', 'rose', '参考图', h('span', { class: 'pile' }, refs.map(([a, w]) => h('span', { title: w }, small2(a))))), q.usual_ms > 0 && kvi('hourglass', 'teal', '平常要等', mins(q.usual_ms)), G.me.admin && kvi('coins', 'orange', '中转站另收', (q.provider || '').replace(/^中转站\s*/, ''))), leftOut(q), h('details', { style: 'margin-top:16px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), q.segments.map((s) => h('div', { class: 'pre small', style: 'margin-top:10px' }, s.prompt))), h('p', { class: 'dim small' }, '没有拍成会退回点数。', G.me.admin && '中转站已经扣的积分以它的账单为准。')), [['取消', null], [`确认生成（${q.points} 点）`, () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch((e) => (e.code === 'same' ? e : outdated(e))), 'p']])
-    if (!r?.outdated) break; q = await price()
+    if (!r?.outdated) break; q = await requote(price)
   }
   if (!r || r.outdated || G.p?.id !== p.id) return
   G.ui.job = r.id || ''; began(p); toast(r.code === 'same' ? r.message : '已经开始生成，做好会自动显示在这里。'); if (location.hash.endsWith('/film')) render(); else go('film')

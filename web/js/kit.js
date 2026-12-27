@@ -3,7 +3,7 @@ import { shotPick, picOf } from './deck.js'
 import { heap, tix, rest, small2, egs, forks, keepit, ava, hd, GEL } from './art.js'
 import { lensField, lensSome } from './lens.js'
 import { qr } from './qr.js'
-import { G, h, get, post, api, save, flush, render, refresh, toast, modal, confirm, link, ib, act, banner, kv, chips, select, field, img, src, sec, find, uuid, waiting, pull, imageModels, icon, moved, when, nap, outdated, following, drawn, ASK, btn, upload, pickFile, ACCEPT, KEPT, tierName } from './core.js'
+import { G, h, get, post, api, save, flush, render, refresh, toast, modal, confirm, link, ib, act, banner, kv, chips, select, field, img, src, sec, find, uuid, waiting, pull, imageModels, icon, moved, when, nap, outdated, following, drawn, ASK, btn, upload, pickFile, ACCEPT, KEPT, tierName, requote } from './core.js'
 const D = () => G.p.doc
 export const mins = (ms) => (ms < 90000 ? `${Math.max(5, Math.round(ms / 5000) * 5)} 秒` : `${Math.round(ms / 60000)} 分钟`)
 let playing
@@ -81,7 +81,7 @@ export async function drawBatch(title, groups, hint) {
   for (;;) {
     if (!q) return
     const out = q.held || [], rid = uuid(), j = await modal(`确认画这 ${q.count} 张`, (close) => h('div', {}, out.length > 0 && banner(`另外 ${out.length} 张上次说不准扣没扣积分，这次先不画：${some(out.map((x) => x.title))}。${ASK()}。`, true, link('核对过了，一起画', () => close('all'))), tix(`《${p.doc.title}》`, q.points, '', rest(q.balance, q.points, '画'), [`${q.count} 张`, p.doc.aspect]), kv('模型', q.model), G.me.admin && kv('中转站另收', (q.provider || '').replace(/^中转站\s*/, '')), q.usual_ms && kv('平常一批要等', mins(q.usual_ms)), h('p', { class: 'dim small' }, '画好一张换上一张，画的时候可以继续做别的。没画成的会退回点数。')), [['取消', null], ['确认生成', () => post('/jobs', { quote_id: q.id, request_id: rid, confirmed: true }).catch(outdated), 'p']])
-    if (j === 'all' || j?.outdated) { if (G.p?.id !== p.id) return; q = await price(j === 'all'); continue }
+    if (j === 'all' || j?.outdated) { if (G.p?.id !== p.id) return; q = await requote(() => price(j === 'all')); continue }
     if (j) { if (j.skipped) toast(`有 ${j.skipped} 张正在画，或者画面已经换过、确认过了，这次没有重复下单。`); began(p); track(j.id) }
     return
   }

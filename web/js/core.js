@@ -655,6 +655,8 @@ export async function imageModels() {
 }
 /** 报价过期了，或者报价以后情况变了：这一次没有下单。把原因说了，照原来选的重新报价 */
 export const outdated = (e) => { if (!['quote_expired', 'quote_stale'].includes(e.code)) throw e; toast(e.message, true); return { outdated: true } }
+/** 接着重新报价。那个模型就是刚才说的关掉了的，不再说第二遍，从头再挑 */
+export const requote = (f) => f().catch((e) => { if (e.code === 'model_gone') return null; throw e })
 /** 正盯着的出图任务：同一张不会有两处来报 */
 export const following = new Set()
 /** 等一张图画完，返回那一格的结果。为什么还在排队，第一次知道的时候说一声 */
@@ -666,7 +668,7 @@ export async function drawImage(target, note = '', keep = false, yes = '采用�
   await flush(); const p = G.p, models = await imageModels(); if (!models || G.p?.id !== p.id) return null
   const s = { model: models[0].id, note, no_refs: false }, lens = G.lensField(models, s.model, (v) => (s.model = v), { title: '用哪个模型画' }), price = () => post('/quotes', { kind: 'image', project_id: p.id, target, model: s.model, prompt: s.note, keep_layout: keep, no_refs: s.no_refs }).catch(lens.lost(() => get('/image-models')))
   let j = null, now = picNow(p.doc, target), q = await modal(now ? '重画这一张' : '画一张图', h('div', { class: now ? 'shotbox' : 'shotbox one' }, now && h('div', { class: 'see' }, h('div', { class: 'media' }, img(now), h('span', { class: 'tag' }, '现在这张'))), h('div', { class: 'put' }, field(now ? '想改成什么样' : '想要的画面', s.note, (v) => (s.note = v), { area: 1, rows: now ? 3 : 2, ph: '例如：先愣住，再笑' }), h('label', { class: 'f' }, '生图模型'), lens, check('只用文字生成，不发送参考图', false, (v) => (s.no_refs = v)), now && h('p', { class: 'dim small', style: 'margin-top:14px' }, '画好以后先给你看，点了采用才会换掉。'))), [['取消', null], ['查看费用', price, 'p']], !!now)
-  while (q && G.p?.id === p.id) { const { id } = q, rid = uuid(); j = await modal('确认画这一张', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), G.tix(q.title || '一张图', q.points, '', G.rest(q.balance, q.points, '画'), ['1 张', p.doc.aspect]), kv('模型', q.model), q.refs.length > 0 && kv('参考图', G.pile(q.refs)), G.me.admin && kv('中转站另收', (q.provider || '').replace(/^中转站\s*/, '')), h('details', { style: 'margin-top:14px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), h('p', { class: 'dim small pre', style: 'margin-top:10px' }, q.prompt))), [['取消', null], ['确认生成', () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch(outdated), 'p']]); if (!j?.outdated) break; q = await price() }
+  while (q && G.p?.id === p.id) { const { id } = q, rid = uuid(); j = await modal('确认画这一张', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), G.tix(q.title || '一张图', q.points, '', G.rest(q.balance, q.points, '画'), ['1 张', p.doc.aspect]), kv('模型', q.model), q.refs.length > 0 && kv('参考图', G.pile(q.refs)), G.me.admin && kv('中转站另收', (q.provider || '').replace(/^中转站\s*/, '')), h('details', { style: 'margin-top:14px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), h('p', { class: 'dim small pre', style: 'margin-top:10px' }, q.prompt))), [['取消', null], ['确认生成', () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch(outdated), 'p']]); if (!j?.outdated) break; q = await requote(price) }
   if (!j?.id) return null
   toast('已提交，画好后会显示在这里。'); const g = await drawn(j.id)
   if (g.status !== 'done') { toast(`${G.p?.id === p.id ? '' : `《${p.doc.title}》`}${g.error || '没有画成，点数已退回。'}`, true); return null }

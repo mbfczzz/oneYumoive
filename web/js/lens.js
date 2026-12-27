@@ -46,9 +46,9 @@ const layers = (l) => { const m = new Map(); for (const x of l) { const f = famO
 const shelf = (f, ...x) => h('section', { class: 'cabi-s', style: `--c:${GEL[f.c]};--n:${f.l.length}` }, h('h3', {}, h('span', {}, f.name), h('small', {}, `${f.l.length} 个`), x), h('div', { class: 'cabi-r' }, f.show || f.l))
 const match = (m, q) => { const t = `${m.name} ${m.id} ${famOf(m).name} ${facts(m).map((x) => x[1]).join(' ')} ${(m.tiers || []).join(' ')}`.toLowerCase(); return q.toLowerCase().split(/\s+/).every((w) => t.includes(w)) }
 const seek = (l, f) => h('input', { type: 'search', class: 'cabi-q', placeholder: l.some((m) => m.max_ms != null) ? '找模型，比如 2.5、1080p' : '找模型，比如 Pro、低价', 'aria-label': '找模型', autocomplete: 'off', oninput: (e) => f(e.target.value.trim()), onkeydown: (e) => { const c = e.key === 'ArrowDown' && e.target.closest('dialog').querySelector('.cabi [data-m]:not(:disabled)'); if (c) { e.preventDefault(); c.focus() } } })
-/** 方向键在卡片之间走，点不了的跳过：左右是前一个、后一个，上下是隔壁那一排里离得最近的 */
+/** 方向键在卡片之间走，点不了的跳过：左右是前一个、后一个，上下是隔壁那一排里离得最近的。标题上整系列的开关不算，用 Tab 去 */
 const steps = (box) => box.addEventListener('keydown', (e) => {
-  const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], l = [...box.querySelectorAll('[data-m]:not(:disabled)')], i = l.indexOf(e.target); if (!d || i < 0) return; e.preventDefault()
+  const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], l = [...box.querySelectorAll('.lensc[data-m]:not(:disabled),.lensc [data-m]')], i = l.indexOf(e.target); if (!d || i < 0) return; e.preventDefault()
   if (/Left|Right/.test(e.key)) return l[(i + d + l.length) % l.length].focus()
   const at = (x) => { const r = (x.closest('.lensc') || x).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] }, [x0, y0] = at(l[i]), near = l.map((b) => { const [x, y] = at(b); return [Math.round(((y - y0) * d) / 24), Math.abs(x - x0), b] }).filter((n) => n[0] > 0).sort((a, b) => a[0] - b[0] || a[1] - b[1])[0]; near?.[2].focus()
 })
@@ -106,13 +106,13 @@ export function lensSome(l, on, max, ms, ask, f) {
     box.replaceChildren(...mine.map((m) => h('div', { class: 'lensc', 'data-m': m.id }, mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name)), spec(m), h('button', { type: 'button', class: 'off2', 'aria-label': `去掉${m.name}`, title: '去掉', onclick: () => { on = on.filter((x) => x !== m.id); f(on); draw() } }, icon('x', 13)))),
       ...(rest.length ? [h('button', { type: 'button', class: 'lensgo', onclick: act(async () => { const v = await cabinet(`挑几个来比，最多 ${max} 个`, l, { cur: on, max, ms: ms(), ask }); if (v) { on = v; f(on); draw() } }) }, stack(rest), h('span', {}, h('b', {}, mine.length ? '换几个来比' : '挑几个来比'), h('small', {}, `还有 ${rest.length} 个可选`)), icon('right', 16))] : []))
   }
-  box.lost = (again) => async (e) => { if (e.code !== 'model_gone') throw e; const n = await again().catch(() => []); if (n.length) { l = n; on = on.filter((id) => find(l, id)); f(on); draw(); e.message = `${apart(e.who).trimStart()}${e.why}，已经去掉。` } throw e }
+  box.lost = (again) => async (e) => { if (e.code !== 'model_gone') throw e; const n = await again().catch(() => []); if (n.length) { const out = on.filter((id) => !find(n, id)).map((id) => find(l, id)?.name || id); l = n; on = on.filter((id) => find(l, id)); f(on); draw(); e.message = out.length > 1 ? `${out.join('、')} 现在用不了，已经去掉。` : `${apart(e.who).trimStart()}${e.why}，已经去掉。` } throw e }
   draw(); return box
 }
 
 // ---------- 设置里：哪些能用，默认先用哪个 ----------
 /** l 是中转站里这一类的全部；off 是关掉的编号；order 是存着的先后，头一个开着的就是默认先用的。
- *  返回这次改了什么：{ hide: 关掉的, show: 打开的, first: 改成默认的, lead: 默认现在是谁 }，别的管理员同时改的不受影响。没改返回 'same'，取消返回空，没确定就换了页返回 'left' */
+ *  返回这次改了什么：{ hide: 关掉的, show: 打开的, first: 改成默认的 }，别的管理员同时改的不受影响。没改返回 'same'，取消返回空，没确定就换了页返回 'left' */
 export function manage(title, l, off, order) {
   let q = '', chose = ''; const shut = new Set(off), box = h('div', { class: roomy(l) }), live = () => l.filter((m) => !shut.has(m.id)), lead = () => find(live(), chose)?.id || order.find((i) => find(live(), i)) || live()[0]?.id, was = JSON.stringify([[...shut].sort(), lead()]), num = h('p', { class: 'cabi-n' })
   const flip = (ids, on) => { for (const id of ids) on ? shut.delete(id) : shut.add(id) }
@@ -122,7 +122,7 @@ export function manage(title, l, off, order) {
     box.replaceChildren(...(s.length ? layers(s).map((f) => { const ids = f.l.map((m) => m.id), some = ids.some((i) => !shut.has(i)), all = ids.length > 1 && link(some ? '这一系列都关掉' : '这一系列都打开', () => { flip(ids, !some); draw(`*${f.name}`) }); if (all) all.dataset.m = `*${f.name}`; return shelf({ ...f, show: f.l.map(one) }, all) }) : [nothing(q)]))
     num.replaceChildren(!n ? '一个都没开，就没有模型可用了。' : l.length < 2 ? '只有这一个，开着。' : n < l.length ? `${l.length} 个里开着 ${n} 个，默认先用 ${find(l, lea).name}。` : `${n} 个都开着，默认先用 ${find(l, lea).name}。`, n < l.length ? link('全部打开', () => { flip(l.map((m) => m.id), true); draw(true) }) : ''); if (at) (at === true ? box.querySelector('.swb') : box.querySelector(`[data-m="${CSS.escape(at)}"]`))?.focus({ preventScroll: true })
   }
-  draw(); steps(box); const now = () => JSON.stringify([[...shut].sort(), lead()]), out = () => ({ hide: [...shut].filter((i) => !off.includes(i)), show: off.filter((i) => !shut.has(i)), ...(chose && chose === lead() ? { first: chose } : {}), lead: lead() })
+  draw(); steps(box); const now = () => JSON.stringify([[...shut].sort(), lead()]), out = () => ({ hide: [...shut].filter((i) => !off.includes(i)), show: off.filter((i) => !shut.has(i)), ...(chose && chose === lead() ? { first: chose } : {}) })
   return modal(title, h('div', {}, h('div', { class: 'cabi-bar' }, l.length > 6 && seek(l, (v) => { q = v; draw() }), num), box), [['取消', null], ['确定', () => (now() === was ? 'same' : out()), 'p']], true, false, () => now() !== was)
 }
 Object.assign(G, { lensField })

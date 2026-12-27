@@ -561,11 +561,12 @@ async fn show(a: &App) -> Value {
 }
 pub async fn get(u: User, State(a): State<S>) -> R { Ok(Json(if u.admin { show(&a).await } else { json!({"on": on(&a)}) })) }
 /// 改中转站的设置。提到哪一项就只改哪一项，没提的照原来：
-/// url、key、public 是地址、密钥、本站公网地址，提了 url 就向中转站重新取一遍目录；url 空着是断开。
+/// url、key、public 是地址、密钥、本站公网地址，提了 url 就向中转站重新取一遍目录；url 空着是断开。refresh 是地址密钥都不动，只重新取目录。
 /// hide、show 是这次关掉、打开的模型，first 是改成默认先用的，都在存着的上面加减：两个人同时在改，谁也盖不掉谁。
 /// off、videos、images 是整份的“关掉哪些”“谁排前面”。text、tts、voices 是文本、配音、音色；text、tts 写 null 是让本站挑一个，空着是不用
 pub async fn set(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) -> R {
     let part = b["url"].is_null(); let old = conf(&a); let url = if part { s(&old, "url").to_string() } else { root(s(&b, "url")) };
+    if part && !s(&b, "key").is_empty() { return Err(bad("换密钥要连地址一起填。")) }
     // 断开过的，接回来照原来的
     let stored = || { let known = a.kv("relay_models")["list"].as_array().cloned().unwrap_or_default(); let c = opened(&a, &known); if c.is_object() { c } else { a.kv("relay_was") } };
     if url.is_empty() { if part { return Err(bad("还没有接入中转站，先填好地址和密钥。")) } leave(&a, &old); let mut w = stored(); w["key"].take(); a.set_kv("relay_was", &w)?; a.set_kv("relay", &Value::Null)?; a.set_kv("relay_models", &Value::Null)?; sync(&a).await; return Ok(Json(show(&a).await)) }
@@ -573,13 +574,16 @@ pub async fn set(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) -> R
     let public = b["public"].as_str().map(|p| p.trim().trim_end_matches('/').to_string()); if public.as_ref().is_some_and(|p| !p.is_empty() && (!http(p) || local(p))) { return Err(bad("本站公网地址要填外网能打开的网址，本机或内网地址中转站访问不到。")) }
     let same = part || old["url"] == url.as_str() || old["url"] == format!("{url}/managed"); let k = if !part && !s(&b, "key").is_empty() { json!(a.seal(s(&b, "key"))) } else if same { old["key"].clone() } else { Value::Null }; // 换了地址就不沿用旧密钥
     if k.is_null() { return Err(bad("请填写中转站密钥。")) }
-    let mut c = json!({"url": url, "key": k}); let kept = a.kv("relay_models")["list"].as_array().cloned().filter(|l| part && !l.is_empty()); let asked = kept.is_none();
+    let mut c = json!({"url": url, "key": k}); let kept = a.kv("relay_models")["list"].as_array().cloned().filter(|l| part && b["refresh"] != true && !l.is_empty()); let asked = kept.is_none();
     // 只填了域名时，封装层的接口其实在 /managed 下面
     let l = match kept { Some(l) => l, None => match load(&a, &c, 25).await { Ok(l) => l, Err(e) if url.ends_with("/managed") => return Err(err(422, "relay", format!("没有保存：{e}"), json!({}))), Err(e) => { let mut m = c.clone(); m["url"] = json!(format!("{url}/managed")); match load(&a, &m, 25).await { Ok(l) => { c = m; l } Err(x) => return Err(err(422, "relay", format!("没有保存：{}", if x.contains("不认这个密钥") { x } else { e }), json!({}))) } } } };
     // 从这里往下不再等别人：读出存着的、改好、存回去，中间插不进另一个人的改动。换了一家中转站的，那边没有的不算
     let was = stored(); c["public"] = json!(public.unwrap_or_else(|| s(&was, "public").to_string()));
-    let said = |k: &str| b[k].is_array() && same; let mut off = list(if said("off") { &b["off"] } else { &was["off"] }); let (hide, back) = (list(&b["hide"]), list(&b["show"])); off.retain(|i| !back.contains(i)); for i in hide { if !off.contains(&i) { off.push(i) } }
-    let lead = match &b["first"] { Value::String(x) => vec![x.clone()], x => list(x) };
+    let said = |k: &str| b[k].is_array() && same; let mut off = list(if said("off") { &b["off"] } else { &was["off"] }); 
+    // 编号写错的不存；一个都对不上，就说出来
+    let mut wrong = vec![]; let mut real = |k: &str| -> Vec<String> { let v = match &b[k] { Value::String(x) => vec![x.clone()], x => list(x) }; let (yes, no): (Vec<_>, Vec<_>) = v.into_iter().partition(|i| l.iter().any(|m| mid(m) == *i) || off.contains(i)); wrong.extend(no); yes }; let (hide, back, lead) = (real("hide"), real("show"), real("first"));
+    if !wrong.is_empty() && hide.is_empty() && back.is_empty() && lead.is_empty() { return Err(bad(format!("中转站里没有这个模型：{}。", wrong.join("、")))) }
+    off.retain(|i| !back.contains(i)); for i in hide { if !off.contains(&i) { off.push(i) } }
     // 不能从“要用的”里推出哪些该关：升级时还开着的旧设置页，存的就是以前勾的那两个
     for (k, want, n) in LEAD {
         let has = |i: &String| l.iter().any(|m| fits(k, m) && mid(m) == *i); let mut on = list(if said(k) { &b[k] } else { &was[k] }); let up: Vec<String> = lead.iter().filter(|i| has(i)).cloned().collect(); on.retain(|i| !up.contains(i)); on.splice(0..0, up);
@@ -758,6 +762,8 @@ mod tests {
         // 不提地址：只改提到的，不用再问中转站。两个人同时在改，各自只说自己拨了哪几个，谁也盖不掉谁；关掉默认的那个，接着用排第二的
         let tweak = async |b: Value| { let r = set(Admin(User { id: "u".into(), name: "boss".into(), admin: true, points: 0 }), State(a.clone()), Json(b)).await.map_err(|e| e.1["error"].to_string()).unwrap().0; ["videos", "images", "off"].map(|k| list(&r[k]).join(" ")) }; let asked = a.kv("relay_models")["at"].clone();
         assert_eq!(tweak(json!({"hide": ["zz"]})).await, ["happywan kling-4.5 new", "pic pic2", "aa zz"]); assert_eq!(tweak(json!({"hide": ["pic"], "show": ["zz"]})).await, ["zz happywan kling-4.5 new", "pic2", "aa pic"]); assert_eq!(tweak(json!({"show": ["pic"], "first": "kling-4.5"})).await, ["kling-4.5 zz happywan new", "pic pic2", "aa"]); assert_eq!(tweak(json!({"first": ["zz", "pic2"]})).await, ["zz kling-4.5 happywan new", "pic2 pic", "aa"]); assert_eq!(a.kv("relay_models")["at"], asked);
+        // 编号写错的不存；一个都对不上、只给密钥不给地址，都说出来
+        let no = async |b: Value| set(Admin(User { id: "u".into(), name: "boss".into(), admin: true, points: 0 }), State(a.clone()), Json(b)).await.unwrap_err().1["error"].as_str().unwrap().to_string(); assert!(no(json!({"hide": ["nope"]})).await.contains("nope")); assert!(no(json!({"key": "k2"})).await.contains("地址")); assert_eq!(tweak(json!({"hide": ["nope", "new"]})).await[2], "aa new"); assert_eq!(tweak(json!({"show": "new"})).await[2], "aa"); tweak(json!({"refresh": true})).await; assert_ne!(a.kv("relay_models")["at"], asked);
         // 只说谁排前面：改的是先后，不去关别的。升级时还开着的旧设置页，存的就只有以前勾着的那两个
         assert_eq!(put(json!({"videos": ["new"], "images": ["pic2"]})).await, ["new kling-4.5 happywan zz", "pic2 pic", "aa"]);
         // 只改一项，别的都照原来；明说 null 才由本站挑
