@@ -98,10 +98,10 @@ fn ready(a: &App) -> Result<(), String> {
     if !relay::on(a) { return Err("还没有接入中转站。先在上面填好中转站地址和密钥。".into()) }
     if relay::public(a).is_none() { return Err("还没有填“本站公网地址”。中转站要从公网取到原图才能照着做，请先在上面填写。".into()) } Ok(())
 }
-/// 用哪个模型：管理员勾给做片子用的视频模型里，第一个能照着一张图生成的。时长取它能做的最短的（不短于 5 秒：再短动作展不开）。
+/// 用哪个模型：本站开着的视频模型里，第一个能照着一张图生成的。时长取它能做的最短的（不短于 5 秒：再短动作展不开）。
 /// 清晰度默认 720p：铺满整屏当背景也清楚；没有 720p 的用模型自己的默认档。管理员可以改成别的档（低一档便宜，只适合小卡片）
 async fn model(a: &App, tier: Option<&str>) -> Result<(relay::Model, i64, &'static str), String> {
-    ready(a)?; let m = relay::videos(a).await.into_iter().find(|m| m.id != "preview" && m.mode != "text" && (m.has("i2v") || m.has("keyframe"))).ok_or("勾选的视频模型里没有能照着一张图生成的。请在“选用的模型”的“视频”一行里勾一个支持图生视频的。")?;
+    ready(a)?; let m = relay::videos(a).await.into_iter().find(|m| m.id != "preview" && m.mode != "text" && (m.has("i2v") || m.has("keyframe"))).ok_or("开着的视频模型里没有能照着一张图生成的。请在“用哪些模型”的“视频”一行里打开一个支持图生视频的。")?;
     let want = tier.map_or_else(|| state(a)["tier"].as_str().unwrap_or("720p").to_string(), String::from);
     let tier = m.tiers.iter().find(|x| x.eq_ignore_ascii_case(&want)).or(m.tiers.iter().find(|x| x.eq_ignore_ascii_case("720p"))).cloned().unwrap_or(m.tier.clone());
     let m = m.at(&tier); let secs = m.secs.iter().copied().find(|s| *s >= 5).or(m.secs.last().copied()).ok_or("这个模型没有可用的时长。")?;

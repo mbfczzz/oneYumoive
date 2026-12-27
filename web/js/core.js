@@ -56,6 +56,8 @@ export const img = (id, alt = '', cls = '', w = 0) => {
 }
 export const tc = (ms) => `${String(Math.floor(ms / 60000)).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`
 export const sec = (ms) => String(Math.round(ms / 100) / 10)
+/** 清晰度给人看的写法：4k 写成 4K，1080p 照旧 */
+export const tierName = (t) => String(t || '').toUpperCase().replace('P', 'p')
 /** 文件多大 */
 export const bytes = (n) => (n >= 1 << 30 ? `${(n / 2 ** 30).toFixed(1)} GB` : n >= 1 << 20 ? `${(n / 2 ** 20).toFixed(1)} MB` : n ? `${Math.max(1, Math.round(n / 1024))} KB` : '0')
 export const when = (t) => { const m = (Date.now() - t) / 60000; return m < 1 ? '刚刚' : m < 60 ? `${Math.floor(m)} 分钟前` : m < 1440 ? `${Math.floor(m / 60)} 小时前` : new Date(t).toLocaleDateString('zh-CN') }
@@ -520,9 +522,9 @@ addEventListener('keydown', (e) => {
   const d = [...document.querySelectorAll('dialog[open]')].pop(), b = d ? [...d.querySelectorAll('.acts .btn.p')].pop() : [...document.querySelectorAll('footer.bar .btn.p, .hollow>.flex .btn.p')].filter((x) => x.offsetParent).pop()
   if (b && !b.disabled) { e.preventDefault(); b.click() }
 })
-// 单选组用方向键切换
+// 单选组用方向键切换。自己管方向键的（一点就关掉弹窗的那种，方向键只走不选）先拦下来
 addEventListener('keydown', (e) => {
-  const g = e.target.closest?.('[role=radiogroup]'), k = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!g || !k || e.target.getAttribute('role') !== 'radio') return
+  const g = e.target.closest?.('[role=radiogroup]'), k = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!g || !k || e.defaultPrevented || e.target.getAttribute('role') !== 'radio') return
   const l = [...g.querySelectorAll('[role=radio]:not(:disabled)')], n = l[(l.indexOf(e.target) + k + l.length) % l.length]; if (n) { e.preventDefault(); n.focus(); n.click() }
 })
 /** “添加一句”“加一场”这类一点就多出一条的：手快连点了两下，只算一下 */
@@ -649,7 +651,7 @@ export const uuid = () => crypto.randomUUID ? crypto.randomUUID() : [...crypto.g
 /** 能用的生图模型；一个都没有时说明怎么办，返回空 */
 export async function imageModels() {
   let models = []; try { models = await get('/image-models') } catch (e) { toast(e.message, true) }
-  if (models.length) return models; { await modal('还没有可用的生图模型', h('div', {}, h('p', {}, '可以先上传图片，或只用文字分镜。'), G.me.admin ? h('p', { class: 'dim' }, '在 ', h('a', { href: '#/settings' }, '设置'), ' 里接入中转站并选用生图模型。') : h('p', { class: 'dim' }, '请联系管理员接入。'))); return null }
+  if (models.length) return models; { await modal('还没有可用的生图模型', h('div', {}, h('p', {}, '可以先上传图片，或只用文字分镜。'), G.me.admin ? h('p', { class: 'dim' }, '在 ', h('a', { href: '#/settings' }, '设置'), ' 里接入中转站，打开生图模型。') : h('p', { class: 'dim' }, '请联系管理员接入。'))); return null }
 }
 /** 报价过期了，或者报价以后情况变了：这一次没有下单。把原因说了，照原来选的重新报价 */
 export const outdated = (e) => { if (!['quote_expired', 'quote_stale'].includes(e.code)) throw e; toast(e.message, true); return { outdated: true } }
@@ -663,7 +665,7 @@ const picNow = (d, t) => (t.type === 'still' ? find(d.shots, t.shot_id)?.still :
 export async function drawImage(target, note = '', keep = false, yes = '采用这一张', wanted = () => true) {
   await flush(); const p = G.p, models = await imageModels(); if (!models || G.p?.id !== p.id) return null
   const s = { model: models[0].id, note, no_refs: false }, price = () => post('/quotes', { kind: 'image', project_id: p.id, target, model: s.model, prompt: s.note, keep_layout: keep, no_refs: s.no_refs })
-  let j = null, now = picNow(p.doc, target), q = await modal(now ? '重画这一张' : '画一张图', h('div', { class: now ? 'shotbox' : 'shotbox one' }, now && h('div', { class: 'see' }, h('div', { class: 'media' }, img(now), h('span', { class: 'tag' }, '现在这张'))), h('div', { class: 'put' }, field(now ? '想改成什么样' : '想要的画面', s.note, (v) => (s.note = v), { area: 1, rows: now ? 3 : 2, ph: '例如：先愣住，再笑' }), h('label', { class: 'f' }, '生图模型'), select(models.map((m) => [m.id, m.name]), s.model, (v) => (s.model = v)), check('只用文字生成，不发送参考图', false, (v) => (s.no_refs = v)), now && h('p', { class: 'dim small', style: 'margin-top:14px' }, '画好以后先给你看，点了采用才会换掉。'))), [['取消', null], ['查看费用', price, 'p']], !!now)
+  let j = null, now = picNow(p.doc, target), q = await modal(now ? '重画这一张' : '画一张图', h('div', { class: now ? 'shotbox' : 'shotbox one' }, now && h('div', { class: 'see' }, h('div', { class: 'media' }, img(now), h('span', { class: 'tag' }, '现在这张'))), h('div', { class: 'put' }, field(now ? '想改成什么样' : '想要的画面', s.note, (v) => (s.note = v), { area: 1, rows: now ? 3 : 2, ph: '例如：先愣住，再笑' }), h('label', { class: 'f' }, '生图模型'), G.lensField(models, s.model, (v) => (s.model = v), { title: '用哪个模型画' }), check('只用文字生成，不发送参考图', false, (v) => (s.no_refs = v)), now && h('p', { class: 'dim small', style: 'margin-top:14px' }, '画好以后先给你看，点了采用才会换掉。'))), [['取消', null], ['查看费用', price, 'p']], !!now)
   while (q && G.p?.id === p.id) { const { id } = q, rid = uuid(); j = await modal('确认画这一张', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), G.tix(q.title || '一张图', q.points, '', G.rest(q.balance, q.points, '画'), ['1 张', p.doc.aspect]), kv('模型', q.model), q.refs.length > 0 && kv('参考图', G.pile(q.refs)), G.me.admin && kv('中转站另收', (q.provider || '').replace(/^中转站\s*/, '')), h('details', { style: 'margin-top:14px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), h('p', { class: 'dim small pre', style: 'margin-top:10px' }, q.prompt))), [['取消', null], ['确认生成', () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch(outdated), 'p']]); if (!j?.outdated) break; q = await price() }
   if (!j?.id) return null
   toast('已提交，画好后会显示在这里。'); const g = await drawn(j.id)

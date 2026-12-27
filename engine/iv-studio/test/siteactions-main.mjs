@@ -44,6 +44,24 @@ await ok('every action is described, named once, and named in Chinese for the pe
   for (const x of allActions()) assert.ok(/^[a-z_0-9]+$/.test(x.id) && /[\u4e00-\u9fff]/.test(x.label) && x.does && typeof x.run === 'function' && !(x.asks && x.reads), x.id)
   for (const k of Object.keys(AREAS)) assert.ok(listArea(k).length < 15500, `${k}: ${listArea(k).length}`)
 })
+await ok('which models people can use: hide one, bring one back, choose the default; the rest stays as it was', async () => {
+  const relay = { on: true, url: 'https://r', has_key: true, public: 'https://me', videos: ['v1', 'v2', 'v3'], images: ['p1'], order: { videos: ['v1', 'v5', 'v2', 'v3'], images: [] }, off: ['v4', 'p2'], text: 't1', tts: '', voices: [], models: [...['v1', 'v2', 'v3', 'v4', 'v5'].map((id) => ({ id, name: id.toUpperCase(), kind: 'video', cost: '5 秒 8 积分' })), { id: 'p1', name: 'P1', kind: 'image' }, { id: 'p2', name: 'P2', kind: 'image' }, { id: 't1', name: 'T1', kind: 'text' }] }
+  const pick = async (args) => { const s = site(); s.api = async (m, p, b) => (s.log.push([m, p, b]), relay); await actionOf('pick_models').run(args, s); return { ...s.log.find(([m]) => m === 'PUT')[2], card: s.log.find(([m]) => m === 'OK')[2] } }
+  // v5 is in maintenance: not among those in use, but it keeps its place. The key, the address, text, speech and voices are not sent, so they stay
+  const same = { videos: ['v1', 'v5', 'v2', 'v3'], images: ['p1'], off: ['v4', 'p2'], url: 'https://r', key: undefined, public: undefined, text: undefined, tts: undefined, voices: undefined }
+  const put = async (args, want) => { const b = await pick(args); for (const [k, v] of Object.entries({ ...same, ...want })) assert.deepEqual(b[k], v, `${JSON.stringify(args)} ${k}`) }
+  await put({ hide: ['v2'] }, { videos: ['v1', 'v5', 'v3'], off: ['v4', 'p2', 'v2'] })
+  await put({ show: 'v4' }, { videos: ['v1', 'v5', 'v2', 'v3', 'v4'], off: ['p2'] })
+  await put({ first: 'v3' }, { videos: ['v3', 'v1', 'v5', 'v2'] })
+  await put({ hide: ['v1'], first: 'v3', show: ['p2'] }, { videos: ['v3', 'v5', 'v2'], images: ['p1', 'p2'], off: ['v4', 'v1'] })
+  await put({ video: ['v4', 'v1'] }, { videos: ['v4', 'v1'], off: ['p2', 'v2', 'v3', 'v5'] })
+  // a hidden one made the default is brought back, and the card says so
+  await put({ first: 'v4' }, { videos: ['v4', 'v1', 'v5', 'v2', 'v3'], off: ['p2'], card: { 重新打开: 'V4', 默认先用: 'V4' } })
+  await put({ text: '', voices: ['阿沉'] }, { videos: undefined, images: undefined, off: undefined, text: '', voices: ['阿沉'] })
+  for (const x of [{ first: 'v1', hide: ['v1'] }, { first: 'v3', video: ['v1'] }]) await assert.rejects(pick(x), /Which is it/)
+  await assert.rejects(pick({ hide: ['t1'] }), /Not a video or picture model/)
+  await assert.rejects(pick({}), /Say what to change/)
+})
 await ok('what asks first really does: refused, nothing was changed; allowed, it is done once', async () => {
   for (const x of main.filter((y) => y.asks)) {
     assert.ok(ARGS[x.id], `arguments for ${x.id}`)
@@ -54,6 +72,14 @@ await ok('what asks first really does: refused, nothing was changed; allowed, it
     const v = await doAction(x.id, ARGS[x.id], yes)
     assert.ok(changes(yes.log).length + yes.log.filter((l) => l[0] === 'SHOW').length >= 1, `${x.id} did it`)
     assert.ok(!JSON.stringify(v).includes('secret-word'), `${x.id} keeps what was typed to itself`)
+  }
+})
+await ok('the card says what the relay takes to administrators only: a member’s quote comes without it', async () => {
+  for (const [provider, want] of [['中转站 3 积分', '消耗 7 点（还有 100 点），中转站 3 积分。没做成的会退回点数。'], [null, '消耗 7 点（还有 100 点）。没做成的会退回点数。']]) {
+    const c = site(); const api = c.api
+    c.api = async (m, p, b) => { const r = await api(m, p, b); return p === '/quotes' ? { ...r, provider } : r }
+    await doAction('make_movie_video', ARGS.make_movie_video, c)
+    assert.ok(c.log.find(([m]) => m === 'OK')[1].endsWith(want), c.log.find(([m]) => m === 'OK')[1])
   }
 })
 await ok('the ones that only look change nothing', async () => {
@@ -78,7 +104,7 @@ await ok('picking one kind of model keeps the others', async () => {
   const c = site()
   await doAction('pick_models', { video: ['v2'] }, c)
   const put = c.log.find((l) => l[0] === 'PUT')[2]
-  assert.deepEqual([put.videos, put.text, put.key], [['v2'], 't1', ''])
+  assert.deepEqual([put.videos, put.off, put.text, put.key], [['v2'], ['v1'], undefined, undefined])
   await assert.rejects(doAction('pick_models', { text: 'v1' }, site()), /Not a text model/)
 })
 await ok('a film is changed by path: set, add, remove; ids, its own bookkeeping and what is not there are refused', () => {

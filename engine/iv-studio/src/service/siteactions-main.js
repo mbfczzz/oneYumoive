@@ -153,11 +153,11 @@ const backoffice = {
 }
 
 // ---------- settings ----------
-const relayView = (r) => ({ on: r.on, address: r.url, keySaved: r.has_key, publicAddress: r.public, balance: r.balance, picked: { video: r.videos, picture: r.images, text: r.text, speech: r.tts, voices: r.voices }, available: (r.models || []).map((m) => ({ id: m.id, name: m.name, kind: m.kind, ...(m.note ? { note: m.note } : {}) })), studioUses: r.studio })
+const relayView = (r) => ({ on: r.on, address: r.url, keySaved: r.has_key, publicAddress: r.public, balance: r.balance, picked: { video: r.videos, picture: r.images, text: r.text, speech: r.tts, voices: r.voices }, hidden: r.off || [], available: (r.models || []).map((m) => ({ id: m.id, name: m.name, kind: m.kind, ...(m.note ? { note: m.note } : {}), ...(m.cost ? { price: m.cost } : {}), ...(m.gap ? { missing: m.gap } : {}) })), studioUses: r.studio })
 const settings = {
   about: 'the site’s settings page: the relay (中转站), which models are used, the live pictures (活的画面)',
   actions: [
-    { id: 'get_relay', label: '看了中转站设置', does: 'The relay: connected or not, balance, the models picked and those available.', args: {}, reads: true, run: async (_a, c) => relayView(await c.api('GET', '/relay')) },
+    { id: 'get_relay', label: '看了中转站设置', does: 'The relay: connected or not, balance, the models it has with their prices, those in use (the first is the default) and those hidden.', args: {}, reads: true, run: async (_a, c) => relayView(await c.api('GET', '/relay')) },
     {
       id: 'connect_relay', label: '接入中转站', does: 'Connect the relay, or change its address or key. They type the key on the card.', args: { 'address?': 'https://… (the saved one, when left out)', 'publicAddress?': 'the site’s own public https address, needed for reference pictures' }, asks: 'account',
       run: async (a, c) => {
@@ -165,29 +165,49 @@ const settings = {
         const url = a.address || r.url || r.home
         const same = r.has_key && (url === r.url || `${url}/managed` === r.url)
         const v = await c.secret(`把本站接到中转站 ${url}。视频、图片、配音和文本都会走这里，按它的价格扣费。`, [{ name: 'key', label: same ? '密钥（已保存，不换就留空）' : '密钥', optional: same }], { 中转站地址: url, ...(a.publicAddress ? { 本站公网地址: a.publicAddress } : {}) })
-        return relayView(await c.api('PUT', '/relay', { url, key: v.key || '', public: a.publicAddress ?? r.public ?? '', ...(same ? { videos: r.videos, images: r.images, text: r.text || '', tts: r.tts || '' } : {}), voices: r.voices || [] }))
+        // what is left out stays as it is: the models hidden, the defaults, the voices
+        return relayView(await c.api('PUT', '/relay', { url, key: v.key || '', ...(a.publicAddress !== undefined ? { public: a.publicAddress } : {}) }))
       }
     },
     {
-      id: 'pick_models', label: '更换选用的模型', does: 'Which of the relay’s models the site uses. Only what you name changes; ids come from get_relay (available). An empty text for text or speech means none.', args: { 'video?': 'list of ids, in order of preference', 'picture?': 'list of ids', 'text?': 'one id', 'speech?': 'one id', 'voices?': 'list of extra voice names' }, asks: 'change',
+      id: 'pick_models', label: '改了能用哪些模型', does: 'Which of the relay’s models people can use. All its video and picture models are, new ones too, unless hidden here. Only what you name changes; ids come from get_relay. For one text and one speech model: an empty text means none.', args: { 'hide?': 'ids of video or picture models nobody can pick any more', 'show?': 'ids to bring back', 'video?': 'only these stay, the default first', 'picture?': 'only these stay, the default first', 'first?': 'one id: the default of its kind; a hidden one comes back', 'text?': 'one id', 'speech?': 'one id', 'voices?': 'list of extra voice names' }, asks: 'change',
       run: async (a, c) => {
         const r = await c.api('GET', '/relay')
         if (!r.on) throw new Error('No relay is connected yet: connect_relay first.')
         const kinds = { video: 'video', picture: 'image', text: 'text', speech: 'audio' }
         const name = (id) => r.models.find((m) => m.id === id)?.name || id
         const show = {}
+        // hide, show and first are about films and pictures only; an id of another kind is a mistake
+        const both = r.models.filter((m) => m.kind === 'video' || m.kind === 'image')
+        const some = (v) => { const ids = v === undefined ? [] : [].concat(v).filter(Boolean); const bad = ids.filter((id) => !both.some((m) => m.id === id)); if (bad.length) throw new Error(`Not a video or picture model on this relay: ${bad.join(', ')}. There are: ${both.map((m) => m.id).join(', ')}.`); return ids }
+        const hide = some(a.hide)
+        const back = some(a.show)
+        const first = some(a.first)
+        const list = (v) => [].concat(v).filter(Boolean)
+        const clash = first.filter((id) => hide.includes(id) || [[a.video, 'video'], [a.picture, 'image']].some(([v, kind]) => v !== undefined && !list(v).includes(id) && both.find((m) => m.id === id).kind === kind))
+        if (clash.length) throw new Error(`First, but hidden or not among those that stay: ${clash.join(', ')}. Which is it?`)
+        back.push(...first.filter((id) => (r.off || []).includes(id) && !back.includes(id)))
+        if (hide.length) show['不再给大家用'] = hide.map(name).join('、')
+        if (back.length) show['重新打开'] = back.map(name).join('、')
+        if (first.length) show['默认先用'] = first.map(name).join('、')
         for (const [k, kind] of Object.entries(kinds)) {
           if (a[k] === undefined) continue
           const ids = Array.isArray(a[k]) ? a[k] : a[k] ? [a[k]] : []
           const bad = ids.filter((id) => !r.models.some((m) => m.id === id && m.kind === kind))
           if (bad.length) throw new Error(`Not a ${k} model on this relay: ${bad.join(', ')}. There are: ${r.models.filter((m) => m.kind === kind).map((m) => m.id).join(', ')}.`)
-          show[{ video: '视频', picture: '生图', text: '文本', speech: '配音' }[k]] = ids.map(name).join('、') || '不用'
+          show[{ video: '视频只留', picture: '生图只留', text: '文本', speech: '配音' }[k]] = ids.map(name).join('、') || '不用'
         }
         if (a.voices !== undefined) show['另外的音色'] = [].concat(a.voices).join('、') || '无'
-        if (!Object.keys(show).length) throw new Error('Say what to change: video, picture, text, speech or voices.')
-        const list = (v, old) => (v === undefined ? old || [] : [].concat(v).filter(Boolean))
-        await c.ok('更换本站选用的模型，之后生成都用新选的，价格以中转站为准。', show)
-        return relayView(await c.api('PUT', '/relay', { url: r.url, key: '', public: r.public || '', videos: list(a.video, r.videos), images: list(a.picture, r.images), text: String(a.text ?? r.text ?? ''), tts: String(a.speech ?? r.tts ?? ''), voices: list(a.voices, r.voices) }))
+        if (!Object.keys(show).length) throw new Error('Say what to change: hide, show, first, video, picture, text, speech or voices.')
+        const off = new Set(r.off || [])
+        for (const [v, kind] of [[a.video, 'video'], [a.picture, 'image']]) if (v !== undefined) for (const m of r.models.filter((x) => x.kind === kind)) list(v).includes(m.id) ? off.delete(m.id) : off.add(m.id)
+        for (const id of back) off.delete(id)
+        for (const id of hide) off.add(id)
+        // the order they were put in, those we can't see now (in maintenance) too; then those coming back
+        const order = (v, k, kind) => { const of = (ids) => ids.filter((id) => both.some((m) => m.id === id && m.kind === kind)); return [...new Set([...of(first), ...(v === undefined ? (r.order?.[k]?.length ? r.order[k] : r[k] || []) : list(v)), ...of(back)])].filter((id) => !off.has(id)) }
+        await c.ok('改本站能用哪些模型，之后拍片、画图就按这个来，价格以中转站为准。', show)
+        const films = [a.hide, a.show, a.first, a.video, a.picture].some((x) => x !== undefined)
+        return relayView(await c.api('PUT', '/relay', { url: r.url, ...(films ? { videos: order(a.video, 'videos', 'video'), images: order(a.picture, 'images', 'image'), off: [...off] } : {}), ...(a.text !== undefined ? { text: String([].concat(a.text)[0] || '') } : {}), ...(a.speech !== undefined ? { tts: String([].concat(a.speech)[0] || '') } : {}), ...(a.voices !== undefined ? { voices: list(a.voices) } : {}) }))
       }
     },
     { id: 'set_entry_pictures', label: '改了入门级能放几张参考图', does: 'How many reference pictures an entry film (入门级) may have, for the whole site: characters 1-9, scenes 1-5. Only what you name changes; films that already have more keep them.', args: { 'characters?': '1 to 9', 'scenes?': '1 to 5' }, asks: 'change', run: async (a, c) => { const b = {}; if (a.characters !== undefined) b.faces = Number(a.characters); if (a.scenes !== undefined) b.places = Number(a.scenes); if (!Object.keys(b).length) throw new Error('Say how many characters or scenes.'); await c.ok('改入门级能放几张参考图，对整个网站生效。', { ...(b.faces ? { 人物图: `最多 ${b.faces} 张` } : {}), ...(b.places ? { 场景图: `最多 ${b.places} 张` } : {}) }); return c.api('PUT', '/easy', b) } },
@@ -481,7 +501,9 @@ async function order(c, body, words, again = false) {
   told += quotes.filter((x) => x.unsure).map((x) => `上一次：${x.unsure}${checked(c)}`).join('')
   if (quotes.some((x) => x.segments && !x.segments.length)) throw new Error('There is nothing to make with that, so nothing was ordered. Check the shot or the part.')
   const sum = quotes.reduce((n, x) => n + x.points, 0)
-  await c.ok(`${told}${words(quotes)}消耗 ${num(sum)} 点（还有 ${num(quotes[0].balance)} 点），${[...new Set(quotes.map((x) => x.provider))].join('；')}。没做成的会退回点数。`, { 模型: [...new Set(quotes.map((x) => `${x.model}${x.tier ? ` ${x.tier}` : ''}`))].join('、') })
+  // what the relay takes: administrators only, members' quotes come without it
+  const also = [...new Set(quotes.map((x) => x.provider).filter(Boolean))].join('；')
+  await c.ok(`${told}${words(quotes)}消耗 ${num(sum)} 点（还有 ${num(quotes[0].balance)} 点）${also ? `，${also}` : ''}。没做成的会退回点数。`, { 模型: [...new Set(quotes.map((x) => `${x.model}${x.tier ? ` ${x.tier}` : ''}`))].join('、') })
   const jobs = []
   let skipped = 0
   for (const x of quotes) {
@@ -526,7 +548,7 @@ const movies = {
       member: { args: { ...M, file: 'the file’s name as the message gives it', kind: 'image | audio | clip' } }
     },
     { id: 'delete_movie_file', label: '删除影片素材', does: 'Delete a picture, sound or clip for good; wherever it is used it is taken out.', args: { asset: 'asset id' }, asks: 'delete', run: async (a, c) => { const u = await c.api('DELETE', `/assets/${q(a.asset)}`); await c.ok(`删除这个素材，不能恢复。${u.used.length ? `用到它的地方会空出来：${u.used.map((x) => `《${x.title}》${x.where.join('、')}`).join('；')}。` : '没有地方在用它。'}`); return c.api('DELETE', `/assets/${q(a.asset)}?confirm`) } },
-    { id: 'list_movie_models', label: '看了能用的模型', does: 'The video models for a film, which fit it and their price; and the picture models and voices.', args: M, reads: true, run: async (a, c) => { const [v, i, s] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/models`), c.api('GET', '/image-models'), c.api('GET', '/voices')]); return { video: v.models.map((m) => ({ id: m.id, name: m.name, usable: m.usable, limit: m.limit || undefined, tiers: m.tiers, pointsPerSecond: m.points_per_second, recommended: m.recommended })), why: v.reason, picture: i, voices: s.voices.map((x) => x.id), speechReady: s.ready } } },
+    { id: 'list_movie_models', label: '看了能用的模型', does: 'The video models for a film: which fit it, how long and how sharp each can go, how many pictures it takes, and for administrators what the relay charges for this film; and the picture models and voices.', args: M, reads: true, run: async (a, c) => { const [v, i, s] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/models`), c.api('GET', '/image-models'), c.api('GET', '/voices')]); return { video: v.models.map((m) => ({ id: m.id, name: m.name, usable: m.usable, limit: m.limit || undefined, tiers: m.tiers, ...(m.mode === 'stills' ? { free: 'the pictures as a slideshow' } : { seconds: `${m.min_ms / 1000}-${m.max_ms / 1000}`, pictures: m.refs }), pointsPerSecond: m.points_per_second, relayCredits: m.cost?.all ?? undefined, recommended: m.recommended || undefined })), why: v.reason, picture: i, voices: s.voices.map((x) => x.id), speechReady: s.ready } } },
     {
       id: 'draw_movie_pictures', label: '画影片的图', does: 'Draw pictures for a film. targets: list of { type: still, shot_id } | { type: look, actor_id } | { type: scene, scene_id, part? } | { type: style, style_id }; or all true for every shot without a picture. What is drawn for a shot is put there by itself.', args: { ...M, 'targets?': 'list', 'all?': 'true', 'wish?': 'what every picture should mind', 'model?': 'picture model id', 'words_only?': 'true to send no reference pictures', 'again?': 'true: they checked the relay, draw the doubtful ones too' }, asks: 'paid',
       run: async (a, c) => {

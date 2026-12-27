@@ -54,7 +54,7 @@ async fn main() -> Result<()> {
     for f in Web::iter().filter(|f| f.starts_with("img/hd/")) { std::fs::write(a.dir.join("lib").join(&f[7..]), Web::get(&f).unwrap().data)?; }
     // 先占住端口再干活：同一份数据不小心又开了一个服务时，后开的这个马上退出，不会去动前一个正在做的单子
     let l = tokio::net::TcpListener::bind(&addr).await.with_context(|| format!("端口 {addr} 打不开，可能已被占用"))?;
-    { let a = a.clone(); let s = a.secret.iter().map(|b| format!("{b:02x}")).collect::<String>(); tokio::spawn(async move { a.engine.supervise(app::hash(&format!("engine-{s}"))).await }); } relay::resume(&a); tokio::spawn(jobs::worker(a.clone())); tokio::spawn(live::worker(a.clone())); tokio::spawn(admin::worker(a.clone()));
+    { let a = a.clone(); let s = a.secret.iter().map(|b| format!("{b:02x}")).collect::<String>(); tokio::spawn(async move { a.engine.supervise(app::hash(&format!("engine-{s}"))).await }); } relay::stale(&a); relay::resume(&a); tokio::spawn(jobs::worker(a.clone())); tokio::spawn(live::worker(a.clone())); tokio::spawn(admin::worker(a.clone()));
     // 工作室的云端生成经这个只听本机的入口转到中转站；工作室每次重启后重新写一遍设置
     if !a.engine.off { let l = tokio::net::TcpListener::bind(("127.0.0.1", a.engine.bridge)).await?; tokio::spawn(axum::serve(l, bridge::router(a.clone())).into_future()); let a = a.clone(); tokio::spawn(async move { let mut was = false; loop { let up = a.engine.up.load(std::sync::atomic::Ordering::Relaxed); if up && !was { relay::sync(&a).await } was = up; tokio::time::sleep(std::time::Duration::from_secs(2)).await } }); }
     if a.db().query_row("SELECT count(*) FROM users", [], |r| r.get::<_, i64>(0))? == 0 { tracing::info!("首次使用：打开网页，用初始化码 {} 建管理员", a.setup_code) }

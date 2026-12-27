@@ -2,6 +2,7 @@
 import { G, h, api, get, post, toast, modal, confirm, btn, link, badge, kv, chips, select, check, field, act, loading, icon, bytes } from './core.js'
 import { copy as toClip } from './create.js'
 import { GEL, topper, stat, ava, ktag, coin, hd, prop, kvi } from './art.js'
+import { mlogo } from './lens.js'
 /** 每一页：名字、颜色、图标、页头上的实物 */
 const NAV = [['overview', '概览', 'blue', 'chart', 'sheet'], ['users', '用户', 'red', 'users', 'rack'], ['records', '生成记录', 'teal', 'film', 'cabinet'], ['models', '模型', 'violet', 'lens', 'camera'], ['points', '点数流水', 'amber', 'coins', 'tokens'], ['logs', '日志', 'sand', 'page', 'paste'], ['lexicon', '词库', 'orange', 'marks', 'marks']]
 /** 后台一页的页头 */
@@ -184,14 +185,14 @@ async function detail(id, done) {
 
 // ---------- 按模型统计 ----------
 /** 一个模型一行：成功、失败、进行中的比例，次数和点数。点一行看它的生成记录 */
-const uses = (l, f, who) => h('div', { class: 'uses' }, l.map((m) => { const w = (n) => `width:${(n / m.calls) * 100}%`; return h('button', { type: 'button', onclick: () => go('records', { ...f, model: m.id }) }, h('span', { class: 'use-n' }, h('i', { class: 'lensball g-multi', 'aria-hidden': 'true' }), h('b', {}, m.name), h('small', {}, m.kinds.join('、'))),
+const uses = (l, f, who) => h('div', { class: 'uses' }, l.map((m) => { const w = (n) => `width:${(n / m.calls) * 100}%`; return h('button', { type: 'button', onclick: () => go('records', { ...f, model: m.id }) }, h('span', { class: 'use-n' }, mlogo(m), h('b', {}, m.name), h('small', {}, m.kinds.join('、'))),
   h('span', { class: 'use-b', role: 'img', 'aria-label': `成功 ${m.done}，失败 ${m.failed}，进行中 ${m.running}` }, h('i', { style: w(m.done) }), h('i', { class: 'x', style: w(m.failed) }), h('i', { class: 'r', style: w(m.running) })),
   h('span', { class: 'use-s' }, [`成功 ${num(m.done)}`, `失败 ${num(m.failed)}`, m.running && `进行中 ${num(m.running)}`, m.ms && `平均等 ${Math.max(1, Math.round(m.ms / 1000))} 秒`, who && m.users && `${num(m.users)} 人用过`, `最近 ${clock(m.last)}`].filter(Boolean).map((t) => h('span', {}, t))),
   h('span', { class: 'use-f' }, h('b', {}, `${num(m.calls)} 次`), h('small', {}, `${num(m.points)} 点`))) }))
 async function models(ok) {
   const f = mind('models'), l = await get(`/admin/models?${query({ days: f.days, user: f.user })}`), us = await people('models'); if (!ok()) return
   const sum = (k) => l.reduce((a, m) => a + m[k], 0), end = sum('done') + sum('failed'), set = (k) => (v) => { mind('models', { ...f, [k]: v }); M.again() }
-  return [cover('models', badge(`用过 ${num(l.length)} 个`), h('a', { class: 'btn s', href: '#/settings' }, '选用模型')), h('div', { class: 'sift' }, select(us, f.user || '', set('user'), '', '用户'), select(RANGE, f.days || '', set('days'), '', '时间')),
+  return [cover('models', badge(`用过 ${num(l.length)} 个`), h('a', { class: 'btn s', href: '#/settings' }, '用哪些模型')), h('div', { class: 'sift' }, select(us, f.user || '', set('user'), '', '用户'), select(RANGE, f.days || '', set('days'), '', '时间')),
     l.length ? [h('div', { class: 'stats3' }, stat('lens', 'violet', '用过的模型', num(l.length), '点一个看它的记录'), stat('film', 'blue', '生成', num(sum('calls')), sum('running') ? `${num(sum('running'))} 条正在进行` : '现在没有在生成的'), stat('check', 'green', '成功率', end ? `${Math.round((sum('done') / end) * 1000) / 10}%` : '还没有', `失败 ${num(sum('failed'))} 条`, null, end ? sum('done') / end : 0), stat('coins', 'amber', '用掉的点数', num(sum('points')), '已扣除退回的')), h('section', { class: 'card' }, uses(l, { user: f.user || '', days: f.days || '' }, !f.user))]
       : h('div', { class: 'none' }, h('p', {}, f.user || f.days ? '这个范围里还没有用过模型。' : '还没有人用过模型。生成图片、视频或声音后，会按模型统计在这里。'), (f.user || f.days) && btn('清除筛选', () => { mind('models', { user: '', days: '' }); M.again() }, 's'))]
 }

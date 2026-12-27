@@ -4,13 +4,14 @@ import { all, setup as setupAll } from './all.js'
 import Create, { isAction, llm } from './create.js'
 import Make from './make.js'
 import Easy from './easy.js'
-import { full, icon, ib, upload, holdFocus, dirty, out, waiting, pickFile, ACCEPT, LINES, syncLive, syncMax, MAX, LIVE, liveUrl, openFilm, refresh, fresh, settled, ASK, pinned, unpin, thumb } from './core.js'
+import { full, icon, ib, upload, holdFocus, dirty, out, waiting, pickFile, ACCEPT, LINES, syncLive, syncMax, MAX, LIVE, liveUrl, openFilm, refresh, fresh, settled, ASK, pinned, unpin, thumb, tierName } from './core.js'
 import { stage, wallPic } from './scene.js'
 import * as studio from './studio.js'
 import * as mate from './mate.js'
 import * as admin from './admin.js'
 import { noteBusy, resume, voiceList } from './kit.js'
 import { backing, tryOn } from './deck.js'
+import { mlogo, famOf, manage } from './lens.js'
 import { act2, fi, SET, STAGE, gel, clap, hueOf, barOf, termOf, prop, GEL, topper, stat, ktag, coin, termImg, hd, ava, beside } from './art.js'
 const app = $('#app')
 const STEP = { ...Create, ...Make, ...Easy }
@@ -371,7 +372,9 @@ function backdrop(step, d) {
 }
 // 每一步要先取的数据
 const P = (x) => () => get(`/projects/${G.p.id}/${x}`)
-const NEEDS = { say: { derive: 1, extra: () => get(`/projects/${G.p.id}/models`) }, film: { extra: () => get(`/projects/${G.p.id}/jobs`) }, ending: { derive: 1 }, scenes: { derive: 1 }, fight: { derive: 1 }, lines: { derive: 1, extra: async () => ({ voices: await voiceList() }) }, brief: { derive: 1, extra: () => (G.p.doc.shots.length ? false : llm()) }, timing: { derive: 1 }, shots: { derive: 1 }, prompts: { derive: 1 }, models: { derive: 1, extra: async () => { const [m, jobs] = await Promise.all([P('models')(), P('jobs')()]); return { ...m, jobs } } }, progress: { extra: P('jobs') }, cut: { derive: 1 }, sound: { derive: 1, extra: () => get('/audio-ready').catch(() => ({})) }, export: { derive: 1, extra: P('exports') } }
+/** 能用哪些模型、要多少，按影片现在的样子算：先把刚改的存好再去取 */
+const lenses = async () => { await flush(); return P('models')() }
+const NEEDS = { say: { derive: 1, extra: lenses }, film: { extra: () => get(`/projects/${G.p.id}/jobs`) }, ending: { derive: 1 }, scenes: { derive: 1 }, fight: { derive: 1 }, lines: { derive: 1, extra: async () => ({ voices: await voiceList() }) }, brief: { derive: 1, extra: () => (G.p.doc.shots.length ? false : llm()) }, timing: { derive: 1 }, shots: { derive: 1 }, prompts: { derive: 1 }, models: { derive: 1, extra: async () => { const [m, jobs] = await Promise.all([lenses(), P('jobs')()]); return { ...m, jobs } } }, progress: { extra: P('jobs') }, cut: { derive: 1 }, sound: { derive: 1, extra: () => get('/audio-ready').catch(() => ({})) }, export: { derive: 1, extra: P('exports') } }
 
 // ---------- 设置与管理 ----------
 /** 改自己的密码，或由管理员替成员重设 */
@@ -383,17 +386,10 @@ async function renameUser(u) {
   const own = u.id === G.me.id; let v = u.name
   if (await modal(own ? '修改用户名' : `给“${u.name}”改名`, h('div', {}, field('用户名', u.name, (x) => (v = x), { max: 40, auto: 'off', focus: 1 }), h('p', { class: 'dim small' }, own ? '以后要用新名字登录。' : '改完后请告诉对方，以后要用新名字登录。')), [['取消', false], ['保存', () => (v.trim() ? api('PATCH', `/users/${u.id}`, { name: v.trim() }) : (toast('请填写用户名。', true), false)), 'p']])) { toast('用户名已更新。'); G.me = (await get('/me')).user || G.me; route() }
 }
-/** 从中转站目录里挑一组模型，按勾选先后排序 */
-async function pickModels(title, list, val) {
-  let v = [...(val || [])], q = ''; const box = h('div', { style: 'max-height:52vh;overflow:auto' })
-  const many = list.length > 6
-  const draw = () => { const l = list.filter((m) => !q || (m.name + m.id).toLowerCase().includes(q)); box.replaceChildren(...(l.length ? l.map((m) => h('button', { type: 'button', role: 'checkbox', 'aria-checked': String(v.includes(m.id)), class: 'row pickm' + (v.includes(m.id) ? ' on' : ''), title: m.id, onclick: () => { v = v.includes(m.id) ? v.filter((x) => x !== m.id) : [...v, m.id]; draw() } }, h('i', { class: 'dot sq', 'aria-hidden': 'true' }), h('span', {}, m.name, h('span', { class: 'dim small' }, m.note || m.id)), m.cost && h('span', { class: 'hint' }, m.cost))) : [h('p', { class: 'dim', style: 'margin:18px 2px' }, list.length ? '没有名字对得上的模型。' : '中转站里还没有这一类模型。')])) }
-  draw(); return await modal(`选${title}模型`, h('div', {}, many && h('input', { type: 'search', placeholder: '搜索模型', 'aria-label': '搜索模型', style: 'margin-bottom:10px', oninput: (e) => { q = e.target.value.trim().toLowerCase(); draw() } }), box, h('p', { class: 'dim small', style: 'margin:12px 2px 0' }, '可以选几个，生成时再从里面挑。')), [['取消', null], ['确定', () => { val.splice(0, val.length, ...v); return true }, 'p']], many)
-}
 // 工作室那几项里，按用途列的（其余是按模型名列的）
 const USE = /^(配音|改视频|放大)/
 /** 设置里的一段：左边写它是什么、现在怎么样，右边是能改的 */
-const SECT = { 中转站: ['blue', 'link', 'patch'], 选用的模型: ['violet', 'lens', 'camera'], 工作室用的模型: ['teal', 'camera', 'dolly'], 活的画面: ['orange', 'screen', 'wall'], 入门级参考图: ['rose', 'image', 'rack'], 账号: ['red', 'user', 'chair'], 模型服务: ['blue', 'lens', 'camera'], 没有接入时: ['sand', 'link', 'ghost'] }
+const SECT = { 中转站: ['blue', 'link', 'patch'], 用哪些模型: ['violet', 'lens', 'camera'], 工作室用的模型: ['teal', 'camera', 'dolly'], 活的画面: ['orange', 'screen', 'wall'], 入门级参考图: ['rose', 'image', 'rack'], 账号: ['red', 'user', 'chair'], 模型服务: ['blue', 'lens', 'camera'], 没有接入时: ['sand', 'link', 'ghost'] }
 const sect = (t, say, now, ...r) => { const [c, ic, p] = SECT[t] || ['sand', 'gear', 'patch']; return h('section', { class: 'set gel', style: `--gel:${GEL[c]};--pic:url(${prop(p)})` }, h('div', { class: 'l' }, h('div', { class: 'sp' }, h('i', { 'aria-hidden': 'true' }, icon(ic, 18)), h('h2', {}, t), now), say && h('p', {}, say)), h('div', { class: 'r' }, r)) }
 /** 右边的一行：名目、现在是什么、能做什么 */
 const LINE = [[/^人物图/, 'users'], [/^场景图/, 'pin'], [/视频|镜头/, 'film'], [/生图|图片/, 'image'], [/文本|助手/, 'page'], [/配音|声音/, 'mic'], [/用户名|身份/, 'user'], [/密码/, 'key'], [/点数|价格/, 'coins'], [/模型/, 'lens'], [/清晰度/, 'screen'], [/放大/, 'crop'], [/能做的|接入才有/, 'spark'], [/还没有/, 'help']]
@@ -423,7 +419,7 @@ function liveBox() {
     const see = () => modal('逐张查看', h('div', {}, h('p', { class: 'dim small', style: 'margin:0 0 12px' }, '有短片的会自己放。哪一张动得不满意，可以单独重做。'), grid), [['关闭', null]], true)
     box.replaceWith(box = sect('活的画面', '首页的画面墙、挑类型和画风的卡片和它们铺满整屏的背景，可以各配一段几秒的短片，由中转站里的视频模型照着原图生成。做好以后所有访客都看得到。', lamp(lv.ready > 0, busy ? [lv.running && `${lv.running} 段正在做`, lv.queued && `${lv.queued} 段排队`].filter(Boolean).join('，') : lv.ready ? '已经做好' : '还没有做', lv.ready, ` / ${lv.total} 张`),
       h('button', { class: 'proofs', type: 'button', 'aria-label': '逐张查看', onclick: act(see) }, [...lv.items].sort((a, b) => !!b.v - !!a.v).slice(0, 12).map((it) => h('i', { class: it.v ? 'on' : null }, h('img', { src: thumb('lib:' + it.name), alt: '', loading: 'lazy' })))),
-      lv.model && line('用的模型', lv.model), lv.model && lv.tiers.length > 1 && line('清晰度', select(lv.tiers.map((t) => [t.id, t.id === '720p' ? '720p（铺满整屏也清楚）' : t.id]), tier, (x) => { tier = x; cost() }, '', '短片清晰度')), lv.model && (cost(), line('价格', price)),
+      lv.model && line('用的模型', lv.model), lv.model && lv.tiers.length > 1 && line('清晰度', select(lv.tiers.map((t) => [t.id, t.id === '720p' ? '720p（铺满整屏也清楚）' : tierName(t.id)]), tier, (x) => { tier = x; cost() }, '', '短片清晰度')), lv.model && (cost(), line('价格', price)),
       lv.why && h('p', { class: 'dim small', style: 'margin-top:16px' }, lv.why), odd.length > 0 && h('p', { class: 'oops' }, `${odd.length} 张要先核对积分：${odd[0].error}成批做的时候会跳过，核对过了在“逐张查看”里单独做。`), bad.length > 0 && h('p', { class: 'oops' }, `${bad.length} 张没做成：${bad[0].error}`),
       h('div', { class: 'flex acts' }, !lv.why && !busy && lv.ready === 0 && lv.todo.wall > 1 && btn('先做一张看看', make('one', 1), 'p'), !lv.why && lv.todo.wall > 0 && btn(`做首页的 ${lv.todo.wall} 张`, make('wall', lv.todo.wall), !busy && lv.ready === 0 && lv.todo.wall > 1 ? '' : 'p'), !lv.why && lv.todo.all > lv.todo.wall && btn(lv.todo.wall ? `全部 ${lv.todo.all} 张` : `做剩下的 ${lv.todo.all} 张`, make('all', lv.todo.all), lv.todo.wall ? '' : 'p'),
         !lv.why && bad.length > 0 && btn('重做没成的', make('failed', bad.length)), lv.queued > 0 && btn('排队的不做了', () => send('DELETE', '/live')), btn('逐张查看', see),
@@ -431,12 +427,23 @@ function liveBox() {
   }
   load(); return box
 }
-async function settings() {
+/** typed 是地址、密钥、公网地址那几格里填了还没存的：改了别的一项，页面重画时要留着 */
+async function settings(typed) {
   const at = token, [r, me] = await Promise.all([get('/relay'), get('/me')]); if (at !== token || !me.user) return; G.me = me.user; syncLive(me.live); syncMax(me.easy)
-  const v = { url: r.url || r.home || '', key: '', public: r.public || '', text: r.text ?? null, tts: r.tts ?? null, voices: r.voices || [], videos: r.videos || [], images: r.images || [] }, of = (k) => (r.models || []).filter((m) => m.kind === k), name = (id) => find(r.models, id)?.name || `${id}（中转站已下架）`
-  const priced = (m) => (m.cost ? `${m.name}　${m.cost}` : m.name)
-  const put = async (x, m) => { const o = await api('PUT', '/relay', x); G.voices = G.llm = null; const auto = [['text', '文本模型'], ['tts', '配音模型']].filter(([k]) => x[k] === null && o[k]).map(([k, n]) => { const m2 = find(o.models, o[k]); return `${n}先用了 ${m2 ? priced(m2) : o[k]}` }); toast((m || (o.on ? `已保存，中转站里有 ${o.models.length} 个模型可用。` : '已断开中转站。')) + (auto.length ? `${auto.join('，')}，不想用可以在下面改成不用。` : '')); if (at === token) settings() }
-  const pick = (t, k, kind) => line(t, v[k].length ? v[k].map(name).map((n) => h('span', { class: 'name' }, n)) : h('span', { class: 'dim' }, '还没有选'), btn(v[k].length ? '更换' : '选一个', async () => { if (await pickModels(t, of(kind), v[k])) await put(v) }, 's'))
+  const kept0 = { url: r.url || r.home || '', key: '', public: r.public || '' }, v = { ...kept0, ...typed }, of = (k) => (r.models || []).filter((m) => m.kind === k), name = (id) => find(r.models, id)?.name || `${id}（中转站已下架）`
+  let said = r.voices || []; const priced = (m) => (m.cost ? `${m.name}　${m.cost}` : m.name)
+  /** 改了哪一项就只发哪一项，没发的服务端照原来：别人刚改的、这会儿看不见的，都不会被这一页盖掉 */
+  const put = async (x, m) => { const o = await api('PUT', '/relay', x); G.voices = G.llm = null; const auto = [['text', '文本模型'], ['tts', '配音模型']].filter(([k]) => !(k in x) && r[k] == null && o[k]).map(([k, n]) => { const m2 = find(o.models, o[k]); return `${n}先用了 ${m2 ? priced(m2) : o[k]}` }); toast((m || (o.on ? `已保存，中转站里有 ${o.models.length} 个模型可用。` : '已断开中转站。')) + (auto.length ? `${auto.join('，')}，不想用可以在下面改成不用。` : '')); if (at === token) settings('key' in x || !x.url ? null : Object.fromEntries(Object.entries(v).filter(([k, y]) => y !== kept0[k]))) }
+  const one = (x, m) => put({ url: r.url, ...x }, m)
+  /** 视频、生图各一行：几家的标识排开，写明开着几个、默认先用哪个 */
+  const pick = (t, k, kind) => {
+    // 默认的那个正在维护，默认也还是它
+    const look = (r) => { const all = (r.models || []).filter((m) => m.kind === kind), off = r.off || [], kept = r.order?.[k] || [], on = r[k] || []; return { all, off, kept, on, first: kept.find((i) => find(all, i) && !off.includes(i)) || on[0] } }
+    const { all, off, on, first } = look(r), fams = [...new Map(all.filter((m) => on.includes(m.id)).map((m) => [famOf(m).name, m])).values()], shut = all.filter((m) => off.includes(m.id)).length, care = all.length - on.length - shut, lack = all.filter((m) => m.gap && on.includes(m.id)).length
+    /** 打开时重新取一遍：这一页开着的时候，别的管理员可能刚改过 */
+    const edit = async () => { const n = look(await get('/relay')), x = await manage(kind === 'video' ? '拍片能用哪些模型' : '画图能用哪些模型', n.all, n.off, n.first); if (x) await one({ off: x.off, [k]: [x.first, ...n.kept.filter((i) => i !== x.first)].filter(Boolean) }, '已保存，拍片和画图的地方马上就按这个来。') }
+    return line(t, all.length ? h('div', { class: 'mfam' }, fams.length > 0 && h('span', { class: 'stackl big', 'aria-hidden': 'true' }, fams.slice(0, 8).map(mlogo)), h('div', {}, h('b', {}, !on.length ? '一个都没开' : shut || care ? [`开着 ${on.length} 个`, shut && `关了 ${shut} 个`, care > 0 && `${care} 个在维护`].filter(Boolean).join('，') : all.length < 2 ? '有 1 个，开着' : `${all.length} 个都能用`), h('p', { class: 'dim small' }, !on.length ? '打开以后才有得选。' : `${fams.length > 1 ? `${fams.length} 个系列，` : ''}默认先用 ${name(on[0])}${first !== on[0] ? `（${name(first)} 在维护，好了还先用它）` : ''}`), lack > 0 && h('p', { class: 'gold small' }, `${lack} 个有漏标价的档位，那几档先不给选`))) : h('span', { class: 'dim' }, '中转站里还没有这一类模型'), all.length > 0 && btn('管理', edit, 's'))
+  }
   const lack = (r.studio || []).filter((x) => !x[1]).map((x) => x[0]), nb = (x) => String(x).replace(/ /g, '\u00a0')
   const account = sect('账号', G.me.admin ? '管理员：能管用户、点数、词库和中转站。' : '点数不够的时候，请联系管理员添加。', null, line('用户名', h('b', {}, G.me.name), btn('修改用户名', () => renameUser(G.me), 's')), line('密码', h('span', { class: 'dim' }, '改完后，其他设备要重新登录'), btn('修改密码', () => password(G.me), 's')), line('身份', G.me.admin ? '管理员' : '成员'), line('可用点数', `${G.me.points.toLocaleString()} 点`, h('a', { class: 'btn s', href: '#/points' }, '点数记录')))
   const head = h('h1', { class: 'sr' }, '设置')
@@ -444,10 +451,10 @@ async function settings() {
   shell('设置', h('div', { class: 'sets' }, head,
     sect('中转站', '视频、生图、配音和文本都走这里，服务器不需要显卡。', lamp(r.on, r.on ? '已经接通' : '还没有接通', r.on ? r.balance : null, ' 积分'),
       h('div', { class: 'fine' }, fi('link', 'blue', field('中转站地址', v.url, (x) => (v.url = x.trim()))), fi('key', 'amber', field(r.has_key ? '密钥（已保存，不改就留空）' : '密钥', '', (x) => (v.key = x.trim()), { type: 'password', ph: r.has_key ? '••••••••••••' : '' })), fi('globe', 'teal', field('本站公网地址', v.public, (x) => (v.public = x.trim()), { ph: 'https://film.example.com' }))), h('p', { class: 'dim small', style: 'margin-top:14px' }, '中转站要从这个地址下载参考图。不填也能用，但只能靠文字生成：不能参考定妆图和分镜图，同一个角色每句配音的声音也会有出入。链接随机生成，三天后删除。'),
-      h('div', { class: 'flex acts' }, btn(r.on ? '保存并刷新模型' : '接入', () => { if (!v.url) throw new Error('请先填写中转站地址。'); return put(v) }, 'p'), r.on && btn('断开', async () => { if (await confirm('断开中转站？', '会删除保存的密钥。正在生成的任务会查不到结果，已完成的作品不受影响。', '断开')) await put({ url: '' }) }))),
-    r.on ? sect('选用的模型', '生成时从这里选好的几个里挑。文本和配音各用一个。', null, pick('视频', 'videos', 'video'), pick('生图', 'images', 'image'),
-      line('文本', [select([['', '不用，按内置规则理解'], ...of('text').map((m) => [m.id, priced(m)])], v.text || '', (x) => { v.text = x; act(() => put(v))() }, '', '文本模型'), h('p', { class: 'dim small' }, '用于对话追问、结局、分镜描述和助手。助手办一件事要调用好几次，步骤多的能到二三十次；按次收费的模型，每次都会扣。', !v.text && of('text').length > 0 && h('b', { class: 'gold' }, '现在没有选，助手用不了。'))]),
-      line('配音', [select([['', '不用'], ...of('audio').map((m) => [m.id, priced(m)])], v.tts || '', (x) => { v.tts = x; act(() => put(v))() }, '', '配音模型'), !v.tts && of('audio').length > 0 && h('p', { class: 'dim small' }, h('b', { class: 'gold' }, '现在没有选，影片里的台词配不了音。')), v.tts && [field('另外可用的音色名（用顿号分开）', v.voices.join('、'), (x) => (v.voices = x.split(/[、,，]/).map((y) => y.trim()).filter(Boolean))), h('p', { class: 'dim small' }, find(r.models, v.tts)?.voice?.length ? `模型自带：${find(r.models, v.tts).voice.join('、')}` : '中转站没有列出这个模型的音色，可以把知道的音色名填在上面。'), btn('保存音色', () => put(v), 's')]])) : sect('没有接入时', '剧本、分镜、提示词、分镜预演、剪辑和导出都能照常使用。', null, line('要接入才有的', ['生成视频', '生图', '配音', '助手'].map((n) => h('span', { class: 'name' }, n)))),
+      h('div', { class: 'flex acts' }, btn(r.on ? '保存并刷新模型' : '接入', () => { if (!v.url) throw new Error('请先填写中转站地址。'); return put({ url: v.url, key: v.key, public: v.public }) }, 'p'), r.on && btn('断开', async () => { if (await confirm('断开中转站？', '会删除保存的密钥。正在生成的任务会查不到结果，已完成的作品不受影响。用哪些模型会记着，接回来还照现在这样。', '断开')) await put({ url: '' }) }))),
+    r.on ? sect('用哪些模型', '中转站里有的都能用，以后新上的也会自动出现在这里。不想给大家用的，点“管理”关掉。文本和配音各用一个。', null, pick('视频', 'videos', 'video'), pick('生图', 'images', 'image'),
+      line('文本', [select([['', '不用，按内置规则理解'], ...of('text').map((m) => [m.id, priced(m)])], r.text || '', (x) => act(() => one({ text: x }))(), '', '文本模型'), h('p', { class: 'dim small' }, '用于对话追问、结局、分镜描述和助手。助手办一件事要调用好几次，步骤多的能到二三十次；按次收费的模型，每次都会扣。', !r.text && of('text').length > 0 && h('b', { class: 'gold' }, '现在没有选，助手用不了。'))]),
+      line('配音', [select([['', '不用'], ...of('audio').map((m) => [m.id, priced(m)])], r.tts || '', (x) => act(() => one({ tts: x }))(), '', '配音模型'), !r.tts && of('audio').length > 0 && h('p', { class: 'dim small' }, h('b', { class: 'gold' }, '现在没有选，影片里的台词配不了音。')), r.tts && [field('另外可用的音色名（用顿号分开）', said.join('、'), (x) => (said = x.split(/[、,，]/).map((y) => y.trim()).filter(Boolean))), h('p', { class: 'dim small' }, find(r.models, r.tts)?.voice?.length ? `模型自带：${find(r.models, r.tts).voice.join('、')}` : '中转站没有列出这个模型的音色，可以把知道的音色名填在上面。'), h('div', { class: 'flex', style: 'margin-top:10px' }, btn('保存音色', () => one({ voices: said }), 's'))]])) : sect('没有接入时', '剧本、分镜、提示词、分镜预演、剪辑和导出都能照常使用。', null, line('要接入才有的', ['生成视频', '生图', '配音', '助手'].map((n) => h('span', { class: 'name' }, n)))),
     r.on && sect('工作室用的模型', `镜头、剪辑、声音、工具和助手都走中转站，用${beside()}这些模型。扣费以中转站为准。`, null, line('镜头和图片', (r.studio || []).filter((x) => x[1] && !USE.test(x[0])).map(([a, b]) => h('span', { class: 'name' }, nb(a === b ? a : `${a}（用 ${b}）`)))), (r.studio || []).filter((x) => x[1] && USE.test(x[0])).map(([a, b]) => line(a, nb(b))), lack.length > 0 && line('还没有的', h('span', { class: 'dim' }, `${lack.map(nb).join('、')}。在中转站开通后，回来点“保存并刷新模型”。`))),
     sect('入门级参考图', '两步出片的那一档，第一步能照着几张图拍。只管以后再放的，影片里已经放着的不会少。', null, ...[['faces', '人物图'], ['places', '场景图']].map(([k, n], i) => line(n, maxPick(k, n, MAX.top[i])))),
     liveBox(), account))

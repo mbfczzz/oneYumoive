@@ -1,9 +1,10 @@
 // 入门级：两步出片。第一步定画面（质感、视频风格、人物图、场景图），第二步写提示词、选拍法、定时长和模型，点“生成视频”确认点数就开拍；拍好了在“成片”里看、下载、再来一次
-import { G, h, api, get, post, take, save, flush, render, toast, modal, confirm, btn, badge, banner, hollow, link, check, chips, chip, card, kv, img, src, thumb, sec, nid, uuid, find, catName, pickImage, upload, act, icon, mic, amend, outdated, MAX, syncMax } from './core.js'
+import { G, h, api, get, post, take, save, flush, render, toast, modal, confirm, btn, badge, banner, hollow, link, check, chips, chip, card, kv, img, src, thumb, sec, nid, uuid, find, catName, pickImage, upload, act, icon, mic, amend, outdated, MAX, syncMax, tierName } from './core.js'
 import { issues } from './create.js'
-import { began, askNotice, leftOut, mins, noteOf } from './kit.js'
+import { began, askNotice, leftOut, mins, noteOf, instead, allShut } from './kit.js'
 import { monitor, backing, tryOn, shelf } from './deck.js'
 import { tix, rest, crown, hd, kvi, small2, termPic, spools, shapes, keepit, act2, pilled, prop } from './art.js'
+import { lensNow, swapped } from './lens.js'
 const D = () => G.p.doc
 const C = () => G.cat.catalog
 const go = (s) => { location.hash = `#/p/${G.p.id}/${s}` }
@@ -16,12 +17,12 @@ const modelOf = (ex, d) => { const l = ex?.models || [], cur = l.find((m) => m.i
 async function shoot(ex) {
   const p = G.p; if (!(D().ask || '').trim()) return toast('先写一句想拍的画面。', true)
   await flush(); ex ||= await get(`/projects/${p.id}/models`); if (G.p?.id !== p.id) return
-  const [, cur, tier] = modelOf(ex, D()); if (!cur) return toast(!ex.relay ? (G.me.admin ? '还没有接入中转站。先到“设置”里接上，才能生成视频。' : '还没有接入中转站，请联系管理员。') : '现在的时长和画幅，接着的模型都拍不了。把时长改短一点，或者换个画幅。', true)
-  const price = async () => { try { return await post('/quotes', { project_id: p.id, model: cur.id, tier, no_refs: !!G.ui.plain }) } catch (e) { if (e.alternatives?.length) e.message += ` 可以换成：${e.alternatives.join('、')}。`; throw e } }
+  const [, cur, tier] = modelOf(ex, D()); if (!cur) return toast(!ex.relay ? (G.me.admin ? '还没有接入中转站。先到“设置”里接上，才能生成视频。' : '还没有接入中转站，请联系管理员。') : ex.models.length ? '现在的时长和画幅，接着的模型都拍不了。把时长改短一点，或者换个画幅。' : G.me.admin ? '现在没有能拍片的模型。先到“设置 → 用哪些模型”里打开。' : '现在没有能拍片的模型，请联系管理员打开。', true)
+  const price = async () => { try { return await post('/quotes', { project_id: p.id, model: cur.id, tier, no_refs: !!G.ui.plain }) } catch (e) { if (e.code === 'model_gone') render(); e.message += instead(e); throw e } }
   let q = await price(), r = null
   while (q && G.p?.id === p.id) {
     const { id } = q, rid = uuid(), refs = [...new Map(q.segments.flatMap((s) => s.refs || []).map((x) => [x[0], x[1]]))]
-    r = await modal('这张票，确认就开拍', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), tix(p.doc.title ? `《${p.doc.title}》` : '这一条', q.points, '', rest(q.balance, q.points), [`${sec(q.ms)}″`, q.aspect, q.tier]), h('div', { class: 'kvs' }, kvi('lens', 'blue', '模型', q.model), refs.length > 0 && kvi('image', 'rose', '参考图', h('span', { class: 'pile' }, refs.map(([a, w]) => h('span', { title: w }, small2(a))))), q.usual_ms > 0 && kvi('hourglass', 'teal', '平常要等', mins(q.usual_ms)), G.me.admin && kvi('coins', 'orange', '中转站另收', (q.provider || '').replace(/^中转站\s*/, ''))), leftOut(q), h('details', { style: 'margin-top:16px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), q.segments.map((s) => h('div', { class: 'pre small', style: 'margin-top:10px' }, s.prompt))), h('p', { class: 'dim small' }, '没有拍成会退回点数。', G.me.admin && '中转站已经扣的积分以它的账单为准。')), [['取消', null], [`确认生成（${q.points} 点）`, () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch((e) => (e.code === 'same' ? e : outdated(e))), 'p']])
+    r = await modal('这张票，确认就开拍', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), tix(p.doc.title ? `《${p.doc.title}》` : '这一条', q.points, '', rest(q.balance, q.points), [`${sec(q.ms)}″`, q.aspect, tierName(q.tier)]), h('div', { class: 'kvs' }, kvi('lens', 'blue', '模型', q.model), refs.length > 0 && kvi('image', 'rose', '参考图', h('span', { class: 'pile' }, refs.map(([a, w]) => h('span', { title: w }, small2(a))))), q.usual_ms > 0 && kvi('hourglass', 'teal', '平常要等', mins(q.usual_ms)), G.me.admin && kvi('coins', 'orange', '中转站另收', (q.provider || '').replace(/^中转站\s*/, ''))), leftOut(q), h('details', { style: 'margin-top:16px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), q.segments.map((s) => h('div', { class: 'pre small', style: 'margin-top:10px' }, s.prompt))), h('p', { class: 'dim small' }, '没有拍成会退回点数。', G.me.admin && '中转站已经扣的积分以它的账单为准。')), [['取消', null], [`确认生成（${q.points} 点）`, () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch((e) => (e.code === 'same' ? e : outdated(e))), 'p']])
     if (!r?.outdated) break; q = await price()
   }
   if (!r || r.outdated || G.p?.id !== p.id) return
@@ -132,7 +133,7 @@ S.say = (dv, ex) => {
   const m = find(C().mediums, d.medium), s = find(C().styles, d.style_id), shape = find(C().aspects, d.aspect)?.name || d.aspect
   const refs = [...d.actors.map((a) => [a.looks.find((l) => l.asset)?.asset || a.photo, a.name]), ...spotsOf(d).map((x) => [x.asset, x.name])].filter((x) => x[0])
   // 模型就在这一页选：默认用推荐的那个；这个时长、画幅拍不了的点不了，写明为什么
-  const lens = [...new Set([...SECS.map((x) => x * 1000), d.duration_ms])].sort((a, b) => a - b), [l, cur, tier] = modelOf(ex, d), takes = cur && ['multi', 'frames'].includes(cur.mode) && refs.length > 0; if (cur && d.model !== cur.id) save({ model: cur.id }, 500, true)
+  const lens = [...new Set([...SECS.map((x) => x * 1000), d.duration_ms])].sort((a, b) => a - b), [l, cur, tier] = modelOf(ex, d), takes = cur && ['multi', 'frames'].includes(cur.mode) && refs.length > 0; if (cur && !d.model) save({ model: cur.id }, 500, true) // 选过的不覆盖：这会儿拍不了，先用别的顶着，改回去还是它
   // 会这样告诉模型：和真正发出去的一样。先说每张参考图是谁、是哪里（同一张图只发一次），再是服务端拼好的开头、他写的原话、选的拍法
   const told = h('p', { class: 'told' }), n = h('small', { class: 'dim' }), head = (dv.full || '').split('\n\n')[0]
   const intro = () => {
@@ -158,8 +159,6 @@ S.say = (dv, ex) => {
     chosen.replaceChildren(h('span', { class: 'dim small' }, '拍法'), ...(l.length ? l.map((t) => h('button', { class: 'token', type: 'button', title: t.text, 'aria-label': `去掉拍法：${t.name}`, onclick: () => pick(t) }, posed(t) ? h('img', { src: posed(t), alt: '' }) : drawn(t) ? small2(drawn(t)) : icon(TAIL[t.cat] || 'film', 14), t.name, icon('x', 11))) : [h('span', { class: 'dim small' }, '还没选。想怎么拍，在下面挑')])); view.aim(l, at); tell()
   }
   cam.append(deck); draw()
-  /** 一个模型一颗镜头：能不能拍这个时长和画幅，拍不了的写明为什么 */
-  const body = (x) => h('button', { type: 'button', class: `lensc${x === cur ? ' on' : ''}`, disabled: !x.usable, role: 'radio', 'aria-checked': String(x === cur), onclick: () => { G.ui.lens = false; redraw({ model: x.id }) } }, h('i', { class: `lensball g-${x.mode}`, 'aria-hidden': 'true' }), h('span', { class: 'nm2' }, h('b', {}, x.name), x.recommended && h('em', {}, '推荐')), h('span', { class: 'fit' }, x.fit), x.limit && h('span', { class: 'gold small' }, x.limit))
   const blocked = dv.issues.some((x) => x.level === 'block' && x.id !== 'need-ask')
   return { title: '写下想拍的画面', head: [badge('第 2 步，共 2 步')], body: h('div', { class: 'g21 say-p' },
     h('div', {}, issues(dv, (x) => x.level === 'block' && x.id !== 'need-ask'),
@@ -168,11 +167,10 @@ S.say = (dv, ex) => {
     h('div', { class: 'card' }, crown('say', `${sec(d.duration_ms)} 秒，${shape.replace(`${d.aspect} `, '')}`, cur ? `用 ${cur.name} 拍` : '还没有能用的模型'),
       hd('多长', 'timer'), spools(lens.map((x) => [x, `${sec(x)} 秒`]), d.duration_ms, (v) => redraw({ duration_ms: v })),
       hd('画幅', 'crop'), shapes(C().aspects.map((a) => ({ ...a, name: a.name.replace(`${a.id} `, '') })), d.aspect, ownPic(d), (v) => redraw({ aspect: v })),
-      hd('模型', 'lens', '', cur && l.length > 1 && pilled(link(G.ui.lens ? '收起' : `换一个（${l.length - 1}）`, () => { G.ui.lens = !G.ui.lens; render() }), 'again')), cur && h('div', { class: 'lensbox', role: 'radiogroup', 'aria-label': '用哪个模型' }, body(cur), G.ui.lens && l.filter((x) => x !== cur).map(body)),
-      !cur && l.length > 0 && h('div', { class: 'lensbox', role: 'radiogroup', 'aria-label': '用哪个模型' }, l.map(body)),
-      cur && cur.tiers.length > 1 && [hd('清晰度', 'screen'), chips(cur.tiers.map((t) => [t, t]), tier, (v) => redraw({ resolution: v }))],
+      hd('模型', 'lens'), l.length > 0 && lensNow(cur, l, { entry: true, shut: ex?.shut, ask: ex?.ask, note: swapped(ex, d.model, cur), pick: (id) => redraw({ model: id }) }),
+      cur && cur.tiers.length > 1 && [hd('清晰度', 'screen'), chips(cur.tiers.map((t) => [t, tierName(t)]), tier, (v) => redraw({ resolution: v }))],
       ex && !ex.relay && h('p', { class: 'dim' }, G.me.admin ? ['要用模型生成视频，先在 ', h('a', { href: '#/settings' }, '设置'), ' 里接入中转站。'] : '还没有接入中转站，请联系管理员。'),
-      ex?.relay && !cur && banner('这个时长和画幅，现在接着的模型都拍不了。把时长改短一点，或者换个画幅。', true),
+      ex?.relay && !cur && banner(l.length ? '这个时长和画幅，现在接着的模型都拍不了。把时长改短一点，或者换个画幅。' : h('span', {}, allShut(ex.shut)), true),
       h('button', { type: 'button', class: 'tryrow', onclick: () => go('look') }, refs.length ? h('span', { class: 'pile' }, refs.slice(0, 4).map(([a, w]) => h('span', { title: w }, small2(a)))) : h('i', { class: 'th2', 'aria-hidden': 'true', style: `--pic:url(${prop('rack')})` }), h('span', {}, h('b', {}, refs.length ? `照着 ${refs.length} 张参考图拍` : '还可以放参考图'), h('small', {}, G.ui.plain ? '这次不发，只用文字' : refs.length ? '点这里换或者去掉' : '人物和场景会照着它拍')), icon('right', 16)),
       takes && keepit('page', '只用文字生成', '不发送参考图', !!G.ui.plain, (v) => { G.ui.plain = v; render() }),
       takes && ex && !ex.public && !G.ui.plain && banner('还没有填本站公网地址，参考图发不出去。请管理员在设置里填写，或打开“只用文字生成”。', true),
@@ -206,7 +204,7 @@ S.film = (dv, ex) => {
   const face = ok ? monitor(() => h('video', { src: `${src(s.asset)}#t=0.1`, poster: thumb(s.asset, 1280), controls: true, playsinline: true, preload: 'metadata', 'aria-label': d.title, onloadedmetadata: j.came && ((e) => { const v = e.target; if (v.videoWidth) v.closest('.mon')?.style.setProperty('--ar', (v.videoWidth / v.videoHeight).toFixed(4)) }) }), { key: `film:${s.asset}`, ar: j.spec?.aspect || d.aspect, under: takes })
     : busy ? monitor(() => h('div', { class: 'media wait' }, img(own, '', '', 1280), h('i', { class: 'sweep', 'aria-hidden': 'true' })), { key: `film:wait:${j.id}:${own}`, cls: 'dev', tag: `${mineRef}，片子做好会换成视频`, under: takes })
       : monitor(h('div', { class: 'media flop' }, img(own, '', '', 1280), h('div', { class: 'no' }, icon(gone ? 'trash' : 'alert', 26), h('p', {}, why), h('small', {}, gone ? '是在素材里删的，找不回来，点数也不退。' : '没有拍成的点数会退回。'))), { under: takes })
-  const long = s.end_ms - s.start_ms, facts = h('div', { class: 'kvs' }, long > 0 && kvi('timer', 'orange', '时长', `${sec(long)} 秒`), (!j.came || j.same) && kvi('crop', 'teal', '画幅', [j.spec?.aspect || d.aspect, j.spec?.tier].filter(Boolean).join('，')), j.came ? kvi('copy', 'violet', '来自', '原片，不另收点数') : kvi('lens', 'blue', '模型', j.model), !j.came && kvi('coins', 'amber', ok || gone ? '用了' : '点数', ok || gone ? `${j.points} 点` : busy ? `${j.points} 点，没拍成会退` : '已退回'), !ok && kvi('camera', 'violet', '开拍', day(j.created))), late = j.usual_ms > 0 && spent > j.usual_ms * 1.15
+  const long = s.end_ms - s.start_ms, facts = h('div', { class: 'kvs' }, long > 0 && kvi('timer', 'orange', '时长', `${sec(long)} 秒`), (!j.came || j.same) && kvi('crop', 'teal', '画幅', [j.spec?.aspect || d.aspect, tierName(j.spec?.tier)].filter(Boolean).join('，')), j.came ? kvi('copy', 'violet', '来自', '原片，不另收点数') : kvi('lens', 'blue', '模型', j.model), !j.came && kvi('coins', 'amber', ok || gone ? '用了' : '点数', ok || gone ? `${j.points} 点` : busy ? `${j.points} 点，没拍成会退` : '已退回'), !ok && kvi('camera', 'violet', '开拍', day(j.created))), late = j.usual_ms > 0 && spent > j.usual_ms * 1.15
   return { poll: busy ? 3000 : 0, title: busy ? (s.status === 'queued' ? '排上队了' : '正在生成') : ok ? '拍好了' : gone ? '这一次的视频删掉了' : s.status === 'cancelled' ? '这一次取消了' : '这一次没有拍成',
     body: h('div', { class: 'g21' }, face, h('div', { class: 'card' },
       crown('film', busy ? spell(spent) : ok ? d.title : gone ? '删掉了' : s.status === 'cancelled' ? '取消了' : '没有拍成', busy ? (late ? '比平常久一点，还在做' : j.usual_ms ? `平常要 ${mins(j.usual_ms)}` : '这个模型头一次用，还不知道要多久') : j.came ? '另存时从原片带过来的' : ok ? `${all.length > 1 ? `${nth(j)}拍的，` : ''}${day(j.created)}` : gone ? (all.some(done) ? '另外几次拍的都还在' : '可以照现在的提示词再拍一次') : '点数会退回'),

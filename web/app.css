@@ -391,10 +391,6 @@ textarea{resize:none;field-sizing:content;max-height:min(52vh,460px)}
 textarea[rows="4"]{min-height:118px}textarea[rows="5"]{min-height:142px}textarea[rows="6"]{min-height:166px}textarea[rows="8"]{min-height:214px}textarea[rows="10"]{min-height:262px}textarea[rows="12"]{min-height:310px}
 /* 账号菜单盖在工作室页面上时，半透明会把后面的字透出来 */
 .menu>div{background:#1f1f1f}
-/* 选模型：一行一个，规格在名字下面，价钱靠右 */
-.row.pickm>span:nth-child(2){display:grid;gap:1px;flex:1 1 0;min-width:0;text-align:left}
-.row.pickm>span:nth-child(2)>.small{overflow-wrap:anywhere}
-.row.pickm>.hint{margin-left:auto;padding-left:16px;white-space:nowrap}@media(max-width:600px){.row.pickm{flex-wrap:wrap}.row.pickm>.hint{flex:0 0 100%;margin:0;padding-left:46px;text-align:left}}
 /* 带单位的数字框（调整点数） */
 .fld.unit{display:flex;flex-wrap:wrap;align-items:center;gap:0 10px}
 .fld.unit>label{flex:0 0 100%}.fld.unit>input{width:168px;text-align:left;padding-left:13px}.fld.unit>span{color:var(--dim)}

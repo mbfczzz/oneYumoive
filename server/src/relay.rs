@@ -332,10 +332,10 @@ pub async fn serve_ref(State(a): State<S>, P(n): P<String>, r: Request) -> Respo
 
 // ---------------------------------------------------------------- 模型目录
 #[derive(Clone)]
-pub struct Model { pub id: String, pub name: String, pub secs: Vec<i64>, pub min_ms: i64, pub max_ms: i64, pub tiers: Vec<String>, pub tier: String, pub refs: usize, pub mode: &'static str, pub modes: Vec<String>, pub aspects: Vec<String>, pub pps: i64, pub cost: f64, caps: Value, raw: Value }
+pub struct Model { pub id: String, pub name: String, /* 眼下这一档清晰度能拍的秒数 */ pub secs: Vec<i64>, /* 不分清晰度的全部 */ all: Vec<i64>, pub min_ms: i64, pub max_ms: i64, pub tiers: Vec<String>, pub tier: String, pub refs: usize, pub mode: &'static str, pub modes: Vec<String>, pub aspects: Vec<String>, pub pps: i64, pub cost: f64, caps: Value, raw: Value }
 fn num(v: &Value) -> Option<i64> { v.as_i64().or_else(|| v.as_str()?.trim().trim_end_matches(['s', 'S']).parse().ok()) }
 impl Model {
-    pub fn preview() -> Self { Model { id: "preview".into(), name: "分镜预演".into(), secs: vec![], min_ms: 500, max_ms: 180_000, tiers: ["480p", "720p", "1080p"].map(String::from).into(), tier: "720p".into(), refs: 999, mode: "stills", modes: vec![], aspects: vec![], pps: 0, cost: 0.0, caps: Value::Null, raw: Value::Null } }
+    pub fn preview() -> Self { Model { id: "preview".into(), name: "分镜预演".into(), secs: vec![], all: vec![], min_ms: 500, max_ms: 180_000, tiers: ["480p", "720p", "1080p"].map(String::from).into(), tier: "720p".into(), refs: 999, mode: "stills", modes: vec![], aspects: vec![], pps: 0, cost: 0.0, caps: Value::Null, raw: Value::Null } }
     fn new(m: &Value) -> Self {
         let p = &m["params_schema"]; let mut d: Vec<i64> = p["duration"].as_array().into_iter().flatten().filter_map(num).filter(|n| *n > 0).collect(); d.sort(); d.dedup();
         // 严格模式是逐个允许值，否则列表只表示最短和最长
@@ -344,18 +344,23 @@ impl Model {
         let mode = if has("omni_ref") && cap > 2 { "multi" } else if has("keyframe") || has("i2v") { "frames" } else { "text" };
         let mut tiers = list(&p["resolution"]); if tiers.is_empty() { tiers = list(&m["resolution_options"]) }
         let tier = tiers.iter().find(|t| *t == "720p").or(tiers.first()).cloned().unwrap_or_default(); tiers.sort_by_key(|t| lines(t));
-        Model { id: mid(m), name: Some(s(m, "name").to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| mid(m)), min_ms: 0, max_ms: 0, secs: d, tiers, tier: String::new(), refs: match mode { "multi" => cap, "frames" => 2, _ => 0 }, mode, modes, aspects: list(&p["aspect"]), pps: 1, cost: m["credit_cost"].as_f64().unwrap_or(0.0), caps: p["duration_max_by_resolution"].clone(), raw: m.clone() }.at(&tier)
+        Model { id: mid(m), name: Some(s(m, "name").to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| mid(m)), min_ms: 0, max_ms: 0, secs: vec![], all: d, tiers, tier: String::new(), refs: match mode { "multi" => cap, "frames" => 2, _ => 0 }, mode, modes, aspects: list(&p["aspect"]), pps: 1, cost: m["credit_cost"].as_f64().unwrap_or(0.0), caps: p["duration_max_by_resolution"].clone(), raw: m.clone() }.at(&tier)
     }
     /// 选定清晰度；有的模型清晰度越高，能做的时长越短
     pub fn at(mut self, t: &str) -> Self {
+        self.secs = self.all.clone();
         if let Some(cap) = self.caps.as_object().and_then(|o| o.iter().find(|(k, _)| k.eq_ignore_ascii_case(t))).and_then(|(_, v)| num(v)).filter(|c| *c > 0) { self.secs.retain(|s| *s <= cap) }
+        // 没标价的秒数不给选；这一档一个都没标，说明价格表对不上号，不管它
+        let marked: Vec<i64> = self.secs.iter().copied().filter(|s| listed(&self.raw, t, *s)).collect(); if !marked.is_empty() { self.secs = marked }
         if self.id != "preview" { self.min_ms = self.secs.first().copied().unwrap_or(0) * 1000; self.max_ms = self.secs.last().copied().unwrap_or(0) * 1000 } self.tier = t.into(); self
     }
     /// 模型能做的、不短于这一段的最小秒数；多出来的在时间轴上剪掉
     pub fn fit(&self, ms: i64) -> i64 { self.secs.iter().copied().find(|s| s * 1000 >= ms).unwrap_or((ms + 999) / 1000) }
     pub fn has(&self, k: &str) -> bool { self.modes.is_empty() || self.modes.iter().any(|m| m == k) }
-    pub fn price(&self) -> Option<String> { tag(&self.raw) }
     pub fn points(&self, mode: &str, secs: i64) -> Option<f64> { points(&self.raw, mode, &self.tier, secs) }
+    /// 拍这么多秒大约多少积分：还不知道会带什么素材，按最贵的那种说
+    pub fn about(&self, secs: i64) -> Option<f64> { dearest(&self.raw, &self.tier, secs) }
+    pub fn by_piece(&self) -> bool { by_piece(&self.raw) }
     /// 提示词最多几个字。HappyWan 只收两万字，中转站的目录里没有写；中转站自己存提示词的地方是 65535 字节，汉字一个占三字节
     pub fn prompt_max(&self, p: &str) -> usize {
         let r = &self.raw; let n = r["managed_config"]["maxPromptChars"].as_u64().or(r["managed_constraints"]["max_prompt"].as_u64()).filter(|n| *n > 0).unwrap_or(60_000) as usize; let n = if self.id.to_lowercase().contains("happywan") { n.min(20_000) } else { n };
@@ -367,6 +372,7 @@ impl Model {
 fn narrow(m: &Value) -> Value {
     let mut p = if m["params_schema"].is_object() { m["params_schema"].clone() } else { json!({}) }; let c = if m["managed_config"].is_object() { &m["managed_config"] } else { &m["managed_constraints"] }; if !c.is_object() { most(m, &mut p); return p }
     for (k, from) in [("modes", &["modes"][..]), ("resolution", &["resolutions"]), ("aspect", &["ratios", "aspects"])] { let w = from.iter().map(|f| list(&c[*f])).find(|l| !l.is_empty()).unwrap_or_default(); if w.is_empty() { continue } let old = list(&p[k]); p[k] = json!(if old.is_empty() { w } else { old.into_iter().filter(|o| w.iter().any(|x| x.eq_ignore_ascii_case(o))).collect() }); }
+    { let w = list(&c["qualities"]); let old = list(&p["quality"]); if !w.is_empty() && !old.is_empty() { p["quality"] = json!(old.into_iter().filter(|o| w.iter().any(|x| x.eq_ignore_ascii_case(o))).collect::<Vec<_>>()) } }
     // 明写着不收参考视频、参考声音的
     for (k, flag, most) in [("video", "omniRefVideoEnabled", "max_videos"), ("audio", "omniRefAudioEnabled", "max_audios")] { let n = if c[flag] == false { Some(0) } else { c[most].as_u64() }; if let Some(n) = n.filter(|_| m["modality"] == "video") { if !p["ref_limits"].is_object() { p["ref_limits"] = json!({}) } let o = p["ref_limits"][k].as_u64().unwrap_or(n); p["ref_limits"][k] = json!(n.min(o)) } }
     if c["omniRefImageEnabled"] == false { p["modes"] = json!(list(&p["modes"]).into_iter().filter(|x| x != "omni_ref").collect::<Vec<_>>()) }
@@ -377,42 +383,81 @@ fn narrow(m: &Value) -> Value {
     }
     if let Some(n) = [&c["refLimits"]["omniRef.imageCount"], &c["maxRefImages"], &c["max_images"]].into_iter().find_map(|x| x.as_f64()).filter(|n| *n > 0.0 || c["max_images"].is_number()) { if !p["ref_limits"].is_object() { p["ref_limits"] = json!({}) } let o = p["ref_limits"]["image"].as_f64().unwrap_or(n); p["ref_limits"]["image"] = json!(n.min(o) as u64) }
     for (k, from) in [("video", "omniRef.videoCount"), ("audio", "omniRef.audioCount")] { if let Some(n) = c["refLimits"][from].as_u64().filter(|n| *n > 0) { if !p["ref_limits"].is_object() { p["ref_limits"] = json!({}) } let o = p["ref_limits"][k].as_u64().unwrap_or(n); p["ref_limits"][k] = json!(n.min(o)) } }
-    most(m, &mut p);
+    most(m, &mut p); priced_only(m, &mut p);
     p
+}
+/// 没标价的清晰度和秒数去掉，去掉了什么记在 unpriced 里，设置里要告诉管理员。一格都没对上的，当它没有价格表，不动
+fn priced_only(m: &Value, p: &mut Value) {
+    // 图片只看清晰度：别的档标了价、单单这一档没标的（比如“auto”）去掉
+    if m["modality"] == "image" { let c = &m["managed_config"]; let mut rows = list(&c["qualities"]); rows.push("default".into()); let (on, off): (Vec<String>, Vec<String>) = list(&p["resolution"]).into_iter().partition(|t| cell(c, false, &rows, t).is_some()); if !on.is_empty() && !off.is_empty() { p["resolution"] = json!(on); p["unpriced"] = json!({"tiers": off}) } return }
+    let secs: Vec<i64> = p["duration"].as_array().into_iter().flatten().filter_map(num).collect(); let tiers = list(&p["resolution"]); if m["modality"] != "video" || p["duration_strict"] != true || secs.is_empty() || tiers.is_empty() { return }
+    let (on, off): (Vec<String>, Vec<String>) = tiers.into_iter().partition(|t| secs.iter().any(|s| listed(m, t, *s))); if on.is_empty() { return }
+    let (keep, gone): (Vec<i64>, Vec<i64>) = secs.into_iter().partition(|s| on.iter().any(|t| listed(m, t, *s)));
+    let part: Vec<Value> = on.iter().filter_map(|t| { let x: Vec<i64> = keep.iter().copied().filter(|s| !listed(m, t, *s)).collect(); (!x.is_empty()).then(|| json!([t, x])) }).collect(); if off.is_empty() && gone.is_empty() && part.is_empty() { return }
+    p["resolution"] = json!(on); p["duration"] = json!(keep.iter().map(|x| format!("{x}s")).collect::<Vec<_>>()); p["unpriced"] = json!({"tiers": off, "secs": gone, "part": part});
+}
+/// 中转站里漏标了哪些价，说给管理员听；没有漏的返回空
+fn gap(m: &Value) -> Option<String> {
+    let u = &m["params_schema"]["unpriced"]; let nice = |t: &str| t.replace('k', "K"); let nums = |v: &Value| -> Vec<i64> { v.as_array().into_iter().flatten().filter_map(Value::as_i64).collect() };
+    let top = |t: Option<&str>| { let v = Model::new(m); match t { Some(t) => v.at(t).secs, _ => v.all }.last().copied().unwrap_or(0) };
+    // 缺的都比能选的长：说“超过几秒”；零星缺几个就点名，多了说个范围
+    let say = |n: &[i64], top: i64| match n { [] => None, n if n.iter().all(|x| *x > top) => Some(format!("{top} 秒以上")), n if n.len() < 4 => Some(format!("{} 秒", n.iter().map(i64::to_string).collect::<Vec<_>>().join("、"))), n => Some(format!("{}–{} 秒里的 {} 种", n.iter().min()?, n.iter().max()?, n.len())) };
+    let mut l: Vec<String> = list(&u["tiers"]).iter().map(|t| nice(t)).collect(); l.extend(say(&nums(&u["secs"]), top(None))); for x in u["part"].as_array().into_iter().flatten() { let t = x[0].as_str().unwrap_or(""); l.extend(say(&nums(&x[1]), top(Some(t))).map(|w| format!("{} 的 {w}", nice(t)))) }
+    (!l.is_empty()).then(|| format!("{}：中转站里没有标价，先不给选", l.join("、")))
 }
 /// 生图模型另写了一个“照着图改最多几张”，比上面的还小就以它为准（Midjourney 只收 2 张）
 fn most(m: &Value, p: &mut Value) { if m["modality"] != "image" { return } if let Some(n) = p["edit_images"]["max"].as_u64().filter(|n| *n > 0) { if !p["ref_limits"].is_object() { p["ref_limits"] = json!({}) } let o = p["ref_limits"]["image"].as_u64().unwrap_or(n); p["ref_limits"]["image"] = json!(n.min(o)) } }
+/// 生图模型一次最多带几张参考图；只能凭文字画的是 0
+pub fn pics(m: &Value) -> usize { let p = &m["params_schema"]; if p["modes"].as_array().is_some_and(|l| !l.is_empty() && !l.iter().any(|x| x == "i2i")) { 0 } else { p["ref_limits"]["image"].as_u64().unwrap_or(4) as usize } }
 fn amount(v: &Value) -> f64 { v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()).unwrap_or(0.0) }
 /// 只写文字、照着图、带着参考素材，几种拍法里最贵的那个价：报价时还不知道用哪一种，宁可说多，不能说少
 fn dearest(m: &Value, tier: &str, secs: i64) -> Option<f64> { ["t2v", "i2v", "keyframe", "omni_ref"].iter().filter_map(|k| points(m, k, tier, secs)).reduce(f64::max) }
 /// 按封装层公布的价格表算这一次扣多少，算法和它的计价代码一致。mode 要用它计价时的叫法：t2v、i2v、keyframe、omni_ref（改视频也算 omni_ref）。底层中转站不公布完整价格，返回空
 pub fn points(m: &Value, mode: &str, tier: &str, secs: i64) -> Option<f64> { cost(m, mode, "", tier, secs) }
+/// 价格表里的一项，不分大小写
+fn look_up(o: &Value, k: &str) -> Value { o.as_object().and_then(|o| o.iter().find(|(x, _)| x.trim().eq_ignore_ascii_case(k)).map(|(_, v)| v.clone())).unwrap_or(Value::Null) }
+fn table(c: &Value) -> &Value { if c["priceMatrix"].as_object().is_some_and(|o| !o.is_empty()) { &c["priceMatrix"] } else { &c["pricing"] } }
+/// 价格表里的一格：“秒数（画质）× 清晰度”，行列反着写的也认；视频再看“duration@清晰度”那张补充表。没有标价的返回空
+fn cell(c: &Value, video: bool, rows: &[String], tier: &str) -> Option<f64> {
+    let at = |t: &Value, r: &str, k: &str| [amount(&look_up(&look_up(t, r), k)), amount(&look_up(&look_up(t, k), r))].into_iter().find(|p| *p > 0.0);
+    rows.iter().find_map(|r| at(table(c), r, tier)).or_else(|| if video { at(&c["priceModifiers"], &format!("duration@{tier}"), rows.first()?) } else { None })
+}
+/// 按条收的视频：不看秒数，每条一个价
+pub fn by_piece(m: &Value) -> bool { m["modality"] == "video" && s(&m["managed_config"], "videoBillingMode").eq_ignore_ascii_case("per_request") }
+fn rows_of(secs: i64) -> [String; 2] { [format!("{secs}s"), secs.to_string()] }
+/// 这个清晰度、这个秒数标了价没有。有价格表却漏了这一格的，中转站按底价（常常是 1 积分）收：等于白送，多半也是上游做不了的，不给选。
+/// 按条收的、整张表都没有的、没分清晰度的，谈不上漏
+fn listed(m: &Value, tier: &str, secs: i64) -> bool {
+    let c = &m["managed_config"]; if m["modality"] != "video" || tier.is_empty() || by_piece(m) || table(c).as_object().is_none_or(|t| t.is_empty()) { return true }
+    cell(c, true, &rows_of(secs), tier).is_some()
+}
 /// 新写法的图片按画质分行，老写法的按生成方式（t2i、i2i）分行
 fn cost(m: &Value, mode: &str, fine: &str, tier: &str, secs: i64) -> Option<f64> {
     let up = |x: f64| (x * 100.0 - 1e-6).ceil() / 100.0; let video = m["modality"] == "video"; let base = amount(&m["managed_pricing"]["base_points"]); let c = &m["managed_config"];
     if c.is_object() {
-        let look = |o: &Value, k: &str| o.as_object().and_then(|o| o.iter().find(|(x, _)| x.trim().eq_ignore_ascii_case(k)).map(|(_, v)| v.clone())).unwrap_or(Value::Null);
-        if video && s(c, "videoBillingMode").eq_ignore_ascii_case("per_request") { return Some(up(amount(&look(&c["pricePerRequestByResolution"], tier)))).filter(|p| *p > 0.0) }
-        let t = if c["priceMatrix"].as_object().is_some_and(|o| !o.is_empty()) { &c["priceMatrix"] } else { &c["pricing"] }; let rows = if video { vec![format!("{secs}s"), secs.to_string()] } else if list(&c["qualities"]).iter().any(|q| q == fine) { vec![fine.into()] } else { vec!["default".into()] };
-        let hit = rows.iter().flat_map(|r| [amount(&look(&look(t, r), tier)), amount(&look(&look(t, tier), r))]).find(|p| *p > 0.0); return Some(up(hit.or(Some(amount(&c["creditCost"])).filter(|p| *p > 0.0)).unwrap_or(base))).filter(|p| *p > 0.0)
+        if by_piece(m) { return Some(up(amount(&look_up(&c["pricePerRequestByResolution"], tier)))).filter(|p| *p > 0.0) }
+        let hit = if video { cell(c, true, &rows_of(secs), tier) } else { cell(c, false, &[if list(&c["qualities"]).iter().any(|q| q == fine) { fine.to_string() } else { "default".into() }], tier) };
+        return Some(up(hit.or(Some(amount(&c["creditCost"])).filter(|p| *p > 0.0)).unwrap_or(base))).filter(|p| *p > 0.0)
     }
     let p = &m["managed_pricing"]; if !p.is_object() { return None } let mut best = (-1, base + amount(&p["per_second_points"]) * if video { secs as f64 } else { 0.0 });
     for r in p["rules"].as_array().into_iter().flatten() { let (a, b, d) = (s(r, "mode"), s(r, "resolution"), r["duration"].as_i64().unwrap_or(0)); if (!a.is_empty() && a != mode) || (!b.is_empty() && !b.eq_ignore_ascii_case(tier)) || (d != 0 && d != secs) { continue } let n = !a.is_empty() as i32 + !b.is_empty() as i32 + (d != 0) as i32; if n > best.0 { best = (n, amount(&r["points"])) } } Some(best.1)
 }
 /// 画一张图写什么画质、多少钱。有的模型按“画质 × 清晰度”定价，不写画质就按底价收，反而可能更贵（gpt-image-2 不写收 3 积分，写了 1K 只收 1 积分）。
-/// 写明更便宜才写，同价取最好的一档
+/// 写明更便宜才写，同价取最好的一档。反过来，每种画质都标了价、单单“不写画质”漏标的，中转站会按底价收：那是漏标，不占这个便宜，挑标了价的里面最便宜的写上
 pub fn drawn(m: &Value, tier: &str, refs: usize) -> (Option<&'static str>, Option<f64>) {
     let at = |q: &str| cost(m, if refs > 0 { "i2i" } else { "t2i" }, q, tier, 0); let mut best = (None, at("")); let no = list(&m["plain"]); if no.iter().any(|x| x == "*" || *x == sort(refs, tier)) { return best }
-    let have = list(&m["params_schema"]["quality"]); for q in ["high", "medium"] { if have.iter().any(|x| x == q) && let (Some(p), Some(b)) = (at(q), best.1) && p < b { best = (Some(q), Some(p)) } } best
+    let c = &m["managed_config"]; let have = list(&m["params_schema"]["quality"]); let marked = |q: &str| cell(c, false, &[q.to_string()], tier); let all: Vec<f64> = have.iter().filter_map(|q| marked(q)).collect();
+    if c.is_object() && marked("default").is_none() && best.1.is_some_and(|b| !all.is_empty() && all.iter().all(|p| *p > b)) { best.1 = Some(f64::MAX) }
+    for q in ["high", "medium"] { if have.iter().any(|x| x == q) && let (Some(p), Some(b)) = (at(q), best.1) && p < b { best = (Some(q), Some(p)) } } if best.1 == Some(f64::MAX) { best.1 = at("") } best
 }
 /// 价格一句话，给挑模型的人看：视频按 5 秒算（没有 5 秒就取最接近的），各档清晰度从低到高；按次收费的说“每条”。
 /// 封装层的基础价只是个底数，直接拿来显示会让人以为每个视频都只要 1 积分
 pub fn tag(m: &Value) -> Option<String> {
-    let span = |mut l: Vec<f64>| { l.retain(|x| *x > 0.0); l.sort_by(f64::total_cmp); let (a, b) = (*l.first()?, *l.last()?); Some(if a == b { format!("{a} 积分") } else { format!("{a}–{b} 积分") }) }; let c = &m["managed_config"];
+    let span = |mut l: Vec<f64>| { l.retain(|x| *x > 0.0); l.sort_by(f64::total_cmp); let (a, b) = (*l.first()?, *l.last()?); Some(if a == b { format!("{a} 积分") } else { format!("{a}–{b} 积分") }) };
     let l = per_second(m); if !l.is_empty() { return Some(format!("每秒 {}", span(l.into_iter().map(|x| x.1).collect())?)) }
     if m["modality"] != "video" { let r = list(&m["params_schema"]["resolution"]); let l: Vec<f64> = if m["modality"] == "audio" { points(m, "omni_dubbing", "", 0).into_iter().collect() } else if r.is_empty() { drawn(m, "", 0).1.into_iter().collect() } else { r.iter().filter_map(|r| drawn(m, r, 0).1).collect() }; return Some(format!("每{} {}", if m["modality"] == "image" { "张" } else { "次" }, span(l)?)) }
     let v = Model::new(m); let secs = *v.secs.iter().find(|s| **s >= 5).or(v.secs.last())?; let at = |t: &String| v.clone().at(t).points(if v.mode == "text" { "t2v" } else { "i2v" }, secs);
-    let l: Vec<f64> = if v.tiers.is_empty() { v.points("t2v", secs).into_iter().collect() } else { v.tiers.iter().filter_map(at).collect() }; Some(format!("{} {}", if s(c, "videoBillingMode").eq_ignore_ascii_case("per_request") { "每条".into() } else { format!("{secs} 秒") }, span(l)?))
+    let l: Vec<f64> = if v.tiers.is_empty() { v.points("t2v", secs).into_iter().collect() } else { v.tiers.iter().filter_map(at).collect() }; Some(format!("{} {}", if by_piece(m) { "每条".into() } else { format!("{secs} 秒") }, span(l)?))
 }
 /// 按秒收钱的声音和放大，每一档一秒多少积分；按次收的是空的。声音按做出来的长度收，放大按原片的长度收
 fn per_second(m: &Value) -> Vec<(String, f64)> {
@@ -445,10 +490,37 @@ pub async fn catalog(a: &App) -> Vec<Value> {
     }
     unquality(a, a.kv("relay_models")["list"].as_array().cloned().unwrap_or_default())
 }
-/// 管理员选用的模型，按选用的顺序
-async fn chosen(a: &App, k: &str) -> Vec<Value> { let l = catalog(a).await; list(&conf(a)[k]).iter().filter_map(|i| l.iter().find(|m| m["id"] == i.as_str()).cloned()).collect() }
+/// 拍片的（videos）要能从头生成，只能改现成视频的不算；画图的（images）就是图片
+fn fits(k: &str, m: &Value) -> bool { if k == "videos" { is_video(m) } else { m["modality"] == "image" } }
+/// 中转站标着维护中的，它不收单
+fn down_for_care(m: &Value) -> bool { s(&m["managed_config"], "availabilityStatus") == "maintenance" }
+/// 新版本读目录的办法可能和旧版本不一样：每次启动以后，头一次用到时重新取一遍，取不到再用存着的
+pub fn stale(a: &App) { let mut k = a.kv("relay_models"); if k["list"].is_array() { k["at"] = json!(0); if let Err(e) = a.set_kv("relay_models", &k) { tracing::warn!("模型目录没有标成要重取：{e}") } } }
+/// 本站用哪些：中转站里有的都用，管理员关掉的（off）除外。videos、images 里点过名的排前面，头一个就是默认先用的，其余照中转站的顺序
+fn used<'a>(l: &'a [Value], c: &Value, k: &str) -> Vec<&'a Value> {
+    let (off, first) = (list(&c["off"]), list(&c[k])); let mut v: Vec<&Value> = l.iter().filter(|m| fits(k, m) && !off.contains(&mid(m)) && !down_for_care(m)).collect();
+    v.sort_by_key(|m| first.iter().position(|i| *i == mid(m)).unwrap_or(usize::MAX)); v
+}
+/// 刚接上、还没人挑过的时候谁排前面
+const LEAD: [(&str, &[&str], usize); 2] = [("videos", &["happywan", "kling-4.5", "seedance-2.6", "seedance-2.6-flash", "jmg-video-seedance-2.5"], 4), ("images", &["gpt-image-2", "nano-banana-3", "seedream-5.5"], 3)];
+/// 以前是勾了才用，没勾的谁也看不见。那几个是接上时程序按名字猜着勾的，就当没有挑过，全部放开；勾了别的，说明是管理员自己挑过，没勾的算他关掉的。
+/// 中转站这期间可能上过、下过几款，所以只看还在的那几个是不是都在程序会猜的名单里。只算这一次，算完存下来
+fn opened(a: &App, l: &[Value]) -> Value {
+    let was = conf(a); if !was.is_object() || was["off"].is_array() || l.is_empty() { return was } let mut off: Vec<String> = vec![];
+    for (k, want, n) in LEAD {
+        let all: Vec<String> = l.iter().filter(|m| fits(k, m)).map(mid).collect(); let on = list(&was[k]); let sorted = |mut v: Vec<String>| { v.sort(); v };
+        let guess = !on.is_empty() && on.iter().filter(|i| all.contains(i)).all(|i| want.contains(&i.as_str())) || sorted(on.clone()) == sorted(first(l, |m| fits(k, m), want, n));
+        if !guess { off.extend(all.into_iter().filter(|i| !on.contains(i))) }
+    }
+    let mut c = was.clone(); c["off"] = json!(off); if let Err(e) = a.db().execute("UPDATE kv SET v=? WHERE k='relay' AND v=?", params![c.to_string(), was.to_string()]) { tracing::warn!("没有存下用哪些模型：{e}") } c
+}
+/// 模型目录，和设置里写的（用哪些、谁排前面）
+pub async fn shelf(a: &App) -> (Vec<Value>, Value) { let l = catalog(a).await; let c = opened(a, &l); (l, c) }
+async fn chosen(a: &App, k: &str) -> Vec<Value> { let (l, c) = shelf(a).await; used(&l, &c, k).into_iter().cloned().collect() }
 pub async fn videos(a: &App) -> Vec<Model> { chosen(a, "videos").await.iter().map(Model::new).filter(|m| !m.secs.is_empty()).chain([Model::preview()]).collect() }
 pub async fn images(a: &App) -> Vec<Value> { chosen(a, "images").await }
+/// 中转站里有、但在本站关着的视频模型有几个
+pub async fn shut(a: &App) -> usize { let (l, c) = shelf(a).await; let off = list(&c["off"]); l.iter().filter(|m| is_video(m) && off.contains(&mid(m))).count() }
 /// Seed Audio 没有固定的音色表，声音靠一句话描述。这里备好常用的几种；每一种第一次用到时先做一段样音，之后照着样音念，同一个角色前后才是同一个声音
 pub const VOICES: [(&str, &str); 13] = [
     ("沉稳男声", "三十多岁的男性，声音低沉厚实，吐字清楚，不急不慢"), ("清朗男声", "二十多岁的男性，声音明亮干净，有朝气"), ("沙哑男声", "四十多岁的男性，声音沙哑粗粝，带颗粒感"), ("年长男声", "六十多岁的男性，声音苍老缓慢，气息略重"), ("少年", "十五六岁的男孩，声音清亮，还带一点稚气"),
@@ -474,29 +546,36 @@ fn local(u: &str) -> bool {
     match h.parse::<std::net::IpAddr>() { Ok(std::net::IpAddr::V4(i)) => i.is_loopback() || i.is_private() || i.is_unspecified() || i.is_link_local(), Ok(std::net::IpAddr::V6(i)) => i.is_loopback() || i.is_unspecified() || (i.segments()[0] & 0xfe00) == 0xfc00, Err(_) => h == "localhost" || !h.contains('.') || h.ends_with(".local") }
 }
 async fn show(a: &App) -> Value {
-    let c = conf(a); let l = catalog(a).await;
-    let m: Vec<Value> = l.iter().filter(|m| m["modality"] != "video" || is_video(m)).map(|m| { let mut o = json!({"id": m["id"], "name": m["name"], "kind": m["modality"], "cost": tag(m).or(m["credit_cost"].as_f64().filter(|c| *c > 0.0).map(|c| format!("基础价 {c} 积分"))), "voice": if seed_audio(&mid(m)) { json!(VOICES.map(|x| x.0)) } else { m["params_schema"]["voice"].clone() }}); if is_video(m) { let v = Model::new(m); o["note"] = json!(format!("{}–{} 秒　{}　{}", v.min_ms / 1000, v.max_ms / 1000, v.tiers.join(" / "), match v.mode { "multi" => format!("最多 {} 张参考图", v.refs), "frames" => "首尾帧".into(), _ => "只用文字".into() })) } o }).collect();
+    let (l, c) = shelf(a).await; let on_ids = |k: &str| -> Vec<String> { used(&l, &c, k).into_iter().map(mid).collect() };
+    let m: Vec<Value> = l.iter().filter(|m| m["modality"] != "video" || is_video(m)).map(|m| { let mut o = json!({"id": m["id"], "name": m["name"], "kind": m["modality"], "cost": tag(m).or(m["credit_cost"].as_f64().filter(|c| *c > 0.0).map(|c| format!("基础价 {c} 积分"))), "voice": if seed_audio(&mid(m)) { json!(VOICES.map(|x| x.0)) } else { m["params_schema"]["voice"].clone() }}); if is_video(m) { let v = Model::new(m); o["note"] = json!(format!("{}–{} 秒　{}　{}", v.min_ms / 1000, v.max_ms / 1000, v.tiers.join(" / "), match v.mode { "multi" => format!("最多 {} 张参考图", v.refs), "frames" => "首尾帧".into(), _ => "只用文字".into() })); for (k, x) in [("mode", json!(v.mode)), ("max_ms", json!(v.max_ms)), ("tiers", json!(v.tiers)), ("refs", json!(v.refs)), ("gap", json!(gap(m)))] { o[k] = x } } else if m["modality"] == "image" { o["tiers"] = json!(list(&m["params_schema"]["resolution"])); o["refs"] = json!(pics(m)) } if down_for_care(m) { o["gap"] = json!("中转站标着维护中，恢复以后才能用") } o }).collect();
     let mut studio: Vec<Value> = STUDIO.iter().map(|(_, n, w)| json!([n, pick(&l, &c, w).map(|m| m["name"].clone())])).collect();
     let sound = studio_audio(a).await.and_then(|id| l.iter().find(|m| mid(m) == id).map(|m| m["name"].clone())); studio.push(json!(["配音、音乐、音效", sound])); studio.push(json!(["改视频（换人、换背景、重拍一段）", editor(&l).map(|m| m["name"].clone())])); studio.push(json!(["放大视频", upscaler(&l).map(|m| m["name"].clone())]));
     // 封装层才有余额接口
     let bal = if on(a) { call(a, &c, "/v1/balance", None, "", 6).await.ok().filter(|r| r.0 == 200).map(|r| r.1["balance"].clone()) } else { None };
-    json!({"on": on(a), "home": HOME, "balance": bal, "url": c["url"], "has_key": c["key"].is_string(), "public": c["public"], "text": c["text"], "tts": c["tts"], "voices": c["voices"], "videos": c["videos"], "images": c["images"], "models": m, "studio": studio})
+    json!({"on": on(a), "home": HOME, "balance": bal, "url": c["url"], "has_key": c["key"].is_string(), "public": c["public"], "text": c["text"], "tts": c["tts"], "voices": c["voices"], "videos": on_ids("videos"), "images": on_ids("images"), /* 存着的先后，这会儿看不见的（在维护、临时下架）也在里面 */ "order": {"videos": c["videos"], "images": c["images"]}, "off": c["off"], "models": m, "studio": studio})
 }
 pub async fn get(u: User, State(a): State<S>) -> R { Ok(Json(if u.admin { show(&a).await } else { json!({"on": on(&a)}) })) }
 pub async fn set(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) -> R {
-    let url = root(s(&b, "url")); if url.is_empty() { leave(&a, &conf(&a)); a.set_kv("relay", &Value::Null)?; a.set_kv("relay_models", &Value::Null)?; sync(&a).await; return Ok(Json(show(&a).await)) }
+    let known = a.kv("relay_models")["list"].as_array().cloned().unwrap_or_default(); let was = { let c = opened(&a, &known); if c.is_object() { c } else { a.kv("relay_was") } }; // 断开过的，接回来照原来的
+    let url = root(s(&b, "url")); if url.is_empty() { leave(&a, &conf(&a)); let mut w = was; for k in ["url", "key"] { w[k].take(); } a.set_kv("relay_was", &w)?; a.set_kv("relay", &Value::Null)?; a.set_kv("relay_models", &Value::Null)?; sync(&a).await; return Ok(Json(show(&a).await)) }
     if !http(&url) { return Err(bad("中转站地址要以 http:// 或 https:// 开头。")) }
-    let public = s(&b, "public").trim_end_matches('/').to_string(); if !public.is_empty() && (!http(&public) || local(&public)) { return Err(bad("本站公网地址要填外网能打开的网址，本机或内网地址中转站访问不到。")) }
+    let public = s(if b["public"].is_string() { &b } else { &was }, "public").trim_end_matches('/').to_string(); if !public.is_empty() && (!http(&public) || local(&public)) { return Err(bad("本站公网地址要填外网能打开的网址，本机或内网地址中转站访问不到。")) }
     let old = conf(&a); let same = old["url"] == url.as_str() || old["url"] == format!("{url}/managed"); let k = if !s(&b, "key").is_empty() { json!(a.seal(s(&b, "key"))) } else if same { old["key"].clone() } else { Value::Null }; // 换了地址就不沿用旧密钥
     if k.is_null() { return Err(bad("请填写中转站密钥。")) }
     let mut c = json!({"url": url, "key": k, "public": public}); // 只填了域名时，封装层的接口其实在 /managed 下面
     let l = match load(&a, &c, 25).await { Ok(l) => l, Err(e) if url.ends_with("/managed") => return Err(err(422, "relay", format!("没有保存：{e}"), json!({}))), Err(e) => { let mut m = c.clone(); m["url"] = json!(format!("{url}/managed")); match load(&a, &m, 25).await { Ok(l) => { c = m; l } Err(x) => return Err(err(422, "relay", format!("没有保存：{}", if x.contains("不认这个密钥") { x } else { e }), json!({}))) } } };
-    let kind = |k: &'static str| move |m: &Value| m["modality"] == k; let has = |k: &str| b[k].is_array() && same;
-    c["videos"] = if has("videos") { json!(list(&b["videos"])) } else { json!(first(&l, is_video, &["happywan", "kling-4.5", "seedance-2.6", "seedance-2.6-flash", "jmg-video-seedance-2.5"], 4)) };
-    c["images"] = if has("images") { json!(list(&b["images"])) } else { json!(first(&l, kind("image"), &["gpt-image-2", "nano-banana-3", "seedream-5.5"], 3)) };
-    c["text"] = if b["text"].is_string() && same { b["text"].clone() } else { json!(first(&l, kind("text"), &["gpt-5.5", "gpt-5.4"], 1).first()) };
-    c["tts"] = if b["tts"].is_string() && same { b["tts"].clone() } else { json!(l.iter().find(|m| m["modality"] == "audio" && mid(m).contains("tts")).or(l.iter().find(|m| m["modality"] == "audio" && seed_audio(&mid(m)))).map(mid)) };
-    c["voices"] = json!(list(&b["voices"])); if on(&a) && home(&a, &old) != home(&a, &c) { leave(&a, &old) } a.set_kv("relay", &c)?; a.set_kv("relay_models", &json!({"at": now(), "list": l}))?; a.set_kv("relay_plain", &Value::Null)?; sync(&a).await; Ok(Json(show(&a).await))
+    // 只说了哪几项就只改哪几项，没说的照原来（换了一家中转站，那边没有的不算）。off 是关掉的；videos、images 只管谁排在前面，头一个是默认先用的。
+    // 不能从“要用的”里推出哪些该关：升级时还开着的旧设置页，存的就是以前勾的那两个
+    let said = |k: &str| b[k].is_array() && same; let off = list(if said("off") { &b["off"] } else { &was["off"] });
+    for (k, want, n) in LEAD {
+        let on = list(if said(k) { &b[k] } else { &was[k] }); c[k] = json!(if same || on.iter().any(|i| l.iter().any(|m| fits(k, m) && mid(m) == *i)) { on } else { first(&l, |m| fits(k, m), want, n) })
+    }
+    c["off"] = json!(off);
+    // 文本、配音：明说 null 是让本站挑一个，空着是不用
+    let one = |k: &str, kind: &str, pick: Option<String>| { let x = if b.get(k).is_some_and(Value::is_null) { None } else { b[k].as_str().or(was[k].as_str()) }; json!(x.filter(|i| i.is_empty() || same || l.iter().any(|m| m["modality"] == kind && mid(m) == *i)).map(String::from).or(pick)) };
+    c["text"] = one("text", "text", first(&l, |m| m["modality"] == "text", &["gpt-5.5", "gpt-5.4"], 1).into_iter().next());
+    c["tts"] = one("tts", "audio", l.iter().find(|m| m["modality"] == "audio" && mid(m).contains("tts")).or(l.iter().find(|m| m["modality"] == "audio" && seed_audio(&mid(m)))).map(mid));
+    c["voices"] = json!(list(if b["voices"].is_array() { &b["voices"] } else { &was["voices"] })); if on(&a) && home(&a, &old) != home(&a, &c) { leave(&a, &old) } a.set_kv("relay", &c)?; a.set_kv("relay_models", &json!({"at": now(), "list": l}))?; a.set_kv("relay_plain", &Value::Null)?; sync(&a).await; Ok(Json(show(&a).await))
 }
 
 // ---------------------------------------------------------------- 文本
@@ -568,8 +647,9 @@ pub const STUDIO: &[(&str, &str, &[&str])] = &[
     ("google/nano-banana-3", "Nano Banana 3", &["nano-banana-3"]), ("google/nano-banana-2.1", "Nano Banana 2.1", &["nano-banana-2.1"]), ("bytedance/seedream/v5.5/", "Seedream 5.5", &["seedream-5.5"]), ("openai/gpt-image-2.6/", "GPT Image 2.6", &["gpt-image-2.6"]), ("blackforestlabs/flux-3/", "FLUX 3", &["flux-3"]), ("ideogram/v4.6", "Ideogram 4.6", &["ideogram"]),
 ];
 fn pick(l: &[Value], c: &Value, want: &[&str]) -> Option<Value> {
-    let used: Vec<String> = [list(&c["videos"]), list(&c["images"])].concat(); let ok = |m: &&Value, w: &str| { let i = mid(m).to_lowercase(); (is_video(m) || m["modality"] == "image") && i.contains(w) && (w.contains("flash") || !i.contains("flash")) };
-    want.iter().find_map(|w| l.iter().find(|m| ok(m, w) && used.contains(&mid(m))).or_else(|| l.iter().find(|m| mid(m) == *w && ok(m, w))).or_else(|| l.iter().find(|m| ok(m, w)))).cloned()
+    // 同一款有好几条线路时：开着的先用，名字正好一样的先用，再看谁排在前面。都关掉了也还给它用：工作室里只有这几款，列在设置里
+    let (off, first) = (list(&c["off"]), [list(&c["videos"]), list(&c["images"])].concat()); let ok = |m: &&Value, w: &str| { let i = mid(m).to_lowercase(); (is_video(m) || m["modality"] == "image") && i.contains(w) && (w.contains("flash") || !i.contains("flash")) };
+    let best = |shut: bool| want.iter().find_map(|w| l.iter().filter(|m| ok(m, w) && off.contains(&mid(m)) == shut).min_by_key(|m| { let i = mid(m); (i != *w, first.iter().position(|x| *x == i).unwrap_or(usize::MAX)) })).cloned(); best(false).or_else(|| best(true))
 }
 /// 这个模型能出的画幅里，最接近 w 比 h 的那个；目录没写能出哪些时返回空
 pub fn shape(m: &Value, w: f64, h: f64) -> Option<String> {
@@ -579,7 +659,7 @@ pub fn shape(m: &Value, w: f64, h: f64) -> Option<String> {
 }
 /// "16:9" 拆成两个数
 pub fn part(x: &str) -> Option<(f64, f64)> { let (a, b) = x.split_once(':')?; let (a, b) = (a.trim().parse::<f64>().ok()?, b.trim().parse::<f64>().ok()?); (a > 0.0 && b > 0.0).then_some((a, b)) }
-pub async fn studio_model(a: &App, ep: &str) -> Option<Value> { let (_, _, w) = STUDIO.iter().find(|x| ep.starts_with(x.0))?; pick(&catalog(a).await, &conf(a), w) }
+pub async fn studio_model(a: &App, ep: &str) -> Option<Value> { let (_, _, w) = STUDIO.iter().find(|x| ep.starts_with(x.0))?; let (l, c) = shelf(a).await; pick(&l, &c, w) }
 /// 改视频：目录里标了 video_edit 的模型。原生编辑优先，其次看名字
 fn editor(l: &[Value]) -> Option<&Value> {
     l.iter().filter(|m| m["modality"] == "video" && m["params_schema"]["video_edit"] == true).min_by_key(|m| { let n = norm(m); (m["params_schema"]["native_video_edit"] != true, !n.contains("happywan"), !n.contains("seedance"), n.contains("prime")) })
@@ -641,12 +721,53 @@ mod tests {
         let i = json!({"modality": "image", "managed_config": {"creditCost": "3.1", "priceMatrix": {"high": {"2K": 12}, "default": {"1k": "1.25"}}}}); assert_eq!((points(&i, "t2i", "1k", 0), points(&i, "t2i", "2k", 0)), (Some(1.25), Some(3.1)));
         let l = json!({"modality": "video", "managed_pricing": {"base_points": 1, "per_second_points": 2, "rules": [{"mode": "", "resolution": "720p", "duration": 0, "points": 30}, {"mode": "i2v", "resolution": "720p", "duration": 0, "points": 40}]}}); assert_eq!((points(&l, "t2v", "480p", 5), points(&l, "t2v", "720p", 5), points(&l, "i2v", "720p", 5)), (Some(11.0), Some(30.0), Some(40.0))); assert_eq!(points(&json!({"modality": "video"}), "t2v", "720p", 5), None);
     }
+    /// 价格表漏标的档位不给选，漏了哪些说得出来。按条收的、没有价格表的、整张表都对不上的，谈不上漏
+    #[test] fn a_tier_without_a_price_is_not_offered() {
+        let m = |res: Value, secs: Value, c: Value| { let mut m = json!({"id": "v", "name": "V", "modality": "video", "params_schema": {"modes": ["t2v"], "resolution": res, "duration": secs}, "managed_config": c}); m["params_schema"] = narrow(&m); m };
+        let x = m(json!(["480p", "720p", "4k"]), json!(["4s", "30s"]), json!({"creditCost": 1, "priceMatrix": {"4s": {"480p": 4, "720p": 8}, "5": {"720P": "10"}}, "priceModifiers": {"duration@480p": {"6s": 7}}}));
+        let v = Model::new(&x); assert_eq!((v.tiers.join(","), v.tier.as_str(), v.secs.clone()), ("480p,720p".into(), "720p", vec![4, 5])); assert_eq!(v.clone().at("480p").secs, [4, 6]); assert_eq!((v.points("t2v", 5), v.clone().at("480p").points("t2v", 6)), (Some(10.0), Some(7.0))); assert_eq!(gap(&x).unwrap(), "4K、6 秒以上、480p 的 5 秒、720p 的 5 秒以上：中转站里没有标价，先不给选");
+        let x = m(json!(["720p"]), json!(["4s", "8s"]), json!({"creditCost": 1, "pricing": {"4s": {"720p": 8}, "8s": {"720p": 16}}})); assert_eq!((Model::new(&x).secs, gap(&x).unwrap()), (vec![4, 8], "5、6、7 秒：中转站里没有标价，先不给选".into()));
+        for c in [json!({"creditCost": 1}), json!({"creditCost": 1, "priceMatrix": {"default": {"1k": 4}}}), json!({"videoBillingMode": "per_request", "pricePerRequestByResolution": {"480p": 6, "720p": 12}, "priceMatrix": {"4s": {"480p": 1}}})] { let x = m(json!(["480p", "720p"]), json!(["4s", "9s"]), c); let v = Model::new(&x); assert_eq!((v.tiers.len(), v.secs.len(), gap(&x)), (2, 6, None)); }
+        let pic = |c: Value| narrow(&json!({"modality": "image", "params_schema": {"resolution": ["auto", "1k", "2k"]}, "managed_config": c}))["resolution"].clone(); assert_eq!(pic(json!({"priceMatrix": {"default": {"1k": 4, "2k": 5}}})), json!(["1k", "2k"])); assert_eq!(pic(json!({"creditCost": 1})), json!(["auto", "1k", "2k"]));
+    }
+    /// 中转站里有的都能用，不用一个个勾；关掉的才不给选；以后新上的自己就在，排在后面
+    #[tokio::test] async fn every_model_is_open_until_it_is_shut() {
+        use std::sync::atomic::{AtomicBool, Ordering::SeqCst}; static MORE: AtomicBool = AtomicBool::new(false);
+        fn shop() -> Value { let v = |id: &str| json!({"id": id, "name": id, "modality": "video", "params_schema": {"modes": ["t2v", "i2v"], "duration": ["4s", "10s"]}}); let mut l = vec![v("aa"), v("kling-4.5"), v("happywan"), v("zz"), json!({"id": "cut", "name": "cut", "modality": "video", "params_schema": {"modes": ["video_edit"]}}), json!({"id": "pic", "modality": "image"}), json!({"id": "pic2", "modality": "image"}), json!({"id": "gpt-5.5", "modality": "text"}), json!({"id": "gpt-5.4", "modality": "text"}), json!({"id": "my-tts", "modality": "audio"})]; if MORE.load(SeqCst) { l.push(v("new")) } json!(l) }
+        let (a, d) = crate::app::tests::app(); let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(); let at = l.local_addr().unwrap(); crate::app::tests::relay_up(l, |_, _| (200, shop()));
+        let put = async |b: Value| { let mut b = b; if b["url"].is_null() { b["url"] = json!(format!("http://{at}")) } let r = set(Admin(User { id: "u".into(), name: "boss".into(), admin: true, points: 0 }), State(a.clone()), Json(b)).await.map_err(|e| e.1["error"].to_string()).unwrap().0; ["videos", "images", "off"].map(|k| list(&r[k]).join(" ")) };
+        assert_eq!(put(json!({"key": "k"})).await, ["happywan kling-4.5 aa zz", "pic pic2", ""]);
+        assert_eq!(put(json!({"videos": ["zz", "happywan", "kling-4.5"], "off": ["aa"]})).await, ["zz happywan kling-4.5", "pic pic2", "aa"]); assert_eq!(videos(&a).await.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), ["zz", "happywan", "kling-4.5", "preview"]); assert_eq!(shut(&a).await, 1);
+        MORE.store(true, SeqCst); assert_eq!(put(json!({})).await, ["zz happywan kling-4.5 new", "pic pic2", "aa"]);
+        // 只说谁排前面：改的是先后，不去关别的。升级时还开着的旧设置页，存的就只有以前勾着的那两个
+        assert_eq!(put(json!({"videos": ["new"], "images": ["pic2"]})).await, ["new kling-4.5 happywan zz", "pic2 pic", "aa"]);
+        // 只改一项，别的都照原来；明说 null 才由本站挑
+        let rest = || { let c = a.kv("relay"); ["text", "tts", "public"].map(|k| s(&c, k).to_string()).into_iter().chain(list(&c["voices"])).collect::<Vec<_>>().join("|") }; assert_eq!(rest(), "gpt-5.5|my-tts|");
+        put(json!({"text": "", "tts": "", "voices": ["阿沉"], "public": "https://film.example.com"})).await; put(json!({"off": ["aa", "zz"]})).await; assert_eq!(rest(), "||https://film.example.com|阿沉"); put(json!({"text": null})).await; assert_eq!(rest(), "gpt-5.5||https://film.example.com|阿沉"); put(json!({"text": "gpt-5.4"})).await;
+        // 断开再接上、换一个地址：那边还有的照旧，关掉的不会悄悄打开
+        let now3 = ["new kling-4.5 happywan", "pic2 pic", "aa zz"]; assert_eq!(put(json!({})).await, now3); assert_eq!(put(json!({"url": ""})).await[0], ""); assert!(!on(&a)); assert_eq!(put(json!({"key": "k"})).await, now3); assert_eq!(rest(), "gpt-5.4||https://film.example.com|阿沉");
+        let other = format!("http://localhost:{}", at.port()); assert_eq!(put(json!({"url": other, "key": "k"})).await, now3); assert_eq!((rest().as_str(), s(&a.kv("relay"), "url")), ("gpt-5.4||https://film.example.com|阿沉", other.as_str()));
+        let _ = std::fs::remove_dir_all(d);
+    }
+    /// 从旧版本升上来：程序替人勾的那几个不算他挑过，全部放开；他自己勾过的照他的，没勾的算关掉。维护中的不列
+    #[test] fn an_old_choice_is_kept_only_if_someone_made_it() {
+        let (a, d) = crate::app::tests::app(); let v = |id: &str, k: &str| json!({"id": id, "name": id, "modality": k, "params_schema": {}}); let mut l = vec![v("a", "video"), v("happywan", "video"), v("kling-4.5", "video"), v("gpt-image-2", "image"), v("mj", "image")];
+        let go = |c: Value, l: &[Value]| { let mut r = json!({"url": "https://r"}); for (k, x) in c.as_object().unwrap() { r[k] = x.clone() } a.set_kv("relay", &r).unwrap(); let c = opened(&a, l); assert_eq!(a.kv("relay"), c); ["videos", "images"].map(|k| used(l, &c, k).into_iter().map(mid).collect::<Vec<_>>().join(" ")) };
+        assert_eq!(go(json!({"videos": ["kling-4.5", "happywan"], "images": ["gpt-image-2"]}), &l), ["kling-4.5 happywan a", "gpt-image-2 mj"]); assert_eq!(go(json!({"videos": ["a"], "images": []}), &l), ["a", ""]); assert_eq!(go(json!({"videos": ["a"], "images": ["mj"], "off": ["happywan"]}), &l), ["a kling-4.5", "mj gpt-image-2"]);
+        l[0]["managed_config"] = json!({"availabilityStatus": "maintenance"}); assert_eq!(go(json!({"videos": [], "images": [], "off": []}), &l)[0], "happywan kling-4.5"); assert_eq!(opened(&a, &[])["off"], json!([])); a.set_kv("relay", &json!({"url": "https://r", "videos": ["a"]})).unwrap(); assert!(opened(&a, &[])["off"].is_null());
+        // 中转站这期间上了一款、下了一款，程序勾的那几个还是程序勾的
+        l.push(v("seedance-2.6", "video")); assert_eq!(go(json!({"videos": ["happywan", "kling-4.5"], "images": ["gpt-image-2", "nano-banana-3", "seedream-5.5"]}), &l), ["happywan kling-4.5 seedance-2.6", "gpt-image-2 mj"]); let _ = std::fs::remove_dir_all(d);
+    }
     /// 设置页的价格：按秒的给 5 秒的价，按次的说每条，图片说每张；没有公布价格的不编
     #[test] fn a_picture_names_its_quality_only_when_that_is_cheaper() {
         let m = |base: f64, hi: Value| json!({"modality": "image", "params_schema": {"quality": ["low", "medium", "high"], "resolution": ["1k", "2k"]}, "managed_config": {"creditCost": base, "qualities": ["low", "medium", "high"], "priceMatrix": {"high": hi, "medium": {"1k": 1, "2k": 2}, "low": {"1k": 1, "2k": 2}}}});
         assert_eq!(drawn(&m(3.0, json!({"1k": 1, "2k": 2})), "1k", 0), (Some("high"), Some(1.0))); assert_eq!(drawn(&m(3.0, json!({"1k": 2, "2k": 9})), "1k", 0), (Some("medium"), Some(1.0))); assert_eq!(drawn(&m(3.0, json!({"1k": 1, "2k": 2})), "2k", 0).1, Some(2.0));
-        assert_eq!(drawn(&m(1.0, json!({"1k": 4, "2k": 5})), "1k", 0), (None, Some(1.0))); assert_eq!(tag(&m(3.0, json!({"1k": 1, "2k": 2}))).unwrap(), "每张 1–2 积分");
+        assert_eq!(drawn(&m(1.0, json!({"1k": 4, "2k": 5})), "1k", 0), (None, Some(1.0)));
+        // 每种画质都标 4 积分，单单不写画质的漏标成 1：不占这个便宜
+        let hole = json!({"modality": "image", "params_schema": {"quality": ["low", "medium", "high"], "resolution": ["1k", "2k"]}, "managed_config": {"creditCost": 1, "qualities": ["low", "medium", "high"], "priceMatrix": {"high": {"1k": 4, "2k": 5}, "medium": {"1k": 4, "2k": 5}, "low": {"1k": 4, "2k": 5}}}}); assert_eq!(drawn(&hole, "1k", 0), (Some("high"), Some(4.0))); assert_eq!(tag(&hole).unwrap(), "每张 4–5 积分"); let mut plain = hole.clone(); plain["plain"] = json!(["*"]); assert_eq!(drawn(&plain, "1k", 0), (None, Some(1.0))); assert_eq!(tag(&m(3.0, json!({"1k": 1, "2k": 2}))).unwrap(), "每张 1–2 积分");
         assert_eq!(drawn(&json!({"modality": "image", "managed_config": {"creditCost": 1, "priceMatrix": {"default": {"1k": 4}}}}), "1k", 0), (None, Some(4.0)));
+        // 封装层只收其中两种画质的，不挑它不收的那种
+        let mut few = m(1.0, json!({"1k": 4})); few["managed_config"]["qualities"] = json!(["low", "medium"]); few["managed_config"]["priceMatrix"] = json!({"medium": {"1k": 4, "2k": 5}, "low": {"1k": 4, "2k": 5}}); few["params_schema"] = narrow(&few); assert_eq!(drawn(&few, "1k", 0), (Some("medium"), Some(4.0)));
         // 老写法的图片按“有没有参考图”分行
         let old = json!({"modality": "image", "managed_pricing": {"base_points": 2, "rules": [{"mode": "i2i", "resolution": "", "duration": 0, "points": 5}, {"mode": "t2i", "resolution": "2k", "duration": 0, "points": 3}]}}); assert_eq!([drawn(&old, "1k", 0).1, drawn(&old, "2k", 0).1, drawn(&old, "2k", 2).1], [Some(2.0), Some(3.0), Some(5.0)]);
     }
@@ -666,7 +787,7 @@ mod tests {
     #[test] fn addresses() { assert_eq!(root("https://a.com/managed/v1/"), "https://a.com/managed"); assert_eq!(root(" https://a.com/openapi/v1"), "https://a.com"); for x in ["http://127.0.0.1:8090", "http://10.0.0.4", "http://localhost", "http://[::1]:1", "http://nas.local"] { assert!(local(x), "{x}") } assert!(!local("https://film.example.com")); }
     #[test] fn studio_uses_the_same_model_only() {
         let l: Vec<Value> = ["happywan-edit", "happywan-prime", "happywan", "nano-banana-2", "sd-2.5-flash-720p"].iter().map(|i| json!({"id": i, "modality": if i.contains("nano") { "image" } else { "video" }, "params_schema": {"modes": if i.contains("edit") { json!(["video_edit"]) } else { json!(["t2v"]) }}})).collect(); let c = json!({});
-        assert_eq!(pick(&l, &c, &["happywan"]).unwrap()["id"], "happywan"); assert!(pick(&l, &c, &["nano-banana-3"]).is_none()); assert!(pick(&l, &c, &["seedance-2.5"]).is_none()); assert_eq!(pick(&l, &c, &["sd-2.5-flash"]).unwrap()["id"], "sd-2.5-flash-720p"); assert_eq!(pick(&l, &json!({"videos": ["happywan-prime"]}), &["happywan"]).unwrap()["id"], "happywan-prime");
+        assert_eq!(pick(&l, &c, &["happywan"]).unwrap()["id"], "happywan"); assert!(pick(&l, &c, &["nano-banana-3"]).is_none()); assert!(pick(&l, &c, &["seedance-2.5"]).is_none()); assert_eq!(pick(&l, &c, &["sd-2.5-flash"]).unwrap()["id"], "sd-2.5-flash-720p"); assert_eq!(pick(&l, &json!({"off": ["happywan"]}), &["happywan"]).unwrap()["id"], "happywan-prime"); assert_eq!(pick(&l, &json!({"videos": ["happywan-prime", "happywan"], "off": []}), &["happywan"]).unwrap()["id"], "happywan"); assert_eq!(pick(&l, &json!({"off": ["happywan", "happywan-prime"]}), &["happywan"]).unwrap()["id"], "happywan");
     }
     #[test] fn tools_say_what_the_relay_can_do() {
         let none = tools(&[json!({"id": "happywan", "modality": "video", "params_schema": {}})], &Value::Null); assert_eq!((&none["edit"]["ready"], &none["upscale"]["ready"], &none["audio"]), (&json!(false), &json!(false), &Value::Null)); assert!(none["edit"]["detail"].as_str().unwrap().contains("支持视频编辑"));
