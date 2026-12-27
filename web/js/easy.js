@@ -141,7 +141,7 @@ S.say = (dv, ex) => {
   // 模型就在这一页选：默认用推荐的那个；这个时长、画幅拍不了的点不了，写明为什么
   const lens = [...new Set([...SECS.map((x) => x * 1000), d.duration_ms])].sort((a, b) => a - b), [l, cur, tier] = modelOf(ex, d), takes = cur && ['multi', 'frames'].includes(cur.mode) && refs.length > 0; if (cur && d.model !== cur.id) save({ model: cur.id }, 500, true)
   /** 一个模型一颗镜头：能不能拍这个时长和画幅，拍不了的写明为什么 */
-  const body = (x) => h('button', { type: 'button', class: `lensc${x === cur ? ' on' : ''}`, disabled: !x.usable, role: 'radio', 'aria-checked': String(x === cur), onclick: () => { G.ui.lens = false; redraw({ model: x.id }) } }, h('i', { class: `glass g-${x.mode}`, 'aria-hidden': 'true' }), h('span', { class: 'nm2' }, h('b', {}, x.name), x.recommended && h('em', {}, '推荐')), h('span', { class: 'fit' }, x.fit), x.limit && h('span', { class: 'gold small' }, x.limit))
+  const body = (x) => h('button', { type: 'button', class: `lensc${x === cur ? ' on' : ''}`, disabled: !x.usable, role: 'radio', 'aria-checked': String(x === cur), onclick: () => { G.ui.lens = false; redraw({ model: x.id }) } }, h('i', { class: `lensball g-${x.mode}`, 'aria-hidden': 'true' }), h('span', { class: 'nm2' }, h('b', {}, x.name), x.recommended && h('em', {}, '推荐')), h('span', { class: 'fit' }, x.fit), x.limit && h('span', { class: 'gold small' }, x.limit))
   const blocked = dv.issues.some((x) => x.level === 'block' && x.id !== 'need-ask')
   return { title: '写下想拍的画面', head: [badge('第 2 步，共 2 步')], body: h('div', { class: 'g21 say-p' },
     h('div', {}, issues(dv, (x) => x.level === 'block' && x.id !== 'need-ask'),
