@@ -16,7 +16,7 @@ import { RunsDot } from './PageKit'
 const exampleUrl = (dir, name) => `ivfile://local/?p=${encodeURIComponent(`${dir}/${name}`)}`
 
 export const MODEL_GROUPS = [
-  ['online', '中转站的模型', '先看到价格，确认以后才扣费']
+  ['online', '已开通的模型', '先看到价格，确认以后才扣费']
 ]
 const FILTERS = [
   ['all', 'All', () => true],

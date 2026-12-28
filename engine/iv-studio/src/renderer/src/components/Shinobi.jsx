@@ -312,12 +312,12 @@ Read the guides first (shinobi read_guide: agent, then timeline). Look at the me
               或者
             </div>
             <div className="sh-agent">
-              <RunsDot runs="agent" label="交给助手：它按第 1 步里写的要求挑镜头、排节奏、加字，剪好后在这一页出片。助手用的文字模型按中转站的价格扣费。" />
+              <RunsDot runs="agent" label="交给助手：它按第 1 步里写的要求挑镜头、排节奏、加字，剪好后在这一页出片。助手用文字模型，会按用量扣减积分。" />
               <button className="btn" disabled={!canHand} onClick={handToAgent}>
                 让助手来剪
               </button>
             </div>
-            {!canHand && agent !== undefined && <p className="small dim">{!agent ? '先在设置里接好中转站并选一个文字模型，助手才能用。' : !p.assets.length ? '先在第 1 步放进图片或片段。' : '先在第 1 步写下你想要什么样的片子。'}</p>}
+            {!canHand && agent !== undefined && <p className="small dim">{!agent ? '先在设置里接好模型服务并选一个文字模型，助手才能用。' : !p.assets.length ? '先在第 1 步放进图片或片段。' : '先在第 1 步写下你想要什么样的片子。'}</p>}
           </Step>
 
           <Step n={3} title="What you get" sub={p.timeline ? 'Shape, length and words on screen. Render the saved edit, then send it to Edit or show it in its folder.' : 'Shape, length and words on screen for the first cut.'} done={newest?.video ? 'Rendered' : p.timeline ? 'First cut' : false}>

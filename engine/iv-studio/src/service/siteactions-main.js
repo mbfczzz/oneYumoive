@@ -54,7 +54,7 @@ const account = {
     {
       id: 'add_member', label: '添加成员', does: 'A new member; the first password is typed on the card. Everyone starts with 1000 points.', args: { name: 'user name, 1 to 40 characters', 'admin?': 'true for an administrator (can enter the studio, change the relay and manage members)' }, asks: 'account',
       run: async (a, c) => {
-        const v = await c.secret(`添加${a.admin === true ? '管理员' : '成员'}“${a.name}”。${a.admin === true ? '管理员能进工作室、改中转站设置、管理其他成员。' : ''}请定一个初始密码，之后把用户名和密码告诉对方。`, [{ name: 'password', label: '初始密码（至少 8 位）' }], { 用户名: a.name })
+        const v = await c.secret(`添加${a.admin === true ? '管理员' : '成员'}“${a.name}”。${a.admin === true ? '管理员能进工作室、改模型服务设置、管理其他成员。' : ''}请定一个初始密码，之后把用户名和密码告诉对方。`, [{ name: 'password', label: '初始密码（至少 8 位）' }], { 用户名: a.name })
         return c.api('POST', '/users', { name: a.name, password: v.password, admin: a.admin === true })
       }
     },
@@ -81,7 +81,7 @@ const account = {
         const u = await member(c, a.member)
         if (typeof a.admin !== 'boolean') throw new Error('admin must be true or false.')
         if (u.admin === a.admin) return nothing(`They already are ${a.admin ? 'an administrator' : 'an ordinary member'}.`)
-        await c.ok(a.admin ? `把“${u.name}”设为管理员。管理员能进工作室、改中转站设置、管理其他成员。` : `把“${u.name}”改为普通成员，不能再进工作室和管理成员。`)
+        await c.ok(a.admin ? `把“${u.name}”设为管理员。管理员能进工作室、改模型服务设置、管理其他成员。` : `把“${u.name}”改为普通成员，不能再进工作室和管理成员。`)
         return c.api('PATCH', `/users/${u.id}`, { admin: a.admin })
       }
     },
@@ -155,16 +155,16 @@ const backoffice = {
 // ---------- settings ----------
 const relayView = (r) => ({ on: r.on, address: r.url, keySaved: r.has_key, publicAddress: r.public, balance: r.balance, picked: { video: r.videos, picture: r.images, text: r.text, speech: r.tts, voices: r.voices }, hidden: r.off || [], available: (r.models || []).map((m) => ({ id: m.id, name: m.name, kind: m.kind, ...(m.note ? { note: m.note } : {}), ...(m.cost ? { price: m.cost } : {}), ...(m.gap ? { missing: m.gap } : {}) })), studioUses: r.studio })
 const settings = {
-  about: 'the site’s settings page: the relay (中转站), which models are used, the live pictures (活的画面)',
+  about: 'the site’s settings page: the relay (模型服务), which models are used, the live pictures (活的画面)',
   actions: [
-    { id: 'get_relay', label: '看了中转站设置', does: 'The relay: connected or not, balance, the models it has with their prices, those in use (the first is the default) and those hidden.', args: {}, reads: true, run: async (_a, c) => relayView(await c.api('GET', '/relay')) },
+    { id: 'get_relay', label: '看了模型服务设置', does: 'The relay: connected or not, balance, the models it has with their prices, those in use (the first is the default) and those hidden.', args: {}, reads: true, run: async (_a, c) => relayView(await c.api('GET', '/relay')) },
     {
-      id: 'connect_relay', label: '接入中转站', does: 'Connect the relay, or change its address or key. They type the key on the card.', args: { 'address?': 'https://… (the saved one, when left out)', 'publicAddress?': 'the site’s own public https address, needed for reference pictures' }, asks: 'account',
+      id: 'connect_relay', label: '接入模型服务', does: 'Connect the relay, or change its address or key. They type the key on the card.', args: { 'address?': 'https://… (the saved one, when left out)', 'publicAddress?': 'the site’s own public https address, needed for reference pictures' }, asks: 'account',
       run: async (a, c) => {
         const r = await c.api('GET', '/relay')
         const url = a.address || r.url || r.home
         const same = r.has_key && (url === r.url || `${url}/managed` === r.url)
-        const v = await c.secret(`把本站接到中转站 ${url}。视频、图片、配音和文本都会走这里，按它的价格扣费。`, [{ name: 'key', label: same ? '密钥（已保存，不换就留空）' : '密钥', optional: same }], { 中转站地址: url, ...(a.publicAddress ? { 本站公网地址: a.publicAddress } : {}) })
+        const v = await c.secret(`把本站接到模型服务 ${url}。视频、图片、配音和文本都会走这里，按它的价格扣费。`, [{ name: 'key', label: same ? '密钥（已保存，不换就留空）' : '密钥', optional: same }], { 模型服务地址: url, ...(a.publicAddress ? { 本站公网地址: a.publicAddress } : {}) })
         // what is left out stays as it is: the models hidden, the defaults, the voices
         return relayView(await c.api('PUT', '/relay', { url, key: v.key || '', ...(a.publicAddress !== undefined ? { public: a.publicAddress } : {}) }))
       }
@@ -208,15 +208,15 @@ const settings = {
         if (a.text !== undefined) body.text = String(list(a.text)[0] || '')
         if (a.speech !== undefined) body.tts = String(list(a.speech)[0] || '')
         if (a.voices !== undefined) body.voices = list(a.voices)
-        await c.ok('改本站能用哪些模型，之后拍片、画图就按这个来，价格以中转站为准。', show)
+        await c.ok('改本站能用哪些模型，之后拍片、画图就按这个来，价格以实际扣减为准。', show)
         return relayView(await c.api('PUT', '/relay', body))
       }
     },
     { id: 'set_entry_pictures', label: '改了入门级能放几张参考图', does: 'How many reference pictures an entry film (入门级) may have, for the whole site: characters 1-9, scenes 1-5. Only what you name changes; films that already have more keep them.', args: { 'characters?': '1 to 9', 'scenes?': '1 to 5' }, asks: 'change', run: async (a, c) => { const b = {}; if (a.characters !== undefined) b.faces = Number(a.characters); if (a.scenes !== undefined) b.places = Number(a.scenes); if (!Object.keys(b).length) throw new Error('Say how many characters or scenes.'); await c.ok('改入门级能放几张参考图，对整个网站生效。', { ...(b.faces ? { 人物图: `最多 ${b.faces} 张` } : {}), ...(b.places ? { 场景图: `最多 ${b.places} 张` } : {}) }); return c.api('PUT', '/easy', b) } },
     {
-      id: 'disconnect_relay', label: '断开中转站', does: 'Disconnect the relay and forget its key. You stop working too, until it is connected again.', args: {}, asks: 'account',
+      id: 'disconnect_relay', label: '断开模型服务', does: 'Disconnect the relay and forget its key. You stop working too, until it is connected again.', args: {}, asks: 'account',
       run: async (_a, c) => {
-        await c.ok('断开中转站，并删除保存的密钥。正在生成的任务会查不到结果，助手自己也会停下来，直到在设置里重新接入。已完成的作品不受影响。')
+        await c.ok('断开模型服务，并删除保存的密钥。正在生成的任务会查不到结果，助手自己也会停下来，直到在设置里重新接入。已完成的作品不受影响。')
         await c.api('PUT', '/relay', { url: '' })
         return { ok: true }
       }
@@ -236,7 +236,7 @@ const settings = {
         if (n === undefined) throw new Error('which must be one, wall, all or failed (or give names).')
         if (!n) return nothing('There is nothing left to make with that.')
         const each = (a.tier ? l.tiers.find((t) => t.id === a.tier) : l)?.each
-        await c.ok(`${odd ? `其中 ${odd} 张上一次可能已经扣了积分，请先到中转站后台核对。` : ''}用 ${l.model} 做 ${n} 段短片，${each != null ? `每段约 ${each} 积分，共约 ${Math.round(each * n * 100) / 100} 积分` : '价格以中转站结算为准'}，由中转站扣除。`)
+        await c.ok(`${odd ? `其中 ${odd} 张上一次可能已经扣了积分，请先到模型服务后台核对。` : ''}用 ${l.model} 做 ${n} 段短片，${each != null ? `每段约 ${each} 积分，共约 ${Math.round(each * n * 100) / 100} 积分` : '积分以结算为准'}，确认后扣减。`)
         const { items, ...r } = await c.api('POST', '/live', { ...(names ? { names } : { which: a.which }), ...(a.tier ? { tier: a.tier } : {}), ...(each != null ? { each } : {}) })
         return r
       }
@@ -481,7 +481,7 @@ const jobView = (j) => ({ jobId: j.id, kind: j.kind, model: j.model, status: j.s
 // may have been charged, the site leaves it out of a batch (held). again: they looked at the relay and want it anyway;
 // the card says so in either case, so it is theirs to allow. When nothing else was asked for, it is asked at once.
 // a member can't get into the relay's own pages: an administrator looks for them
-const checked = (c) => `点允许，表示${c.member ? '管理员' : '你'}已经到中转站后台核对过，照样做。`
+const checked = (c) => `点允许，表示${c.member ? '管理员' : '你'}已经到模型服务后台核对过，照样做。`
 async function order(c, body, words, again = false) {
   const list = [].concat(body)
   const price = (l) => Promise.all(l.map((b) => c.api('POST', '/quotes', b)))
@@ -505,7 +505,7 @@ async function order(c, body, words, again = false) {
   const sum = quotes.reduce((n, x) => n + x.points, 0)
   // what the relay takes: administrators only, members' quotes come without it
   const also = [...new Set(quotes.map((x) => x.provider).filter(Boolean))].join('；')
-  await c.ok(`${told}${words(quotes)}消耗 ${num(sum)} 点（还有 ${num(quotes[0].balance)} 点）${also ? `，${also}` : ''}。没做成的会退回点数。`, { 模型: [...new Set(quotes.map((x) => `${x.model}${x.tier ? ` ${x.tier}` : ''}`))].join('、') })
+  await c.ok(`${told}${words(quotes)}消耗 ${num(sum)} 点（还有 ${num(quotes[0].balance)} 点）${also ? `，${/^\d/.test(also) ? '扣减 ' : also[0] === '以' ? '积分' : ''}${also}` : ''}。没做成的会退回点数。`, { 模型: [...new Set(quotes.map((x) => `${x.model}${x.tier ? ` ${x.tier}` : ''}`))].join('、') })
   const jobs = []
   let skipped = 0
   for (const x of quotes) {
@@ -564,7 +564,7 @@ const movies = {
       run: async (a, c) => { const redo = a.redo ? { job_id: String(a.redo.job || a.redo.job_id || ''), idx: whole(a.redo.part ?? a.redo.idx, 'redo.part') } : null; if (redo && !redo.job_id) throw new Error('redo needs job and part, from movie_jobs.'); return order(c, { project_id: a.movie, model: a.model, ...(a.tier ? { tier: a.tier } : {}), ...(a.shot ? { only: a.shot } : {}), ...(redo ? { redo } : {}), ...(a.words_only === true ? { no_refs: true } : {}) }, (x) => `${a.shot ? '试拍一个镜头' : a.redo ? '重做一段' : '生成全片视频'}，${sec(x[0].ms)}${x[0].segments.length > 1 ? `，分 ${x[0].segments.length} 段` : ''}，`) }
     },
     { id: 'movie_jobs', label: '看了影片的生成进度', does: 'What is being or was made for a film, with each part; without movie, everything being made now.', args: { 'movie?': 'movie id' }, reads: true, run: async (a, c) => (await c.api('GET', a.movie ? `/projects/${q(a.movie)}/jobs` : '/jobs')).slice(0, 8).map(jobView) },
-    { id: 'cancel_movie_job', label: '取消生成', does: 'Cancel the parts of a job that haven’t started (their points come back); those with the relay go on.', args: { job: 'job id' }, asks: 'change', run: async (a, c) => { await c.ok('取消还没开始的片段，并退回点数。已经交给中转站的不能取消，会继续做完并照常扣费。'); return c.api('POST', `/jobs/${q(a.job)}/cancel`) } },
+    { id: 'cancel_movie_job', label: '取消生成', does: 'Cancel the parts of a job that haven’t started (their points come back); those with the relay go on.', args: { job: 'job id' }, asks: 'change', run: async (a, c) => { await c.ok('取消还没开始的片段，并退回点数。已经交给模型服务的不能取消，会继续做完并照常扣费。'); return c.api('POST', `/jobs/${q(a.job)}/cancel`) } },
     { id: 'choose_movie_take', label: '选用了一个版本', does: 'After a part was remade: use the new version (or another one), or keep the one in use. The others stay to choose from.', args: { job: 'job id', part: 'its number n', 'asset?': 'the version to use', 'keep_old?': 'true' }, run: async (a, c) => { if (!a.asset && a.keep_old !== true) throw new Error('Give asset, or keep_old: true.'); await c.api('POST', `/jobs/${q(a.job)}/segments/${whole(a.part, 'part')}/adopt`, a.asset ? { asset: a.asset } : { discard: true }); return { ok: true } } },
     { id: 'dub_movie_lines', label: '给台词配音', does: 'Speak a film’s lines with the speech model, each in its person’s voice (set with change_movie actors/<id>/voice, or voice here). lines: only these, one with a recording of their own is replaced too (the card says so); without it, every line not spoken yet, or changed since.', args: { ...M, 'lines?': 'list of line ids', 'voice?': 'voice name', 'again?': 'true: they checked the relay, speak the doubtful ones too' }, asks: 'paid', run: async (a, c) => {
       const d = (await film(c, a.movie)).doc
@@ -578,7 +578,7 @@ const movies = {
       const list = all ? want : want.filter((l) => !odd.includes(l))
       const told = all && (odd.length || a.again === true) ? `${odd.length ? `其中 ${odd.length} 句上次说不准扣没扣积分。` : '上次说不准扣没扣积分的也照样做。'}${checked(c)}` : odd.length ? `另外 ${odd.length} 句上次说不准扣没扣积分，这次先不配。` : ''
       const own = list.filter((l) => l.audio && l.original_voice).length
-      await c.ok(`${told}给 ${list.length} 句台词配音，消耗 ${list.length} 点，中转站按配音模型的价格扣除。没配成的会退回点数。${own ? `其中 ${own} 句现在用的是自己录的声音，配好会换上去，原来录的留在“素材”里。` : ''}`, { 台词: list.slice(0, 5).map((l) => clip(l.text, 30)).join('\n') })
+      await c.ok(`${told}给 ${list.length} 句台词配音，消耗 ${list.length} 点${c.member ? '' : '，另外按配音模型的价格扣减积分'}。没配成的会退回点数。${own ? `其中 ${own} 句现在用的是自己录的声音，配好会换上去，原来录的留在“素材”里。` : ''}`, { 台词: list.slice(0, 5).map((l) => clip(l.text, 30)).join('\n') })
       const out = []
       const until = Date.now() + 11 * 60 * 1000
       let stop = false
@@ -600,7 +600,7 @@ const movies = {
       if (!out.some((x) => x.ok)) throw new Error(out[0].error)
       return out
     } },
-    { id: 'make_movie_sound', label: '生成影片的声音', does: 'Make background music or a sound effect for a film. It is returned as an asset: music goes to audio/music with change_movie, an effect into audio/fx (add { shot_id, text, asset, at_ms, volume: 80 }).', args: { ...M, kind: 'music | fx', text: 'what it should sound like', 'seconds?': 'length' }, asks: 'paid', run: async (a, c) => { await c.ok(`生成一段${a.kind === 'music' ? '配乐' : '音效'}，消耗 1 点，中转站按音频模型的价格扣除。没做成会退回点数。`, { 声音: a.text }); const make = (more) => c.api('POST', `/projects/${q(a.movie)}/sound`, { kind: a.kind, text: a.text, ...(a.seconds ? { seconds: Math.round(a.seconds) } : {}), confirmed: true, ...more }); const r = await make().catch(async (e) => { if (e.code !== 'unsure' || e.status !== 409) throw e; await c.ok(`${e.message}${checked(c)}`, { 声音: a.text }); return make({ again: true }) }); return { asset: r.id, seconds: r.meta?.ms / 1000 } } },
+    { id: 'make_movie_sound', label: '生成影片的声音', does: 'Make background music or a sound effect for a film. It is returned as an asset: music goes to audio/music with change_movie, an effect into audio/fx (add { shot_id, text, asset, at_ms, volume: 80 }).', args: { ...M, kind: 'music | fx', text: 'what it should sound like', 'seconds?': 'length' }, asks: 'paid', run: async (a, c) => { await c.ok(`生成一段${a.kind === 'music' ? '配乐' : '音效'}，消耗 1 点${c.member ? '' : '，另外按音频模型的价格扣减积分'}。没做成会退回点数。`, { 声音: a.text }); const make = (more) => c.api('POST', `/projects/${q(a.movie)}/sound`, { kind: a.kind, text: a.text, ...(a.seconds ? { seconds: Math.round(a.seconds) } : {}), confirmed: true, ...more }); const r = await make().catch(async (e) => { if (e.code !== 'unsure' || e.status !== 409) throw e; await c.ok(`${e.message}${checked(c)}`, { 声音: a.text }); return make({ again: true }) }); return { asset: r.id, seconds: r.meta?.ms / 1000 } } },
     { id: 'movie_rough_cut', label: '拼好了影片粗剪', does: 'Put a finished job’s clips on the film’s timeline (what was there is replaced); fill true only fills the empty places. On an entry film this is how an earlier take becomes the film; in a copied one, job original is the video that came along with it.', args: { ...M, job: 'job id | original', 'fill?': 'true' }, asks: 'change', run: async (a, c) => { const p = await film(c, a.movie); if (p.doc.timeline.length && a.fill !== true) await c.ok('用这次生成的片段重新粗剪，现在时间轴上的剪辑会被替换。'); else await c.ok('把生成好的片段拼进时间轴。'); return brief(await c.api('POST', `/projects/${q(a.movie)}/cut`, { ...(a.job === 'original' ? { came: true } : { job_id: a.job }), ...(a.fill === true ? { fill: true } : {}) })) } },
     { id: 'check_movie_cut', label: '检查了影片的剪辑', does: 'Whether subtitles cover faces, and joins where the movement repeats (trim_ms: how much to take off that clip’s in_ms with change_movie).', args: M, reads: true, run: async (a, c) => { const [s, j] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/cover`), c.api('GET', `/projects/${q(a.movie)}/joins`)]); return { subtitlesOverFaces: s, repeatedJoins: j } } },
     { id: 'movie_to_studio', label: '把影片送进了剪辑台', does: 'Open the film’s cut as an edit in the studio’s editor, to go on there with edit_timeline. again true makes a new one.', args: { ...M, 'again?': 'true' }, run: (a, c) => c.api('POST', `/projects/${q(a.movie)}/studio-edit`, a.again === true ? { again: true } : {}) },

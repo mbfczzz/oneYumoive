@@ -1,5 +1,5 @@
 //! 活的画面：站里随附的图（首页的画面墙、挑类型和画风的卡片）各配一段几秒的短片，图就能动起来。
-//! 短片由管理员在“设置”里点一下才开始做：交给中转站里的视频模型照着原图生成（图生视频），做好以后裁成 16:10、
+//! 短片由管理员在“设置”里点一下才开始做：交给视频模型照着原图生成（图生视频），做好以后裁成 16:10、
 //! 首尾接上、压小，存到 data/live/，所有人打开网站都能看到。不点就什么都不做，也不花钱。
 //! 每张图存两份：名字.mp4 是大的（铺满整屏的背景用），名字.s.mp4 是 640 宽的小样（卡片和首页画面墙用）。
 use crate::app::*;
@@ -64,7 +64,7 @@ const MOVES: &[(&str, &str)] = &[
 const ANY: &str = "画面里的人和物明显地动起来：人物走动、转身、抬手或说话，风、雨、水、烟和光都在变化；镜头跟着主体移动，或者稳稳地向前推进。";
 const RULES: &str = "动作幅度要明显、连贯，一眼就能看出是在放视频，不是会动的照片。人物长相、服装、画风和色调跟这张图保持一致。一镜到底，不切镜头，不出现文字、字幕和水印。";
 fn prompt(n: &str) -> String { format!("{}{RULES}", MOVES.iter().find(|m| m.0 == n).map_or(ANY, |m| m.1)) }
-/// 同时交给中转站几段
+/// 同时交给模型服务几段
 const AT_ONCE: usize = 2;
 static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -76,7 +76,7 @@ fn names(a: &App) -> Vec<String> {
 }
 fn file(a: &App, n: &str) -> PathBuf { a.dir.join("live").join(format!("{n}.mp4")) }
 fn small(a: &App, n: &str) -> PathBuf { a.dir.join("live").join(format!("{n}.s.mp4")) }
-/// 中转站做好、本机还没处理成的原片
+/// 模型服务做好、本机还没处理成的原片
 fn raw(a: &App, n: &str) -> PathBuf { a.dir.join("live").join(format!(".{n}.raw.mp4")) }
 fn state(a: &App) -> Value { let mut v = a.kv("live"); if !v.is_object() { v = json!({}) } for k in ["clips", "jobs", "of"] { if !v[k].is_object() { v[k] = json!({}) } } v }
 /// 改状态都走这里，一次一个，免得两处同时写把对方的改动盖掉。返回存上了没有
@@ -95,8 +95,8 @@ fn print(a: &App, n: &str) -> String {
 pub fn clips(a: &App) -> Value { let v = state(a); json!(v["clips"].as_object().unwrap().iter().filter(|(n, _)| file(a, n).is_file() && small(a, n).is_file() && v["of"][n.as_str()].as_str().is_some_and(|x| !x.is_empty() && x == print(a, n))).map(|(n, t)| (n.clone(), t.clone())).collect::<serde_json::Map<_, _>>()) }
 
 fn ready(a: &App) -> Result<(), String> {
-    if !relay::on(a) { return Err("还没有接入中转站。先在上面填好中转站地址和密钥。".into()) }
-    if relay::public(a).is_none() { return Err("还没有填“本站公网地址”。中转站要从公网取到原图才能照着做，请先在上面填写。".into()) } Ok(())
+    if !relay::on(a) { return Err("还没有接入模型服务。先在上面填好模型服务地址和密钥。".into()) }
+    if relay::public(a).is_none() { return Err("还没有填“本站公网地址”。模型服务要从公网取到原图才能照着做，请先在上面填写。".into()) } Ok(())
 }
 /// 用哪个模型：本站开着的视频模型里，第一个能照着一张图生成的。时长取它能做的最短的（不短于 5 秒：再短动作展不开）。
 /// 清晰度默认 720p：铺满整屏当背景也清楚；没有 720p 的用模型自己的默认档。管理员可以改成别的档（低一档便宜，只适合小卡片）
@@ -108,14 +108,14 @@ async fn model(a: &App, tier: Option<&str>) -> Result<(relay::Model, i64, &'stat
     let mode = if m.has("i2v") { "i2v" } else { "keyframe" }; Ok((m, secs, mode))
 }
 fn alike(x: Option<f64>, y: Option<f64>) -> bool { x.zip(y).map_or(x == y, |(x, y)| (x - y).abs() < 0.005) }
-/// 这一张排上的时候说好的：模型、清晰度、秒数、价格。后来换了模型、改了清晰度的不影响它；中转站改了价，就不能不声不响地按新价做
+/// 这一张排上的时候说好的：模型、清晰度、秒数、价格。后来换了模型、改了清晰度的不影响它；模型服务改了价，就不能不声不响地按新价做
 async fn agreed(a: &App, j: &Value) -> Result<(relay::Model, i64, &'static str), String> {
     let Some(id) = j["model"].as_str() else { return model(a, None).await }; ready(a)?;
     let (tier, secs, mode) = (j["tier"].as_str().unwrap_or(""), j["secs"].as_i64().unwrap_or(0), if j["mode"] == "i2v" { "i2v" } else { "keyframe" });
     relay::videos(a).await.into_iter().find(|m| m.id == id && (tier.is_empty() || m.tiers.iter().any(|t| t == tier))).map(|m| m.at(tier)).filter(|m| m.secs.contains(&secs) && m.has(mode) && alike(m.points(mode, secs), j["cost"].as_f64())).map(|m| (m, secs, mode))
-        .ok_or_else(|| "排上以后，这个模型在中转站里改了价，或者已经不用了。这一张没有交出去，也没有花积分，请看过新的价格再点一次。".into())
+        .ok_or_else(|| "排上以后，这个模型在模型服务里改了价，或者已经不用了。这一张没有交出去，也没有花积分，请看过新的价格再点一次。".into())
 }
-/// 把原图居中裁成 16:9 交给模型当第一帧，拿到中转站的任务号和这一段的价格。None：准备的时候管理员说不做了
+/// 把原图居中裁成 16:9 交给模型当第一帧，拿到模型服务的任务号和这一段的价格。None：准备的时候管理员说不做了
 async fn begin(a: &App, n: &str, j: &Value) -> Result<Option<(String, Option<f64>)>, String> {
     let (m, secs, mode) = agreed(a, j).await?; let src = media::file_of(a, &format!("lib:{n}")).ok_or("原图找不到了。")?; let of = print(a, n);
     let dir = a.dir.join("tmp"); std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?; let first = dir.join(format!("live-{n}-{}.jpg", token(4)));
@@ -134,9 +134,9 @@ async fn begin(a: &App, n: &str, j: &Value) -> Result<Option<(String, Option<f64
 /// 成品 → 站里用的短片：居中裁成 16:10、每秒 24 帧、不要声音；开头半秒叠到结尾上，放到头正好接回开头。
 /// 大的保持原清晰度（最高 800 线，不放大），小样缩到 640×400
 async fn finish(a: &App, n: &str, raw: &Path) -> Result<(), String> {
-    let p = media::probe(raw).await.map_err(|e| e.to_string())?; let d = p["ms"].as_i64().unwrap_or(0) as f64 / 1000.0; if d < 2.0 { return Err("中转站给的这一段太短，没法用。".into()) }
+    let p = media::probe(raw).await.map_err(|e| e.to_string())?; let d = p["ms"].as_i64().unwrap_or(0) as f64 / 1000.0; if d < 2.0 { return Err("模型服务给的这一段太短，没法用。".into()) }
     // 16:10 里能放下的最大一块，高度封顶 800，宽高都取偶数
-    let (w, h) = (p["w"].as_f64().unwrap_or(0.0), p["h"].as_f64().unwrap_or(0.0)); if w < 64.0 || h < 64.0 { return Err("中转站给的这一段读不出画面大小。".into()) }
+    let (w, h) = (p["w"].as_f64().unwrap_or(0.0), p["h"].as_f64().unwrap_or(0.0)); if w < 64.0 || h < 64.0 { return Err("模型服务给的这一段读不出画面大小。".into()) }
     let ch = h.min(w / 1.6).min(800.0); let (bw, bh) = (((ch * 1.6 / 2.0).floor() * 2.0) as i64, ((ch / 2.0).floor() * 2.0) as i64);
     let f = 0.5; let (big, sm) = (file(a, n), small(a, n)); std::fs::create_dir_all(big.parent().unwrap()).map_err(|e| e.to_string())?; let k = token(4); let (t1, t2) = (big.with_file_name(format!(".{n}-{k}.mp4")), big.with_file_name(format!(".{n}-{k}.s.mp4")));
     let graph = format!("[0:v]fps=24,scale={bw}:{bh}:force_original_aspect_ratio=increase:flags=lanczos,crop={bw}:{bh},split[a][b];[a]trim=0:{f},setpts=PTS-STARTPTS[h];[b]trim={f}:{d:.3},setpts=PTS-STARTPTS[t];[t][h]xfade=transition=fade:duration={f}:offset={:.3},format=yuv420p,split[v1][v0];[v0]scale=640:400:flags=lanczos[v2]", d - 2.0 * f);
@@ -152,24 +152,24 @@ fn cut_off(j: &Value) -> bool { j["st"] == "queued" && !j["sent"].is_null() }
 fn doubt(j: &Value) -> bool { j["st"] == "failed" && relay::in_doubt(j["err"].as_str().unwrap_or("")) }
 /// 前面有一张交不出去，后面排着的先停下，它们自己没有交、也没有花积分
 const HALTED: &str = "还没有开始做，也没有花积分。前面有一张没有交成，后面排着的先停下了。";
-/// 把中转站做好的一段变成站里用的。没处理成就把原片留下，再做这一张时直接接着处理，不用再花积分
+/// 把模型服务做好的一段变成站里用的。没处理成就把原片留下，再做这一张时直接接着处理，不用再花积分
 async fn settle(a: &App, n: &str, f: &Path) -> Result<(), String> {
     let r = finish(a, n, f).await; let keep = raw(a, n); if r.is_ok() { let _ = std::fs::remove_file(f); let _ = std::fs::remove_file(&keep); return r }
     // 太短、读不出画面的留着也没用，下次重新生成。这会儿没查成的不算，先留着
     let good = match media::probe(f).await { Ok(p) => p["ms"].as_i64().unwrap_or(0) >= 2000 && p["w"].as_i64().unwrap_or(0) >= 64 && p["h"].as_i64().unwrap_or(0) >= 64, Err(e) => !media::broken(&e) }; if !good { let _ = std::fs::remove_file(f); return r }
     let kept = f == keep || std::fs::create_dir_all(keep.parent().unwrap()).is_ok() && std::fs::rename(f, &keep).is_ok(); if !kept { let _ = std::fs::remove_file(f); }
-    r.map_err(|e| if kept { format!("{e}中转站做好的原片已经留下，再点一次会接着处理，不再花积分。") } else { e })
+    r.map_err(|e| if kept { format!("{e}模型服务做好的原片已经留下，再点一次会接着处理，不再花积分。") } else { e })
 }
-/// 中转站说忙，这一张没有收，也没有扣：接着排。这期间管理员说不做了的，就撤掉
+/// 模型服务说忙，这一张没有收，也没有扣：接着排。这期间管理员说不做了的，就撤掉
 fn again(v: &mut Value, n: &str) { let j = &mut v["jobs"][n]; if j["stop"] == true { v["jobs"].as_object_mut().unwrap().remove(n); } else if let Some(o) = j.as_object_mut() { o.remove("sent"); } }
 fn failed(e: &str) -> Value { json!({"st": "failed", "err": e, "at": now()}) }
 /// 后台一直看着：排着的交出去，交出去的问结果，做好的收回来
 pub async fn worker(a: S) {
-    // 没问到、没取到的次数，下一次什么时候再取；中转站说忙的，歇到什么时候、连着几次了
+    // 没问到、没取到的次数，下一次什么时候再取；模型服务说忙的，歇到什么时候、连着几次了
     let mut tries: HashMap<String, (relay::Tries, i64)> = HashMap::new(); let (mut hold, mut full) = (0, 0u32);
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        // 走到这里还停在“正在交”的，是上次停机时没交完的：中转站可能已经收单，不能再交；拿原来的编号问回来（relay::resume），问不回来就照实说
+        // 走到这里还停在“正在交”的，是上次停机时没交完的：模型服务可能已经收单，不能再交；拿原来的编号问回来（relay::resume），问不回来就照实说
         for (n, j) in state(&a)["jobs"].as_object().unwrap().iter().filter(|(_, j)| cut_off(j)) {
             let said = match relay::answer(&a, j["sent"].as_str().unwrap_or("")) { Some(None) => continue, Some(Some(r)) => r, None => Err(relay::UNSURE.into()) };
             edit(&a, |v| if v["jobs"][n]["sent"] == j["sent"] { match &said { Ok(id) => v["jobs"][n] = json!({"st": "running", "ext": id, "at": now(), "cost": j["cost"], "of": j["of"]}), Err(e) if relay::busy(e) => again(v, n), Err(e) => v["jobs"][n] = failed(e) } }).await;
@@ -188,11 +188,11 @@ pub async fn worker(a: S) {
             match end { Some(Ok(cost)) => { let of = j["of"].as_str().filter(|x| !x.is_empty()).map_or_else(|| print(&a, n), String::from); edit(&a, |v| { v["jobs"].as_object_mut().unwrap().remove(n); v["clips"][n] = json!(now()); v["of"][n] = json!(of); if let Some(c) = cost { v["spent"] = json!(v["spent"].as_f64().unwrap_or(0.0) + c) } }).await; } Some(Err(e)) => { let kept = raw(&a, n).is_file(); edit(&a, |v| { if v["jobs"][n].is_object() { v["jobs"][n] = failed(&e) } if kept { v["raw"][n] = j["of"].clone() } }).await; } None => {} }
         }
         if now() >= hold && running < AT_ONCE && let Some((n, j)) = jobs.iter().find(|(_, j)| j["st"] == "queued" && !cut_off(j)) {
-            // 上次中转站已经做好、只差本机处理的：接着处理，不再交
+            // 上次模型服务已经做好、只差本机处理的：接着处理，不再交
             if raw(&a, n).is_file() { let r = settle(&a, n, &raw(&a, n)).await; let of = v["raw"][n.as_str()].as_str().filter(|x| !x.is_empty()).map_or_else(|| print(&a, n), String::from);
                 edit(&a, |v| match r { Ok(()) => { v["jobs"].as_object_mut().unwrap().remove(n); v["clips"][n] = json!(now()); v["of"][n] = json!(of); if let Some(o) = v["raw"].as_object_mut() { o.remove(n); } } Err(e) => v["jobs"][n] = failed(&e) }).await; continue }
             let r = begin(&a, n, j).await;
-            // 中转站说忙：放回去排着，歇一会儿再交，一次比一次久，最多五分钟。连着三十次都这样才算没成
+            // 模型服务说忙：放回去排着，歇一会儿再交，一次比一次久，最多五分钟。连着三十次都这样才算没成
             if let Err(e) = &r && relay::busy(e) && full < 30 { full += 1; hold = now() + (30_000i64 << full.min(4)).min(300_000); edit(&a, |v| again(v, n)).await; continue } full = 0;
             // 这一张交不出去（余额不够、密钥不对、公网地址不通……），后面排着的多半也一样：一起停下，不一张张去碰
             edit(&a, |v| { match &r {
@@ -235,7 +235,7 @@ pub async fn start(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) ->
         if take { one = true; jobs.insert(n.clone(), order.clone()); } } }).await;
     if !kept { return Err(err(507, "full", "没有存上，所以没有开始做，也没有花积分。服务器的磁盘可能满了。", json!({}))) } Ok(Json(show(&a).await))
 }
-/// 不带参数：还没交出去的不做了（已经交给中转站的会做完）。带 ?clips：做好的短片也全部撤掉，画面变回静态图。
+/// 不带参数：还没交出去的不做了（已经交给模型服务的会做完）。带 ?clips：做好的短片也全部撤掉，画面变回静态图。
 /// 说不准扣没扣积分的留着：忘了它们，下一次成批做就会闷头再花一份
 pub async fn stop(Admin(_): Admin, State(a): State<S>, Query(q): Query<std::collections::HashMap<String, String>>) -> R {
     let wipe = q.contains_key("clips");
@@ -276,8 +276,8 @@ mod tests {
         let v = stop(boss(), State(a.clone()), Query(Default::default())).await.unwrap().0; assert_eq!((v["queued"].as_i64(), v["failed"].as_array().unwrap().len()), (Some(1), 0)); assert!(state(&a)["jobs"].as_object().unwrap().values().all(cut_off)); edit(&a, |v| v["jobs"] = json!({"type-film": {"st": "failed", "err": "x"}})).await;
         // 准备的时候撤掉的，不会再交出去
         assert!(!cut_off(&json!({"st": "queued"})) && !cut_off(&json!({"st": "running", "sent": true}))); let s = show(&a).await;
-        // 没接中转站时说清楚为什么不能做
-        assert!(s["why"].as_str().unwrap().contains("中转站")); assert_eq!((s["todo"]["wall"].as_i64(), s["todo"]["all"].as_i64()), (Some(1), Some(2)));
+        // 没接模型服务时说清楚为什么不能做
+        assert!(s["why"].as_str().unwrap().contains("模型服务")); assert_eq!((s["todo"]["wall"].as_i64(), s["todo"]["all"].as_i64()), (Some(1), Some(2)));
         // 逐张的情况：做好的带版本号，没做成的带原因
         let it = |n: &str| s["items"].as_array().unwrap().iter().find(|i| i["name"] == n).cloned().unwrap(); assert_eq!(it("still-1")["v"], 5); assert_eq!((it("type-film")["st"].as_str(), it("type-film")["error"].as_str()), (Some("failed"), Some("x"))); assert!(it("zz-extra")["st"].is_null() && it("zz-extra")["v"].is_null());
     }
@@ -345,7 +345,7 @@ mod tests {
         std::fs::create_dir_all(a.dir.join("live")).unwrap(); for n in [file(&a, "still-1"), small(&a, "still-1")] { std::fs::write(n, b"v").unwrap() } let of = print(&a, "still-1"); edit(&a, |v| *v = json!({"jobs": {"still-1": failed("内容没有通过审核")}, "clips": {"still-1": 5}, "of": {"still-1": of}})).await; assert_eq!(clips(&a), json!({"still-1": 5}));
         assert_eq!(go(json!({"which": "one"})).await, 0); assert_eq!(go(json!({"which": "failed"})).await, 1); assert_eq!(state(&a)["jobs"]["still-1"]["st"], "queued"); let _ = std::fs::remove_dir_all(d);
     }
-    /// 正在交的时候按了“不做了”：中转站说忙、没有收的，撤掉；没有按的，回去接着排
+    /// 正在交的时候按了“不做了”：模型服务说忙、没有收的，撤掉；没有按的，回去接着排
     #[test] fn a_refused_one_goes_back_unless_stopped() {
         let mut v = json!({"jobs": {"a": {"st": "queued", "sent": "k", "tier": "480p"}, "b": {"st": "queued", "sent": "k", "stop": true}}}); assert!(cut_off(&v["jobs"]["a"])); again(&mut v, "a"); again(&mut v, "b"); assert_eq!(v, json!({"jobs": {"a": {"st": "queued", "tier": "480p"}}}));
     }

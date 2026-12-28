@@ -15,7 +15,7 @@ export async function confirmPaid(items, { held = [], noun = 'shot' } = {}) {
   const points = each.every((n) => Number.isFinite(n)) ? each.reduce((a, b) => a + b, 0) : null
   const yes = await ask({
     title: `拍这 ${items.length} ${what}？`,
-    message: `共 ${Math.round(seconds.reduce((a, b) => a + b, 0))} 秒，${pointsWords(points)}，由中转站扣除。`,
+    message: `共 ${Math.round(seconds.reduce((a, b) => a + b, 0))} 秒，${pointsWords(points)}，确认后扣减。`,
     details: [...items.map((i, k) => [`${k + 1} · ${modelWords(i)}`, `${shortLabel(i.label)}${i.input?.seconds ? ` · ${i.input.seconds} 秒` : ''}`]), ...held.map((h) => [`先不拍 · ${shortLabel(h.label, 30)}`, h.why])],
     confirm: '开始拍摄'
   })

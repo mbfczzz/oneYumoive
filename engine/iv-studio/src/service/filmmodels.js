@@ -8,7 +8,7 @@
 export const PAID = ['seedance', 'happywan']
 export const NAMES = { seedance: 'Seedance 2.5', happywan: 'HappyWan', kling45: 'Kling 4.5' }
 export const SHORT = { seedance: 'Seedance', happywan: 'HappyWan', kling45: 'Kling' }
-export const PAYERS = { fal: '中转站' }
+export const PAYERS = { fal: '模型服务' }
 // the routes each model has (renderer/providers.js MODELS)
 export const ROUTES = { seedance: ['fal'], happywan: ['fal'] }
 // the length each model makes, in seconds; a film shot is 1-15 s today

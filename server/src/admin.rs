@@ -77,7 +77,7 @@ fn prune(a: &App) -> anyhow::Result<()> {
     // 交出去过的单子留一个月，凭编号随时能把结果取回来；请求的原样内容只在没有下文时用得着，七天后清掉
     db.execute("DELETE FROM sent WHERE at<? AND (task<>'' OR error<>'')", [t - 30 * DAY])?; db.execute("UPDATE sent SET body='' WHERE at<? AND body<>'' AND (task<>'' OR error<>'')", [t - 7 * DAY])?; db.execute("DELETE FROM wire WHERE at<? OR id<=coalesce((SELECT id FROM wire ORDER BY id DESC LIMIT 1 OFFSET 20000),0)", [t - KEEP.0])?; Ok(())
 }
-/// 工作室没再来问的那些（引擎重启、页面关了），自己去中转站问一声，别让它们一直挂着
+/// 工作室没再来问的那些（引擎重启、页面关了），自己去模型服务问一声，别让它们一直挂着
 async fn settle(a: &App) {
     let l: Vec<String> = { let db = a.db(); db.prepare("SELECT id FROM calls WHERE status='running' AND at<? AND kind IN ('s_video','s_edit','s_upscale','s_audio','s_image') ORDER BY at DESC LIMIT 20").and_then(|mut s| s.query_map([now() - 600_000], |r| r.get(0))?.collect()).unwrap_or_default() };
     for id in l { let _ = tokio::time::timeout(std::time::Duration::from_secs(10), crate::bridge::state(a, &id)).await; }
@@ -111,7 +111,7 @@ fn label(m: &Method, p: &[&str], q: &str) -> Option<(&'static str, &'static str)
         ("POST", ["projects"] | ["start"]) => ("work", "新建影片"), ("DELETE", ["projects", _]) => ("work", if has("purge") { "彻底删除影片" } else if has("restore") { "从回收站恢复影片" } else { "把影片放进回收站" }),
         ("POST", ["projects", _, "fork"]) => ("work", "另存影片"), ("POST", ["projects", _, "versions", _, "restore"]) => ("work", "恢复旧版本"), ("DELETE", ["assets", _]) if has("confirm") => ("work", "删除素材"),
         ("POST", ["jobs"]) => ("work", "确认生成"), ("POST", ["jobs", _, "cancel"]) => ("work", "取消生成"), ("POST", ["exports"]) => ("work", "开始导出"), ("POST", ["exports", _, "share"]) => ("work", "打开分享链接"), ("DELETE", ["exports", _, "share"]) => ("work", "关闭分享链接"),
-        ("PUT", ["relay"]) => ("admin", "修改中转站设置"), ("POST", ["live"]) => ("admin", "制作活的画面"), ("DELETE", ["live"]) => ("admin", if has("clips") { "撤掉活的画面" } else { "停下排队的活的画面" }),
+        ("PUT", ["relay"]) => ("admin", "修改模型服务设置"), ("POST", ["live"]) => ("admin", "制作活的画面"), ("DELETE", ["live"]) => ("admin", if has("clips") { "撤掉活的画面" } else { "停下排队的活的画面" }),
         ("PUT", ["terms"]) => ("admin", "保存词条草稿"), ("POST", ["terms", _, "publish"]) => ("admin", "发布词条"), ("PUT", ["styles"]) => ("admin", "保存画风"), ("POST", ["styles", _, "image"]) => ("admin", "更换画风封面"), _ => return None,
     })
 }
@@ -132,8 +132,8 @@ pub fn ended(a: &App, id: &str, r: Result<(), &str>) { let (s, e) = match r { Ok
 /// 做好了。和别的改动写在同一次事务里
 pub fn done_in(db: &rusqlite::Connection, id: &str) -> anyhow::Result<()> { db.execute("UPDATE calls SET status='done',error='',updated=? WHERE id=? AND status='running'", params![now(), id])?; Ok(()) }
 
-// ---------- 和中转站的每一次往来 ----------
-/// key 是这条生成的编号（提交时的幂等键），task 是中转站给的任务号
+// ---------- 和模型服务的每一次往来 ----------
+/// key 是这条生成的编号（提交时的幂等键），task 是模型服务给的任务号
 pub struct Wire<'a> { pub key: &'a str, pub task: &'a str, pub path: &'a str, pub body: Option<&'a Value>, pub at: i64, pub r: Result<(u16, &'a Value), &'a str>, pub urls: &'a [String] }
 /// 按字段处理，提示词里的普通字不会被误伤，出来的还是完整的 JSON：密钥抹掉，网址去掉带签名的尾巴，太长的和内嵌的文件截短
 fn brief(v: &Value, max: usize) -> Value {
@@ -269,7 +269,7 @@ async fn send(a: &App, f: std::path::PathBuf, q: &HashMap<String, String>, r: Re
     let id = f.file_stem().and_then(|x| x.to_str()).unwrap_or("").to_string(); let f = match q.get("w").and_then(|w| w.parse().ok()).filter(|w| media::THUMBS.contains(w)) { Some(w) if id.starts_with("ast_") => media::thumb(a, &id, &f, w).await.unwrap_or(f), _ => f };
     let mut o = tower_http::services::ServeFile::new(f).oneshot(r).await.into_response(); o.headers_mut().insert(header::CACHE_CONTROL, "private, no-cache".parse().unwrap()); Ok(o)
 }
-/// 一条记录做出来的图、片子、声音。工作室的成品在中转站，这里代为转发，过期了就没有了
+/// 一条记录做出来的图、片子、声音。工作室的成品在模型服务，这里代为转发，过期了就没有了
 pub async fn record_file(Admin(_): Admin, State(a): State<S>, P(id): P<String>, Query(q): Q, r: Request) -> R<Response> {
     let nth = q.get("n").and_then(|n| n.parse().ok()).unwrap_or(0); let l = result_files(&a, &id)?; if !l.is_empty() { return send(&a, l.into_iter().nth(nth).ok_or_else(gone)?, &q, r).await }
     if !["v_", "a_", "i_"].iter().any(|k| id.starts_with(k)) { return Err(gone()) }
@@ -280,10 +280,10 @@ pub async fn record_file(Admin(_): Admin, State(a): State<S>, P(id): P<String>, 
     for k in [header::CONTENT_LENGTH, header::CONTENT_RANGE, header::ACCEPT_RANGES] { if let Some(v) = x.headers().get(&k) { o = o.header(k, v) } } Ok(o.body(axum::body::Body::from_stream(x.bytes_stream())).map_err(anyhow::Error::from)?)
 }
 pub async fn record_input(Admin(_): Admin, State(a): State<S>, P((id, n)): P<(String, usize)>, Query(q): Q, r: Request) -> R<Response> { let l = wires(&a, &id)?; let f = inputs(&a, &id, &l)?.into_iter().nth(n).and_then(|x| x.1).ok_or_else(gone)?; send(&a, f, &q, r).await }
-/// 替用户停下还在排队的；已经交给中转站的停不了，照实说
+/// 替用户停下还在排队的；已经交给模型服务的停不了，照实说
 pub async fn stop(Admin(me): Admin, State(a): State<S>, P(id): P<String>) -> R {
     let (uid, who, title): (String, String, String) = a.db().query_row("SELECT j.user,coalesce(u.name,''),s.title FROM segments s JOIN jobs j ON j.id=s.job LEFT JOIN users u ON u.id=j.user WHERE s.id=?", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?.ok_or_else(gone)?;
-    if !jobs::stop_queued(&a, &id)? { return Err(bad("这一条已经交给中转站，或者已经结束，停不下来了。")) } a.did_to(&me, &uid, "停下排队的生成", format!("{who}：{title}")); Ok(Json(json!({"ok": true})))
+    if !jobs::stop_queued(&a, &id)? { return Err(bad("这一条已经交给模型服务，或者已经结束，停不下来了。")) } a.did_to(&me, &uid, "停下排队的生成", format!("{who}：{title}")); Ok(Json(json!({"ok": true})))
 }
 
 pub async fn ledger(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R<Response> {
@@ -382,8 +382,8 @@ mod tests {
         let q1 = json!({"model": "m", "prompt": "雨夜", "duration": 5, "image_url": format!("https://x.cn/ref/{name}"), "api_key": "abcdefghijk", "note": "low-key lighting, secret:abcdef\"引号\"", "file": format!("data:image/png;base64,{}", "A".repeat(90_000))});
         wire(&a, Wire { key: "k1", task: "t1", path: "/v1/videos", body: Some(&q1), at: now(), r: Ok((200, &json!({"id": "t1"}))), urls: &[] }); began(&a, Call { id: "v_t1", user: &id, project: &p.id, kind: "s_video", model: "m", title: "雨夜", points: 0 });
         fn get<'a>(r: Result<(u16, &'a Value), &'a str>) -> Wire<'a> { Wire { key: "", task: "t1", path: "/v1/tasks/t1", body: None, at: now(), r, urls: &[] } }
-        for _ in 0..5 { wire(&a, get(Ok((200, &json!({"status": "running"}))))) } wire(&a, get(Err("中转站没有回应。"))); let u = ["https://x.cn/a.mp4".to_string()]; wire(&a, Wire { urls: &u, ..get(Ok((200, &json!({"status": "succeeded"})))) }); ended(&a, "v_t1", Ok(()));
-        let r = record(boss(), State(a.clone()), P("v_t1".into())).await.unwrap().0; let c = r["calls"].as_array().unwrap(); assert_eq!(c.len(), 3); assert_eq!((c[0]["method"].as_str(), c[1]["n"].as_i64(), c[2]["error"].as_str()), (Some("POST"), Some(6), Some("中转站没有回应。")));
+        for _ in 0..5 { wire(&a, get(Ok((200, &json!({"status": "running"}))))) } wire(&a, get(Err("模型服务没有回应。"))); let u = ["https://x.cn/a.mp4".to_string()]; wire(&a, Wire { urls: &u, ..get(Ok((200, &json!({"status": "succeeded"})))) }); ended(&a, "v_t1", Ok(()));
+        let r = record(boss(), State(a.clone()), P("v_t1".into())).await.unwrap().0; let c = r["calls"].as_array().unwrap(); assert_eq!(c.len(), 3); assert_eq!((c[0]["method"].as_str(), c[1]["n"].as_i64(), c[2]["error"].as_str()), (Some("POST"), Some(6), Some("模型服务没有回应。")));
         let t = c[0]["req"].as_str().unwrap(); assert!(serde_json::from_str::<Value>(t).unwrap()["note"] == q1["note"]); assert!(!t.contains("abcdefghijk") && t.len() < 1000 && t.contains("雨夜"), "{t}"); assert_eq!((r["prompt"].as_str(), r["params"]["duration"].as_i64(), r["inputs"][0]["type"].as_str(), r["media"][0].as_str()), (Some("雨夜"), Some(5), Some("image"), Some("video"))); assert!(r["params"]["image_url"].is_null() && c[0]["urls"].is_null());
         // 没收下的也查得到；画多张的几次提交算在同一条里，编号相近的不串
         wire(&a, Wire { key: "k2", task: "", path: "/v1/videos", body: Some(&q1), at: now(), r: Ok((402, &json!({"error": "没钱"}))), urls: &[] }); began(&a, Call { id: "x_k2", user: "", project: "", kind: "s_video", model: "m", title: "", points: 0 }); ended(&a, "x_k2", Err("没钱")); assert_eq!(wires(&a, "x_k2").unwrap().len(), 1);

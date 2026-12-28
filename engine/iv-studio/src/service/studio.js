@@ -1,6 +1,6 @@
 // IV Studio service: the one place both the studio window and the MCP server go through.
 // Projects, jobs and characters live as JSON in the data folder, so either process can pick up the other's work.
-// The person's own relay (中转站) makes every take; this records what was asked, what ran and what came out.
+// The person's own relay (模型服务) makes every take; this records what was asked, what ran and what came out.
 import { randomUUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -76,7 +76,7 @@ export const ENGINES = {
     quote(plan, refSeconds) {
       const { usd, about } = seedanceFalPrice(plan, refSeconds)
       const { previews, seconds } = plan.resolved
-      return { paid: true, provider: 'fal', model: SEEDANCE_LABEL, min: usd, max: usd, perTake: usd / previews, about, label: '由中转站扣费', nodes: [{ title: `${SEEDANCE_LABEL} · ${plan.request.tier} · ${seconds} s × ${previews} take${previews > 1 ? 's' : ''}`, min: usd, max: usd }], unknown: [] }
+      return { paid: true, provider: 'fal', model: SEEDANCE_LABEL, min: usd, max: usd, perTake: usd / previews, about, label: '扣减积分', nodes: [{ title: `${SEEDANCE_LABEL} · ${plan.request.tier} · ${seconds} s × ${previews} take${previews > 1 ? 's' : ''}`, min: usd, max: usd }], unknown: [] }
     }
   },
   [HAPPYWAN]: { label: HAPPYWAN_LABEL, folder: 'happywan', plan: planHappyWan, take: (plan, n, urls) => happyWanFalInput(plan, urls), quote: (plan, refSeconds) => happyWanQuote(plan, { refSeconds }) },
@@ -93,7 +93,7 @@ const GAP = 60 * 1000
 const HANDING = new Set() // the jobs whose takes are going out from here now, by their file
 const LOOKING = new Map() // the jobs being looked at from here now, and the look
 const agreed = (spend, usd) => spend?.approved || Number(spend?.approvedUsd) + 1e-9 >= usd
-const notAgreed = () => Object.assign(new Error('这一步要花中转站的积分，还没有确认。'), { code: 'spend_not_approved' })
+const notAgreed = () => Object.assign(new Error('这一步要扣减积分，还没有确认。'), { code: 'spend_not_approved' })
 
 // A job from its takes: still going while any take is; finished if at least one take came back.
 export function jobStatusOf(takes) {
@@ -115,7 +115,7 @@ export function renderFacts({ job, jobs = [], output = {}, request = {}, charact
   const r = job.plan?.resolved || {}
   const rr = run?.plan?.resolved || {}
   const engine = job.plan?.engine === RELAY ? run?.plan?.engine || RELAY : job.plan?.engine || run?.plan?.engine || request.engine
-  const label = ENGINES[engine]?.label || r.model || '中转站'
+  const label = ENGINES[engine]?.label || r.model || '模型服务'
   const candidate = output.candidate || fin?.plan?.finish?.candidate || null
   const facts = []
   const add = (k, v) => v != null && v !== '' && facts.push([k, String(v)])
@@ -343,7 +343,7 @@ export class Studio {
   // asked first. The result is a job like any other, so it shows in Shots, the render tray and the Library.
   // onJob: told the job as soon as it is written down, before it is handed over (order).
   async relayVideo({ tool = 'edit', file, prompt = '', pictures = [], sounds = [], tier = null, fps = null, language = null, from = 0, to = null, sound = 'keep', projectId = null, projectName = null, parent = null, kind = null, label = null, spend = null, meta = {}, onJob = null }) {
-    if (!spend?.approved) throw Object.assign(new Error('这一步要花中转站的积分，还没有确认。'), { code: 'spend_not_approved' })
+    if (!spend?.approved) throw Object.assign(new Error('这一步要扣减积分，还没有确认。'), { code: 'spend_not_approved' })
     if (!file || !fs.existsSync(file)) throw new Error('找不到这段视频。')
     const info = await probe(FFPROBE, file)
     if (!info?.duration || !info.width) throw new Error('这个文件里没有能读出来的画面。')
@@ -364,7 +364,7 @@ export class Studio {
       const audio_urls = []
       for (const s of sounds) audio_urls.push(await fal.upload(s))
       // a size that was asked for and isn't there is said, not swapped for another one at another price
-      if (tool === 'upscale' && tier && need.tiers?.length && !need.tiers.includes(tier)) throw Object.assign(new Error(`中转站的放大模型没有 ${tier} 这一档，能选的是 ${need.tiers.join('、')}。`), { code: 'bad_input' })
+      if (tool === 'upscale' && tier && need.tiers?.length && !need.tiers.includes(tier)) throw Object.assign(new Error(`模型服务的放大模型没有 ${tier} 这一档，能选的是 ${need.tiers.join('、')}。`), { code: 'bad_input' })
       const size = tier && need.tiers?.includes(tier) ? tier : need.tiers?.includes('720p') && tool === 'edit' ? '720p' : need.tiers?.includes('1080p') ? '1080p' : need.tiers?.[0]
       const endpoint = { edit: EDIT_ENDPOINT, upscale: UPSCALE_ENDPOINT, dub: AUDIO_ENDPOINT }[tool]
       const input = tool === 'edit' ? { video_url, prompt, ...(image_urls.length ? { image_urls } : {}), resolution: size } : tool === 'upscale' ? { video_url, resolution: size, ...(fps && need.fps ? { output_fps: String(fps) } : {}) } : { video_url, ...(language ? { mode: 'video_translation', target_language: language } : { prompt, ...(audio_urls.length ? { audio_urls } : {}) }) }
@@ -421,7 +421,7 @@ export class Studio {
     const character = request.character && request.character !== 'none' ? this.characters().find((c) => c.id === request.character) : null
     const own = character ? seedancePictures(character).filter((p) => fs.existsSync(p.file)) : []
     const seconds = relayLength(request.engine || SEEDANCE, request.seconds)
-    if (seconds !== request.seconds) notes.push({ level: 'warning', message: `中转站里的 ${model.label} 没有 ${request.seconds} 秒这一档，这条按 ${seconds} 秒拍。` })
+    if (seconds !== request.seconds) notes.push({ level: 'warning', message: `现在的 ${model.label} 没有 ${request.seconds} 秒这一档，这条按 ${seconds} 秒拍。` })
     const plan = model.plan({ ...request, ...(request.seconds === undefined ? {} : { seconds }), payer: 'fal' }, this.characters(), { face: character ? this.facePicture(character, this.resourcesDir) : null, pictures: own, durations, most: relayMost(request.engine || SEEDANCE) })
     plan.notes = [...notes.map((n) => n.message), ...plan.notes]
     return plan
@@ -468,7 +468,7 @@ export class Studio {
     const { projectId, projectName, spend, members = [], ...given } = this.withAnime(await this.viaRelay(sent))
     const asked = withSeed(given)
     const model = engineOf(asked.engine)
-    if (!this.falKey?.()) throw Object.assign(new Error('还没有填中转站密钥，请在网站的“设置 → 中转站与账号”里填写。'), { code: 'no_key' })
+    if (!this.falKey?.()) throw Object.assign(new Error('还没有填模型服务密钥，请在网站的“设置 → 模型服务与账号”里填写。'), { code: 'no_key' })
     await relayTools()
     const plan = this.requestPlan(asked, await this.refDurations(asked), members)
     const quote = model.quote(plan, await this.refClipSeconds(plan))
@@ -678,10 +678,10 @@ export class Studio {
         const s = await fal.status(t)
         t.status = s.status
         if (s.error) t.error = String(s.error).slice(0, 500)
-        if (!['completed', 'failed', 'cancelled'].includes(s.status) && Date.now() - Date.parse(job.createdAt) > DAY) Object.assign(t, { status: 'failed', error: '过了一天中转站还没有做完，不再等了。积分可能已经扣了，请先到中转站后台查看这一单，再决定要不要重做。' })
+        if (!['completed', 'failed', 'cancelled'].includes(s.status) && Date.now() - Date.parse(job.createdAt) > DAY) Object.assign(t, { status: 'failed', error: '过了一天模型服务还没有做完，不再等了。积分可能已经扣了，请先到模型服务后台查看这一单，再决定要不要重做。' })
         if (s.status === 'completed') {
           const v = job.plan.relay?.tool === 'dub' ? { url: s.result?.audio?.[0]?.url || null } : falVideoOf(s.result)
-          if (!v.url) throw new Error('中转站说做好了，但没有给出文件地址。')
+          if (!v.url) throw new Error('模型服务说做好了，但没有给出文件地址。')
           if (job.plan.relay) t.file = await this.relayFile(job, t, v.url, waits)
           else t.file = await this.takeFile(job, t, v.url, waits)
           if (v.draftId) t.draftId = v.draftId
@@ -692,7 +692,7 @@ export class Studio {
         // paid for and made: its file is fetched again for a day, then it is said where to look for it
         if (t.status === 'completed' && !t.file) {
           t.since ||= Date.now()
-          if (Date.now() - t.since > DAY) Object.assign(t, { status: 'failed', error: `已经做好了，但成品一直取不回来（${err.message.replace(/。$/, '')}）。积分已经花了，请先到中转站后台查看这一单，成品可能还在那里。` })
+          if (Date.now() - t.since > DAY) Object.assign(t, { status: 'failed', error: `已经做好了，但成品一直取不回来（${err.message.replace(/。$/, '')}）。积分已经花了，请先到模型服务后台查看这一单，成品可能还在那里。` })
           else Object.assign(t, { status: 'in_progress', again: Date.now() + GAP, why: (note = `已经做好了，成品暂时取不回来，过一会儿会自动再取（${err.message.replace(/。$/, '')}）。`) })
         }
       }
@@ -736,7 +736,7 @@ export class Studio {
       for (const t of off) t.status = 'cancelled'
       writeWhole(this.jobFile(id), this.stand(job))
     }
-    const result = !going ? '已经停下，没有扣积分。' : `有 ${going} 条已经交给中转站，停不下来，也会照样扣积分，做好了会自己放进来。${off.length ? '没交出去的不再拍了。' : ''}`
+    const result = !going ? '已经停下，没有扣积分。' : `有 ${going} 条已经交给模型服务，停不下来，也会照样扣积分，做好了会自己放进来。${off.length ? '没交出去的不再拍了。' : ''}`
     const shown = () => this.publicJob(this.getJob(id))
     return { job: going ? await this.refreshJob(id).catch(shown) : shown(), result, going }
   }
@@ -960,7 +960,7 @@ export class Studio {
       // that program was stopped in between: the rest goes out under the same numbers, unless it's long ago
       if (Date.now() - Date.parse(job.createdAt) < DAY) await this.handOver(id)
       else {
-        for (const t of job.plan.takes) if (t.status === 'sending') Object.assign(t, { status: 'failed', error: '提交的时候服务停了，隔了一天多才恢复，说不准中转站有没有收单。请先到中转站后台查看，再决定要不要重做。', input: undefined })
+        for (const t of job.plan.takes) if (t.status === 'sending') Object.assign(t, { status: 'failed', error: '提交的时候服务停了，隔了一天多才恢复，说不准模型服务有没有收单。请先到模型服务后台查看，再决定要不要重做。', input: undefined })
         writeWhole(this.jobFile(id), this.stand(job))
       }
       job = this.getJob(id)

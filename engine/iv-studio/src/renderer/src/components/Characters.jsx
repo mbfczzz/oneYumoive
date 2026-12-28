@@ -320,7 +320,7 @@ function DescribeThem({ name, setName, onFace, notify, go }) {
   const about = who.trim()
   const look = face.trim()
   async function draw() {
-    const yes = await ask({ kicker: '付费生成', title: `画 ${count} 张脸？`, message: `用${fam.label}画，费用走你的中转站，没画出来的不会自动重画。`, details: [[fam.label, cost]], confirm: `开始画 · ${cost}` })
+    const yes = await ask({ kicker: '付费生成', title: `画 ${count} 张脸？`, message: `用${fam.label}画，费用从积分里扣减，没画出来的不会自动重画。`, details: [[fam.label, cost]], confirm: `开始画 · ${cost}` })
     if (!yes) return
     setBusy(true)
     try {
@@ -378,7 +378,7 @@ function DescribeThem({ name, setName, onFace, notify, go }) {
         )}
         {models && !models.length ? (
           <button className="btn btn-primary" type="button" onClick={() => openProviders(go, 'fal')}>
-            先接上中转站
+            先接上模型服务
           </button>
         ) : (
           <button className="btn btn-primary" type="submit" disabled={!fam || !name.trim() || !look || busy || running}>

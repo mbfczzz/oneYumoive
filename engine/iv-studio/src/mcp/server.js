@@ -215,7 +215,7 @@ const tool = (name, description, shape, fn, price = null) =>
 const paid = (name, description, shape, price, fn) => tool(name, `${description} Costs points on the person's relay: an Allow card shows them the price first.`, shape, fn, price)
 // one piece of sound is one call to the relay's sound model
 const soundCost = async (what, n = 1) => cost(what, (await relayTools({ fresh: true })).audio?.points * n)
-const cost = (what, n) => (Number.isFinite(n) && n > 0 ? `${what}，${pointsWords(n)}，由中转站扣除。` : `${what}，${pointsWords(n)}。`)
+const cost = (what, n) => (Number.isFinite(n) && n > 0 ? `${what}，${pointsWords(n)}，确认后扣减。` : `${what}，${pointsWords(n)}。`)
 
 // ---------- the parts the tools work with ----------
 // Films, website films and voices are worked on by the studio's running app alone, so one program draws, films, says and
@@ -752,7 +752,7 @@ paid('enlarge_video', 'Make a video larger and cleaner: 1080p, 2k or 4k.', { fil
   const tools = await relayTools({ fresh: true })
   if (!tools.upscale.ready) throw new Error(tools.upscale.detail)
   // the card must name what is bought: a size the relay doesn't have is said here, not quietly swapped for another, and the price is on it
-  if (tools.upscale.tiers?.length && !tools.upscale.tiers.includes(tier)) throw new Error(`中转站的放大模型没有 ${tier} 这一档，能选的是 ${tools.upscale.tiers.join('、')}。`)
+  if (tools.upscale.tiers?.length && !tools.upscale.tiers.includes(tier)) throw new Error(`模型服务的放大模型没有 ${tier} 这一档，能选的是 ${tools.upscale.tiers.join('、')}。`)
   const info = await edits.probe(file)
   return cost(`把一段 ${Math.round(info.duration * 10) / 10} 秒的视频放大到 ${tier}`, upscalePoints(tools.upscale, tier, info.duration))
 }, ({ file, tier }, spend) => studio.relayVideo({ tool: 'upscale', file, tier, label: '放大', spend }))
@@ -763,7 +763,7 @@ const pictureModel = async (model, edit) => {
   const { families } = await images.status()
   const fits = families.filter((f) => f.ready && f.models?.length && (!edit || f.edit))
   const f = fits.find((x) => x.id === model || x.models.some((m) => (m.id || m) === model)) || (!model && fits[0])
-  if (!f) throw new Error(fits.length ? `No picture model "${model}" that can do this. list_image_models shows them.` : '中转站里没有能用的图片模型。请先在中转站上架，再到设置里点“保存并刷新模型”。')
+  if (!f) throw new Error(fits.length ? `No picture model "${model}" that can do this. list_image_models shows them.` : '还没有开通能用的图片模型。请先在模型服务后台上架，再到设置里点“保存并刷新模型”。')
   const m = f.models.find((x) => (x.id || x) === model) || f.models[0]
   return { f, id: m.id || m }
 }
@@ -810,7 +810,7 @@ paid('sketch_film_shots', `Draw a storyboard still for each shot of a film witho
   return cost(`画 ${shots.length} 张分镜图${each ? `，每张${pointsWords(each)}` : ''}（缺的人脸和场景也会各画一张，另算）`, each ? each * shots.length : null)
 }, async ({ filmId, ...opts }, spend) => ({ items: await films.sketch(filmId, { ...opts, spend }) }))
 paid('draw_film_face', `Draw a face for someone in the film no saved character plays, from their description in the cast. Every sketch and shot of them uses it. ${LIVE_FILM}`, { filmId: z.string(), role: z.string(), again: z.boolean().default(false) }, async ({ filmId, role }) => cost(`画 ${role} 的脸`, await filmPictureEach(films.get(filmId))), ({ filmId, role, again }, spend) => films.drawFace(filmId, role, { again, spend }))
-paid('speak_film_line', "Say a shot's line in its character's voice; the shot is then filmed lip-syncing to it.", { filmId: z.string(), shotId: z.string(), again: z.boolean().default(false) }, ({ filmId, shotId }) => soundCost(`${inDoubt(films.find(films.get(filmId), shotId).sh.voiceError) ? '上一次说不准有没有扣积分，请先到中转站后台核对。再' : ''}念这个镜头的台词`), async ({ filmId, shotId, again }, spend) => {
+paid('speak_film_line', "Say a shot's line in its character's voice; the shot is then filmed lip-syncing to it.", { filmId: z.string(), shotId: z.string(), again: z.boolean().default(false) }, ({ filmId, shotId }) => soundCost(`${inDoubt(films.find(films.get(filmId), shotId).sh.voiceError) ? '上一次说不准有没有扣积分，请先到模型服务后台核对。再' : ''}念这个镜头的台词`), async ({ filmId, shotId, again }, spend) => {
   await films.speak(filmId, shotId, { again: again || inDoubt(films.find(films.get(filmId), shotId).sh.voiceError), spend })
   const { sh } = films.find(films.get(filmId), shotId)
   return { file: sh.voiceLine.file, duration: sh.voiceLine.duration }

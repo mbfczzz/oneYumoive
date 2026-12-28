@@ -6,7 +6,7 @@
 // body...) for references, their look in words, and each picture's job written into the prompt. First / last frame
 // takes no extra pictures, so there the character is only named.
 export const PROVIDERS = {
-  fal: { mark: 'fal', name: '中转站', short: '中转站', tab: '中转站', ready: (s) => !!s.falKey, known: (s) => s.falKey != null }
+  fal: { mark: 'fal', name: '模型服务', short: '模型服务', tab: '模型服务', ready: (s) => !!s.falKey, known: (s) => s.falKey != null }
 }
 const routes = [{ payer: 'fal', provider: 'fal' }]
 export const MODELS = [
@@ -47,8 +47,8 @@ export const providersFor = (id) => modelOf(id).routes.map((r) => ({ id: r.provi
 
 // One line for a model's row in the picker.
 export function routeLine(id, status = {}) {
-  if (stillChecking(id, status)) return '正在检查中转站…'
-  return hasRoute(id, status) ? '已接入中转站' : '中转站里还没有'
+  if (stillChecking(id, status)) return '正在检查模型服务…'
+  return hasRoute(id, status) ? '已接入模型服务' : '还没有开通'
 }
 
 // "甲", "甲或乙", "甲、乙或丙"

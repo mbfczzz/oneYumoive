@@ -41,7 +41,7 @@ export function relayLength(engine, seconds) {
   const { secs, model } = kept?.tools?.film?.[engine] || {}
   const s = Math.round(Number(seconds))
   if (!secs?.length || !(s > 0) || secs.includes(s)) return seconds
-  if (s > secs.at(-1)) throw new Error(`中转站里的 ${model} 一条最长 ${secs.at(-1)} 秒，这个镜头要 ${s} 秒。请缩短，或分成两个镜头。`)
+  if (s > secs.at(-1)) throw new Error(`现在的 ${model} 一条最长 ${secs.at(-1)} 秒，这个镜头要 ${s} 秒。请缩短，或分成两个镜头。`)
   return secs.find((n) => n >= s)
 }
 

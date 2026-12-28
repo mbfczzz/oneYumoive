@@ -318,7 +318,7 @@ export class Sizzles {
       return out ? { ...a, status: 'success', file: await this.studio.localCopy(out) } : { ...a, status: 'error', error: j.error || '这一条没有交回视频。' }
     }
     // started by a program that has closed since
-    return a.owner && !alive(a.owner) ? { ...a, status: 'error', error: '还没做完程序就关闭了，请先到中转站看这次有没有扣费，再决定要不要重做。' } : null
+    return a.owner && !alive(a.owner) ? { ...a, status: 'error', error: '还没做完程序就关闭了，请先到模型服务看这次有没有扣费，再决定要不要重做。' } : null
   }
 
   // ---------- 4 the cut ----------

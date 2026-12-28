@@ -1,5 +1,5 @@
 // The writer: every text job (prompts, scripts, storyboards, reviews, reading a picture) and the chat's model go to the
-// person's own relay (中转站), through the address the website's server gives this process (IV_STUDIO_TEXT) and its
+// person's own relay (模型服务), through the address the website's server gives this process (IV_STUDIO_TEXT) and its
 // own pass (YY_ENGINE_TOKEN). Which text model writes, and whether it sees pictures, is the website's 设置 (settings
 // textModel, textVision, textRoom, kept by the server). Also here: reading a JSON answer, and a picture or video frame as a JPEG.
 import { spawn } from 'node:child_process'
@@ -13,7 +13,7 @@ const unpacked = (p) => p && p.replace(`app.asar${path.sep}`, `app.asar.unpacked
 const FFMPEG = unpacked(ffmpegStatic.ffmpegPath)
 const FFPROBE = unpacked(ffmpegStatic.ffprobePath)
 
-export const NO_WRITER = '还没有选好写文字的模型。请在网站的「设置」里接入中转站，并选一个文本模型。'
+export const NO_WRITER = '还没有选好写文字的模型。请在网站的「设置」里接入模型服务，并选一个文本模型。'
 const BLIND = (what) => `${what}需要能看图片的文本模型。请在网站的「设置」里换一个能看图的模型。`
 
 // The main process and the MCP server each say where the settings are read from
@@ -43,9 +43,9 @@ async function call(route, { body = null, signal, fetchFn = fetch }) {
       signal
     })
   } catch (err) {
-    if (err?.name === 'TimeoutError') throw new Error('中转站的文本模型太久没有回答，请再试一次。')
+    if (err?.name === 'TimeoutError') throw new Error('文本模型太久没有回答，请再试一次。')
     if (err?.name === 'AbortError') throw err
-    throw new Error('连不上中转站，请稍后再试。')
+    throw new Error('连不上模型服务，请稍后再试。')
   }
   const text = await r.text()
   let j = {}
@@ -53,7 +53,7 @@ async function call(route, { body = null, signal, fetchFn = fetch }) {
     j = JSON.parse(text)
   } catch {}
   if (r.ok && !j.error) return j
-  throw Object.assign(new Error(String(j.error?.message || j.error || text || `中转站返回了 ${r.status}`).slice(0, 300)), { status: r.status })
+  throw Object.assign(new Error(String(j.error?.message || j.error || text || `模型服务返回了 ${r.status}`).slice(0, 300)), { status: r.status })
 }
 
 // The relay's text models: [{ id, name, vision, room }] (room: the longest conversation it takes, in characters; 0: any)

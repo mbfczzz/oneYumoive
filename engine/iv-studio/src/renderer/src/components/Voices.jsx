@@ -35,7 +35,7 @@ export function useVoiceEngine() {
 
 // At the top of Voices and Lines: why the relay can't speak right now, when it can't.
 export function EngineStatus({ status }) {
-  return status && !status.ready ? <p className="notice">{status.problem || '中转站里没有可用的配音模型。'}</p> : null
+  return status && !status.ready ? <p className="notice">{status.problem || '还没有开通可用的配音模型。'}</p> : null
 }
 
 // How a line is said, in words.

@@ -27,7 +27,7 @@ pub async fn models(u: User, State(a): State<S>, P(id): P<String>, Query(ask): Q
         let (fit, desc) = match m.mode { "stills" => ("免费，用来检查节奏和字幕", "把已有分镜图按时长排成视频，不调用生成模型，也不消耗点数。"), "multi" => ("适合多图参考方案", "用定妆图、场景图和分镜图约束人物与环境，按顺序描述各个镜头。"), "frames" => ("适合首尾画面已确定的版本", "用第一张和最后一张作为首尾帧，中间动作按时间写入提示词。"), _ => ("只用文字生成", "按镜头提示词生成，不参考图片。") };
         // 入门级没有分镜图，说法照它有的东西来
         let (fit, desc) = if entry { match m.mode { "multi" if looks + places > 0 => ("照着参考图拍", "人物图和场景图一起交给模型，人物和环境照着它们来。"), "multi" => ("能照着参考图拍", "这次没放参考图，按提示词直接生成。放了人物图、场景图，它能照着拍。"), "frames" => ("从一张图拍起", "只收一张图当开头：有场景图用场景图，没有就用头一张人物图，其余的图带不上。"), _ => ("只用文字生成", "按提示词生成，不参考图片。") } } else { (fit, desc) };
-        // 中转站另收多少：照这部片子会分成的几段算，只给管理员看。成员花的是本站的点数，每个模型都一样
+        // 要扣减多少积分：照这部片子会分成的几段算，只给管理员看。成员花的是本站的点数，每个模型都一样
         let cost = if u.admin && m.mode != "stills" { let l = segments(d, m).ok(); let of = |ms: i64| m.about(m.fit(ms)); let one = l.as_ref().and_then(|l| l.first()).map_or(m.min_ms.max(5000).min(m.max_ms), |s| s.2 - s.1); let round = |x: f64| (x * 100.0).round() / 100.0; json!({"all": l.and_then(|l| l.iter().map(|s| of(s.2 - s.1)).sum::<Option<f64>>()).map(round), "each": if m.by_piece() { of(one) } else { of(one).map(|x| round(x / m.fit(one) as f64)) }, "by": if m.by_piece() { "条" } else { "秒" }}) } else { Value::Null };
         json!({"id": m.id, "name": m.name, "mode": m.mode, "fit": fit, "desc": desc, "tiers": m.tiers, "tier": m.tier, "refs": m.refs, "min_ms": m.min_ms, "max_ms": m.max_ms, "points_per_second": m.pps, "cost": cost, "fits": fits, "limit": limit, "usable": ratio && (fits || !d.one_take && !entry), "recommended": best.as_ref() == Some(&m.id)})
     }).collect();
@@ -175,10 +175,10 @@ fn shaky(db: &Connection, project: &str, model: &str, redo: Option<(&str, i64)>,
     let mine: Vec<_> = l.iter().filter(|(job, idx, _, _, kind, parent, pidx, m, t, _)| match (redo, trial) { (Some(r), _) => (job.as_str(), *idx) == r || (parent.as_str(), *pidx) == r, (_, Some(x)) => kind == "trial" && t == x && m == model, _ => kind == "video" && m != "preview" }).collect();
     let last = &mine.first()?.0; mine.iter().filter(|x| x.0 == *last && x.2 == "failed" && relay::in_doubt(&x.3)).max_by_key(|x| x.9).map(|x| (x.3.clone(), x.9))
 }
-/// 封装层公布了价格表，能算出这一单扣多少；底层中转站只公布基础价，就不替它算，做完后显示实扣
-fn price(c: f64, sum: Option<f64>) -> String { if let Some(n) = sum { format!("中转站 {} 积分", (n * 100.0).round() / 100.0) } else if c > 0.0 { format!("中转站基础价 {c} 积分，按清晰度和时长结算，做完显示实扣") } else { "以中转站结算为准，做完显示实扣".into() } }
+/// 封装层公布了价格表，能算出这一单扣多少；底层模型服务只公布基础价，就不替它算，做完后显示实扣
+fn price(c: f64, sum: Option<f64>) -> String { if let Some(n) = sum { format!("{} 积分", (n * 100.0).round() / 100.0) } else if c > 0.0 { format!("基础价 {c} 积分，按清晰度和时长结算，做完显示实际扣减") } else { "以实际扣减为准，做完显示".into() } }
 use relay::{pics as cap, size_of};
-/// 能用的生图模型。写的是真会画的那一档，和那一档的价；价格是中转站收的，只给管理员看
+/// 能用的生图模型。写的是真会画的那一档，和那一档的价；价格是模型服务收的，只给管理员看
 pub async fn image_models(u: User, State(a): State<S>) -> R { Ok(Json(json!(relay::images(&a).await.iter().map(|m| { let t = size_of(m); let c = relay::drawn(m, t.unwrap_or(""), 0).1.filter(|_| u.admin); json!({"id": m["id"], "name": m["name"], "max_refs": cap(m), "tiers": t.into_iter().collect::<Vec<_>>(), "cost": c.map(|c| format!("每张 {c} 积分"))}) }).collect::<Vec<_>>()))) }
 /// 一张图要发给模型的完整请求
 fn image_item(a: &App, d: &Doc, m: &Value, t: &Value, note: &str, keep: bool, no_refs: bool) -> R<(String, Value, String, Vec<String>, Option<f64>)> {
@@ -218,7 +218,7 @@ async fn quote_image(u: User, a: S, b: Value) -> R {
     let exp = now() + QUOTE_TTL; let doubt = if b["again"] == true { HashMap::new() } else { doubts(&a.db(), &p.id, d) }; let mut held = vec![]; let unsure = if batch.is_none() { doubt.get(&what(&list[0])).map(|x| x.0.clone()) } else { None };
     for t in list { let mut t = t; if let Some(x) = about(d, &t) { t["of"] = json!(x) } if batch.is_some() { t["fill"] = json!(true); if let Some(s) = t["shot_id"].as_str().and_then(|x| d.shot(x)) { t["was"] = json!(s.still); t["ok"] = json!(s.still_ok) } else if let Some(s) = t["scene_id"].as_str().and_then(|x| d.scene(x)) { t["was"] = json!(s.place.asset) } }
         let (title, pl, prompt, refs, cost) = image_item(&a, d, &m, &t, note, b["keep_layout"] == true, b["no_refs"] == true)?; if batch.is_some() && let Some(e) = doubt.get(&what(&t)) { held.push(json!({"title": title, "error": e.0})); continue } sum = sum.zip(cost).map(|(a, b)| a + b); segs.push(json!({"title": title, "start_ms": 0, "end_ms": 0, "points": 1, "payload": pl})); if first.is_none() { first = Some((prompt, refs, title)) } }
-    let Some((prompt, refs, title)) = first else { return Err(err(409, "unsure", format!("这 {} 张上次{}说不准扣没扣积分，先没有报价。请管理员先到中转站后台核对，再决定要不要重画。", held.len(), if held.len() > 1 { "都" } else { "" }), json!({"held": held}))) }; let points = segs.len() as i64; let id = format!("quo_{}", token(8)); let provider = price(m["credit_cost"].as_f64().unwrap_or(0.0) * points as f64, sum); let name = m["name"].as_str().unwrap_or("生图");
+    let Some((prompt, refs, title)) = first else { return Err(err(409, "unsure", format!("这 {} 张上次{}说不准扣没扣积分，先没有报价。请管理员先到模型服务后台核对，再决定要不要重画。", held.len(), if held.len() > 1 { "都" } else { "" }), json!({"held": held}))) }; let points = segs.len() as i64; let id = format!("quo_{}", token(8)); let provider = price(m["credit_cost"].as_f64().unwrap_or(0.0) * points as f64, sum); let name = m["name"].as_str().unwrap_or("生图");
     a.db().execute("INSERT INTO quotes VALUES(?,?,?,'image',?,?,'',?,?,?,NULL)", params![id, p.id, u.id, name, p.seq, json!({"segments": segs, "provider": provider}).to_string(), points, exp])?;
     Ok(Json(json!({"id": id, "model": m["name"], "points": points, "count": points, "provider": u.admin.then_some(provider), "prompt": prompt, "refs": refs, "expires": exp, "balance": u.points, "title": title, "held": held, "unsure": unsure, "usual_ms": usual(&a, name, "image")})))
 }
@@ -249,7 +249,7 @@ pub async fn create(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
         let p = project_in(&tx, &u.id, &q.0)?.ok_or_else(gone)?;
         if q.1 == "video" && plan::fingerprint(&p.doc) != q.3 { return Err(err(409, "quote_stale", "报价之后内容改过了，请重新核对费用。没有产生费用。", json!({}))) }
         let spec: Value = serde_json::from_str(&q.4)?; let id = format!("job_{}", token(8));
-        // 报价以后，管理员把这个模型关掉了，或者中转站下架了
+        // 报价以后，管理员把这个模型关掉了，或者模型服务下架了
         let uses = if q.1 == "image" { spec["segments"][0]["payload"]["request"]["model"].as_str().unwrap_or("") } else { &q.2 }; if uses != "preview" && !live.contains(uses) { return Err(err(409, "quote_stale", format!("报价以后，{}{}，请换一个模型。没有产生费用。", apart(&name(uses)), relay::missing(&dir, &chosen, uses)), json!({}))) }
         // 开着两个页面、连着点两次，都不会为同一样东西花两份钱
         let going: Vec<Going> = { let mut s = tx.prepare("SELECT j.parent,j.parent_idx,s.payload FROM segments s JOIN jobs j ON j.id=s.job WHERE j.project=? AND s.status IN ('queued','submitting','running')")?; s.query_map([&q.0], |r| Ok((r.get(0)?, r.get(1)?, serde_json::from_str(&r.get::<_, String>(2)?).unwrap_or_default())))?.collect::<Result<_, _>>()? };
@@ -274,7 +274,7 @@ pub async fn create(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
 
 /// 同一个模型平常一段要多久：看最近做完的 20 段
 fn usual(a: &App, model: &str, kind: &str) -> Option<i64> { let l: Vec<i64> = a.db().prepare("SELECT s.updated-j.created FROM segments s JOIN jobs j ON j.id=s.job WHERE j.model=? AND (j.kind=? OR (?='video' AND j.kind IN ('redo','trial'))) AND s.status='done' AND s.external!='' ORDER BY s.updated DESC LIMIT 20").and_then(|mut q| q.query_map([model, kind, kind], |r| r.get(0))?.collect()).ok()?; let mut l = l; l.sort(); l.get(l.len() / 2).copied() }
-/// 模型编号 → 给人看的名字；中转站已经下架的就显示编号
+/// 模型编号 → 给人看的名字；模型服务已经下架的就显示编号
 fn called(a: &App, id: &str) -> String { if id == "preview" { return "分镜预演".into() } a.kv("relay_models")["list"].as_array().and_then(|l| l.iter().find(|m| m["id"] == id)?["name"].as_str().map(String::from)).unwrap_or_else(|| id.into()) }
 /// 模型编号换成名字
 pub fn names(a: &App) -> impl Fn(&str) -> String { let l: HashMap<String, String> = a.kv("relay_models")["list"].as_array().map(|l| l.iter().filter_map(|m| Some((m["id"].as_str()?.to_string(), m["name"].as_str()?.to_string()))).collect()).unwrap_or_default(); move |id| if id == "preview" { "分镜预演".into() } else { l.get(id).cloned().unwrap_or_else(|| id.into()) } }
@@ -287,8 +287,8 @@ pub fn view(a: &App, user: &str, id: &str) -> R<Value> {
     let mut j = db.query_row("SELECT id,project,kind,model,parent,parent_idx,spec,points,created FROM jobs WHERE id=? AND user=?", [id, user], |r| Ok(json!({"id": r.get::<_, String>(0)?, "project": r.get::<_, String>(1)?, "kind": r.get::<_, String>(2)?, "model": r.get::<_, String>(3)?, "parent": r.get::<_, Option<String>>(4)?, "parent_idx": r.get::<_, Option<i64>>(5)?, "spec": serde_json::from_str::<Value>(&r.get::<_, String>(6)?).unwrap_or_default(), "points": r.get::<_, i64>(7)?, "created": r.get::<_, i64>(8)?}))).optional()?.ok_or_else(gone)?;
     let mut q = db.prepare("SELECT idx,title,start_ms,end_ms,status,error,asset,candidate,takes,points,note,payload,external FROM segments WHERE job=? ORDER BY idx")?;
     let s: Vec<Value> = q.query_map([id], |r| { let p: Value = serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(); Ok(json!({"idx": r.get::<_, i64>(0)?, "title": r.get::<_, String>(1)?, "start_ms": r.get::<_, i64>(2)?, "end_ms": r.get::<_, i64>(3)?, "status": r.get::<_, String>(4)?, "error": r.get::<_, String>(5)?, "unsure": relay::in_doubt(&r.get::<_, String>(5)?), "asset": r.get::<_, String>(6)?, "candidate": r.get::<_, String>(7)?, "takes": serde_json::from_str::<Value>(&r.get::<_, String>(8)?).unwrap_or_default(), "points": r.get::<_, i64>(9)?, "note": r.get::<_, String>(10)?, "shots": p["shots"], "refs": p["refs"], "target": p["target"], "loose": p["loose"] == true, "prompt": p["request"]["prompt"], "external": r.get::<_, String>(12)?})) })?.collect::<Result<_, _>>()?;
-    // 中转站收了多少，只给管理员看：成员花的是本站的点数
-    let mut s = s; if !db.query_row("SELECT admin FROM users WHERE id=?", [user], |r| r.get::<_, bool>(0)).unwrap_or(false) { j["spec"]["provider"] = Value::Null; for x in &mut s { x["note"] = json!(x["note"].as_str().unwrap_or("").split('　').filter(|n| !n.trim().starts_with("中转站计费")).collect::<Vec<_>>().join("　")) } }
+    // 模型服务收了多少，只给管理员看：成员花的是本站的点数
+    let mut s = s; if !db.query_row("SELECT admin FROM users WHERE id=?", [user], |r| r.get::<_, bool>(0)).unwrap_or(false) { j["spec"]["provider"] = Value::Null; for x in &mut s { x["note"] = json!(x["note"].as_str().unwrap_or("").split('　').filter(|n| !n.trim().starts_with("扣减")).collect::<Vec<_>>().join("　")) } }
     let c = |x: &str| s.iter().filter(|v| v["status"] == x).count(); let done = c("done"); let bad = c("failed") + c("cancelled"); let left = s.len() - done - bad;
     j["status"] = json!(if left > 0 { "running" } else if bad == 0 { "done" } else if done > 0 { "partial" } else { "failed" }); j["done"] = json!(done); j["failed"] = json!(bad); j["active"] = json!(left); j["segments"] = json!(s); drop(q); drop(db); j["model_id"] = j["model"].clone(); if left > 0 { j["usual_ms"] = json!(usual(a, j["model"].as_str().unwrap_or(""), j["kind"].as_str().unwrap_or(""))) } j["model"] = json!(called(a, j["model_id"].as_str().unwrap_or(""))); Ok(j)
 }
@@ -317,7 +317,7 @@ fn shelve(db: &Connection, job: &str, idx: i64, new: &str) -> anyhow::Result<()>
 pub async fn cancel(u: User, State(a): State<S>, P(id): P<String>) -> R {
     view(&a, &u.id, &id)?; let list: Vec<(String, String, String)> = { let db = a.db(); let mut q = db.prepare("SELECT id,status,external FROM segments WHERE job=? AND status IN ('queued','running','submitting')")?; q.query_map([&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()? }; let (mut ok, mut kept) = (0, 0);
     for (s, st, ext) in list {
-        // 中转站没有取消接口：已经交出去的继续跟踪，不谎报取消
+        // 模型服务没有取消接口：已经交出去的继续跟踪，不谎报取消
         let _ = ext; if st == "queued" && finish(&a, &s, "cancelled", "已取消", "", "")? { ok += 1 } else { kept += 1 }
     }
     Ok(Json(json!({"cancelled": ok, "kept": kept})))
@@ -370,12 +370,12 @@ impl From<String> for No { fn from(e: String) -> Self { No::Over(e) } }
 /// 正要处理的一段。at：上一次改状态是什么时候，在做的就是交出去的时候
 struct Seg { id: String, st: String, pl: Value, ext: String, user: String, project: String, title: String, at: i64 }
 impl Seg {
-    /// 分镜预演：本机合成，不经过中转站
+    /// 分镜预演：本机合成，不经过模型服务
     fn local(&self) -> bool { self.pl["doc"].is_object() }
     fn key(&self) -> String { if self.local() { format!("local{}", self.id) } else { self.id.clone() } }
     fn model(&self) -> String { self.pl["request"]["model"].as_str().unwrap_or("").into() }
 }
-/// 一个模型同时能交几张。中转站给每个模型都定了上限，多出来的它不收：先交 most 张，都收了就隔几秒多交一张，说满了再退回来，歇的时间一次比一次长
+/// 一个模型同时能交几张。模型服务给每个模型都定了上限，多出来的它不收：先交 most 张，都收了就隔几秒多交一张，说满了再退回来，歇的时间一次比一次长
 struct Room { most: i64, grow: i64, hold: i64, wait: i64 }
 impl Default for Room { fn default() -> Self { Room { most: 3, grow: 0, hold: 0, wait: Self::REST } } }
 impl Room {
@@ -432,7 +432,7 @@ pub async fn worker(a: S) {
 }
 /// 改状态，只有还停在 from 的才改；返回改成了没有。排队时写着的原因跟着清掉。数据库写不进去的（磁盘满了）过几秒再来
 fn set(a: &App, id: &str, from: &str, to: &str, ext: &str) -> Result<bool, No> { a.db().execute("UPDATE segments SET status=?,external=?,updated=?,error='' WHERE id=? AND status=?", params![to, ext, now(), id, from]).map(|n| n == 1).map_err(|e| { tracing::warn!("任务的状态没有存上：{e}"); No::Later(5000) }) }
-/// 一定要写上的：中转站已经收下的任务号丢了，这一单就找不回来了
+/// 一定要写上的：模型服务已经收下的任务号丢了，这一单就找不回来了
 async fn put(a: &App, id: &str, from: &str, to: &str, ext: &str) { while set(a, id, from, to, ext).is_err() { tokio::time::sleep(Duration::from_secs(5)).await } }
 async fn step(a: &S, desk: &Mutex<Desk>, r: &Seg) -> Result<(), No> {
     let (id, pl) = (r.id.as_str(), &r.pl);
@@ -462,16 +462,16 @@ async fn step(a: &S, desk: &Mutex<Desk>, r: &Seg) -> Result<(), No> {
     let mut d = desk.lock().unwrap(); let k = d.tries.entry(id.into()).or_default();
     match k.look(&t, bad, r.at, &r.ext) { Some(e) => Err(e.into()), None if matches!(t, Task::Done { .. }) => Err(No::Later(k.pause())), None => Ok(()) }
 }
-/// 中转站说忙，这一单它没有收，也没有扣：放回去接着排，这个模型先少交几张。三十次都不收的才算没成
+/// 模型服务说忙，这一单它没有收，也没有扣：放回去接着排，这个模型先少交几张。三十次都不收的才算没成
 async fn turned(a: &App, desk: &Mutex<Desk>, r: &Seg, e: String) -> No {
     let n: i64 = a.db().query_row("SELECT count(*) FROM segments WHERE id<>? AND status IN ('submitting','running') AND json_extract(payload,'$.request.model')=?", [&r.id, &r.model()], |x| x.get(0)).unwrap_or(0);
     desk.lock().unwrap().rooms.entry(r.model()).or_default().full(n, relay::hasty(&e), now()); if relay::refused(a, &r.id) > 30 { return No::Over(e) } put(a, &r.id, "submitting", "queued", "").await;
-    waits(a, &r.model(), if relay::hasty(&e) { "中转站说请求太频繁，先歇一会儿，到时候自己会接着交。" } else { "中转站说这个模型同时在做的满了，先排着，空出来就交。一直轮不到的话，请管理员到中转站后台看看有没有待确认的记录。" }); No::Later(0)
+    waits(a, &r.model(), if relay::hasty(&e) { "请求太频繁，先歇一会儿，到时候自己会接着交。" } else { "这个模型同时在做的满了，先排着，空出来就交。一直轮不到的话，请管理员到模型服务后台看看有没有待确认的记录。" }); No::Later(0)
 }
-/// 中转站一时连不上：这一单根本没有发出去，也没有扣。放回去排着，隔一会儿再交，一次比一次久；连着二十次（十几分钟）都连不上才算没成
+/// 模型服务一时连不上：这一单根本没有发出去，也没有扣。放回去排着，隔一会儿再交，一次比一次久；连着二十次（十几分钟）都连不上才算没成
 async fn away(a: &App, r: &Seg, e: String) -> No {
     let n = relay::refused(a, &r.id); if n > 20 { return No::Over(e) } put(a, &r.id, "submitting", "queued", "").await;
-    waits(a, &r.model(), "中转站暂时连不上，这一单还没有发出去。隔一会儿自己会再交，不用重新下单。"); No::Later((5000i64 << (n - 1).clamp(0, 4)).min(60_000))
+    waits(a, &r.model(), "模型服务暂时连不上，这一单还没有发出去。隔一会儿自己会再交，不用重新下单。"); No::Later((5000i64 << (n - 1).clamp(0, 4)).min(60_000))
 }
 /// 为什么还在排队，写给等的人看：同一个模型排着的都写上。轮到了，set 会清掉
 fn waits(a: &App, model: &str, why: &str) { if let Err(e) = a.db().execute("UPDATE segments SET error=?1 WHERE status='queued' AND error<>?1 AND json_extract(payload,'$.request.model')=?2", params![why, model]) { tracing::warn!("排队的原因没有写上：{e}") } }
@@ -492,7 +492,7 @@ async fn bring(a: &App, urls: &[String], kind: &str) -> Result<(Vec<media::Made>
 }
 /// 入库、结清这一段、挂到镜头上，一次写完：要么都成，要么都没有，过一会儿重来
 async fn store(a: &S, r: &Seg, kind: &str, l: Vec<media::Made>, miss: usize, cost: Option<f64>) -> Result<(), No> {
-    let mut note = vec![]; let black = if kind == "clip" { media::black_frames(&l[0].file).await } else { String::new() }; if !black.is_empty() { note.push(format!("发现黑帧：{black}")) } if let Some(c) = cost { note.push(format!("中转站计费 {c} 积分")) } if miss > 0 { note.push(format!("另外 {miss} 张没有取回来")) }
+    let mut note = vec![]; let black = if kind == "clip" { media::black_frames(&l[0].file).await } else { String::new() }; if !black.is_empty() { note.push(format!("发现黑帧：{black}")) } if let Some(c) = cost { note.push(format!("扣减 {c} 积分")) } if miss > 0 { note.push(format!("另外 {miss} 张没有取回来")) }
     let write = || -> R<bool> {
         let mut db = a.db(); let tx = db.transaction()?; if !finish_in(&tx, &r.id, "done", "", &l[0].id, &note.join("　"))? { return Ok(false) }
         for (i, m) in l.iter().enumerate() { m.keep(&tx, &r.user, &r.project, kind, &if i == 0 { r.title.clone() } else { format!("{} · 备选 {}", r.title, i + 1) })? }
@@ -521,14 +521,14 @@ mod tests {
         db.execute("INSERT INTO jobs VALUES(?,?,?,?,?,'image','m',NULL,NULL,'{}',1,?)", params![job, project, user, format!("q_{seg}"), job, now()]).unwrap(); db.execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,-1,'t',?,?)", params![user, job, now()]).unwrap(); db.execute("UPDATE users SET points=points-1 WHERE id=?", [user]).unwrap();
         db.execute("INSERT INTO segments(id,job,idx,title,start_ms,end_ms,payload,points,status,external,updated) VALUES(?,?,0,'t',0,1000,?,1,?,?,?)", params![seg, job, pl.to_string(), st, ext, now()]).unwrap();
     }
-    /// 报价以后模型被关掉：不下单，不扣点，说得出是哪一个；影片里选着的那个不在了也说得出。中转站收多少只有管理员看得到
+    /// 报价以后模型被关掉：不下单，不扣点，说得出是哪一个；影片里选着的那个不在了也说得出。模型服务收多少只有管理员看得到
     #[tokio::test] async fn a_model_shut_after_the_quote_takes_no_order() {
         let (a, dir) = app(); let v = |id: &str| json!({"id": id, "name": id.to_uppercase(), "modality": "video", "params_schema": {"modes": ["t2v", "omni_ref"], "resolution": ["720p"], "duration": ["4s", "15s"], "ref_limits": {"image": 9}}, "managed_config": {"videoBillingMode": "per_request", "pricePerRequestByResolution": {"720p": 12}}}); let pic = json!({"id": "pic", "name": "Pic", "modality": "image", "params_schema": {"resolution": ["1k", "2k", "4k"]}, "managed_config": {"creditCost": 1, "priceMatrix": {"default": {"1k": 4, "2k": 6, "4k": 8}}}});
         crate::app::tests::relay_set(&a, "127.0.0.1:9".parse().unwrap(), json!([v("one"), v("two"), pic])); let boss = create_user(&a, "boss", "12345678", true, true).unwrap(); let u = create_user(&a, "mei", "12345678", false, false).unwrap(); let me = |id: &String, admin: bool| User { id: id.clone(), name: "x".into(), admin, points: 1000 };
         let mut d = Doc::blank(); crate::story::graded(&mut d, "entry", "清晨的海边，浪花一层层拍在礁石上").unwrap(); d.medium = "live".into(); d.style_id = "hollywood".into(); d.duration_ms = 10_000; d.shots[0].end_ms = 10_000; d.model = "one".into(); let p = new_project(&a.db(), &u, &d).unwrap().id;
         let ask = async || quote(me(&u, false), State(a.clone()), Json(json!({"project_id": p, "model": "one"}))).await; let order = async |q: &Value, n: &str| create(me(&u, false), State(a.clone()), Json(json!({"quote_id": q["id"], "request_id": format!("request-{n}"), "confirmed": true}))).await; let points = || a.db().query_row("SELECT points FROM users WHERE id=?", [&u], |r| r.get::<_, i64>(0)).unwrap();
-        let q = ask().await.unwrap().0; assert!(q["provider"].is_null()); let had = points(); let id = order(&q, "1").await.unwrap().0["id"].as_str().unwrap().to_string(); assert!(points() < had); a.db().execute("UPDATE segments SET note='中转站计费 12 积分　换过一次线路'", []).unwrap();
-        let j = view(&a, &u, &id).unwrap(); assert_eq!((&j["spec"]["provider"], &j["segments"][0]["note"]), (&Value::Null, &json!("换过一次线路"))); a.db().execute("UPDATE users SET admin=1 WHERE id=?", [&u]).unwrap(); let j = view(&a, &u, &id).unwrap(); assert_eq!((&j["spec"]["provider"], &j["segments"][0]["note"]), (&json!("中转站 12 积分"), &json!("中转站计费 12 积分　换过一次线路"))); a.db().execute("UPDATE users SET admin=0 WHERE id=?", [&u]).unwrap(); a.db().execute("UPDATE segments SET status='done'", []).unwrap();
+        let q = ask().await.unwrap().0; assert!(q["provider"].is_null()); let had = points(); let id = order(&q, "1").await.unwrap().0["id"].as_str().unwrap().to_string(); assert!(points() < had); a.db().execute("UPDATE segments SET note='扣减 12 积分　换过一次线路'", []).unwrap();
+        let j = view(&a, &u, &id).unwrap(); assert_eq!((&j["spec"]["provider"], &j["segments"][0]["note"]), (&Value::Null, &json!("换过一次线路"))); a.db().execute("UPDATE users SET admin=1 WHERE id=?", [&u]).unwrap(); let j = view(&a, &u, &id).unwrap(); assert_eq!((&j["spec"]["provider"], &j["segments"][0]["note"]), (&json!("12 积分"), &json!("扣减 12 积分　换过一次线路"))); a.db().execute("UPDATE users SET admin=0 WHERE id=?", [&u]).unwrap(); a.db().execute("UPDATE segments SET status='done'", []).unwrap();
         let q = ask().await.unwrap().0; let had = points(); let mut c = a.kv("relay"); c["off"] = json!(["one"]); a.set_kv("relay", &c).unwrap(); let e = order(&q, "2").await.unwrap_err(); assert_eq!((e.0.as_u16(), &e.1["code"], points()), (409, &json!("quote_stale"), had)); assert!(e.1["error"].as_str().unwrap().contains("ONE 关掉了，请换一个模型"), "{}", e.1["error"]);
         let e = ask().await.unwrap_err(); assert_eq!(e.1["code"], "model_gone"); assert!(e.1["error"].as_str().unwrap().contains("ONE")); let v = models(me(&u, false), State(a.clone()), P(p.clone()), Query(HashMap::new())).await.unwrap().0; assert_eq!((&v["gone"], v["models"].as_array().unwrap().len()), (&json!({"name": "ONE", "why": "关掉了"}), 1));
         // 图片写的是真会画的那一档和它的价
@@ -542,7 +542,7 @@ mod tests {
         let p = new_project(&a.db(), &u, &d).unwrap().id; let save = |d: &Doc| { a.db().execute("UPDATE projects SET doc=? WHERE id=?", params![serde_json::to_string(d).unwrap(), p]).unwrap(); };
         let list = async |admin: bool| models(me(admin), State(a.clone()), P(p.clone()), Query(HashMap::new())).await.unwrap().0; let of = |v: &Value, id: &str| v["models"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
         let v = list(true).await; assert_eq!((&of(&v, "sec")["cost"], &of(&v, "piece")["cost"]), (&json!({"all": 34.0, "each": 3.4, "by": "秒"}), &json!({"all": 110.0, "each": 110.0, "by": "条"}))); let s = of(&v, "short"); assert_eq!((&s["usable"], &s["cost"]), (&json!(false), &json!({"all": null, "each": 2.0, "by": "秒"}))); assert!(s["limit"].as_str().unwrap().contains("单次最长 5 秒"), "{}", s["limit"]);
-        for id in ["sec", "piece"] { let q = quote(me(true), State(a.clone()), Json(json!({"project_id": p, "model": id, "tier": "720p"}))).await.unwrap().0; assert_eq!(q["provider"], format!("中转站 {} 积分", of(&v, id)["cost"]["all"].as_f64().unwrap())) }
+        for id in ["sec", "piece"] { let q = quote(me(true), State(a.clone()), Json(json!({"project_id": p, "model": id, "tier": "720p"}))).await.unwrap().0; assert_eq!(q["provider"], format!("{} 积分", of(&v, id)["cost"]["all"].as_f64().unwrap())) }
         d.resolution = "480p".into(); save(&d); assert_eq!(of(&list(true).await, "sec")["cost"], json!({"all": 10.0, "each": 1.0, "by": "秒"}));
         // 重做一段按原来那一单的清晰度算，不按影片现在选的；没有这一档的，写明按哪一档
         let v = models(me(true), State(a.clone()), P(p.clone()), Query(HashMap::from([("tier".to_string(), "720p".to_string())]))).await.unwrap().0; let s = of(&v, "sec"); assert_eq!((&s["cost"]["all"], &s["tier"], &v["ask"]), (&json!(34.0), &json!("720p"), &json!("720p"))); let v = list(true).await; assert_eq!((&of(&v, "sec")["tier"], &of(&v, "piece")["tier"], &v["ask"]), (&json!("480p"), &json!("720p"), &json!("480p")));
@@ -586,7 +586,7 @@ mod tests {
         relay::resume(&a); let w = tokio::spawn(worker(a.clone())); until(12, || row(&a, "seg_a").0 == "running").await; tokio::time::sleep(Duration::from_millis(300)).await; w.abort();
         assert_eq!((row(&a, "seg_a").1, row(&a, "seg_b").0, row(&a, "seg_c").0), ("t1".into(), "failed".into(), "running".into())); assert!(relay::in_doubt(&row(&a, "seg_b").2));
         let left = a.db().query_row("SELECT points FROM users WHERE id=?", [&u], |r| r.get::<_, i64>(0)).unwrap(); assert_eq!(left, 7);
-        // 中转站这边：原来那一单问了两次，别的一次也没有交；查进度的 seg_c 六秒里只问了一两次
+        // 模型服务这边：原来那一单问了两次，别的一次也没有交；查进度的 seg_c 六秒里只问了一两次
         let g = got.lock().unwrap(); let n = |k: &str| g.iter().filter(|x| x.0 == k).count(); assert_eq!((n("seg_a"), n("seg_b"), n("seg_c")), (2, 0, 0)); assert!((1..=4).contains(&n("")), "{}", n("")); let _ = std::fs::remove_dir_all(d);
     }
     fn seg(id: &str, st: &str, user: &str, model: &str) -> Seg { Seg { id: id.into(), st: st.into(), pl: if model.is_empty() { json!({"doc": {}}) } else { json!({"request": {"model": model}}) }, ext: String::new(), user: user.into(), project: "p".into(), title: String::new(), at: 0 } }
@@ -615,7 +615,7 @@ mod tests {
         let u = create_user(a, "boss", "12345678", true, true).unwrap(); a.db().execute("UPDATE users SET points=99 WHERE id=?", [&u]).unwrap(); let mut d = Doc::blank(); d.shots = (0..3).map(|i| Shot { id: format!("s{i}"), title: format!("镜头{i}"), start_ms: i * 3000, end_ms: (i + 1) * 3000, action: "他走过来".into(), ..Default::default() }).collect();
         crate::app::tests::relay_set(a, "127.0.0.1:9".parse().unwrap(), json!([{"id": "m", "name": "M", "modality": "image", "managed_pricing": {"base_points": 1}}])); let p = new_project(&a.db(), &u, &d).unwrap().id; (u, p)
     }
-    /// 中转站说满了，没有收：放回去排着，写上为什么，前面的做完就换一个编号再交；点数不动，也不算没成
+    /// 模型服务说满了，没有收：放回去排着，写上为什么，前面的做完就换一个编号再交；点数不动，也不算没成
     #[tokio::test] async fn a_full_model_waits_its_turn() {
         let (a, d) = app(); let (u, p) = film(&a);
         // 查进度的第一次说还在做，第二次说前面那一单没成：腾出一个名额
@@ -624,7 +624,7 @@ mod tests {
         let w = tokio::spawn(worker(a.clone())); until(5, || keys().len() == 2).await; tokio::time::sleep(Duration::from_millis(500)).await; for x in ["seg_b", "seg_c"] { let (st, ext, why) = row(&a, x); assert!(st == "queued" && ext.is_empty() && why.contains("满了") && !relay::in_doubt(&why), "{x} {st} {why}"); } assert_eq!(points(&a, &u), 96);
         until(15, || row(&a, "seg_b").0 == "running").await; w.abort(); assert_eq!((keys()[2..].to_vec(), row(&a, "seg_b"), row(&a, "seg_c"), row(&a, "seg_a").0, points(&a, &u)), (vec!["seg_b-r1".to_string()], ("running".into(), "t1".into(), "".into()), ("queued".into(), "".into(), "".into()), "failed".into(), 97)); let _ = std::fs::remove_dir_all(d);
     }
-    /// 中转站一时连不上：排着的不算没成，写上为什么，点数不动；连上了自己接着交，换一个编号，只交一次
+    /// 模型服务一时连不上：排着的不算没成，写上为什么，点数不动；连上了自己接着交，换一个编号，只交一次
     #[tokio::test] async fn an_unreachable_relay_does_not_fail_the_queue() {
         let (a, d) = app(); let (u, p) = film(&a); seed(&a, &u, &p, "seg_a", "queued", ""); seed(&a, &u, &p, "seg_b", "queued", ""); let had = points(&a, &u);
         let w = tokio::spawn(worker(a.clone())); until(10, || relay::refused(&a, "seg_a") >= 1 && relay::refused(&a, "seg_b") >= 1 && row(&a, "seg_b").0 == "queued" && !row(&a, "seg_b").2.is_empty()).await;

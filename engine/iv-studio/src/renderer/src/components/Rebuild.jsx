@@ -113,7 +113,7 @@ function Project({ id, back, notify, openEdit }) {
   const paint = () =>
     run('paint', async () => {
       if (!r.toPaint) return api().makeFrames(id, {})
-      if (!painter) throw new Error('中转站里还没有能改图的图片模型。先在设置里勾选一个。')
+      if (!painter) throw new Error('还没有开通能改图的图片模型。先在设置里勾选一个。')
       const spend = await askPictures({ title: `画 ${r.toPaint} 张首尾帧？`, model: painter, n: r.toPaint, refs: r.swap?.picture ? 2 : 1 })
       return spend ? api().makeFrames(id, { model: painter.id, spend }) : null
     })

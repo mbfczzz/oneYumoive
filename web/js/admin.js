@@ -86,7 +86,7 @@ async function overview(ok) {
     h('section', { class: 'card' }, chart(v)),
     h('div', { class: 'g2' }, h('section', { class: 'card' }, hd('最近失败', 'flag'), v.fails.length ? h('div', { class: 'mini' }, v.fails.map((x) => h('button', { type: 'button', onclick: act(() => detail(x.id, M.again)) }, h('b', {}, x.title || x.kind), h('span', {}, x.error || '没有给出原因'), h('small', {}, `${x.name}，${x.kind}，${clock(x.at)}`)))) : h('p', { class: 'dim' }, '这段时间没有失败的生成。')),
       h('section', { class: 'card' }, hd('用得最多', 'star'), v.top.length ? h('div', { class: 'rank' }, v.top.map((x) => h('div', {}, x.user ? h('a', { href: `#/admin/users/${x.user}` }, ava(x.name), x.name) : h('span', {}, ava(x.name), x.name), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${(x.n / v.top[0].n) * 100}%` })), h('b', {}, `${num(x.n)} 次`), h('small', {}, `${num(x.points)} 点`)))) : h('p', { class: 'dim' }, '这段时间还没有人生成。'))),
-    h('section', { class: 'card' }, hd('系统状态', 'gear'), h('div', { class: 'sys' }, kv('中转站', v.relay ? '已接入' : h('a', { class: 'link', href: '#/settings' }, '还没接入，去设置')), kv('工作室引擎', v.engine ? '正常' : '没有启动', v.engine ? '' : 'red'), kv('磁盘剩余', `${bytes(v.free)} / ${bytes(v.size)}`, v.size && v.free / v.size < 0.1 ? 'red' : ''), kv('今天的报错', v.errors ? h('button', { class: 'link', type: 'button', onclick: to('logs', { level: 'error', days: '1' }) }, `${num(v.errors)} 条，去看看`) : '没有'), kv('今天登录失败', v.bad_logins ? h('button', { class: 'link', type: 'button', onclick: to('logs', { kind: 'login', level: 'warn', days: '1' }) }, `${num(v.bad_logins)} 次，去看看`) : '没有'), kv('影片总数', num(v.films))))]
+    h('section', { class: 'card' }, hd('系统状态', 'gear'), h('div', { class: 'sys' }, kv('模型服务', v.relay ? '已接入' : h('a', { class: 'link', href: '#/settings' }, '还没接入，去设置')), kv('工作室引擎', v.engine ? '正常' : '没有启动', v.engine ? '' : 'red'), kv('磁盘剩余', `${bytes(v.free)} / ${bytes(v.size)}`, v.size && v.free / v.size < 0.1 ? 'red' : ''), kv('今天的报错', v.errors ? h('button', { class: 'link', type: 'button', onclick: to('logs', { level: 'error', days: '1' }) }, `${num(v.errors)} 条，去看看`) : '没有'), kv('今天登录失败', v.bad_logins ? h('button', { class: 'link', type: 'button', onclick: to('logs', { kind: 'login', level: 'warn', days: '1' }) }, `${num(v.bad_logins)} 次，去看看`) : '没有'), kv('影片总数', num(v.films))))]
 }
 
 // ---------- 用户 ----------
@@ -104,7 +104,7 @@ async function grant(l) {
 const set = async (u, b, m) => { await api('PATCH', `/users/${u.id}`, b); await again(m) }
 const stop = async (u) => { if (await confirm(`停用“${u.name}”？`, '对方会立刻退出，不能再登录。影片和点数都留着，可以随时恢复。', '停用')) await set(u, { off: true }, '已停用。') }
 const kill = async (u) => { if (await confirm(`删除“${u.name}”？`, `${u.films ? `对方的 ${u.films} 部影片，连同素材和成片` : '这个账号和它的记录'}都会从服务器删掉，不能恢复。只是不想让对方登录，可以改用“停用”。`, '删除')) { await api('DELETE', `/users/${u.id}`); if (location.hash.startsWith('#/admin/users/')) { toast('已删除。'); location.replace('#/admin/users') } else await again('已删除。') } }
-const role = async (u) => { if (u.admin || (await confirm(`把“${u.name}”设为管理员？`, '管理员能进工作室和管理后台、改中转站设置、管理其他用户。', '设为管理员'))) await set(u, { admin: !u.admin }, u.admin ? '已改为普通成员。' : '已设为管理员。') }
+const role = async (u) => { if (u.admin || (await confirm(`把“${u.name}”设为管理员？`, '管理员能进工作室和管理后台、改模型服务设置、管理其他用户。', '设为管理员'))) await set(u, { admin: !u.admin }, u.admin ? '已改为普通成员。' : '已设为管理员。') }
 const kick = async (u) => { if (await confirm(`让“${u.name}”退出登录？`, '对方在所有设备上都要重新登录，密码不变。', '退出登录')) { const r = await post(`/admin/users/${u.id}/logout`); await again(r.devices ? `已退出 ${r.devices} 台设备。` : '对方现在没有登录的设备。') } }
 const actions = (u) => [['调整点数', () => grant([u])], ['改用户名', () => M.rename(u)], [u.id === G.me.id ? '修改密码' : '重设密码', () => M.password(u)], ...(u.id === G.me.id ? [] : [['让对方退出登录', () => kick(u)], [u.admin ? '改为普通成员' : '设为管理员', () => role(u)], u.off ? ['恢复使用', () => set(u, { off: false }, '已恢复，对方可以登录了。')] : ['停用', () => stop(u)], ['删除', () => kill(u), { red: true }]])]
 const tags = (u) => [u.id === G.me.id && h('em', {}, '你'), u.admin && h('em', {}, '管理员'), u.off && h('em', { class: 'red' }, '已停用')]
@@ -161,11 +161,11 @@ function shown(type, src, name) {
   return h('div', { class: `gen-it ${type}` }, type === 'image' ? h('a', { href: src, target: '_blank', rel: 'noreferrer' }, h('img', { ...at, alt: name, loading: 'lazy' })) : type === 'video' ? h('video', { ...at, controls: true, playsinline: true, preload: 'metadata' }) : h('audio', { ...at, controls: true, preload: 'metadata' }))
 }
 const json = (t) => { try { return JSON.stringify(JSON.parse(t), null, 2) } catch { return t } }
-/** 和中转站的一次往来：发出去的参数、收到的返回 */
+/** 和模型服务的一次往来：发出去的参数、收到的返回 */
 function wire(c, open) {
   const bad = c.error || c.status >= 400, body = (t, x) => h('div', { class: 'wire-b' }, h('div', {}, h('b', {}, t), copy(json(x))), h('pre', {}, json(x)))
   return h('details', { class: 'wire', open }, h('summary', {}, h('b', {}, c.method === 'POST' ? '提交生成' : '查询结果'), h('span', { class: bad ? 'red' : '' }, c.status || '没有回应'), h('span', {}, c.ms < 1000 ? `${c.ms} 毫秒` : `${(c.ms / 1000).toFixed(1)} 秒`), h('time', {}, clock(c.at, true))),
-    h('code', {}, `${c.method} ${c.path}`), c.error && h('p', { class: 'oops' }, c.error), c.req && body('请求参数', c.req), c.res && body('返回结果', c.res), c.n > 1 && h('p', { class: 'dim small' }, c.method === 'POST' ? `没等到回话，拿同一个编号一共问了 ${num(c.n)} 次，中转站只算一单。这里是最近一次。` : `一共查了 ${num(c.n)} 次，这里是最近一次。`))
+    h('code', {}, `${c.method} ${c.path}`), c.error && h('p', { class: 'oops' }, c.error), c.req && body('请求参数', c.req), c.res && body('返回结果', c.res), c.n > 1 && h('p', { class: 'dim small' }, c.method === 'POST' ? `没等到回话，拿同一个编号一共问了 ${num(c.n)} 次，模型服务只算一单。这里是最近一次。` : `一共查了 ${num(c.n)} 次，这里是最近一次。`))
 }
 async function detail(id, done) {
   const r = await get(`/admin/records/${id}`), src = `/api/admin/records/${id}`, wait = r.stage === 'queued' && /^(video|image|redo|trial|preview)$/.test(r.kind), fail = r.status === 'failed'
@@ -178,7 +178,7 @@ async function detail(id, done) {
     r.kind !== 'export' && part('输入素材', r.inputs.length, r.inputs.length ? h('div', { class: 'gen-in' }, r.inputs.map((x, n) => h('figure', {}, x.type ? shown(x.type, `${src}/input/${n}`, x.name || `素材 ${n + 1}`) : gone('素材已失效'), h('figcaption', {}, x.name || `素材 ${n + 1}`)))) : gone(/^s_/.test(r.kind) && !r.calls.length ? '没有留下素材记录' : '只用了文字，没有上传素材')),
     part('生成参数', '', h('dl', { class: 'gen-set' }, cells.map(([k, x]) => h('div', {}, h('dt', {}, k), h('dd', {}, x))))),
     r.model_id && r.model_id !== 'preview' && part('模型调用', '请求和返回', r.calls.length ? r.calls.map((c, i) => wire(c, c.method === 'POST' && i === 0)) : gone(wait ? '还没有提交' : '没有留下调用记录：这条早于这个版本，或已超过 90 天')),
-    part('技术信息', '', kv('记录编号', h('code', {}, r.id)), r.task && kv('中转站任务号', h('code', {}, r.task)), r.model_id && kv('模型编号', h('code', {}, r.model_id)), r.note && kv('备注', r.note)),
+    part('技术信息', '', kv('记录编号', h('code', {}, r.id)), r.task && kv('模型服务任务号', h('code', {}, r.task)), r.model_id && kv('模型编号', h('code', {}, r.model_id)), r.note && kv('备注', r.note)),
     h('p', { class: 'dim small' }, '密钥已隐藏，太长的内容截短了。')), [wait && ['停下，不生成了', 'stop'], ['关闭', null]].filter(Boolean), true)
   if (v === 'stop' && (await confirm('停下这一条？', `“${r.title}”还在排队。停下后不会生成，点数会退回给对方。`, '停下'))) { await post(`/admin/records/${id}/stop`); toast('已停下，点数退回了。'); await done?.() }
 }

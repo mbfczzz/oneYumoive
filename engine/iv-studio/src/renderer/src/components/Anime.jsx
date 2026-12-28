@@ -146,7 +146,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
       good: m.good,
       group: 'online',
       runs: 'paid',
-      cost: none ? '中转站里还没有这个模型' : priceAt(tools, id, fitTier(form.tier, null, l.tiers)[0]),
+      cost: none ? '还没有开通这个模型' : priceAt(tools, id, fitTier(form.tier, null, l.tiers)[0]),
       sample: m.sample,
       facts: [
         ['Length', `${l.min} to ${l.max} s`],
@@ -157,7 +157,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
       unset: none,
       setup: () => (
         <p className="small">
-          先在中转站上架这个模型，再到设置里点“保存并刷新模型”。{' '}
+          先在模型服务后台上架这个模型，再到设置里点“保存并刷新模型”。{' '}
           <button className="btn btn-small btn-primary" onClick={() => openProviders(go)}>
             去设置
           </button>
@@ -179,7 +179,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
     output: `${form.previews} 条备选，${seconds} 秒，${form.aspect}，${tier}`
   }
   const action = {
-    label: busy ? 'Pricing…' : !route ? (checking ? '正在检查中转站…' : '中转站里没有这个模型') : !form.prompt.trim() ? 'Write the scene first' : `Make ${takes}`,
+    label: busy ? 'Pricing…' : !route ? (checking ? '正在检查模型服务…' : '还没有开通这个模型') : !form.prompt.trim() ? 'Write the scene first' : `Make ${takes}`,
     disabled: busy || !route || !form.prompt.trim(),
     onClick: hunt
   }
@@ -291,7 +291,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
                 ))}
               </div>
               {char && (lim.framesOnly || mode === 'frames') && (
-                <span className="dim small">{lim.framesOnly ? `你的中转站里，${modelOf(form.engine).name} 不收参考图` : '从首帧开始拍时不收别的图片'}，{char.name} 只按{wordsFor(char) ? '外貌描述' : '名字'}来画。{lim.framesOnly ? '想要长得像，换 HappyWan 或 Seedance。' : ''}</span>
+                <span className="dim small">{lim.framesOnly ? `目前${modelOf(form.engine).name} 不收参考图` : '从首帧开始拍时不收别的图片'}，{char.name} 只按{wordsFor(char) ? '外貌描述' : '名字'}来画。{lim.framesOnly ? '想要长得像，换 HappyWan 或 Seedance。' : ''}</span>
               )}
             </div>
             <div className="create-field">
@@ -347,7 +347,7 @@ export default function Anime({ characters = [], notify, openShot, go }) {
             </div>
           </Step>
 
-          <Step n={3} title="Drawn by" sub="由中转站里的模型生成。">
+          <Step n={3} title="Drawn by" sub="由所选的模型生成。">
             <ModelPicker title="Who draws it" models={engineModels} value={form.engine} onPick={(id) => set({ engine: id, payer: null })} />
             {routes.length > 1 && (
               <div className="create-field">
@@ -363,10 +363,10 @@ export default function Anime({ characters = [], notify, openShot, go }) {
             )}
             {!route && !checking ? (
               <p className="small">
-                中转站里还没有 {modelOf(form.engine).name}。<button className="link-btn" onClick={() => openProviders(go)}>去设置</button>
+                还没有开通 {modelOf(form.engine).name}。<button className="link-btn" onClick={() => openProviders(go)}>去设置</button>
               </p>
             ) : (
-              <p className="small dim">费用由你的中转站扣，开始前会先报价。</p>
+              <p className="small dim">费用从积分里扣减，开始前会先报价。</p>
             )}
           </Step>
 

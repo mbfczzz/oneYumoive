@@ -17,6 +17,6 @@ export async function confirmSpend(price) {
   const { tier, seconds, takes = 1 } = price.run || {}
   const cost = costOf(await relayApi().tools().catch(() => null), price)
   const details = [['模型', price.model], tier && ['清晰度', TIER[tier] || tier], seconds && ['时长', takes > 1 ? `${seconds} 秒 × ${takes} 条` : `${seconds} 秒`], ['费用', cost]].filter(Boolean)
-  const yes = await ask({ title: takes > 1 ? `生成 ${takes} 条备选？` : '生成这个镜头？', message: '费用由中转站扣除。已经开始生成的任务不能中途取消。', details, confirm: '开始生成' })
+  const yes = await ask({ title: takes > 1 ? `生成 ${takes} 条备选？` : '生成这个镜头？', message: '费用从积分里扣减。已经开始生成的任务不能中途取消。', details, confirm: '开始生成' })
   return yes ? { approved: true, approvedUsd: price.max, provider: 'fal' } : null
 }

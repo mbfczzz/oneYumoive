@@ -50,7 +50,7 @@ export function editPoints(tools, tier, seconds) {
   const s = Math.max(e.min, Math.min(e.max, Math.ceil(seconds)))
   return e.points?.[tier]?.[s - e.min] ?? null
 }
-// 放大一段要多少积分。中转站按次收的是一个数；按秒收的照它的算法：原片的长度（取整、最少、最多几秒）乘这一档的单价
+// 放大一段要多少积分。模型服务按次收的是一个数；按秒收的照它的算法：原片的长度（取整、最少、最多几秒）乘这一档的单价
 export function upscalePoints(u, tier, seconds) {
   const each = Number(u?.rates?.[tier] ?? u?.rates?.['*'])
   if (!(each > 0)) return u?.about ?? null
@@ -61,13 +61,13 @@ export function upscalePoints(u, tier, seconds) {
   if (Number(maximumSeconds) > 0) s = Math.min(s, Number(maximumSeconds))
   return Math.ceil(each * s * 100 - 1e-6) / 100
 }
-export const pointsWords = (n) => (Number.isFinite(n) && n > 0 ? `约 ${Math.round(n * 100) / 100} 积分` : '按中转站的价格扣费')
+export const pointsWords = (n) => (Number.isFinite(n) && n > 0 ? `约 ${Math.round(n * 100) / 100} 积分` : '积分按模型的价格')
 export const SIZES = { '720p': 720, '1080p': 1080, '2k': 1440, '4k': 2160 }
 
 // ---------- new shots ----------
 // The model a new shot runs on, as Studio.filmEngine picks it
 export const filmModel = (tools) => tools?.film?.happywan || tools?.film?.seedance || null
-export const NO_FILM = '中转站里没有 HappyWan 或 Seedance 2.5。请先在中转站上架，再到设置里点“保存并刷新模型”。'
+export const NO_FILM = '还没有开通 HappyWan 或 Seedance 2.5。请先在模型服务后台上架，再到设置里点“保存并刷新模型”。'
 // The shortest and longest take of a model on this relay, in seconds. usual: what the model does when the relay hasn't
 // said yet (filmmodels.js LENGTH). A relay that makes only some of the lengths between lists them, third.
 export function lengthsOf(tools, engine, usual) {

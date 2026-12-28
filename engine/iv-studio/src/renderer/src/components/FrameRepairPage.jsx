@@ -54,7 +54,7 @@ export default function FrameRepairPage({ notify, openEdit, go }) {
   const rows = (pics || []).map((f) => ({ id: f.id, name: f.label, tag: f.maker, line: f.note, good: 'Redraws only the patch you mark, and keeps the rest of the frame', group: 'online', runs: 'paid', cost: pointsWords(picturePoints(f, { refs: 1 })), sample: modelCover(f.id), facts: [] }))
   const facts = [
     ['Video', file ? base(file) : 'none yet'],
-    ['Redraws with', now?.label || '中转站里没有能改图的模型'],
+    ['Redraws with', now?.label || '还没有开通能改图的模型'],
     ['Original', 'Never changed']
   ]
   const action = {
@@ -103,7 +103,7 @@ export default function FrameRepairPage({ notify, openEdit, go }) {
 
           <Step n={2} title="Who redraws the frames" sub="Only the small patch you pick is sent, never the whole video. You can change this inside the panel too.">
             <ModelPicker title="Who redraws the frames" models={rows} value={now?.id} onPick={setModel} loading={!pics} />
-            {pics && !pics.length && <p className="notice">中转站里没有能改图的模型，请先上架一个，再到设置里点“保存并刷新模型”。</p>}
+            {pics && !pics.length && <p className="notice">还没有开通能改图的模型，请先上架一个，再到设置里点“保存并刷新模型”。</p>}
           </Step>
 
           <Step n={3} title="Repair" sub="The panel finds likely problem frames, you place a patch over the fault, preview the grid, redraw it and pick which frames to keep.">

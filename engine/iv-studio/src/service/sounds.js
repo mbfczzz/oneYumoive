@@ -13,7 +13,7 @@ export const SOUND_KINDS = [
   { id: 'loop', label: 'Music loop', example: 'A warm Rhodes chord loop with soft tape saturation, laid-back, 84 BPM.', seconds: 10 }
 ]
 export const SOUND_LIMITS = { min: 1, max: 120, takes: 4 }
-export const SOUND_ENGINE = { label: AUDIO_MODEL, by: '中转站', licence: '以中转站的条款为准。' }
+export const SOUND_ENGINE = { label: AUDIO_MODEL, by: '模型服务', licence: '以模型服务的条款为准。' }
 const KIND = { sfx: '一个音效', ambience: '一段环境声，可以循环播放', oneshot: '一个单独的短音', loop: '一段可以循环的纯音乐', both: '一段环境声，加上其中发生的音效' }
 
 // How the writer expands a description, per kind (IV Studio's own wording).

@@ -61,7 +61,7 @@ export function planKling(request, characters = [], { face = null, pictures: own
   // a character comes in as their pictures as the other online models take them
   const theirs = own?.length ? own : face ? [{ file: face, role: 'face' }] : []
   const charTags = []
-  if (character && theirs.length && r.mode !== 'frames' && !room) notes.push(`中转站里的 Kling 4.5 不收参考图，${character.name} 只按${wordsFor(character) ? '文字描述' : '名字'}来拍。想要长得像，请换 HappyWan 或 Seedance。`)
+  if (character && theirs.length && r.mode !== 'frames' && !room) notes.push(`现在的 Kling 4.5 不收参考图，${character.name} 只按${wordsFor(character) ? '文字描述' : '名字'}来拍。想要长得像，请换 HappyWan 或 Seedance。`)
   else if (character && theirs.length && r.mode !== 'frames') {
     for (const p of theirs) {
       if (pictures.length >= room) break
@@ -73,7 +73,7 @@ export function planKling(request, characters = [], { face = null, pictures: own
   else if (character) notes.push(namedOnly(character))
 
   if (r.mode === 'frames' && (pictures.length < 1 || pictures.length > 2)) errors.push('先放一张首帧图片，也可以再加一张尾帧。')
-  if (r.mode !== 'frames' && !room && (r.mode === 'reference' || pictures.length)) errors.push('中转站里的 Kling 4.5 不收参考图，只能从首帧开始拍（也可以加一张尾帧）。要照着参考图拍，请换 HappyWan 或 Seedance。')
+  if (r.mode !== 'frames' && !room && (r.mode === 'reference' || pictures.length)) errors.push('现在的 Kling 4.5 不收参考图，只能从首帧开始拍（也可以加一张尾帧）。要照着参考图拍，请换 HappyWan 或 Seedance。')
   else if (r.mode === 'reference' && !pictures.length) errors.push('先放一张参考图，或选一个有图片的角色。')
   else if (r.mode !== 'frames' && pictures.length > room) errors.push(`Kling 4.5 最多 ${room} 张参考图。`)
   if (errors.length) throw Object.assign(new Error(errors.join(' ')), { errors })
@@ -132,6 +132,6 @@ export function klingQuote(plan) {
   const { previews, seconds, tier } = plan.resolved
   const title = `${KLING_LABEL} · ${tier} · ${seconds} s × ${previews} take${previews > 1 ? 's' : ''}`
   const c = plan.cost
-  return { paid: true, provider: 'fal', model: KLING_LABEL, min: c.usd, max: c.usd, perTake: c.perTake, about: true, label: '由中转站扣费', nodes: [{ title, min: c.usd, max: c.usd }], unknown: [] }
+  return { paid: true, provider: 'fal', model: KLING_LABEL, min: c.usd, max: c.usd, perTake: c.perTake, about: true, label: '扣减积分', nodes: [{ title, min: c.usd, max: c.usd }], unknown: [] }
 }
 

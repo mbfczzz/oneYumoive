@@ -1,4 +1,4 @@
-// 模型柜：中转站里的模型，一个系列一层，每个带着它自家的标识。拍片、试拍、重做、画图、设置，要挑模型都从这里挑
+// 模型柜：已开通的模型，一个系列一层，每个带着它自家的标识。拍片、试拍、重做、画图、设置，要挑模型都从这里挑
 import { G, h, icon, modal, act, toast, link, find, tierName as big } from './core.js'
 import { GEL } from './art.js'
 
@@ -30,11 +30,11 @@ const facts = (m, entry) => {
   return [video && ['timer', `最长 ${m.max_ms / 1000} 秒`, `一次最多能拍 ${m.max_ms / 1000} 秒`], ['image', one ? (entry ? '1 张图' : '首尾帧') : none ? '只用文字' : video ? `${refs} 张图` : `参考 ${refs} 张`, one ? (entry ? '只收一张图，当开头用' : '收两张图，当开头和结尾用') : none ? '不收参考图' : `最多带 ${refs} 张参考图`, one || none ? '' : `能带 ${refs} 张参考图`], best && ['screen', big(best), m.max_refs != null ? `画出来是 ${big(best)}` : `最高 ${big(best)}`, m.max_refs == null && top.length > 1 && `最高 ${big(best)}`]].filter(Boolean)
 }
 const spec = (m, entry) => h('span', { class: 'spec' }, facts(m, entry).map(([ic, t, x]) => h('i', { title: x }, icon(ic, 13), t)))
-/** 中转站要收多少，只有管理员看得到：[数, 牌子上写的, 全话]。视频按这部片子算；给了 ms 就按这么长的一段算；生图按张 */
+/** 要扣减多少积分，只有管理员看得到：[数, 牌子上写的, 全话]。视频按这部片子算；给了 ms 就按这么长的一段算；生图按张 */
 const fee = (m, ms) => {
   const c = m.cost; if (!c) return null; if (typeof c === 'string') return [parseFloat(c.replace(/^\D+/, '')), c.replace(/^每\S+ /, '').replace(/ 积分$/, ''), c]
   const each = c.each && `每${c.by} ${n0(c.each)} 积分`, n = ms ? c.each && c.each * (c.by === '条' ? 1 : Math.max(Math.ceil(ms / 1000), m.min_ms / 1000)) : c.all; if (!n) return each ? [c.each * 1e4, null, each] : null
-  return [n, n < 10 ? n0(n) : Math.ceil(n - 0.01).toLocaleString(), `${ms ? '这一段' : '这部片子'}按 ${big(m.tier)} 拍，中转站大约收 ${n0(n)} 积分。${each}`]
+  return [n, n < 10 ? n0(n) : Math.ceil(n - 0.01).toLocaleString(), `${ms ? '这一段' : '这部片子'}按 ${big(m.tier)} 拍，大约扣减 ${n0(n)} 积分。${each}`]
 }
 /** ask 是影片选的那一档：它没有这一档、按别的档算的，价钱旁边写明 */
 const price = (m, ms, ask) => { const f = fee(m, ms); return f?.[1] && h('span', { class: 'fee', title: f[2] }, icon('coins', 14), h('b', {}, f[1]), h('small', {}, other(m, ask) ? `按 ${big(m.tier)}` : '积分')) }
@@ -71,7 +71,7 @@ export function cabinet(title, l, { cur = '', max = 1, entry, shut = 0, ms = 0, 
     }
     const sorts = [['', '按系列'], paid && ['fee', '便宜在前'], video && ['len', '最长在前']].filter(Boolean), seg = h('div', { class: 'chips seg', role: 'radiogroup', 'aria-label': '怎么排' }, sorts.map(([k, t]) => h('button', { type: 'button', class: `chip${k === by ? ' on' : ''}`, role: 'radio', 'aria-checked': String(k === by), onclick: (e) => { by = k; for (const b of seg.children) { const y = b === e.currentTarget; b.classList.toggle('on', y); b.setAttribute('aria-checked', String(y)) } draw() } }, t)))
     draw(); steps(box); requestAnimationFrame(() => box.closest('dialog')?.scrollTo(0, 0)) // 焦点落在底下那几个上时，不要一打开就停在半截
-    return h('div', {}, l.length > 6 && h('div', { class: 'cabi-bar' }, seek(l, (v) => { q = v; draw() }), sorts.length > 1 && seg), box, paid && video && ask && h('p', { class: 'dim small cabi-n' }, `积分是中转站拍${ms ? '这一段' : '这部片子'}大约收多少，按 ${big(ask)} 算。${l.some((m) => m.usable !== false && other(m, ask)) ? `没有 ${big(ask)} 的，价钱旁边写着按哪一档。` : ''}`), shut > 0 && G.me?.admin && h('p', { class: 'dim small cabi-n' }, `还有 ${shut} 个在 `, h('a', { href: '#/settings' }, '设置'), ' 里关着。'))
+    return h('div', {}, l.length > 6 && h('div', { class: 'cabi-bar' }, seek(l, (v) => { q = v; draw() }), sorts.length > 1 && seg), box, paid && video && ask && h('p', { class: 'dim small cabi-n' }, `积分是拍${ms ? '这一段' : '这部片子'}大约扣减多少，按 ${big(ask)} 算。${l.some((m) => m.usable !== false && other(m, ask)) ? `没有 ${big(ask)} 的，价钱旁边写着按哪一档。` : ''}`), shut > 0 && G.me?.admin && h('p', { class: 'dim small cabi-n' }, `还有 ${shut} 个在 `, h('a', { href: '#/settings' }, '设置'), ' 里关着。'))
   }, many ? [['取消', null], ['就用这几个', () => { if (on.length) return on; toast('至少选一个模型。', true); return false }, 'p']] : [['关闭', null]], true)
 }
 
@@ -86,7 +86,7 @@ export const apart = (n, end) => `${/^[!-~]/.test(n) ? ' ' : ''}${n}${!end && /[
 /** say 是名字底下那句话；note 是上面那样的一句提醒；pick(编号) 是换了以后做什么 */
 export function lensNow(m, l, { say, entry, shut, ask, note, pick }) {
   const low = m && other(m, ask), much = low && fee(m, 0), rest = others(m, l), open = act(async () => { const id = await cabinet('换一个模型', l.filter((x) => x.id !== 'preview'), { cur: m?.id, entry, shut, ask }); if (id && id !== m?.id) pick(id) })
-  return h('div', { class: 'lensnow' }, m && h('div', { class: 'lensc', onclick: rest.length ? open : null }, mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name), m.recommended && h('em', {}, '推荐')), h('span', { class: 'fit' }, say || m.fit), spec(m, entry), note && h('span', { class: 'gold small' }, note), m.limit && h('span', { class: 'gold small' }, m.limit), low ? h('span', { class: 'fit', title: much?.[2] }, `没有 ${big(ask)}，按 ${big(m.tier)} 拍${much?.[1] ? `，中转站大约收 ${much[1]} 积分` : ''}。`) : price(m, 0, ask)),
+  return h('div', { class: 'lensnow' }, m && h('div', { class: 'lensc', onclick: rest.length ? open : null }, mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name), m.recommended && h('em', {}, '推荐')), h('span', { class: 'fit' }, say || m.fit), spec(m, entry), note && h('span', { class: 'gold small' }, note), m.limit && h('span', { class: 'gold small' }, m.limit), low ? h('span', { class: 'fit', title: much?.[2] }, `没有 ${big(ask)}，按 ${big(m.tier)} 拍${much?.[1] ? `，大约扣减 ${much[1]} 积分` : ''}。`) : price(m, 0, ask)),
     rest.length > 0 && h('button', { type: 'button', class: 'lensgo', 'data-key': 'lensgo', onclick: open }, stack(rest, m), h('span', {}, h('b', {}, m ? '换一个模型' : '看看有哪些模型'), h('small', {}, `${m ? '还有' : '一共'} ${rest.length} 个可选`)), icon('right', 16)))
 }
 /** 表单里的一格：现在用哪个，点开换。f(编号) 是换了以后做什么；ms 是只拍这么长的一段，ask 是按哪一档清晰度。
@@ -111,7 +111,7 @@ export function lensSome(l, on, max, ms, ask, f) {
 }
 
 // ---------- 设置里：哪些能用，默认先用哪个 ----------
-/** l 是中转站里这一类的全部；off 是关掉的编号；order 是存着的先后，头一个开着的就是默认先用的。
+/** l 是模型服务里这一类的全部；off 是关掉的编号；order 是存着的先后，头一个开着的就是默认先用的。
  *  返回这次改了什么：{ hide: 关掉的, show: 打开的, first: 改成默认的 }，别的管理员同时改的不受影响。没改返回 'same'，取消返回空，没确定就换了页返回 'left' */
 export function manage(title, l, off, order) {
   let q = '', chose = ''; const shut = new Set(off), box = h('div', { class: roomy(l) }), live = () => l.filter((m) => !shut.has(m.id)), lead = () => find(live(), chose)?.id || order.find((i) => find(live(), i)) || live()[0]?.id, was = JSON.stringify([[...shut].sort(), lead()]), num = h('p', { class: 'cabi-n' })

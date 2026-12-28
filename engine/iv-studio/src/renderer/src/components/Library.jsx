@@ -30,7 +30,7 @@ const MODES = [
 ]
 // what went in, in the words of "New shot from"
 const MODE_IN = { text: 'Words', reference: 'Pictures of who and where', frames: 'A picture', continue: 'A video' }
-const ENGINE = { seedance: 'Seedance 2.5', happywan: 'HappyWan', kling45: 'Kling 4.5', relay: '中转站' }
+const ENGINE = { seedance: 'Seedance 2.5', happywan: 'HappyWan', kling45: 'Kling 4.5', relay: '模型服务' }
 const madeOn = (p) => ENGINE[p.engine] || '旧版镜头'
 const SORTS = [
   ['new', 'Newest'],

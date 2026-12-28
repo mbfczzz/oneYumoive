@@ -25,7 +25,7 @@ pub type S = Arc<App>;
 pub struct E(pub StatusCode, pub Value);
 pub type R<T = Json<Value>> = std::result::Result<T, E>;
 impl IntoResponse for E { fn into_response(self) -> Response { (self.0, Json(self.1)).into_response() } }
-impl<T: Into<anyhow::Error>> From<T> for E { fn from(e: T) -> Self { let e = e.into(); tracing::error!("{e:#}"); E(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": "服务器内部错误，请稍后重试。"})) } }
+impl<T: Into<anyhow::Error>> From<T> for E { fn from(e: T) -> Self { let e = e.into(); tracing::error!("{e:#}"); E(StatusCode::INTERNAL_SERVER_ERROR, json!({"error": "服务器内部错误"})) } }
 pub fn bad(m: impl Into<String>) -> E { E(StatusCode::BAD_REQUEST, json!({"error": m.into()})) }
 pub fn err(c: u16, code: &str, m: impl Into<String>, extra: Value) -> E { let mut v = json!({"error": m.into(), "code": code}); if let Some(o) = extra.as_object() { for (k, x) in o { v[k] = x.clone() } } E(StatusCode::from_u16(c).unwrap(), v) }
 pub fn gone() -> E { err(404, "not_found", "找不到这个内容，或者你没有权限查看。", json!({})) }
@@ -55,6 +55,8 @@ CREATE INDEX IF NOT EXISTS jobs_project ON jobs(project, created);
 CREATE INDEX IF NOT EXISTS exports_project ON exports(project, created);
 ";
 
+/// 旧叫法 → 现在的。前两句要和 relay 里“现在忙”的说法对得上，不然排着的会被当成没做成
+const OLD_WORDS: [(&str, &str); 4] = [("中转站同时在做", "同时在做"), ("中转站说请求太频繁", "请求太频繁"), ("中转站计费", "扣减"), ("中转站", "模型服务")];
 fn private(p: &Path, make: impl FnOnce() -> String) -> Result<String> {
     if let Ok(s) = std::fs::read_to_string(p) { return Ok(s.trim().into()) }
     use std::io::Write; use std::os::unix::fs::OpenOptionsExt;
@@ -72,6 +74,12 @@ impl App {
         if db.prepare("SELECT off FROM users").is_err() { db.execute_batch("ALTER TABLE users ADD COLUMN off INT NOT NULL DEFAULT 0")? }
         // 上次来是什么时候，后台的用户列表里看
         if db.prepare("SELECT seen FROM users").is_err() { db.execute_batch("ALTER TABLE users ADD COLUMN seen INT NOT NULL DEFAULT 0")? }
+        // 以前存下的报错和备注里，对模型服务用的是旧叫法：换成现在的，只做一次。只动程序自己写的那几栏，人写的字不碰；换不成也不耽误开站
+        if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? < 1 {
+            for (t, c) in [("segments", "error"), ("segments", "note"), ("exports", "error"), ("calls", "error"), ("sent", "error"), ("wire", "error"), ("logs", "act")] { let mut x = c.to_string(); for (o, n) in OLD_WORDS { x = format!("replace({x},'{o}','{n}')") } if let Err(e) = db.execute(&format!("UPDATE {t} SET {c}={x} WHERE instr({c},'中转站')>0"), []) { tracing::warn!("{t}.{c} 的旧叫法没有换：{e}") } }
+            for q in ["UPDATE logs SET detail=replace(detail,'中转站','模型服务') WHERE level<>'info' AND instr(detail,'中转站')>0", "UPDATE kv SET v=replace(v,'中转站','模型服务') WHERE k='live' AND instr(v,'中转站')>0", "UPDATE jobs SET spec=json_set(spec,'$.provider',replace(replace(replace(json_extract(spec,'$.provider'),'以中转站结算为准，做完显示实扣','以实际扣减为准，做完显示'),'中转站基础价','基础价'),'中转站 ','')) WHERE CASE WHEN instr(spec,'中转站')>0 AND json_valid(spec) THEN instr(json_extract(spec,'$.provider'),'中转站')>0 ELSE 0 END"] { if let Err(e) = db.execute(q, []) { tracing::warn!("旧叫法没有换：{e}") } }
+            db.execute_batch("PRAGMA user_version=1")?;
+        }
         let secret = Sha256::digest(private(&dir.join("secret.key"), || token(32))?.as_bytes()).into();
         let setup_code = private(&dir.join("setup-code.txt"), || token(4))?;
         if let Ok(t) = db.query_row("SELECT v FROM kv WHERE k='styles'", [], |r| r.get::<_, String>(0)) { for v in serde_json::from_str::<Vec<Value>>(&t).unwrap_or_default() { crate::lexicon::put_style(v) } }
@@ -323,7 +331,7 @@ pub(crate) mod tests {
         for b in old.split("▸ ").skip(1) { let (q, was) = b.split_once('\n').unwrap_or((b, "")); let (was, now) = (was.trim_end(), run(q)); if now != was { bad.push(format!("▸ {q}\n—— 原来\n{was}\n—— 现在\n{now}")) } new += &format!("▸ {q}\n{now}\n\n") }
         if std::env::var("REWRITE").is_ok() { return std::fs::write(&path, new).unwrap() } assert!(bad.is_empty(), "{} 句和 {file} 里的不一样：\n\n{}", bad.len(), bad[..bad.len().min(6)].join("\n\n"))
     }
-    /// 假的中转站收到的每一次提交：编号和内容
+    /// 假的模型服务收到的每一次提交：编号和内容
     pub(crate) type Got = Arc<std::sync::Mutex<Vec<(String, String)>>>;
     /// 编号、这个编号第几次来 → 回什么。回一段文字的，当成网关自己的错误页
     pub(crate) type Say = fn(&str, usize) -> (u16, Value);
@@ -339,7 +347,7 @@ pub(crate) mod tests {
     fn wav() -> Vec<u8> { let n = 8000u32 * 2; let mut v = b"RIFF".to_vec(); v.extend((36 + n).to_le_bytes()); v.extend(b"WAVEfmt "); for x in [16u32, 0x0001_0001, 8000, 16000, 0x0010_0002] { v.extend(x.to_le_bytes()) } v.extend(b"data"); v.extend(n.to_le_bytes()); v.resize(44 + n as usize, 0); v }
     /// 要用到 ffprobe 的测试：构建机上没有它，就跳过
     pub(crate) fn has(tool: &str) -> bool { std::process::Command::new(tool).arg("-version").output().is_ok() }
-    /// 在设置里填好中转站和它的模型
+    /// 在设置里填好模型服务和它的模型
     pub(crate) fn relay_set(a: &App, at: std::net::SocketAddr, list: Value) {
         let ids = |k: &str| list.as_array().unwrap().iter().filter(|m| m["modality"] == k).map(|m| m["id"].clone()).collect::<Vec<_>>();
         a.set_kv("relay", &json!({"url": format!("http://{at}"), "key": a.seal("k"), "public": "https://film.example.com", "videos": ids("video"), "images": ids("image")})).unwrap(); a.set_kv("relay_models", &json!({"at": now(), "list": list})).unwrap()

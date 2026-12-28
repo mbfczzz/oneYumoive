@@ -17,7 +17,7 @@ const LOOKS = { 拍一部影片: ['amber', 'slate', 'camera'], 我的影片: ['b
   改视频: ['blue', 'again'], 修帧: ['rose', 'hand'], 重制: ['violet', 'layers'], 智能剪辑: ['violet', 'scissors'], 关键帧: ['teal', 'frames'], 连续镜头: ['blue', 'chain'], 动物镜头: ['green', 'eye'], 网站宣传片: ['blue', 'globe'], 卡点短片: ['rose', 'bars'], 音乐视频: ['rose', 'music'], 动漫: ['amber', 'star'],
   音色: ['green', 'mic', 'mic'], 台词: ['green', 'quote'], 音乐: ['rose', 'music', 'mixer'], 音效: ['teal', 'ear'],
   概览: ['blue', 'chart'], 用户: ['red', 'users'], 生成记录: ['teal', 'list', 'cabinet'], 模型统计: ['blue', 'lens'], 点数流水: ['amber', 'coins', 'tokens'], 日志: ['sand', 'page'], 词库: ['violet', 'marks', 'marks'],
-  中转站: ['blue', 'link', 'patch'], 活的画面: ['orange', 'screen'], 入门级参考图: ['rose', 'image', 'rack'], 工作室设置: ['blue', 'gear'], 存储空间: ['teal', 'folder', 'shelf'], 无痕模式: ['violet', 'moon'], 修改用户名: ['sand', 'edit'], 修改密码: ['amber', 'key'], 退出登录: ['sand', 'door'] }
+  模型服务: ['blue', 'link', 'patch'], 活的画面: ['orange', 'screen'], 入门级参考图: ['rose', 'image', 'rack'], 工作室设置: ['blue', 'gear'], 存储空间: ['teal', 'folder', 'shelf'], 无痕模式: ['violet', 'moon'], 修改用户名: ['sand', 'edit'], 修改密码: ['amber', 'key'], 退出登录: ['sand', 'door'] }
 /** 每一组的图标和颜色 */
 const BAND = { 升档以后才有: ['orange', 'up'], 开始: ['amber', 'flag'], 创作: ['amber', 'pen'], 分镜: ['teal', 'frames'], 生成: ['red', 'lens'], 剪辑: ['violet', 'scissors'], 成片: ['amber', 'screen'], 影片管理: ['sand', 'folder'], 工作室: ['blue', 'camera'], 工具: ['orange', 'wand'], 声音: ['green', 'faders'], 管理后台: ['red', 'chart'], 系统: ['blue', 'gear'], 账号: ['sand', 'user'] }
 /** 全部条目，按组。没有影片可做时，那一组变灰并说原因 */
@@ -30,7 +30,7 @@ async function groups() {
   const kit = ['影片管理', [...(lv === 'master' ? [] : [['升一档', lv === 'entry' ? '加上故事、台词、分镜、剪辑、字幕这些步骤' : '加上性格、表演、动作运镜这些步骤', at(() => M.raise()), '精品级 大师级 升级 档位', no]]), ['保存与恢复版本', '回到以前的样子', at(M.versions), '历史 撤销', no], ['本片素材', '这部片用到的图、视频和声音', at(M.materials), '文件 上传', no], ['另存一份', '复制一份再改，比如做竖屏版', at(M.copyFilm), '复制', no]]]
   return [['开始', [...HOME, ['助手', '用说的，让助手替你做', M.mate, '聊天 对话 帮忙']]],
     ...film.map(([t, l]) => [`影片：${t}`, l]), kit, ['影片：升档以后才有', above],
-    ...(boss ? [['工作室', MAKE], ['工具', TOOL], ['声音', SOUND], ['管理后台', [...RUN, ['词库', '动作、运镜词条和画风', '#/lexicon', '画风管理']]], ['系统', [['中转站', '接入、用哪些模型、看余额', '#/settings', '密钥 模型 API 选模型'], ['活的画面', '首页背景换成会动的短片', '#/settings', '背景 动图'], ['入门级参考图', '人物图、场景图最多放几张', '#/settings', '张数 上限 几张图'], ['工作室设置', '生成偏好、语言模型', '#/studio/settings', ''], ['存储空间', '占了多少、清理', '#/studio/space', '磁盘 清理'], ['无痕模式', '这段时间的作品不留在列表里', M.incognito, '隐私']]]] : []),
+    ...(boss ? [['工作室', MAKE], ['工具', TOOL], ['声音', SOUND], ['管理后台', [...RUN, ['词库', '动作、运镜词条和画风', '#/lexicon', '画风管理']]], ['系统', [['模型服务', '接入、用哪些模型、看余额', '#/settings', '密钥 模型 API 选模型'], ['活的画面', '首页背景换成会动的短片', '#/settings', '背景 动图'], ['入门级参考图', '人物图、场景图最多放几张', '#/settings', '张数 上限 几张图'], ['工作室设置', '生成偏好、语言模型', '#/studio/settings', ''], ['存储空间', '占了多少、清理', '#/studio/space', '磁盘 清理'], ['无痕模式', '这段时间的作品不留在列表里', M.incognito, '隐私']]]] : []),
     ['账号', [['修改用户名', '', M.rename, '改名'], ['修改密码', '', M.password, ''], ['退出登录', '', M.logout, '注销 切换账号']]]].map(([t, l]) => ({ t, later: l === above, l: l.map(([n, d, to, more, why, set]) => ({ n, d, to, why, look: set || LOOKS[n] || ['sand', 'spark'], key: `${t} ${n} ${d} ${more || ''}`.toLowerCase() })) })).concat({ last })
 }
 let opened = false

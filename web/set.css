@@ -462,8 +462,6 @@ main:has(>.purse),main:has(>.topper):not(:has(.desk)){max-width:1300px}
 .menu>div>*{gap:11px}.mi{display:inline-grid;place-items:center;flex:none;width:18px;color:#9a9a9a}.menu>div>:is(a,button):hover .mi{color:#fff}.menu>div>.red .mi{color:inherit}.menu>div>.no:is(*,#x){flex-direction:row;align-items:flex-start}.menu>div>.no>span:last-child{display:grid;gap:1px}
 /* 等工作室打开 */
 .studio .loading:is(*,#x){align-content:center;justify-items:center;gap:6px;padding:0 24px 8vh;text-align:center}.studio .loading b{font-size:18px;font-weight:500;color:#fff}.studio .slow{display:grid;justify-items:center;gap:14px;margin-top:4px}.studio .slow[hidden]{display:none}.studio .slow p{margin:0;max-width:26em;font-size:14px;color:#a6a6a6;text-wrap:balance}
-/* 登录：框放在左边的水面上，不挡人脸 */
-@media(min-width:1000px){.door{justify-items:start;padding-left:clamp(48px,9vw,190px)}}
 /* 点数记录：花在哪部片子上，就放那部片的封面 */
 .ledger>div:has(.lc):is(*,#x){gap:14px}.lc{flex:none;width:72px;height:41px;border-radius:7px;object-fit:cover;background:#1d1d1d}.lt{flex:1;min-width:0;display:grid}.lt b:is(*,#x){min-width:0;text-align:left;font-size:15px;font-weight:500;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.lt small{color:#9c9c9c;font-size:13px}
 /* 场次条：格子太窄写不下名字，就只留第几场 */

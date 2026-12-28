@@ -273,7 +273,7 @@ export default function SpacePage({ go, setup, notify }) {
         )}
 
         {r && (
-          <SetCard id="space-renders" n={3} title="Renders" sub="中转站生成的视频，都存在数据文件夹里。">
+          <SetCard id="space-renders" n={3} title="Renders" sub="模型服务生成的视频，都存在数据文件夹里。">
             <ul className="space-rows">
               {KINDS.map(([k, label]) => (
                 <SizeRow key={k} label={label} bytes={kinds[k].bytes} count={kinds[k].count} max={kindMax} />

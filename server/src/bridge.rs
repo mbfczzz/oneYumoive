@@ -1,4 +1,4 @@
-//! 工作室要的画面、声音和文字都从这里出去：在本机开一个入口，把请求换成中转站的格式。
+//! 工作室要的画面、声音和文字都从这里出去：在本机开一个入口，把请求换成模型服务的格式。
 //! 只听 127.0.0.1，每次启动换口令。
 use crate::app::*;
 use crate::relay::{self, Task, s};
@@ -34,7 +34,7 @@ pub fn body(model: &Value, ep: &str, i: &Value) -> Result<(&'static str, Value, 
         let Some(v) = urls(i, &["video_url"]).into_iter().next() else { return Err("没有收到要放大的视频".into()) };
         let mut b = json!({"model": model["id"], "video": v, "target_resolution": if res.is_empty() { "1080p" } else { &res }}); if !s(i, "output_fps").is_empty() { b["output_fps"] = i["output_fps"].clone() } return Ok(("/v1/video/upscale", b, 1))
     }
-    if ep.contains("draft") || i["draft"] == true { return Err("中转站不支持先出草稿再精修，请直接选成片清晰度".into()) }
+    if ep.contains("draft") || i["draft"] == true { return Err("模型服务不支持先出草稿再精修，请直接选成片清晰度".into()) }
     let (first, last) = (urls(i, &["start_image_url", "image_url"]), urls(i, &["end_image_url"])); let (pics, clips, sounds) = (urls(i, &["reference_image_urls", "image_urls"]), urls(i, &["reference_video_urls", "video_urls", "video_url"]), urls(i, &["reference_audio_urls", "audio_urls"]));
     if let Some(d) = i["duration"].as_i64().or_else(|| i["duration"].as_str()?.parse().ok()) { b["duration"] = json!(d) } if !res.is_empty() { b["resolution"] = json!(res) }
     // 从一张图拍起的，画幅跟着图走：模型没有这一种，就用最接近的。不写的话，有的上游一律拍成横屏
@@ -46,7 +46,7 @@ pub fn body(model: &Value, ep: &str, i: &Value) -> Result<(&'static str, Value, 
     let can: Vec<&str> = model["params_schema"]["modes"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect(); let has = |k: &str| can.is_empty() || can.contains(&k);
     if s(&b, "mode") == "image_to_video" && !has("i2v") && has("keyframe") { let f = b["image_url"].take(); b.as_object_mut().unwrap().remove("image_url"); b["mode"] = json!("first_last_frame"); b["image_urls"] = json!([f.clone(), f]) }
     let (need, what) = match s(&b, "mode") { "image_to_video" => ("i2v", "从一张图拍起"), "first_last_frame" => ("keyframe", "用首帧和尾帧拍"), "multi_ref" => ("omni_ref", "照着参考图、参考视频拍"), _ => ("t2v", "只凭文字拍") };
-    if !has(need) { return Err(format!("中转站里的 {} 不能{what}。请换一个模型，或者换一种拍法。", model["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(s(model, "id")))) }
+    if !has(need) { return Err(format!("{} 不能{what}。请换一个模型，或者换一种拍法。", model["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(s(model, "id")))) }
     Ok(("/openapi/v1/generations", b, 1))
 }
 /// 改一段现成的视频；放大和补帧
@@ -54,29 +54,29 @@ const EDIT: &str = "yy/video-edit";
 const UPSCALE: &str = "yy/upscale";
 /// 音色、台词、音乐、音效都用同一个声音模型，用提示词说明要什么
 const AUDIO: &str = "yy/audio";
-pub const NO_AUDIO: &str = "中转站里没有可用的 Seed Audio 模型。请先在中转站上架，再回设置里点“保存并刷新模型”";
+pub const NO_AUDIO: &str = "还没有开通可用的 Seed Audio 模型。请先在模型服务后台上架，再回设置里点“保存并刷新模型”";
 pub fn audio(model: &str, i: &Value) -> Value {
     let mode = if s(i, "mode") == "video_translation" { "video_translation" } else { "omni_dubbing" }; let clip = urls(i, &["video_url"]); let mut b = json!({"model": model, "mode": mode}); if !s(i, "prompt").is_empty() { b["prompt"] = json!(s(i, "prompt")) }
-    // 带原片时长度跟着原片，中转站不收时长
+    // 带原片时长度跟着原片，模型服务不收时长
     if let Some(v) = clip.first() { b["video_file_1"] = json!(v) } else if mode == "omni_dubbing" { b["max_duration_seconds"] = json!(i["max_duration_seconds"].as_i64().unwrap_or(60).clamp(1, 360)) } if mode == "video_translation" { b["target_language"] = i["target_language"].clone() }
     for (n, u) in urls(i, &["audio_urls"]).iter().take(6).enumerate() { b[format!("audio_file_{}", n + 1)] = json!(u) } b
 }
-async fn tools(State(a): State<S>, h: HeaderMap) -> O { if !auth(&a, &h) { return no(401, "口令不对") } let (l, c) = relay::shelf(&a).await; let mut t = relay::tools(&l, &c); if !relay::on(&a) { for k in ["edit", "upscale"] { t[k]["detail"] = json!("还没有接入中转站，请先到设置里填写。") } } yes(t) }
-async fn audio_ready(State(a): State<S>, h: HeaderMap) -> O { if !auth(&a, &h) { return no(401, "口令不对") } if !relay::on(&a) { return yes(json!({"ready": false, "detail": "还没有接入中转站，请先到设置里填写。"})) } let ok = relay::studio_audio(&a).await.is_some(); yes(json!({"ready": ok, "detail": if ok { "" } else { NO_AUDIO }})) }
+async fn tools(State(a): State<S>, h: HeaderMap) -> O { if !auth(&a, &h) { return no(401, "口令不对") } let (l, c) = relay::shelf(&a).await; let mut t = relay::tools(&l, &c); if !relay::on(&a) { for k in ["edit", "upscale"] { t[k]["detail"] = json!("还没有接入模型服务，请先到设置里填写。") } } yes(t) }
+async fn audio_ready(State(a): State<S>, h: HeaderMap) -> O { if !auth(&a, &h) { return no(401, "口令不对") } if !relay::on(&a) { return yes(json!({"ready": false, "detail": "还没有接入模型服务，请先到设置里填写。"})) } let ok = relay::studio_audio(&a).await.is_some(); yes(json!({"ready": ok, "detail": if ok { "" } else { NO_AUDIO }})) }
 fn ticket(a: &App, rid: &str) -> Value { let u = a.engine.bridge_url(&format!("/req/{rid}")); json!({"request_id": rid, "status_url": format!("{u}/status"), "response_url": u}) }
 /// 这个号的单子已经收过：把原来那一单还回去。当场就被拒了的，把原因再说一遍
 fn again(a: &App, id: &str) -> O { match relay::answers(a, id).into_iter().next() { Some(Some(Err(e))) if !id.starts_with("i_") => no(if relay::in_doubt(&e) { 502 } else { 422 }, e), _ => yes(ticket(a, id)) } }
 /// 收单一次一个，免得同一个号同时来两次，两边都以为自己是头一个
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-/// 工作室一分钟没听到回话就断开，中转站的画图、声音和放大却要等做完才回，最多三分钟。所以先存底、先给单号，再在后台交；断了、重启了，下文都问得到。
+/// 工作室一分钟没听到回话就断开，模型服务的画图、声音和放大却要等做完才回，最多三分钟。所以先存底、先给单号，再在后台交；断了、重启了，下文都问得到。
 /// 工作室给每一单起了号（x-order），先记在它自己那边再交。同一个号再来，说明上一次的回话它没有收到：还给它原来那一单，不会做第二份
 async fn queue(State(a): State<S>, P(ep): P<String>, h: HeaderMap, Json(i): Json<Value>) -> O {
     if !auth(&a, &h) { return no(401, "口令不对") }
     let own = h.get("x-order").and_then(|v| v.to_str().ok()).filter(|x| (12..=40).contains(&x.len()) && x.bytes().all(|b| b.is_ascii_alphanumeric())).map(String::from); let had = |a: &App| own.as_ref().and_then(|o| ["v", "i", "a"].iter().map(|k| format!("{k}_{o}")).find(|id| !relay::answers(a, id).is_empty()));
-    if let Some(id) = had(&a) { return again(&a, &id) } if !relay::on(&a) { return no(403, "还没有接入中转站") }
+    if let Some(id) = had(&a) { return again(&a, &id) } if !relay::on(&a) { return no(403, "还没有接入模型服务") }
     let (kind, model, path, b, n) = if ep == AUDIO { let Some(m) = relay::studio_audio(&a).await else { return no(422, NO_AUDIO) }; let b = audio(&m, &i); ("s_audio", m, "/v1/audio/generations", b, 1) } else {
         let m = match ep.as_str() { EDIT => relay::studio_edit(&a).await, UPSCALE => relay::studio_upscale(&a).await, _ => relay::studio_model(&a, &ep).await };
-        let Some(m) = m else { return no(403, "你的中转站里没有这个模型，请在工作室换一个，或先在中转站上架") };
+        let Some(m) = m else { return no(403, "还没有开通这个模型，请在工作室换一个，或先在模型服务后台上架") };
         let (path, b, n) = match body(&m, &ep, &i) { Ok(x) => x, Err(e) => return no(422, e) };
         (match ep.as_str() { EDIT => "s_edit", UPSCALE => "s_upscale", _ if m["modality"] == "image" => "s_image", _ => "s_video" }, s(&m, "id").to_string(), path, b, n)
     };
@@ -95,7 +95,7 @@ pub async fn state(a: &App, rid: &str) -> Option<Result<Value, String>> { let r 
 async fn look(a: &App, rid: &str) -> Option<Result<Value, String>> {
     let l = relay::answers(a, rid); let pic = rid.starts_with("i_");
     let l: Vec<Result<String, String>> = if !l.is_empty() { l.into_iter().collect::<Option<_>>()? }
-        // 旧版本的单号里直接写着中转站的任务号；它的图片没有存底，重启过就问不到了
+        // 旧版本的单号里直接写着模型服务的任务号；它的图片没有存底，重启过就问不到了
         else { match rid.strip_prefix("v_").or(rid.strip_prefix("a_")) { Some(t) => vec![Ok(t.into())], None => return Some(Err(relay::UNSURE.into())) } };
     let (mut out, mut bad) = (vec![], vec![]); for x in l { match x { Err(e) => bad.push(e), Ok(t) => match relay::check(a, &t).await { Task::Wait | Task::Away => return None, Task::Bad(e) => bad.push(e), Task::Done { urls, .. } => out.extend(urls) } } }
     // 几张都没成：里面有一张“可能已经扣了钱”，就说那一张的原因，别让人以为可以放心重做
@@ -105,21 +105,21 @@ async fn look(a: &App, rid: &str) -> Option<Result<Value, String>> {
 async fn status(State(a): State<S>, P(r): P<String>, h: HeaderMap) -> O { if !auth(&a, &h) { return no(401, "口令不对") } yes(json!({"status": if state(&a, &r).await.is_some() { "COMPLETED" } else { "IN_PROGRESS" }})) }
 async fn result(State(a): State<S>, P(r): P<String>, h: HeaderMap) -> O { if !auth(&a, &h) { return no(401, "口令不对") } match state(&a, &r).await { Some(Ok(v)) => yes(v), Some(Err(e)) => no(if relay::in_doubt(&e) { 502 } else { 422 }, e), None => no(503, "还在生成") } }
 async fn initiate(State(a): State<S>, h: HeaderMap, Json(b): Json<Value>) -> O {
-    if !auth(&a, &h) { return no(401, "口令不对") } let Some(p) = relay::public(&a) else { return no(422, "还没有填本站的公网地址，中转站下载不到参考素材。请在“一语成影”的设置里填写") };
+    if !auth(&a, &h) { return no(401, "口令不对") } let Some(p) = relay::public(&a) else { return no(422, "还没有填本站的公网地址，模型服务下载不到参考素材。请在“一语成影”的设置里填写") };
     let ext = s(&b, "file_name").rsplit('.').next().unwrap_or("").to_lowercase(); if !["png", "jpg", "jpeg", "webp", "mp4", "mov", "wav", "mp3"].contains(&ext.as_str()) { return no(422, "素材格式不支持") }
     let n = relay::ref_name(&ext); yes(json!({"upload_url": a.engine.bridge_url(&format!("/put/{n}")), "file_url": format!("{p}/ref/{n}")}))
 }
 async fn upload(State(a): State<S>, P(n): P<String>, r: Request) -> O { let f = a.dir.join("refs").join(&n); if n.contains(['/', '\\']) || n.len() < 50 || !n.as_bytes()[..48].iter().all(u8::is_ascii_hexdigit) || f.exists() { return no(404, "没有这个上传") } match crate::engine::save_body(r.into_body(), &f, 1 << 30).await { Ok(_) => yes(json!({})), Err(_) => no(500, "没有写入") } }
 
-/// 工作室里写文字、看图、聊天助手都走这里，用的是中转站的文本模型
+/// 工作室里写文字、看图、聊天助手都走这里，用的是文本模型
 fn bearer(a: &App, h: &HeaderMap) -> bool { h.get("authorization").and_then(|v| v.to_str().ok()) == Some(&format!("Bearer {}", a.engine.token)) }
 fn oops(c: u16, m: impl Into<String>) -> O { (StatusCode::from_u16(c).unwrap_or(StatusCode::BAD_GATEWAY), Json(json!({"error": {"message": m.into(), "code": c}}))) }
 async fn text_models(State(a): State<S>, h: HeaderMap) -> O {
-    if !bearer(&a, &h) { return oops(401, "口令不对") } if !relay::on(&a) { return oops(403, "还没有接入中转站，请先到设置里填写。") }
+    if !bearer(&a, &h) { return oops(401, "口令不对") } if !relay::on(&a) { return oops(403, "还没有接入模型服务，请先到设置里填写。") }
     let l: Vec<Value> = relay::catalog(&a).await.iter().filter(|m| m["modality"] == "text").map(|m| json!({"id": m["id"], "name": m["name"], "vision": relay::sees(&a, m), "room": relay::text_room(m).0})).collect(); yes(json!({"data": l}))
 }
 async fn text_chat(State(a): State<S>, h: HeaderMap, Json(mut b): Json<Value>) -> O {
-    if !bearer(&a, &h) { return oops(401, "口令不对") } if !relay::on(&a) { return oops(403, "还没有接入中转站，请先到设置里填写。") }
+    if !bearer(&a, &h) { return oops(401, "口令不对") } if !relay::on(&a) { return oops(403, "还没有接入模型服务，请先到设置里填写。") }
     if let Some(o) = b.as_object_mut() { o.insert("stream".into(), json!(false)); } match relay::complete(&a, &mut b).await { Ok(v) => yes(v), Err((c, m)) => oops(c, m) }
 }
 
@@ -132,7 +132,7 @@ async fn acting(State(a): State<S>, mut r: Request, next: axum::middleware::Next
     r.headers_mut().remove(axum::http::header::COOKIE); r.extensions_mut().insert(Acting(u)); next.run(r).await
 }
 pub fn router(a: S) -> axum::Router {
-    axum::Router::new().nest("/site", crate::api().layer(axum::middleware::from_fn_with_state(a.clone(), crate::admin::watch)).layer(axum::middleware::from_fn_with_state(a.clone(), acting))).route("/text/models", get(text_models)).route("/text/chat/completions", post(text_chat)).route("/queue/yy/audio", get(audio_ready).post(async |s: State<S>, h: HeaderMap, j: Json<Value>| queue(s, P(AUDIO.into()), h, j).await)).route("/tools", get(tools)).route("/queue/{*ep}", post(queue)).route("/req/{r}/status", get(status)).route("/req/{r}", get(result)).route("/req/{r}/cancel", put(async || no(400, "中转站不支持中途取消"))).route("/rest/storage/upload/initiate", post(initiate)).route("/put/{n}", put(upload)).layer(axum::extract::DefaultBodyLimit::disable()).with_state(a)
+    axum::Router::new().nest("/site", crate::api().layer(axum::middleware::from_fn_with_state(a.clone(), crate::calm::calm)).layer(axum::middleware::from_fn_with_state(a.clone(), crate::admin::watch)).layer(axum::middleware::from_fn_with_state(a.clone(), acting))).route("/text/models", get(text_models)).route("/text/chat/completions", post(text_chat)).route("/queue/yy/audio", get(audio_ready).post(async |s: State<S>, h: HeaderMap, j: Json<Value>| queue(s, P(AUDIO.into()), h, j).await)).route("/tools", get(tools)).route("/queue/{*ep}", post(queue)).route("/req/{r}/status", get(status)).route("/req/{r}", get(result)).route("/req/{r}/cancel", put(async || no(400, "模型服务不支持中途取消"))).route("/rest/storage/upload/initiate", post(initiate)).route("/put/{n}", put(upload)).layer(axum::extract::DefaultBodyLimit::disable()).with_state(a)
 }
 
 #[cfg(test)]
@@ -145,7 +145,7 @@ mod tests {
         let t = a.engine.token.clone(); assert_eq!(go("GET", "/users", "wrong", &boss, "").await.0, 401); assert_eq!(go("GET", "/users", &t, &other, "").await.0, 403); assert_eq!(go("GET", "/users", &t, "nobody", "").await.0, 403);
         assert!(go("GET", "/me", &t, &boss, "").await.1.contains("\"name\":\"boss\"")); assert_eq!(go("POST", "/logout", &t, &boss, "").await.0, 404);
         assert_eq!(go("PATCH", &format!("/users/{boss}"), &t, &boss, "{\"name\":\"老板\"}").await.0, 200); assert_eq!(go("PATCH", &format!("/users/{other}"), &t, &boss, "{\"name\":\"老板\"}").await.0, 400); assert_eq!(go("PATCH", &format!("/users/{boss}"), &t, &boss, "{\"off\":true}").await.0, 400);
-        // 普通成员：自己的影片、点数、名字可以；别人的影片、成员、点数、中转站、词库都不行
+        // 普通成员：自己的影片、点数、名字可以；别人的影片、成员、点数、模型服务、词库都不行
         assert_eq!(go("GET", "/projects", &t, &other, "").await.0, 200); assert_eq!(go("GET", "/ledger", &t, &other, "").await.0, 200); assert_eq!(go("PATCH", &format!("/users/{other}"), &t, &other, "{\"name\":\"小林\"}").await.0, 200);
         let film = crate::app::new_project(&a.db(), &boss, &crate::doc::Doc::blank()).unwrap().id; assert_eq!(go("GET", &format!("/projects/{film}"), &t, &boss, "").await.0, 200);
         for (m, p, b) in [("GET", format!("/projects/{film}"), ""), ("DELETE", format!("/projects/{film}"), "{}"), ("GET", format!("/projects/{film}/exports"), ""), ("PATCH", format!("/users/{boss}"), "{\"name\":\"x\"}"), ("PATCH", format!("/users/{other}"), "{\"admin\":true}"), ("POST", format!("/users/{other}/points"), "{\"points\":9}"), ("POST", format!("/users/{boss}/password"), "{\"password\":\"123456789\"}"), ("DELETE", format!("/users/{boss}"), "{}"), ("PUT", "/relay".into(), "{}"), ("GET", "/terms".into(), ""), ("PUT", "/styles".into(), "{}"), ("POST", "/live".into(), "{}"), ("POST", format!("/projects/{film}/studio-edit"), "{}")] { let (c, x) = go(m, &p, &t, &other, b).await; assert!((400..500).contains(&c), "{m} {p}: {c} {x}") }

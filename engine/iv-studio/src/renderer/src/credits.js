@@ -3,7 +3,7 @@ export const CREDITS = [
   {
     group: '创作引擎',
     items: [
-      { name: 'IV Studio', by: 'Infinite Variance', use: '镜头、剪辑、角色、声音和工具这些页面的底子，已改成走中转站', licence: 'MIT', url: 'https://github.com/hollisorg/iv-studio' },
+      { name: 'IV Studio', by: 'Infinite Variance', use: '镜头、剪辑、角色、声音和工具这些页面的底子，已改成走模型服务', licence: 'MIT', url: 'https://github.com/hollisorg/iv-studio' },
       { name: 'OpenKatana', by: 'rk0neki', use: '智能剪辑里的动态图形片', licence: 'Apache-2.0', url: 'https://github.com/rk0neki/OpenKatana' },
       { name: 'Slate', by: 'Sam Wasserman', use: '运镜与机位方案，以及提示词工具、连贯检查和分镜表的思路', licence: 'Apache-2.0', url: 'https://wassermanproductions.com' },
       { name: 'three.js', use: '场面调度的立体预演', licence: 'MIT', url: 'https://threejs.org' },

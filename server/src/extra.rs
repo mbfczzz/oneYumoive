@@ -26,7 +26,7 @@ pub struct Once(String);
 static MAKING: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
 impl Once { pub fn new(k: &str) -> Option<Self> { MAKING.lock().unwrap_or_else(|e| e.into_inner()).insert(k.into()).then(|| Once(k.into())) } }
 impl Drop for Once { fn drop(&mut self) { MAKING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0); } }
-/// 上一次要的同一样东西，说不准扣没扣积分：先不做，也没有扣点。人到中转站核对过了还是要做，带着 again 再来
+/// 上一次要的同一样东西，说不准扣没扣积分：先不做，也没有扣点。人到模型服务核对过了还是要做，带着 again 再来
 pub fn unsure(what: &str, e: &str) -> E { err(409, "unsure", format!("{what}上一次说不准扣没扣积分，这次先没有做，也没有扣点。{e}"), json!({})) }
 /// 等了一刻钟还没做完，后面接着做。做好以后去哪里，各不一样：台词自己挂到那一句上，配乐和音效只放进素材
 fn later(kind: &str) -> E { err(409, "busy", match kind { "voice" => "这一句做得比平时久，还在做。做好了会自己放进那一句，不用再点。", "sample" => "这一段样音做得比平时久，还在做。过一会儿再来听。", _ => "这一段做得比平时久，还在做。做好了会出现在本片素材里，到时候点“从素材里选”，不用再点生成。" }, json!({})) }
@@ -100,9 +100,9 @@ async fn sample_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let f = voice_file(&a, &u.id, &m, &v, b["again"] == true).await?; Ok(Json(json!({"url": format!("/api/voices/sample/{}", f.file_stem().and_then(|n| n.to_str()).unwrap_or(""))})))
 }
 pub async fn sample_file(_: User, State(a): State<S>, P(k): P<String>, r: Request) -> R<Response> { if k.len() != 20 || !k.bytes().all(|b| b.is_ascii_hexdigit()) { return Err(gone()) } let f = a.dir.join("voices").read_dir().map_err(|_| gone())?.flatten().find(|f| f.file_name().to_string_lossy().starts_with(&k)).ok_or_else(gone)?.path(); Ok(tower_http::services::ServeFile::new(f).oneshot(r).await.into_response()) }
-/// 已经扣了点或交给了中转站的事要做到底：人关掉网页、按了停止，也照常存下或退点
+/// 已经扣了点或交给了模型服务的事要做到底：人关掉网页、按了停止，也照常存下或退点
 pub async fn through(f: impl std::future::Future<Output = R> + Send + 'static) -> R { match tokio::spawn(f).await { Ok(r) => r, Err(e) => Err(anyhow::anyhow!("{e}").into()) } }
-/// 花 1 点：一段音效、一段配乐、一句配音都是这个数。每一次都要用掉中转站的积分，所以不能让人无限地做
+/// 花 1 点：一段音效、一段配乐、一句配音都是这个数。每一次都要扣减积分，所以不能让人无限地做
 pub fn pay(a: &App, u: &User, why: &str, key: &str) -> R<()> {
     let mut db = a.db(); let tx = db.transaction()?; if tx.execute("UPDATE users SET points=points-1 WHERE id=? AND points>=1", [&u.id])? == 0 { return Err(err(402, "points", "点数不够：需要 1 点。", json!({}))) }
     tx.execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,-1,?,?,?)", params![u.id, why, key, now()])?; tx.commit()?; Ok(())

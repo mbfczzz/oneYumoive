@@ -276,7 +276,7 @@ function VersionsCard({ run, finishes, notify, marks, onMark, onCompare, review,
             </button>
           )}
           {!(v.out?.path && larger.length > 0) && (
-            <Gated notify={notify} why={!v.out?.path ? notYet : !upscaler?.ready ? '中转站里还没有放大用的模型。' : '这一版已经是能做的最大尺寸。'}>
+            <Gated notify={notify} why={!v.out?.path ? notYet : !upscaler?.ready ? '还没有开通放大用的模型。' : '这一版已经是能做的最大尺寸。'}>
               放大到…
             </Gated>
           )}

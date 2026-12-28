@@ -51,8 +51,8 @@ const sketchAll = (v, act, { redo = false, shotIds = null } = {}) => {
   const doubts = shotsOf(v).filter((sh) => inDoubt(sh.sketchError) && (shotIds ? shotIds.includes(sh.id) : redo || !(sh.sketch || sh.sketchSet))).length
   const again = doubts > 0 && shotIds?.length === 1
   const n = (shotIds ? shotIds.length : shotsOf(v).filter((sh) => redo || !(sh.sketch || sh.sketchSet)).length) - (again ? 0 : doubts)
-  if (!n) return act(() => `有 ${doubts} 张草图上一次说不准有没有扣积分，没有重画。请先到中转站后台核对，再点开那个镜头单独重画。`, (said) => said)
-  const more = again ? '上一次说不准有没有扣积分，请先到中转站后台核对；再画一次会另外扣。' : doubts ? `另有 ${doubts} 张说不准有没有扣积分，这次不画。` : ''
+  if (!n) return act(() => `有 ${doubts} 张草图上一次说不准有没有扣积分，没有重画。请先到模型服务后台核对，再点开那个镜头单独重画。`, (said) => said)
+  const more = again ? '上一次说不准有没有扣积分，请先到模型服务后台核对；再画一次会另外扣。' : doubts ? `另有 ${doubts} 张说不准有没有扣积分，这次不画。` : ''
   return act(() => paint(v, redo ? `重画 ${n} 张草图？` : `画 ${n} 张草图？`, n, (spend) => P().sketch(v.id, { ...(shotIds ? { shotIds } : { redo }), spend }), `${more}${redo ? '镜头、提示词和你的修改都不变。' : ''}${FIRST}`), asSketches)
 }
 // planning is free; the sketches that come with it are not, so they are a choice
@@ -1716,7 +1716,7 @@ function CrewCard({ v, act, onWatch }) {
         </span>
         <div>
           <h3>The crew</h3>
-          <p className="small dim">用你在中转站里选的文本和图片模型。拍镜头要扣积分，会先等你确认。</p>
+          <p className="small dim">用你选的文本和图片模型。拍镜头要扣积分，会先等你确认。</p>
         </div>
       </div>
       <DirectorRow v={v} act={act} />
@@ -1958,7 +1958,7 @@ function FilmSettings({ v, act }) {
               {f.label}{f.edit ? '' : ' (from words: faces not kept)'}
             </option>
           ))}
-          {s.picture && s.picture !== 'auto' && fams && !picked?.ready && <option value={s.picture}>{picked?.label || s.picture} （中转站里没有）</option>}
+          {s.picture && s.picture !== 'auto' && fams && !picked?.ready && <option value={s.picture}>{picked?.label || s.picture} （还没有开通）</option>}
         </select>
       </label>
       <label className="small" title="这部影片每个镜头用的视频模型，单个镜头可以另选。">
@@ -2223,7 +2223,7 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
           <div>
             <h2 className="wiz-q">Film it</h2>
             <p className="wiz-help">
-              每个镜头用中转站拍一条{fromSketch && t.sketched ? '，从分镜草图开始' : ''}，开拍前会先给你看价格。绑定了声音的角色会用自己的声音说台词。
+              每个镜头拍一条{fromSketch && t.sketched ? '，从分镜草图开始' : ''}，开拍前会先给你看价格。绑定了声音的角色会用自己的声音说台词。
             </p>
             {/* GitHub #86: why the count of failed shots can be more than Retry sends */}
             {failedHeld.length > 0 && (
@@ -2567,7 +2567,7 @@ function Panel({ v, sh, n, film, ch, face, onClick }) {
 // one line saying why it's suggested. Picking films nothing and spends nothing.
 const MODEL_CARDS = ['seedance', 'happywan']
 // canUse's reason, in three or four words for a greyed card
-const shortWhy = (why = '') => (/continue/i.test(why) ? 'Can’t carry a take on' : /set up|provider/i.test(why) ? '中转站里没有' : /or longer/i.test(why) ? 'Needs 4 s or more' : /up to/i.test(why) ? 'Too long for it' : 'Not for this shot')
+const shortWhy = (why = '') => (/continue/i.test(why) ? 'Can’t carry a take on' : /set up|provider/i.test(why) ? '还没有开通' : /or longer/i.test(why) ? 'Needs 4 s or more' : /up to/i.test(why) ? 'Too long for it' : 'Not for this shot')
 function ShotModel({ v, sc, sh, ready, edit, act, sceneId }) {
   const cur = shotVideo(v, sh)
   const g = suggest(v, sc, sh, { ready })

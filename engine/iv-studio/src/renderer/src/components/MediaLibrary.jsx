@@ -528,7 +528,7 @@ function DescribeStatus() {
   }, [])
   if (!st?.total) return null
   const turn = (on) => window.ivstudio.settings.set({ describeOnline: on }).then(() => window.ivstudio.library.describeStatus()).then(setSt, () => {})
-  if (!st.enabled) return <p className="small dim describe-status">想按画面内容搜索（比如“雨夜的船”），可以让文本模型看一遍每个视频和图片，按中转站计费。<button className="link-btn" onClick={() => turn(true)}>开启</button></p>
+  if (!st.enabled) return <p className="small dim describe-status">想按画面内容搜索（比如“雨夜的船”），可以让文本模型看一遍每个视频和图片，按用量扣减积分。<button className="link-btn" onClick={() => turn(true)}>开启</button></p>
   return (
     <p className="small dim describe-status" title="Your prompt writer looks at each new video and picture while nothing renders, so search finds “red car” or “beach at night”. It stops as soon as a render starts.">
       {st.described === st.total ? `Search knows what’s in all ${st.total} videos and pictures.` : `Search knows what’s in ${st.described} of ${st.total} videos and pictures${st.running ? '; looking at one now' : '; more while nothing renders'}.`}

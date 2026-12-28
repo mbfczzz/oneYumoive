@@ -145,7 +145,7 @@ const people = [
     }
   const tools = { film: { kling45: { secs: [4, 5, 6], points: { '480p': [19.2, 24, 28.8], '1080p': [36, 45, 54] } } } }
   assert.equal(priceAt(tools, 'kling45', '480p'), '480p 5 秒约 24 积分')
-  assert.equal(priceAt(null, 'kling45', '480p'), '按中转站的价格扣费')
+  assert.equal(priceAt(null, 'kling45', '480p'), '按模型的价格扣减积分')
   ok('lengths and qualities move with the model and come back')
 }
 {

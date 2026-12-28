@@ -123,7 +123,7 @@ await ok('arguments the tool refuses read plainly, with the detail kept', async 
 await ok('a turn that breaks off (the relay fails mid-way) keeps what was done, so the next message goes on from there', async () => {
   const dir = tmp()
   const calls = []
-  const r = await turn({ dir, calls, rounds: [call('create_edit', { name: '片子' }), () => { throw Object.assign(new Error('中转站暂时出了问题'), { status: 502 }) }] }).done
+  const r = await turn({ dir, calls, rounds: [call('create_edit', { name: '片子' }), () => { throw Object.assign(new Error('模型服务暂时出了问题'), { status: 502 }) }] }).done
   assert.equal(r.ok, false)
   const h = readHistory(dir)
   assert.deepEqual(h.map((m) => m.role), ['user', 'assistant', 'tool'])

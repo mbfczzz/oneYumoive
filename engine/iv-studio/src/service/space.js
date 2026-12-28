@@ -73,7 +73,7 @@ const PART_LABELS = {
   seedance: 'Seedance takes',
   happywan: 'HappyWan takes',
   kling: 'Kling takes',
-  relay: '发给中转站的参考素材',
+  relay: '发给模型服务的参考素材',
   music: 'Music',
   sounds: 'Sounds',
   images: 'Pictures',

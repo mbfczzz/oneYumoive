@@ -234,7 +234,7 @@ const YES = (t) => (t?.ready ? `可以用${t.model ? `（${t.model}）` : ''}` :
 // The report's text from what makeReport gathered. Every value from the facts is scrubbed.
 export function buildReport(facts, { home = '', user = '', secrets = [] } = {}) {
   const clean = (v) => scrub(v, { home, user, secrets })
-  const L = ['一语成影 问题报告', `生成时间：${facts.createdAt}`, '不包含：提示词、角色和项目的名字、地址、密钥、用户名和文件夹。', '', '== 中转站 ==']
+  const L = ['一语成影 问题报告', `生成时间：${facts.createdAt}`, '不包含：提示词、角色和项目的名字、地址、密钥、用户名和文件夹。', '', '== 模型服务 ==']
   if (facts.relayError) L.push(`没有连上：${clean(facts.relayError)}`)
   for (const [k, v] of facts.relay || []) L.push(`${k}：${clean(v)}`)
   L.push('', '== 失败的任务 ==')

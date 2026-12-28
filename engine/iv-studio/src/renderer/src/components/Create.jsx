@@ -530,7 +530,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
       good: m.good,
       group: 'online',
       runs: 'paid',
-      cost: none ? '中转站里还没有' : priceAt(relay, id, fitted(form, id).tier),
+      cost: none ? '还没有开通' : priceAt(relay, id, fitted(form, id).tier),
       sample: m.sample,
       facts: [
         ['Starts from', orList(START.filter((s) => MODE_OK[id].includes(s.id)).map((s) => s.from))],
@@ -730,7 +730,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
       <div className="create-layout">
         <div className="create-steps">
           <section {...stepBox('who')}>
-            <StepHead n={steps.who} fold={foldOf('who')} title="Who's in it" sub={carries ? `选一个角色，参考图和外貌描述会一起发给 ${webName}，每次拍都像同一个人。` : form.mode === 'frames' ? '首帧已经定了人长什么样，角色的图片不会另外发送，只写上名字和外貌描述。' : `你的中转站里，${webName} 不收参考图，角色只按文字描述来拍。想要长得像，换 HappyWan 或 Seedance。`} />
+            <StepHead n={steps.who} fold={foldOf('who')} title="Who's in it" sub={carries ? `选一个角色，参考图和外貌描述会一起发给 ${webName}，每次拍都像同一个人。` : form.mode === 'frames' ? '首帧已经定了人长什么样，角色的图片不会另外发送，只写上名字和外貌描述。' : `目前${webName} 不收参考图，角色只按文字描述来拍。想要长得像，换 HappyWan 或 Seedance。`} />
             {(<div className="cast-picker" role="group" aria-label="Characters">
               {characters.map((c) => {
                 const main = form.character === c.id
@@ -974,7 +974,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 </div>)}
                 <div className="create-field">
                   <span className="create-label mono">Price</span>
-                  <span className="sd-price">{noRoute ? '中转站里还没有这个模型' : (price ? costOf(relay, price) : '正在计算…')}</span>
+                  <span className="sd-price">{noRoute ? '还没有开通这个模型' : (price ? costOf(relay, price) : '正在计算…')}</span>
                   <span className="dim small">确认以后才开始。{form.mode === 'reference' || form.mode === 'continue' ? '参考视频的秒数也会计费。' : ''}</span>
                 </div>
               </div>)}
@@ -996,7 +996,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
           </div>
           <InOut input={`${START.find((s) => s.id === form.mode)?.from || '文字'}${form.mode === 'text' ? '' : '，加上你的文字'}`} output={r ? `${r.previews} 条备选，${form.seconds} 秒，${photo ? '照片的画幅' : form.aspect}` : '…'} />
           <p className="small pk-shot-runs">
-            <i className={`wf-dot wf-dot-${'paid'}`} aria-hidden="true" /> {engineName(form.engine)} · {route ? `${PROVIDERS[route.provider]?.short || '中转站'}，先看价格` : '还没有接入中转站'}
+            <i className={`wf-dot wf-dot-${'paid'}`} aria-hidden="true" /> {engineName(form.engine)} · {route ? '先看价格，确认后才扣积分' : '还没有接入模型服务'}
           </p>
           <ShotFrame aspect={photo ? `${photo.width}:${photo.height}` : form.aspect} media={form.media} mode={form.mode} char={char} face={faceOf(char)} seconds={form.seconds} />
           <div className="shot-time" aria-hidden="true">
@@ -1027,7 +1027,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 </div>
                 {(<div>
                     <dt>Price</dt>
-                    <dd>{noRoute ? '中转站里还没有这个模型' : (price ? costOf(relay, price) : '…')}</dd>
+                    <dd>{noRoute ? '还没有开通这个模型' : (price ? costOf(relay, price) : '…')}</dd>
                   </div>)}
               </>) : null}
             <div>
@@ -1061,7 +1061,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 {`${r.previews} 条${'备选'}`} · {r.width} × {r.height} · {r.seconds} s · {sd ? `Seedance ${sdVersionOf(form.tier)}` : r.model}
                 {''}
               </span>
-              <span className="mono dim">{(noRoute ? '中转站里还没有这个模型' : lacks || (price ? costOf(relay, price) : '正在计算…'))}</span>
+              <span className="mono dim">{(noRoute ? '还没有开通这个模型' : lacks || (price ? costOf(relay, price) : '正在计算…'))}</span>
             </>) : (<span className="mono pink">{planError}</span>)}
         </div>
         {errors.length > 0 && !anyway && (<button className="link-btn mono small go-anyway" onClick={() => setAnyway(true)}>
@@ -1086,7 +1086,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
 function AddProvider({ model, go }) {
   return (<div className="notice add-provider">
       <p>
-        中转站里还没有 {modelOf(model).name}。先在中转站上架，再到设置里点“保存并刷新模型”。
+        还没有开通 {modelOf(model).name}。先在模型服务后台上架，再到设置里点“保存并刷新模型”。
       </p>
       <div className="speak-line">
         <button className="btn btn-small btn-primary" onClick={() => openProviders(go)}>

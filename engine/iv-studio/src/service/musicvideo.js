@@ -516,7 +516,7 @@ export class MusicVideos {
         continue
       }
       if (!only && s.state.doubt) {
-        out.held.push({ index: i, label, why: '上一次可能已经扣了积分。请先让管理员到中转站后台核对，再单独拍这个场景。' })
+        out.held.push({ index: i, label, why: '上一次可能已经扣了积分。请先让管理员到模型服务后台核对，再单独拍这个场景。' })
         continue
       }
       try {

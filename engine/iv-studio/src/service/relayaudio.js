@@ -25,7 +25,7 @@ export async function audioProblem() {
   }
 }
 const inputOf = (prompt, seconds, refs = []) => ({ prompt, max_duration_seconds: Math.min(360, Math.max(1, Math.ceil(seconds))), ...(refs.length ? { audio_urls: refs } : {}) })
-const failed = (s) => new Error(s.error || '中转站没有做成，也没有说明原因。')
+const failed = (s) => new Error(s.error || '模型服务没有做成，也没有说明原因。')
 export const upload = (file) => fal.upload(file)
 const extOf = (url) => (/\.(mp3|wav|m4a|ogg|flac|aac)(?:$|\?)/i.exec(url)?.[1] || 'mp3').toLowerCase()
 
@@ -34,7 +34,7 @@ const wav = (ffmpeg, from, to) =>
   new Promise((resolve, reject) => {
     const p = spawn(ffmpeg, ['-y', '-v', 'error', '-i', from, '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le', to])
     p.on('error', reject)
-    p.on('close', (c) => (c === 0 ? resolve(to) : reject(new Error('中转站给的声音文件读不出来，这次的积分已经花了。再做一次会另外扣。'))))
+    p.on('close', (c) => (c === 0 ? resolve(to) : reject(new Error('模型服务给的声音文件读不出来，这次的积分已经花了。再做一次会另外扣。'))))
   })
 const CLEAN = '只要这一个人的干净人声，不要音乐、音效和旁白，不要增减字词。'
 const secondsFor = (text) => Math.min(360, 6 + Math.ceil(String(text).length / 2))
@@ -46,14 +46,14 @@ async function settled(t, minutes = 25) {
     const s = await fal.status(t).catch((e) => (e.code === 'offline' ? { status: 'in_progress' } : Promise.reject(e)))
     if (s.status === 'failed') throw over(failed(s))
     if (s.status === 'completed') return s.result.audio[0].url
-    if (Date.now() > end) throw new Error(`中转站超过 ${minutes} 分钟还没做完，请先到中转站后台查看这一单。`)
+    if (Date.now() > end) throw new Error(`模型服务超过 ${minutes} 分钟还没做完，请先到模型服务后台查看这一单。`)
   }
 }
 // an answer, made and charged for by now, as a WAV at out
 async function fetchWav(ffmpeg, url, out) {
   const raw = `${out}.${randomUUID().slice(0, 6)}.${extOf(url)}`
   try {
-    await falDownload(url, raw).catch((err) => Promise.reject(err.status >= 400 && err.status < 500 ? over(new Error(`已经做好了，但成品取不回来（${err.message.replace(/。$/, '')}）。积分已经花了，请先到中转站后台查看这一单，成品可能还在那里。`)) : err))
+    await falDownload(url, raw).catch((err) => Promise.reject(err.status >= 400 && err.status < 500 ? over(new Error(`已经做好了，但成品取不回来（${err.message.replace(/。$/, '')}）。积分已经花了，请先到模型服务后台查看这一单，成品可能还在那里。`)) : err))
     await wav(ffmpeg, raw, `${raw}.wav`).catch((err) => Promise.reject(over(err)))
     fs.renameSync(`${raw}.wav`, out)
   } finally {
@@ -148,7 +148,7 @@ const look = (rec, dir, probe) =>
       try {
         const s = await fal.status(r)
         if (s.status === 'failed') return { error: failed(s).message }
-        if (s.status !== 'completed') return Date.now() - Date.parse(rec.createdAt) > DAY ? { error: '过了一天中转站还没有做完，不再等了。积分可能已经扣了，请先到中转站后台查看这一单，再决定要不要重做。' } : {}
+        if (s.status !== 'completed') return Date.now() - Date.parse(rec.createdAt) > DAY ? { error: '过了一天模型服务还没有做完，不再等了。积分可能已经扣了，请先到模型服务后台查看这一单，再决定要不要重做。' } : {}
         const url = s.result.audio[0].url
         const file = path.join(dir, `${slug(rec.name)}_${rec.id}${rec.requests.length > 1 ? `_${i + 1}` : ''}.${extOf(url)}`)
         try {
@@ -156,7 +156,7 @@ const look = (rec, dir, probe) =>
         } catch (err) {
           // paid for and made: its file is fetched again for a day, then it is said where to look for it
           const [since, why] = [r.since || Date.now(), err.message.replace(/。$/, '')]
-          return Date.now() - since > DAY ? { error: `已经做好了，但成品一直取不回来（${why}）。积分已经花了，请先到中转站后台查看这一单，成品可能还在那里。` } : { since, again: Date.now() + 60000, why: `已经做好了，成品暂时取不回来，过一会儿会自动再取（${why}）。` }
+          return Date.now() - since > DAY ? { error: `已经做好了，但成品一直取不回来（${why}）。积分已经花了，请先到模型服务后台查看这一单，成品可能还在那里。` } : { since, again: Date.now() + 60000, why: `已经做好了，成品暂时取不回来，过一会儿会自动再取（${why}）。` }
         }
         return { file, duration: (await probe(file).catch(() => null))?.duration ?? null, again: undefined, since: undefined, why: undefined }
       } catch {
@@ -171,7 +171,7 @@ export const refreshed = (self, rec) => {
     // left on its way out by a program that was stopped, or while the site was down: unless that's long ago, it goes again
     if (rec.requests.some((r) => !r.requestId && !r.error) && !handing.has(rec.id) && (rec.owner === ME || !alive(rec.owner))) {
       if (Date.now() - Date.parse(rec.createdAt) < DAY) await hand(self, rec.id)
-      else patch(self, rec.id, (x) => ({ requests: x.requests.map((r) => (r.requestId || r.error ? r : { ...r, input: undefined, error: '提交的时候服务停了，隔了一天多才恢复，说不准中转站有没有收单。请先到中转站后台查看，再决定要不要重做。' })) }))
+      else patch(self, rec.id, (x) => ({ requests: x.requests.map((r) => (r.requestId || r.error ? r : { ...r, input: undefined, error: '提交的时候服务停了，隔了一天多才恢复，说不准模型服务有没有收单。请先到模型服务后台查看，再决定要不要重做。' })) }))
     }
     const was = find(self, rec.id)
     if (!was || DONE.includes(was.status)) return was || rec

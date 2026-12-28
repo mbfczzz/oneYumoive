@@ -69,7 +69,7 @@ await test('what the relay was given is fetched after a restart; what was alread
   fs.copyFileSync(png, had)
   put({ id: 's1', owner: `${process.pid}:1`, files: [had], requests: [{ requestId: 'i_a', pictures: 1, done: true }, { requestId: 'i_b', pictures: 1 }, { requestId: 'i_c', pictures: 1 }] })
   states.i_b = done(['http://made/1.png'])
-  states.i_c = { status: 'failed', error: '中转站：内容未通过安全审核。' }
+  states.i_c = { status: 'failed', error: '模型服务：内容未通过安全审核。' }
   assert.equal((await im.get('s1')).status, 'running')
   const r = await im.settled('s1')
   assert.equal(r.status, 'success')
@@ -79,11 +79,11 @@ await test('what the relay was given is fetched after a restart; what was alread
 })
 await test('one request of several pictures counts as all of them, and says which weren’t made', async () => {
   put({ id: 's2', owner: '1:1', requests: [{ requestId: 'i_d', pictures: 4 }] })
-  states.i_d = done(['http://made/1.png', 'http://made/2.png', 'http://made/3.png'], ['中转站：上游没有做成。'])
+  states.i_d = done(['http://made/1.png', 'http://made/2.png', 'http://made/3.png'], ['模型服务：上游没有做成。'])
   await im.get('s2')
   const r = await im.settled('s2')
   assert.equal(r.files.length, 3)
-  assert.equal(r.note, '有 1 张没有做成：中转站：上游没有做成。')
+  assert.equal(r.note, '有 1 张没有做成：模型服务：上游没有做成。')
 })
 await test('nothing handed over: said at once; an old record keeps what it has', async () => {
   put({ id: 's3', owner: '1:1', requests: [] })

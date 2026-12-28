@@ -515,7 +515,7 @@ function ContextMeter({ usage }) {
       </button>
       {open && (
         <div className="chat-usage small" role="note">
-          <p>这段对话一共读了 {tokens(usage.input)}、写了 {tokens(usage.output)} 个 token，来回 {usage.turns} 次。费用由中转站按文本模型的价格扣除。</p>
+          <p>这段对话一共读了 {tokens(usage.input)}、写了 {tokens(usage.output)} 个 token，来回 {usage.turns} 次。按文本模型的价格扣减积分。</p>
         </div>
       )}
     </>
@@ -960,8 +960,8 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
               <span className="chat-av big" aria-hidden="true">
                 助
               </span>
-              <h3 className="chat-hello">先接入中转站</h3>
-              <p className="small">助手要用中转站里的文本模型。接入后，它能替你写提示词、拍镜头、配音和剪辑，花钱之前都会先问你。</p>
+              <h3 className="chat-hello">先接入模型服务</h3>
+              <p className="small">助手要用文本模型。接入后，它能替你写提示词、拍镜头、配音和剪辑，花钱之前都会先问你。</p>
               <button className="btn btn-primary" onClick={openSettings}>
                 去设置
               </button>
@@ -1102,7 +1102,7 @@ export default function ChatPanel({ status, reload, onClose, context, go, notify
                     <path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z" />
                   </svg>
                   <p>
-                  助手用中转站的文本模型，这个网站里你能做的事它都能替你做。要花积分或删东西时，会先让你点头。
+                  助手用文本模型，这个网站里你能做的事它都能替你做。要花积分或删东西时，会先让你点头。
                   </p>
                   <button className="chat-foot-x" onClick={hideFoot} aria-label="不再显示这一行" title="不再显示这一行">
                     <svg viewBox="0 0 24 24" aria-hidden="true">

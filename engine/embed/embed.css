@@ -523,7 +523,7 @@ textarea{min-height:68px}textarea[rows="2"]{min-height:68px}textarea[rows="3"]{m
 .step-head{align-items:baseline!important;gap:12px!important}
 .step-n,.create-step-n{font:500 13px/1 var(--body)!important;color:#8f8f8f!important;font-variant-numeric:tabular-nums}
 .create-step h2,.pk-ways h3{font:500 20px/1.35 var(--display)!important;letter-spacing:0!important}
-/* 页头下面那一行“走中转站…”“需要…”：一行淡字，贴着副标题 */
+/* 页头下面那一行“走模型服务…”“需要…”：一行淡字，贴着副标题 */
 .stage-bar:has(>.stage-needs:only-child),.stage-compact .stage-bar:has(>.stage-needs:only-child){margin-top:8px!important}
 .stage-needs{margin:0!important;font-size:13px!important;line-height:1.6!important;color:#8f8f8f!important;text-shadow:none!important}
 /* 右侧摘要卡：标题是正常标题；预览框不要上下黑边和取景角，空着时只是一块平的深灰 */

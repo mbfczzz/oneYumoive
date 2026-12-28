@@ -30,7 +30,7 @@ const FETCH = [1500, 4000, 10000, 60000, 180000, 600000]
 
 export const IMAGE_ASPECTS = { '1:1': 1, '16:9': 16 / 9, '9:16': 9 / 16, '4:3': 4 / 3, '3:4': 3 / 4, '3:2': 3 / 2, '2:3': 2 / 3, '21:9': 21 / 9 }
 export const IMAGE_DEFAULTS = { aspect: '1:1', count: 1 }
-const NO_KEY = '还没有接入中转站，请先到设置里填写。'
+const NO_KEY = '还没有接入模型服务，请先到设置里填写。'
 
 const now = () => new Date().toISOString()
 const slug = (s) => String(s || 'image').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40) || 'image'
@@ -63,7 +63,7 @@ export function pictureFamilies(hasKey, pictures = {}) {
       maker: f.maker,
       models: [f.id],
       ready,
-      missing: ready ? [] : [hasKey ? `中转站里没有 ${f.label}` : NO_KEY],
+      missing: ready ? [] : [hasKey ? `还没有开通 ${f.label}` : NO_KEY],
       edit: !!f.edit && ready && have?.refs !== 0,
       canEdit: !!f.edit,
       editNote: f.edit && have?.refs !== 0 ? null : `${f.label} 只能画新图，不能改图。`,
@@ -71,7 +71,7 @@ export function pictureFamilies(hasKey, pictures = {}) {
       maxRefs: Math.min(f.maxRefs, have?.refs ?? f.maxRefs),
       note: f.note,
       tips: f.tips,
-      licence: '按你的中转站扣费',
+      licence: '按所用模型扣减积分',
       // points a picture costs, from the relay's own price list; null when it doesn't publish one. refPoints: by how many
       // references go along, for the sizes where that changes it (imagerefs.js picturePoints)
       points,
@@ -210,11 +210,11 @@ export class Images {
     const fam = named || TOOL_MODELS.map((id) => families.find((f) => f.id === id)).find((f) => f?.ready && can(f)) || families.find((f) => f.ready && can(f))
     if (fam?.ready) return fam
     if (!this.studio.falKey?.()) throw Object.assign(new Error(NO_KEY), { code: 'no_key' })
-    throw Object.assign(new Error(named ? `中转站里没有 ${named.label}。请换一个图片模型，或先在中转站上架。` : '中转站里没有能做这一步的图片模型。请先在中转站上架，再到设置里点“保存并刷新模型”。'), { code: 'no_model' })
+    throw Object.assign(new Error(named ? `还没有开通 ${named.label}。请换一个图片模型，或先在模型服务后台上架。` : '还没有开通能做这一步的图片模型。请先在模型服务后台上架，再到设置里点“保存并刷新模型”。'), { code: 'no_model' })
   }
   agreed(spend, what, usd) {
     if (spend?.approved || Number(spend?.approvedUsd) + 1e-9 >= usd) return
-    throw Object.assign(new Error(`${what}会扣中转站的积分，还没有确认。请在页面上点生成，确认后再开始。`), { code: 'spend_not_approved', price: { usd } })
+    throw Object.assign(new Error(`${what}会扣减积分，还没有确认。请在页面上点生成，确认后再开始。`), { code: 'spend_not_approved', price: { usd } })
   }
 
   // Makes a set of pictures. request: { mode: generate|edit|reference, model (a picture model's id; left out: the best
@@ -307,7 +307,7 @@ export class Images {
     const files = cur.files || []
     const first = files[0] && (await probe(FFPROBE, files[0]).catch(() => null))
     const finish = { status: files.length ? 'success' : 'error', finishedAt: now(), width: first?.width || null, height: first?.height || null }
-    if (!files.length) finish.error = worst(errors) || '中转站没有返回图片。'
+    if (!files.length) finish.error = worst(errors) || '模型服务没有返回图片。'
     // a one-step tool keeps its one result, so what went wrong is said as it is; in a set it's how many are missing
     else if (errors.length) finish.note = rec.mode === 'tool' ? errors[0] : `有 ${errors.length} 张没有做成：${worst(errors)}`
     else if (cur.halted && files.length < rec.count) finish.note = `按了停止，剩下的 ${rec.count - files.length} 张没有画，也没有扣积分。`
@@ -350,21 +350,21 @@ export class Images {
     const t0 = Date.now()
     while (!['completed', 'failed'].includes(s.status)) {
       if (!this.one(rec.id)) return null
-      if (Date.now() - t0 > PATIENCE) throw new Error(`中转站超过 ${PATIENCE / 60000} 分钟没有完成。这一单还在它那里，请先到中转站后台查看，再决定要不要重做。`)
+      if (Date.now() - t0 > PATIENCE) throw new Error(`模型服务超过 ${PATIENCE / 60000} 分钟没有完成。这一单还在它那里，请先到模型服务后台查看，再决定要不要重做。`)
       await new Promise((r) => setTimeout(r, 2500))
       // looks that got no answer aren't the end of a paid picture: the site may be starting again
       s = await fal.status(sent).catch((err) => (err.code === 'offline' ? { status: 'in_progress' } : Promise.reject(err)))
     }
-    if (s.status === 'failed') throw new Error(s.error || '中转站没有做出来。')
+    if (s.status === 'failed') throw new Error(s.error || '模型服务没有做出来。')
     const urls = falImagesOf(s.result)
-    if (!urls.length) throw new Error('中转站做完了，但没有返回图片。')
+    if (!urls.length) throw new Error('模型服务做完了，但没有返回图片。')
     fs.mkdirSync(this.dir, { recursive: true })
     const out = []
     for (const u of urls) {
       const tmp = path.join(this.dir, `.${rec.id}_${randomUUID().slice(0, 6)}.part.${(/\.(png|jpe?g|webp)(\?|$)/i.exec(u)?.[1] || 'png').toLowerCase()}`)
       await fetchTo(u, tmp, { waits: FETCH }).catch((err) => {
         for (const f of out) fs.rmSync(f, { force: true })
-        throw new Error(`已经画好了，但图片一直取不回来（${err.message.replace(/。$/, '')}）。积分已经花了，请先到中转站后台查看这一单，图片可能还在那里。`)
+        throw new Error(`已经画好了，但图片一直取不回来（${err.message.replace(/。$/, '')}）。积分已经花了，请先到模型服务后台查看这一单，图片可能还在那里。`)
       })
       out.push(tmp)
     }
@@ -397,12 +397,12 @@ export class Images {
       rec.requests.map(async (q) => {
         if (q.done) return q.error && errors.push(q.error)
         try {
-          if (!q.requestId && late) throw new Error('提交的时候服务停了，隔了一天多才恢复，说不准中转站有没有收单。请先到中转站后台查看，再决定要不要重做。')
+          if (!q.requestId && late) throw new Error('提交的时候服务停了，隔了一天多才恢复，说不准模型服务有没有收单。请先到模型服务后台查看，再决定要不要重做。')
           const made = await (q.requestId ? this.watch(rec, q) : this.hand(rec, q))
           if (!made) return
           await this.keep(rec, made, q.no || null, add)
           errors.push(...made.missed)
-          if (rec.mode === 'tool' && ['inpaint', 'removebg'].includes(rec.tool)) errors.push('制作中途服务重启过，这是中转站返回的原图，没有再做后面的处理。')
+          if (rec.mode === 'tool' && ['inpaint', 'removebg'].includes(rec.tool)) errors.push('制作中途服务重启过，这是模型服务返回的原图，没有再做后面的处理。')
         } catch (err) {
           errors.push(err.message)
         }
@@ -447,7 +447,7 @@ export class Images {
       this.run(cur, (add) => this.takeUp(cur, add))
       return cur
     }
-    const why = worst((rec.requests || []).map((q) => q.error).filter(Boolean)) || (rec.booked && !rec.requests?.length ? '服务重启时这一次还没有交出去，没有扣费，重新生成就好。' : '还没做完程序就关闭了。请先到中转站查看这次有没有扣费，再决定要不要重做。')
+    const why = worst((rec.requests || []).map((q) => q.error).filter(Boolean)) || (rec.booked && !rec.requests?.length ? '服务重启时这一次还没有交出去，没有扣费，重新生成就好。' : '还没做完程序就关闭了。请先到模型服务查看这次有没有扣费，再决定要不要重做。')
     return this.saveRec(rec.id, rec.files?.length ? { status: 'success', finishedAt: now(), note: '还没全部画完服务就重启了，这里是已经画好的。', progress: undefined } : { status: 'error', error: why, finishedAt: now(), progress: undefined })
   }
 
@@ -492,11 +492,11 @@ export class Images {
     const { families } = await this.status()
     const editors = TOOL_MODELS.map((id) => families.find((f) => f.id === id)).filter((f) => f?.ready && f.edit)
     const bigger = editors.filter((f) => UPSCALE_TIERS.some((t) => f.tiers.includes(t)))
-    const none = this.studio.falKey?.() ? '中转站里没有能改图的模型。请先上架 Nano Banana 3、Seedream 5.5 或 GPT Image 2.6，再到设置里点“保存并刷新模型”。' : NO_KEY
+    const none = this.studio.falKey?.() ? '还没有开通能改图的模型。请先上架 Nano Banana 3、Seedream 5.5 或 GPT Image 2.6，再到设置里点“保存并刷新模型”。' : NO_KEY
     return {
       tools: PICTURE_TOOLS.map((t) => {
         const can = t.id === 'upscale' ? bigger : editors
-        return { ...t, ready: can.length > 0, models: can.map((f) => f.id), note: can.length ? null : t.id === 'upscale' && editors.length ? '中转站里能改图的模型都没有 2K 或 4K 档。' : none }
+        return { ...t, ready: can.length > 0, models: can.map((f) => f.id), note: can.length ? null : t.id === 'upscale' && editors.length ? '能改图的模型都没有 2K 或 4K 档。' : none }
       }),
       models: editors,
       inpaintWays: INPAINT_WAYS,
@@ -593,7 +593,7 @@ export class Images {
     if (DONE.includes(rec.status)) return { ...rec, going: 0 }
     const going = (rec.requests || []).filter((q) => !q.done).reduce((n, q) => n + (q.pictures || 1), 0)
     this.saveRec(id, going ? { halted: true } : { status: 'cancelled', finishedAt: now(), progress: undefined })
-    return { ...this.one(id), going, ...(going ? { say: `有 ${going} 张已经交给中转站，停不下来，也会照样扣积分，画好了会自己放进来。没交出去的不再画了。` } : {}) }
+    return { ...this.one(id), going, ...(going ? { say: `有 ${going} 张已经交给模型服务，停不下来，也会照样扣积分，画好了会自己放进来。没交出去的不再画了。` } : {}) }
   }
 
   // Removes the set and its files. files: false leaves the files to the caller (Select, then Delete, sends them to the

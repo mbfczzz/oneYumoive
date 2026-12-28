@@ -109,7 +109,7 @@ export const TOURS = {
   ),
   framerepair: tour('修帧',
     ['step:The video', '放一段视频', '拖进来，或从最近生成的里面选。'],
-    ['step:Who redraws the frames', '谁来重画', '由中转站里的图片模型重画，发送之前先显示价格。'],
+    ['step:Who redraws the frames', '谁来重画', '由图片模型重画，发送之前先显示价格。'],
     [['.shot-card', '.create-dock'], '修复', '找出手和脸不对的帧，圈住要修的地方，只重画这一块。原片不会改动。']
   ),
   reel: tour('卡点短片',
@@ -233,7 +233,7 @@ export const TOURS = {
   ),
   chat: tour('对话',
     ['.chat-tabs', '对话、历史和活动', '“活动”列出助手做过的事，可以撤销。'],
-    [['.chat-setup', '.cmp-button'], '模型', '用你在中转站里选的文本模型。'],
+    [['.chat-setup', '.cmp-button'], '模型', '用你选的文本模型。'],
     ['.chat-composer', '说点什么', '它知道你正在看哪一页。把文件拖进来，它也能看到。']
   ),
   settings: tour('设置',
@@ -241,7 +241,7 @@ export const TOURS = {
     ['.set-find', '查找设置', '输入一个词，只显示相关的设置。'],
     ['#set-you', '称呼', '你的名字和助手的名字，对话里会用到。'],
     ['#set-access', '显示和无障碍', '界面大小、大号文字、高对比度和减弱动效，改了立即生效。'],
-    ['#set-writer', '谁来写提示词', '默认用你在中转站里选的文本模型。']
+    ['#set-writer', '谁来写提示词', '默认用你选的文本模型。']
   ),
   space: tour('存储空间',
     [null, '空间用在哪里', '清理之前会列出每个文件，你确认以后才动。'],

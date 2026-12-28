@@ -55,7 +55,7 @@ export default function ChatModelPicker({ model, busy, notify }) {
           )}
           <div className="cmp-list">
             {!data && <p className="cmp-empty">正在读取模型…</p>}
-            {data && !models.length && <p className="cmp-empty">{data.error || '中转站里还没有文本模型。'}</p>}
+            {data && !models.length && <p className="cmp-empty">{data.error || '还没有开通文本模型。'}</p>}
             {data?.standard && !q && <Row id="" name="和写提示词用同一个" side={nameOf(data.standard)} on={!data.picked} />}
             {shown.map((m) => (
               <Row key={m.id} id={m.id} name={m.name} side={m.vision ? '能看图' : ''} on={data.picked === m.id} />

@@ -79,7 +79,9 @@ const lift = () => { const t = $('#toast'); if (!t?.showPopover) return; t.popov
 new MutationObserver((l) => { if (l.some((x) => x.addedNodes.length) || !$('#toast').childElementCount) lift() }).observe($('#toast'), { childList: true })
 /** 底部提示；undo = [文字, 动作] 时多一个可以点的按钮，停留久一点 */
 /** 同一句话还在的时候又说一遍，只留新的那条 */
-export function toast(m, bad, undo) { const e = h('div', { class: bad ? 'bad' : '', 'data-undo': undo ? '' : null }, m, undo && h('button', { type: 'button', class: 'link', onclick: () => { e.remove(); act(undo[1])() } }, undo[0])), box = $('#toast'); if (!undo) for (const x of [...box.children]) if (!x.matches('[data-undo],.busy') && x.textContent === m) x.remove(); box.append(e); setTimeout(() => e.remove(), bad || undo ? 6000 : 3200) }
+/** 出错时，凡是用户自己改不了的，一律这一句（服务端的规矩见 calm.rs） */
+export const ODD = '系统异常，请联系客服。'
+export function toast(m, bad, undo) { if (bad && typeof m === 'string' && !/\p{Script=Han}/u.test(m)) m = ODD; const e = h('div', { class: bad ? 'bad' : '', 'data-undo': undo ? '' : null }, m, undo && h('button', { type: 'button', class: 'link', onclick: () => { e.remove(); act(undo[1])() } }, undo[0])), box = $('#toast'); if (!undo) for (const x of [...box.children]) if (!x.matches('[data-undo],.busy') && x.textContent === m) x.remove(); box.append(e); setTimeout(() => e.remove(), bad || undo ? 6000 : 3200) }
 /** 要等一会儿的事：一直挂着提示，做完才收起。say(文字) 可以改提示 */
 export async function waiting(t, job) { const w = h('span', {}, t), n = h('span', { class: 'dim', 'aria-hidden': 'true' }), e = h('div', { role: 'status', class: 'busy' }, h('i', { class: 'pulse' }), ' ', w, n), t0 = Date.now(), tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); if (s >= 4) n.textContent = s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒` }, 1000); $('#toast').append(e); try { return await (typeof job === 'function' ? job((x) => (w.textContent = x)) : job) } finally { clearInterval(tick); e.remove() } }
 /** 登录过期：记下现在的位置去登录，登录后回到原处。后退键不会再撞回登录页 */
@@ -92,8 +94,8 @@ export async function api(method, path, body, raw) {
   if (!r.ok) {
     if (r.status === 401 && !/^\/(login|setup)/.test(path)) out()
     // 没有带说法的 502、503、504 是网站前面的网关替它答的：刚才那一步有没有生效，谁也说不准，和断网一样对待
-    if (!v.error && r.status >= 502 && r.status <= 504) throw Object.assign(new Error(method === 'GET' ? '网站暂时没有回应，请稍后再试。' : '网站没有回应，没有收到结果。这一步可能已经送到，稍后先看看有没有生效，再决定要不要重做。'), { net: true, status: r.status })
-    throw Object.assign(new Error(v.error || '请求没有成功。'), { status: r.status }, v)
+    if (!v.error && r.status >= 502 && r.status <= 504) throw Object.assign(new Error(method === 'GET' ? ODD : ODD + '这一步可能已经送到，稍后先看看有没有生效，再决定要不要重做。'), { net: true, status: r.status })
+    throw Object.assign(new Error(v.error || ODD), { status: r.status }, v)
   }
   return v
 }
@@ -577,7 +579,7 @@ export const opt = (t, hint, on, f) => h('button', { class: 'row' + (on ? ' on' 
 export const select = (list, val, f, cls = '', label = '') => h('select', { class: cls, 'aria-label': label, onchange: (e) => f(e.target.value) }, list.map((o) => { const [v, t] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v, selected: v === val }, t) }))
 export const check = (t, on, f) => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: on, onchange: (e) => f(e.target.checked) }), h('span', {}, t))
 /** 每一格的名目配什么图标。括号里的说明不算 */
-const SIGN = { 用户名: 'user', 姓名: 'user', 名字或称呼: 'user', 名称: 'edit', 和其他人的关系: 'chain', 外形特征: 'smile', 造型描述: 'hanger', 特殊情况: 'alert', 武器: 'sword', 大小: 'height', 地点: 'pin', 场次名: 'slate', 画面描述: 'image', 画面里会看到什么: 'image', 空间位置: 'compass', 再补一句: 'edit', '性格怎么演出来？': 'mask', 目标: 'target', 顾虑: 'cloud', 底线和例外: 'shield', 能力与限制: 'bolt', 经历: 'hourglass', 目标平台: 'screen', 口播原稿: 'mic', 初始化码: 'key', 初始密码: 'lock', 新密码: 'lock', 现在的密码: 'lock', 中转站地址: 'link', 密钥: 'key', 本站公网地址: 'globe', 原因: 'edit', '拍的是什么？': 'camera', 大约几秒: 'clock', 适用范围: 'target', 用户看到的名称: 'eye', 写入镜头的动作描述: 'bolt', 另外可用的音色名: 'wave', 别名: 'quote', 不能同时使用的词: 'split', 每一张都要注意的: 'alert', 自己写整段提示词: 'edit', 用一个词说说是什么片子: 'film' }
+const SIGN = { 用户名: 'user', 姓名: 'user', 名字或称呼: 'user', 名称: 'edit', 和其他人的关系: 'chain', 外形特征: 'smile', 造型描述: 'hanger', 特殊情况: 'alert', 武器: 'sword', 大小: 'height', 地点: 'pin', 场次名: 'slate', 画面描述: 'image', 画面里会看到什么: 'image', 空间位置: 'compass', 再补一句: 'edit', '性格怎么演出来？': 'mask', 目标: 'target', 顾虑: 'cloud', 底线和例外: 'shield', 能力与限制: 'bolt', 经历: 'hourglass', 目标平台: 'screen', 口播原稿: 'mic', 初始化码: 'key', 初始密码: 'lock', 新密码: 'lock', 现在的密码: 'lock', 模型服务地址: 'link', 密钥: 'key', 本站公网地址: 'globe', 原因: 'edit', '拍的是什么？': 'camera', 大约几秒: 'clock', 适用范围: 'target', 用户看到的名称: 'eye', 写入镜头的动作描述: 'bolt', 另外可用的音色名: 'wave', 别名: 'quote', 不能同时使用的词: 'split', 每一张都要注意的: 'alert', 自己写整段提示词: 'edit', 用一个词说说是什么片子: 'film' }
 const signOf = (label, ic) => { const n = ic || SIGN[String(Array.isArray(label) ? label[0] : label || '').replace(/（.*$/, '').trim()]; return n && ICON[n] ? icon(n, 15) : null }
 export const field = (label, val, f, o = {}) => { const id = 'f' + Math.random().toString(36).slice(2, 9); const e = h(o.area ? 'textarea' : 'input', { id, 'data-n': Array.isArray(label) ? label[0] : label, ...(o.area ? { rows: o.rows || 3 } : { type: o.type || 'text' }), value: val ?? '', placeholder: o.ph || '', maxlength: o.max, name: o.name, autocomplete: o.auto || (o.type === 'password' ? 'new-password' : null), required: o.req, autofocus: o.focus, oninput: (x) => f(x.target.value) }); const eye = o.type === 'password' && h('button', { class: 'link', type: 'button', 'aria-pressed': 'false', onclick: () => { const on = e.type === 'password'; e.type = on ? 'text' : 'password'; eye.textContent = on ? '隐藏' : '显示'; eye.setAttribute('aria-pressed', String(on)) } }, '显示'); return h('div', { class: 'fld' }, label && h('label', { class: 'f', for: id }, signOf(label, o.ic), label, o.mic && h('span', { class: 'right', style: 'float:right' }, mic(e))), eye ? h('div', { class: 'secret' }, e, eye) : e, !label && o.mic && h('div', { style: 'margin-top:8px' }, mic(e))) }
 /** 空页面：把片子里现成的画面叠成一小摞，再说一句话 */
@@ -619,7 +621,7 @@ export function pickFile(accept) { return new Promise((ok) => { const i = h('inp
 /** 发文件，边发边报进度 */
 const send = (path, file, on) => new Promise((ok, no) => {
   const x = new XMLHttpRequest(); x.open('POST', '/api' + path); x.setRequestHeader('x-yy', '1'); x.upload.onprogress = (e) => e.lengthComputable && on(Math.floor((e.loaded / e.total) * 100))
-  x.onload = () => { let v = {}; try { v = JSON.parse(x.responseText) } catch { /* 不是 JSON 就按失败处理 */ } if (x.status < 300) return ok(v); if (x.status === 401) out(); no(Object.assign(new Error(v.error || (x.status === 413 ? '文件太大，请换一个小一点的。' : '上传没有成功，请再试一次。')), { status: x.status })) }
+  x.onload = () => { let v = {}; try { v = JSON.parse(x.responseText) } catch { /* 不是 JSON 就按失败处理 */ } if (x.status < 300) return ok(v); if (x.status === 401) out(); no(Object.assign(new Error(v.error || (x.status === 413 ? '文件太大，请换一个小一点的。' : ODD)), { status: x.status })) }
   x.onerror = () => no(Object.assign(new Error('网络断开了，文件没有传完。请再传一次。'), { net: true })); x.send(file)
 })
 /** 把文件传进这部影片（p）的素材，边传边报进度。传完人在哪一部，由调它的那边看 */
@@ -651,7 +653,7 @@ export const uuid = () => crypto.randomUUID ? crypto.randomUUID() : [...crypto.g
 /** 能用的生图模型；一个都没有时说明怎么办，返回空 */
 export async function imageModels() {
   let models = []; try { models = await get('/image-models') } catch (e) { toast(e.message, true) }
-  if (models.length) return models; { await modal('还没有可用的生图模型', h('div', {}, h('p', {}, '可以先上传图片，或只用文字分镜。'), G.me.admin ? h('p', { class: 'dim' }, '在 ', h('a', { href: '#/settings' }, '设置'), ' 里接入中转站，打开生图模型。') : h('p', { class: 'dim' }, '请联系管理员接入。'))); return null }
+  if (models.length) return models; { await modal('还没有可用的生图模型', h('div', {}, h('p', {}, '可以先上传图片，或只用文字分镜。'), G.me.admin ? h('p', { class: 'dim' }, '在 ', h('a', { href: '#/settings' }, '设置'), ' 里接入模型服务，打开生图模型。') : h('p', { class: 'dim' }, ODD))); return null }
 }
 /** 报价过期了，或者报价以后情况变了：这一次没有下单。把原因说了，照原来选的重新报价 */
 export const outdated = (e) => { if (!['quote_expired', 'quote_stale'].includes(e.code)) throw e; toast(e.message, true); return { outdated: true } }
@@ -668,7 +670,7 @@ export async function drawImage(target, note = '', keep = false, yes = '采用�
   await flush(); const p = G.p, models = await imageModels(); if (!models || G.p?.id !== p.id) return null
   const s = { model: models[0].id, note, no_refs: false }, lens = G.lensField(models, s.model, (v) => (s.model = v), { title: '用哪个模型画' }), price = () => post('/quotes', { kind: 'image', project_id: p.id, target, model: s.model, prompt: s.note, keep_layout: keep, no_refs: s.no_refs }).catch(lens.lost(() => get('/image-models')))
   let j = null, now = picNow(p.doc, target), q = await modal(now ? '重画这一张' : '画一张图', h('div', { class: now ? 'shotbox' : 'shotbox one' }, now && h('div', { class: 'see' }, h('div', { class: 'media' }, img(now), h('span', { class: 'tag' }, '现在这张'))), h('div', { class: 'put' }, field(now ? '想改成什么样' : '想要的画面', s.note, (v) => (s.note = v), { area: 1, rows: now ? 3 : 2, ph: '例如：先愣住，再笑' }), h('label', { class: 'f' }, '生图模型'), lens, check('只用文字生成，不发送参考图', false, (v) => (s.no_refs = v)), now && h('p', { class: 'dim small', style: 'margin-top:14px' }, '画好以后先给你看，点了采用才会换掉。'))), [['取消', null], ['查看费用', price, 'p']], !!now)
-  while (q && G.p?.id === p.id) { const { id } = q, rid = uuid(); j = await modal('确认画这一张', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), G.tix(q.title || '一张图', q.points, '', G.rest(q.balance, q.points, '画'), ['1 张', p.doc.aspect]), kv('模型', q.model), q.refs.length > 0 && kv('参考图', G.pile(q.refs)), G.me.admin && kv('中转站另收', (q.provider || '').replace(/^中转站\s*/, '')), h('details', { style: 'margin-top:14px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), h('p', { class: 'dim small pre', style: 'margin-top:10px' }, q.prompt))), [['取消', null], ['确认生成', () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch(outdated), 'p']]); if (!j?.outdated) break; q = await requote(price) }
+  while (q && G.p?.id === p.id) { const { id } = q, rid = uuid(); j = await modal('确认画这一张', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), G.tix(q.title || '一张图', q.points, '', G.rest(q.balance, q.points, '画'), ['1 张', p.doc.aspect]), kv('模型', q.model), q.refs.length > 0 && kv('参考图', G.pile(q.refs)), G.me.admin && kv('积分扣减', q.provider || ''), h('details', { style: 'margin-top:14px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), h('p', { class: 'dim small pre', style: 'margin-top:10px' }, q.prompt))), [['取消', null], ['确认生成', () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch(outdated), 'p']]); if (!j?.outdated) break; q = await requote(price) }
   if (!j?.id) return null
   toast('已提交，画好后会显示在这里。'); const g = await drawn(j.id)
   if (g.status !== 'done') { toast(`${G.p?.id === p.id ? '' : `《${p.doc.title}》`}${g.error || '没有画成，点数已退回。'}`, true); return null }
@@ -676,5 +678,5 @@ export async function drawImage(target, note = '', keep = false, yes = '采用�
   if (!wanted()) { toast('刚才要的那张图也画好了，放在“素材”里。'); return null }
   const all = [g.asset, ...(g.takes || [])].filter(Boolean); return all.length > 1 ? modal(`画好了 ${all.length} 张，点一张采用`, (close) => h('div', {}, h('div', { class: 'g2 some' }, all.map((x, i) => h('button', { type: 'button', class: 'pick', 'aria-label': `采用第 ${i + 1} 张`, onclick: () => close(x) }, h('div', { class: 'media' }, img(x))))), h('p', { class: 'dim small', style: 'margin-top:14px' }, '没选的留在本片素材里，以后还能用。')), [['先不用', null]], true, true) : modal('画好了', h('div', { class: 'media' }, img(g.asset)), [['先不用', null], [yes, g.asset, 'p']], false, true)
 }
-/** 说不准扣没扣积分的，要去中转站后台对。成员进不去那里，得请管理员 */
-export const ASK = () => (G.me?.admin ? '请先到中转站后台核对' : '请先让管理员到中转站后台核对')
+/** 说不准扣没扣积分的，要去模型服务后台对。成员进不去那里，得请管理员 */
+export const ASK = () => (G.me?.admin ? '请先到模型服务后台核对' : '请先联系客服核对')

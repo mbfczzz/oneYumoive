@@ -169,7 +169,7 @@ await ok('a mistyped password can be tried again; English meant for the model is
   plan = [{ fail: 'm1: Insufficient quota for tool calls' }]
   await as('usr_a', 'send', { text: '在吗' })
   await done('usr_a')
-  assert.match((await last('usr_a')).at(-1).text, /^助手这次没有答上来/)
+  assert.match((await last('usr_a')).at(-1).text, /^系统异常，请联系客服/)
 })
 await ok('four members who left their cards open don’t keep a fifth waiting; the hour has its limit', async () => {
   for (const w of ['usr_c', 'usr_d', 'usr_e', 'usr_f']) {

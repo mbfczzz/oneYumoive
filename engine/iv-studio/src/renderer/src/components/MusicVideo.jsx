@@ -320,7 +320,7 @@ function SceneModel({ s, i, singer, edit, busy, run, id }) {
             <button key={engine} type="button" role="radio" aria-checked={on} disabled={!ok.ok} title={ok.why || ok.warn || ''} className={`shot-model ${on ? 'on' : ''} paid ${g.engine === engine ? 'suggested' : ''}`} onClick={() => !on && edit({ op: 'set', index: i, video: { engine, payer } })}>
               {g.engine === engine && <span className="shot-model-tag mono">Suggested</span>}
               <span className="shot-model-name">{NAMES[engine]}</span>
-              <span className="shot-model-sub small">{!ok.ok ? (/continue/i.test(ok.why) ? 'Can’t carry a take on' : /set up|provider/i.test(ok.why) ? '中转站里没有' : /or longer/i.test(ok.why) ? 'Needs 4 s or more' : 'Not for this scene') : <FilmCost shots={[{ engine, seconds: s.seconds }]} />}</span>
+              <span className="shot-model-sub small">{!ok.ok ? (/continue/i.test(ok.why) ? 'Can’t carry a take on' : /set up|provider/i.test(ok.why) ? '还没有开通' : /or longer/i.test(ok.why) ? 'Needs 4 s or more' : 'Not for this scene') : <FilmCost shots={[{ engine, seconds: s.seconds }]} />}</span>
             </button>
           )
         })}

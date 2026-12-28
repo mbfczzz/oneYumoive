@@ -1600,10 +1600,10 @@ export class Productions {
     if (pick) {
       const fam = st.families.find((x) => x.id === pick)
       if (!fam) throw new Error(`The film's picture model "${pick}" isn't one IV Studio knows. Pick another in the film's settings.`)
-      if (!fam.ready || !fam.models.length) throw new Error(`中转站里没有 ${fam.label || pick}，而这部片子选了它来画图。请在片子的设置里换一个图片模型，或先在中转站上架。`)
+      if (!fam.ready || !fam.models.length) throw new Error(`还没有开通 ${fam.label || pick}，而这部片子选了它来画图。请在片子的设置里换一个图片模型，或先在模型服务后台上架。`)
     }
     const { editor, drawer } = filmPictureModels(st.families, pick)
-    if (!drawer) throw new Error('中转站里没有能用的图片模型。请先上架 Nano Banana、Seedream 或 GPT Image，再到设置里点“保存并刷新模型”。')
+    if (!drawer) throw new Error('还没有开通能用的图片模型。请先上架 Nano Banana、Seedream 或 GPT Image，再到设置里点“保存并刷新模型”。')
     return { images, editor, drawer }
   }
   // Draws the empty place in the film's frame and waits for it. Returns the picture file.
@@ -2029,12 +2029,12 @@ export class Productions {
     const queued = this.queuedState(sh)
     if (queued) {
       if (queued.status !== 'error') return null
-      return queued.queue === 'unsure' || inDoubt(queued.error) ? { held: '这次请求可能已经送达中转站。请先到中转站后台查看有没有扣费，再从这个镜头里重新拍。' } : { jobId: null }
+      return queued.queue === 'unsure' || inDoubt(queued.error) ? { held: '这次请求可能已经送达模型服务。请先到模型服务后台查看有没有扣费，再从这个镜头里重新拍。' } : { jobId: null }
     }
     if (!sh.projectId) return null
     st = st || this.shotState(sh)
     if (st.status !== 'error' || st.previewsStatus !== 'error') return null
-    return inDoubt(st.error) ? { held: '中转站可能已经收了这一单，积分也可能先扣着。请先让管理员到中转站后台核对，再从这个镜头里重新拍。' } : { jobId: st.previewsJob }
+    return inDoubt(st.error) ? { held: '模型服务可能已经收了这一单，积分也可能先扣着。请先让管理员到模型服务后台核对，再从这个镜头里重新拍。' } : { jobId: st.previewsJob }
   }
   // Every failed shot of the scene (or, with no sceneId, the film) lined up again as the board stands now, waiting for
   // the window's OK like any other. Returns queuePaid's { items, held }.

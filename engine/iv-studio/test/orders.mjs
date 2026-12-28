@@ -82,8 +82,8 @@ const { Studio } = await import('../src/service/studio.js')
 await relayTools({ fresh: true })
 
 const GONE = '999999:5' // a program that was stopped
-const HELD = '中转站：上游返回错误。中转站可能先扣着这一单的积分，要管理员到中转站后台核对后才退。核对之前先别重做，免得再扣一份。'
-const NO = '中转站：上游没有做成。已经退了积分，可以再试一次。'
+const HELD = '模型服务：上游返回错误。模型服务可能先扣着这一单的积分，要管理员到模型服务后台核对后才退。核对之前先别重做，免得再扣一份。'
+const NO = '模型服务：上游没有做成。已经退了积分，可以再试一次。'
 const spend = { approved: true }
 const data = path.join(dir, 'data')
 const studio = new Studio({ dataDir: data, resourcesDir: path.join(import.meta.dirname, '..', 'resources') })

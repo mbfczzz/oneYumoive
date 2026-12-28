@@ -193,7 +193,7 @@ export function seedanceMentions(request, members, { room = null, name = 'Seedan
       write(word)
       const look = String(m.description || '').trim()
       if (look && !request.prompt.includes(look)) looks.push(m.kind === 'character' ? look : `${m.name}${inChinese(look) ? '：' : ': '}${look}`)
-      if (m.picture) notes.push({ level: 'warning', message: `${request.mode === 'frames' ? '首尾帧不收别的图片' : `中转站里的 ${name} 不收参考图`}，@${h} 只按${look ? '文字描述' : '名字'}来拍。` })
+      if (m.picture) notes.push({ level: 'warning', message: `${request.mode === 'frames' ? '首尾帧不收别的图片' : `现在的 ${name} 不收参考图`}，@${h} 只按${look ? '文字描述' : '名字'}来拍。` })
       continue
     }
     if (!media.some((x) => (x.file || x.path) === m.picture)) media.push({ kind: 'picture', file: m.picture })

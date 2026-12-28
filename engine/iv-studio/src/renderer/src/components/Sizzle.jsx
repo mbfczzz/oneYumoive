@@ -118,12 +118,12 @@ function Project({ id, back, notify, go, openEdit }) {
       const tools = await relayApi().tools()
       const film = filmModel(tools)
       if (todo.shots.length && !film) throw new Error(NO_FILM)
-      if (todo.images && !painter) throw new Error('中转站里还没有能用的图片模型。先在设置里勾选一个。')
+      if (todo.images && !painter) throw new Error('还没有开通能用的图片模型。先在设置里勾选一个。')
       const sounds = todo.voices + (todo.music ? 1 : 0)
       const points = [todo.shots.length ? filmPoints(tools, todo.shots, '720p') : 0, todo.images ? (painter.points ? painter.points * todo.images : null) : 0, sounds ? soundPoints(tools, sounds) : 0]
       const lines = [todo.shots.length && `${todo.shots.length} 个实景镜头（${film.model}，共 ${todo.shots.reduce((a, b) => a + b, 0)} 秒）`, todo.images && `${todo.images} 张画面（${painter.label}）`, todo.music && '1 段配乐', todo.voices && `${todo.voices} 句旁白`].filter(Boolean).join('、')
       const sum = points.every((n) => Number.isFinite(n)) ? points.reduce((a, b) => a + b, 0) : null
-      if (!(await ask({ title: `制作 ${left} 件素材？`, message: `${lines}。${pointsWords(sum)}，由中转站扣除。`, confirm: '开始制作' }))) return null
+      if (!(await ask({ title: `制作 ${left} 件素材？`, message: `${lines}。${pointsWords(sum)}，确认后扣减。`, confirm: '开始制作' }))) return null
       const next = await api().make(id, { model: painter?.id, spend: { approved: true, approvedUsd: 1e9 } })
       startRender({ kind: 'poll', id: `sizzle:${id}`, poll: () => sizzleProgress(id), name: s.name, open: { page: 'sizzle', id }, what: 'pieces' })
       return next

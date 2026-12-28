@@ -6,7 +6,7 @@ export const NAV = [['projects', '项目'], ['create', '镜头'], ['edits', '剪
 const SUB = {
   create: [['create', '新建镜头'], ['library', '全部镜头']],
   audio: [['audio', '总览'], ['voices', '音色'], ['lines', '台词'], ['music', '音乐'], ['sounds', '音效']],
-  settings: [['#/settings', '中转站与账号'], ['settings', '工作室'], ['space', '存储空间']],
+  settings: [['#/settings', '模型服务与账号'], ['settings', '工作室'], ['space', '存储空间']],
 }
 const UP = { shot: 'create', library: 'create', project: 'projects', edit: 'edits', character: 'characters', voices: 'audio', lines: 'audio', music: 'audio', sounds: 'audio', space: 'settings' }
 /** 每一页的图标和颜色，和 engine/embed/look.css 里写的是同一套 */

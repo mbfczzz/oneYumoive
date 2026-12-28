@@ -101,7 +101,7 @@ export function GenDialog({ edit, spec, characters, notify, onStart, onClose }) 
   const gapLen = spec.gap ? spec.gap.to - spec.gap.from : 0
   const length = kind === 'fill' ? gapLen : kind === 'retake' ? Math.max(0, to - from) : kind === 'change' && c ? c.out - c.in : seconds
   const e = tools?.edit
-  const problem = !tools ? '正在读取中转站的模型…' : editing ? (!e?.ready ? e?.detail : length > e.max + 0.05 ? `${e.model} 一次最多改 ${e.max} 秒。先用刀片把片段切短。` : kind === 'change' ? changeReady(change, prompt, pictures) : !prompt.trim() ? '先写这一段要怎么改' : null) : !filmModel(tools) ? NO_FILM : !prompt.trim() ? '先写这个镜头里发生什么' : null
+  const problem = !tools ? '正在读取已开通的模型…' : editing ? (!e?.ready ? e?.detail : length > e.max + 0.05 ? `${e.model} 一次最多改 ${e.max} 秒。先用刀片把片段切短。` : kind === 'change' ? changeReady(change, prompt, pictures) : !prompt.trim() ? '先写这一段要怎么改' : null) : !filmModel(tools) ? NO_FILM : !prompt.trim() ? '先写这个镜头里发生什么' : null
   async function go() {
     try {
       const secs = Math.max(length, 4)

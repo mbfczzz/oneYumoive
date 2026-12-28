@@ -33,7 +33,7 @@ pub async fn projects(u: User, State(a): State<S>, Query(q): Q) -> R {
 }
 pub async fn create(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let mut d = match st(&b, "sample") { "" => Doc::blank(), s => samples::make(s).ok_or_else(|| bad("没有这个示例。"))? };
-    if let Some(f) = b["fields"].as_object() { let mut v = serde_json::to_value(&d)?; for (k, x) in f { v[k] = x.clone() } d = Doc::from_value(v).map_err(|e| bad(format!("内容格式不对：{e}")))?; owned(&a, &u, &serde_json::to_value(&d)?)?; }
+    if let Some(f) = b["fields"].as_object() { let mut v = serde_json::to_value(&d)?; for (k, x) in f { v[k] = x.clone() } d = Doc::from_value(v).map_err(|e| { tracing::warn!("内容格式不对：{e}"); bad("内容格式不对。") })?; owned(&a, &u, &serde_json::to_value(&d)?)?; }
     // 选了哪一档：入门级带着一句提示词直接开拍；精品级、大师级走原来的步骤
     let level = st(&b, "level"); if !level.is_empty() { crate::story::graded(&mut d, level, st(&b, "text")).map_err(bad)? }
     let fresh = { let mut x = Doc::blank(); if !level.is_empty() { let _ = crate::story::graded(&mut x, level, ""); } x };
@@ -107,7 +107,7 @@ pub async fn restore(u: User, State(a): State<S>, P((id, v)): P<(String, i64)>) 
 pub async fn derived(u: User, State(a): State<S>, P(id): P<String>) -> R {
     let p = a.project(&u, &id)?; let d = &p.doc; let (list, full) = plan::prompts(d); let h = plan::content(d); let (at, total) = media::layout(d); let doubt = relay::doubts(&a, &p.id);
     Ok(Json(json!({"seq": p.seq, "issues": plan::check(d), "brief": if d.brief.edited { d.brief.text.clone() } else { plan::brief(d) }, "brief_auto": plan::brief(d), "brief_key": plan::brief_key(d), "brief_old": plan::old_brief(d), "prompts": list, "full": full, "full_auto": if d.prompts.edited.is_empty() { None } else { Some(plan::prompts(&Doc { prompts: Prompts::default(), ..d.clone() }).1) }, "hash": h, "prompts_stale": !d.prompts.hash.is_empty() && d.prompts.hash != h, "brief_stale": d.brief.confirmed_version > 0 && d.brief.hash != h,
-        "lines": d.lines.iter().map(|l| json!({"id": l.id, "est": speech::estimate(d, l), "lang_name": plan::lang_name(&d.lang_of(l)), "key": speech::audio_key(d, l), "doubt": doubt.get(&said(&p.id, d, l))})).collect::<Vec<_>>(), "subs": media::subs(d), "sheet": d.sheets.get(&d.video_type).filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| story::sheet(d)), "sheet_auto": story::sheet(d), "sub_issues": media::sub_issues(d), "clips_at": at, "clips_ms": d.timeline.iter().map(|c| if c.asset.is_empty() { 0 } else { crate::jobs::meta(&a, &c.asset)["ms"].as_i64().unwrap_or(0) }).collect::<Vec<_>>(), "cut_ms": total, "question": brief::next_question(d)})))
+        "lines": d.lines.iter().map(|l| json!({"id": l.id, "est": speech::estimate(d, l), "lang_name": plan::lang_name(&d.lang_of(l)), "key": speech::audio_key(d, l), "doubt": doubt.get(&said(&p.id, d, l)).map(|e| crate::calm::say(e, u.admin, true))})).collect::<Vec<_>>(), "subs": media::subs(d), "sheet": d.sheets.get(&d.video_type).filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| story::sheet(d)), "sheet_auto": story::sheet(d), "sub_issues": media::sub_issues(d), "clips_at": at, "clips_ms": d.timeline.iter().map(|c| if c.asset.is_empty() { 0 } else { crate::jobs::meta(&a, &c.asset)["ms"].as_i64().unwrap_or(0) }).collect::<Vec<_>>(), "cut_ms": total, "question": brief::next_question(d)})))
 }
 
 // ---------------------------------------------------------------- 分镜
@@ -127,7 +127,7 @@ async fn plans_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
         let timed = only.is_empty() && ((d.video_type == "action" && !d.events.is_empty()) || (d.video_type == "talk" && shots.len() > 0 && !plan::answer(d, "script").is_empty()));
         let now = plan::current(d); // 改过的话说现在的，不要了的不提
         let r = if timed { refine(&a, &u, &p.id, &now, &shots).await.map(|s| (scenes.clone(), s)) } else { story::direct(&a, &u, &p.id, &now, &only).await };
-        match r { Ok(x) => (scenes, shots) = x, Err(e) => note = format!("文本模型没有给出可用的分镜（{e}），先按你写的内容排出这一版。") }
+        match r { Ok(x) => (scenes, shots) = x, Err(e) => note = format!("这次没有用上文本模型（{}），先按你写的内容排出这一版。", crate::calm::say(&e, u.admin, true).trim_end_matches('。')) }
     }
     if b["preview"] == true { return Ok(Json(json!({"scenes": scenes, "shots": shots, "note": note}))) }
     // 写分镜要等一会儿，也花了积分：这期间内容改过，写好的照样用上，改过的样子另留一版，不丢哪一边。画好的图跟着走
@@ -272,7 +272,7 @@ pub async fn del_asset(u: User, State(a): State<S>, P(id): P<String>, Query(q): 
 pub async fn voices(u: User, State(a): State<S>) -> R { let (m, v) = relay::voices(&a).await; let cost = if u.admin { relay::catalog(&a).await.iter().find(|x| x["id"] == m.as_str()).and_then(relay::tag) } else { None }; Ok(Json(json!({"ready": !m.is_empty(), "cost": cost, "sampled": relay::seed_audio(&m), "voices": v.iter().map(|v| json!({"id": v, "name": v, "hint": relay::described(&m, v)})).collect::<Vec<_>>()}))) }
 /// 这一句、这一版原句的录音
 fn said(film: &str, d: &Doc, l: &Line) -> String { format!("line|{film}/{}|{}", l.id, speech::audio_key(d, l)) }
-/// 用中转站的配音模型读这一句。结果按“原句+语言+语速”绑定，改字后自动作废。again：上次说不准扣没扣积分，人核对过了还是要做
+/// 用模型服务的配音模型读这一句。结果按“原句+语言+语速”绑定，改字后自动作废。again：上次说不准扣没扣积分，人核对过了还是要做
 pub async fn speak(u: User, a: State<S>, l: P<String>, b: Json<Value>) -> R { extra::through(speak_all(u, a, l, b)).await }
 async fn speak_all(u: User, State(a): State<S>, P(lid): P<String>, Json(b): Json<Value>) -> R {
     let id = a.project(&u, pid(&b))?.id; let (m, all) = relay::voices(&a).await; if m.is_empty() { return Err(err(422, "voice", "还没有选用配音模型。", json!({}))) }
@@ -513,7 +513,7 @@ mod tests {
     #[tokio::test] async fn a_numbered_script_needs_no_model() {
         let (a, dir) = app(); let u = boss(&a); let text = "镜头1：林晚推开旧书店的门，5秒。镜头2：老周从柜台后面抬起头，5秒。镜头3：两人隔着书架对视，5秒。"; let one = film(&a, &u, text).await; let two = film(&a, &u, SHOP).await;
         let got = relay(&a, json!([{"id": "t", "modality": "text"}]), |_, _| (500, json!({"error": {"code": 5012, "message": "x"}}))).await; let mut c = a.kv("relay"); c["text"] = json!("t"); a.set_kv("relay", &c).unwrap(); let go = |id: String| { let (a, u) = (a.clone(), u.clone()); async move { plans(u, State(a), Json(json!({"project_id": id, "ai": true}))).await.map_err(|e| format!("{:?}", e.1)).unwrap().0 } };
-        let v = go(one).await; assert!(st(&v, "note").starts_with("照你写的 3 段脚本"), "{}", v["note"]); assert_eq!(v["doc"]["shots"].as_array().unwrap().len(), 3); assert_eq!(got.lock().unwrap().len(), 0); let v = go(two).await; assert!(st(&v, "note").contains("文本模型没有给出可用的分镜")); assert!(got.lock().unwrap().len() > 0); let _ = std::fs::remove_dir_all(dir);
+        let v = go(one).await; assert!(st(&v, "note").starts_with("照你写的 3 段脚本"), "{}", v["note"]); assert_eq!(v["doc"]["shots"].as_array().unwrap().len(), 3); assert_eq!(got.lock().unwrap().len(), 0); let v = go(two).await; assert!(st(&v, "note").contains("没有用上文本模型")); assert!(got.lock().unwrap().len() > 0); let _ = std::fs::remove_dir_all(dir);
     }
     /// 一样的导出还在做，再点一次不会多做一份；没有字幕的片子说清楚
     #[tokio::test] async fn asking_twice_exports_once() {

@@ -79,7 +79,7 @@ export class Queue {
   recover() {
     for (const it of this.list()) {
       if (it.status === 'sending' && it.jobId) this.save({ ...it, status: 'sent' }, { quiet: true })
-      else if (it.status === 'sending' && it.noted === undefined) this.save({ ...it, status: 'unsure', error: '提交的时候服务重启了，可能已经开始生成。请先到中转站查看记录，再决定要不要重试。' }, { quiet: true })
+      else if (it.status === 'sending' && it.noted === undefined) this.save({ ...it, status: 'unsure', error: '提交的时候服务重启了，可能已经开始生成。请先到模型服务查看记录，再决定要不要重试。' }, { quiet: true })
       else if (['sending', 'waiting'].includes(it.status)) this.save({ ...it, status: 'needs_ok', spend: null, note: '服务重启过，请重新确认。' }, { quiet: true })
     }
   }
@@ -122,7 +122,7 @@ export class Queue {
   // Off the list. A run already sent stays until it finishes (Stop it from the render tray).
   remove(id) {
     const it = this.get(id)
-    if (IN_FLIGHT.includes(it.status)) throw new Error('这一条已经交给中转站了，停不下来，也会照样扣积分，做好了会自己放进来。')
+    if (IN_FLIGHT.includes(it.status)) throw new Error('这一条已经交给模型服务了，停不下来，也会照样扣积分，做好了会自己放进来。')
     this.settle?.()
     fs.rmSync(this.file(id), { force: true })
     this.changed()
@@ -192,7 +192,7 @@ export class Queue {
       // refused: its job is off the books again, and the shot that was made for it
       if (!err?.job) it = was
       if (err?.sendState === 'maybe') {
-        this.save({ ...it, status: 'unsure', error: /先到中转站|先别重做/.test(message) ? message : `${message} 可能已经开始生成，请先到中转站查看记录。` })
+        this.save({ ...it, status: 'unsure', error: /先到(中转站|模型服务)|先别重做/.test(message) ? message : `${message} 可能已经开始生成，请先到模型服务查看记录。` })
         return 'unsure'
       }
       if (PRICE_CODES.includes(err?.code)) {

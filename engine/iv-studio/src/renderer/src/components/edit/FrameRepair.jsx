@@ -61,7 +61,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
     const range = deep && !whole ? { start, count } : {}
     if (deep && whole && data.last - data.first > 30) {
       const ok = await ask({ title: '检查整段里的脸和手？',
-        message: `文本模型会逐个看 ${quick.poses} 个画面，按中转站计费。随时可以停下，已经找到的会留着。`,
+        message: `文本模型会逐个看 ${quick.poses} 个画面，按用量扣减积分。随时可以停下，已经找到的会留着。`,
         confirm: '开始检查' })
       if (!ok || !active.current) return
     }
@@ -162,7 +162,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
   const refs = 1 + !!beside + !!reference
   function redraw() {
     task('正在准备…', async () => {
-      if (!painter) throw new Error('中转站里还没有能改图的图片模型。请先在中转站上架，再到设置里点“保存并刷新模型”。')
+      if (!painter) throw new Error('还没有开通能改图的图片模型。请先在模型服务后台上架，再到设置里点“保存并刷新模型”。')
       const yes = await askPictures({ title: '重画这组画面？', model: painter, refs, detail: ['只发送标出的那一小块', beside && `和第 ${beside.frame + 1} 帧的同一处`, reference && '参考图'].filter(Boolean).join('、') })
       if (!yes || !active.current) return
       setBusy('Redrawing the grid…')
@@ -174,7 +174,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
         if (!active.current) return
         rec = await api().images.get(rec.id)
       }
-      if (quit.current) throw new Error('先不等了。这一张已经交给中转站，会照样扣积分，画好以后在“图片”页里能找到。')
+      if (quit.current) throw new Error('先不等了。这一张已经交给模型服务，会照样扣积分，画好以后在“图片”页里能找到。')
       if (rec.status !== 'success' || !rec.files?.[0]) throw new Error(rec.error || 'Redraw stopped.')
       setPicture(rec.files[0])
       setUse(Array(count).fill(true))
@@ -292,7 +292,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
               <input type="checkbox" checked={match} onChange={e => setMatch(e.target.checked)} />
             </label> : <span className="small dim">No clean frame of this shot next to these. A reference picture helps the redraw match.</span>}
             <button className="btn btn-small" onClick={() => reference ? setReference('') : pick(setReference)}>{reference ? 'Remove reference · ' + reference.split(/[\\/]/).pop() : 'Add a reference picture'}</button>
-            <span className="small dim">{pics.length ? '先显示价格，确认以后才重画。' : '中转站里没有能改图的模型。'} {poses < Math.ceil(Math.sqrt(poses)) ** 2 && 'Repeated cells at the end are ignored.'}</span>
+            <span className="small dim">{pics.length ? '先显示价格，确认以后才重画。' : '还没有开通能改图的模型。'} {poses < Math.ceil(Math.sqrt(poses)) ** 2 && 'Repeated cells at the end are ignored.'}</span>
             <button className="link-btn small" onClick={() => pick(setPicture)}>Load a completed grid from disk</button>
           </fieldset>}
       </div>}

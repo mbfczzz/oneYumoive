@@ -13,7 +13,7 @@ import { needsYes } from './failures.js'
 import { changeList, readList } from './listfile.js'
 import { AUDIO_MODEL, audioProblem, begin, deletable, refreshed, upload } from './relayaudio.js'
 
-export const MUSIC_ENGINES = [{ id: 'seed', label: AUDIO_MODEL, short: '中转站', maxSeconds: 300, note: '按描述生成配乐或歌曲，最长 5 分钟。', licence: '以中转站的条款为准。' }]
+export const MUSIC_ENGINES = [{ id: 'seed', label: AUDIO_MODEL, short: '模型服务', maxSeconds: 300, note: '按描述生成配乐或歌曲，最长 5 分钟。', licence: '以模型服务的条款为准。' }]
 export const MUSIC_KEYS = ['C', 'C#', 'Db', 'D', 'D#', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'G#', 'Ab', 'A', 'A#', 'Bb', 'B'].flatMap((k) => [`${k} major`, `${k} minor`])
 export const MUSIC_DEFAULTS = { engine: 'seed', seconds: 60, bpm: 120, key: 'C major', timesignature: '4', language: 'en' }
 // Remix strength: how freely the relay re-plays the song. Seed Audio reads up to six references of 30 s each.

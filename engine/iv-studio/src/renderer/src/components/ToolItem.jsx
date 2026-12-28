@@ -98,7 +98,7 @@ export function usePainters() {
 export function PainterSelect({ list, value, onChange, edit = false }) {
   return (
     <select value={value || ''} onChange={(e) => onChange(e.target.value)} disabled={!list?.length} aria-label="图片模型">
-      {!list?.length && <option value="">{!list ? '正在读取…' : edit ? '中转站里还没有能改图的图片模型' : '中转站里还没有图片模型'}</option>}
+      {!list?.length && <option value="">{!list ? '正在读取…' : edit ? '还没有开通能改图的图片模型' : '还没有开通图片模型'}</option>}
       {(list || []).map((f) => (
         <option key={f.id} value={f.id}>
           {f.label}

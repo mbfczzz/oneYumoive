@@ -152,5 +152,5 @@ export function happyWanQuote(plan, { refSeconds = 0 } = {}) {
   const { previews, seconds, tier } = plan.resolved
   const title = `${HAPPYWAN_LABEL} · ${tier} · ${seconds} s × ${previews} take${previews > 1 ? 's' : ''}`
   const c = happyWanCost(tier, seconds, previews, refSeconds)
-  return { paid: true, provider: 'fal', model: HAPPYWAN_LABEL, min: c.usd, max: c.usd, perTake: c.perTake, about: true, label: '由中转站扣费', nodes: [{ title, min: c.usd, max: c.usd }], unknown: [] }
+  return { paid: true, provider: 'fal', model: HAPPYWAN_LABEL, min: c.usd, max: c.usd, perTake: c.perTake, about: true, label: '扣减积分', nodes: [{ title, min: c.usd, max: c.usd }], unknown: [] }
 }

@@ -1,5 +1,5 @@
 // 入门级：两步出片。第一步定画面（质感、视频风格、人物图、场景图），第二步写提示词、选拍法、定时长和模型，点“生成视频”确认点数就开拍；拍好了在“成片”里看、下载、再来一次
-import { G, h, api, get, post, take, save, flush, render, toast, modal, confirm, btn, badge, banner, hollow, link, check, chips, chip, card, kv, img, src, thumb, sec, nid, uuid, find, catName, pickImage, upload, act, icon, mic, amend, outdated, MAX, syncMax, tierName, requote } from './core.js'
+import { G, h, api, get, post, take, save, flush, render, toast, modal, confirm, btn, badge, banner, hollow, link, check, chips, chip, card, kv, img, src, thumb, sec, nid, uuid, find, catName, pickImage, upload, act, icon, mic, amend, outdated, MAX, ODD, syncMax, tierName, requote } from './core.js'
 import { issues } from './create.js'
 import { began, askNotice, leftOut, mins, noteOf, instead, allShut } from './kit.js'
 import { monitor, backing, tryOn, shelf } from './deck.js'
@@ -17,12 +17,12 @@ const modelOf = (ex, d) => { const l = ex?.models || [], cur = l.find((m) => m.i
 async function shoot(ex) {
   const p = G.p; if (!(D().ask || '').trim()) return toast('先写一句想拍的画面。', true)
   await flush(); ex ||= await get(`/projects/${p.id}/models`); if (G.p?.id !== p.id) return
-  const [, cur, tier] = modelOf(ex, D()); if (!cur) return toast(!ex.relay ? (G.me.admin ? '还没有接入中转站。先到“设置”里接上，才能生成视频。' : '还没有接入中转站，请联系管理员。') : ex.models.length ? '现在的时长和画幅，接着的模型都拍不了。把时长改短一点，或者换个画幅。' : G.me.admin ? '现在没有能拍片的模型。先到“设置 → 用哪些模型”里打开。' : '现在没有能拍片的模型，请联系管理员打开。', true)
+  const [, cur, tier] = modelOf(ex, D()); if (!cur) return toast(!ex.relay ? (G.me.admin ? '还没有接入模型服务。先到“设置”里接上，才能生成视频。' : ODD) : ex.models.length ? '现在的时长和画幅，接着的模型都拍不了。把时长改短一点，或者换个画幅。' : G.me.admin ? '现在没有能拍片的模型。先到“设置 → 用哪些模型”里打开。' : ODD, true)
   const price = async () => { try { return await post('/quotes', { project_id: p.id, model: cur.id, tier, no_refs: !!G.ui.plain }) } catch (e) { if (e.code === 'model_gone') render(); e.message += instead(e); throw e } }
   const note = swapped(ex, D().model, cur); let q = await price(), r = null
   while (q && G.p?.id === p.id) {
     const { id } = q, rid = uuid(), refs = [...new Map(q.segments.flatMap((s) => s.refs || []).map((x) => [x[0], x[1]]))]
-    r = await modal('这张票，确认就开拍', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), note && banner(note, true), tix(p.doc.title ? `《${p.doc.title}》` : '这一条', q.points, '', rest(q.balance, q.points), [`${sec(q.ms)}″`, q.aspect, tierName(q.tier)]), h('div', { class: 'kvs' }, kvi('lens', 'blue', '模型', q.model), refs.length > 0 && kvi('image', 'rose', '参考图', h('span', { class: 'pile' }, refs.map(([a, w]) => h('span', { title: w }, small2(a))))), q.usual_ms > 0 && kvi('hourglass', 'teal', '平常要等', mins(q.usual_ms)), G.me.admin && kvi('coins', 'orange', '中转站另收', (q.provider || '').replace(/^中转站\s*/, ''))), leftOut(q), h('details', { style: 'margin-top:16px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), q.segments.map((s) => h('div', { class: 'pre small', style: 'margin-top:10px' }, s.prompt))), h('p', { class: 'dim small' }, '没有拍成会退回点数。', G.me.admin && '中转站已经扣的积分以它的账单为准。')), [['取消', null], [`确认生成（${q.points} 点）`, () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch((e) => (e.code === 'same' ? e : outdated(e))), 'p']])
+    r = await modal('这张票，确认就开拍', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), note && banner(note, true), tix(p.doc.title ? `《${p.doc.title}》` : '这一条', q.points, '', rest(q.balance, q.points), [`${sec(q.ms)}″`, q.aspect, tierName(q.tier)]), h('div', { class: 'kvs' }, kvi('lens', 'blue', '模型', q.model), refs.length > 0 && kvi('image', 'rose', '参考图', h('span', { class: 'pile' }, refs.map(([a, w]) => h('span', { title: w }, small2(a))))), q.usual_ms > 0 && kvi('hourglass', 'teal', '平常要等', mins(q.usual_ms)), G.me.admin && kvi('coins', 'orange', '积分扣减', q.provider || '')), leftOut(q), h('details', { style: 'margin-top:16px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), q.segments.map((s) => h('div', { class: 'pre small', style: 'margin-top:10px' }, s.prompt))), h('p', { class: 'dim small' }, '没有拍成会退回点数。', G.me.admin && '已经扣减的积分以模型服务的账单为准。')), [['取消', null], [`确认生成（${q.points} 点）`, () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch((e) => (e.code === 'same' ? e : outdated(e))), 'p']])
     if (!r?.outdated) break; q = await requote(price)
   }
   if (!r || r.outdated || G.p?.id !== p.id) return
@@ -169,7 +169,7 @@ S.say = (dv, ex) => {
       hd('画幅', 'crop'), shapes(C().aspects.map((a) => ({ ...a, name: a.name.replace(`${a.id} `, '') })), d.aspect, ownPic(d), (v) => redraw({ aspect: v })),
       hd('模型', 'lens'), l.length > 0 && lensNow(cur, l, { entry: true, shut: ex?.shut, ask: ex?.ask, note: swapped(ex, d.model, cur), pick: (id) => redraw({ model: id }) }),
       cur && cur.tiers.length > 1 && [hd('清晰度', 'screen'), chips(cur.tiers.map((t) => [t, tierName(t)]), tier, (v) => redraw({ resolution: v }))],
-      ex && !ex.relay && h('p', { class: 'dim' }, G.me.admin ? ['要用模型生成视频，先在 ', h('a', { href: '#/settings' }, '设置'), ' 里接入中转站。'] : '还没有接入中转站，请联系管理员。'),
+      ex && !ex.relay && h('p', { class: 'dim' }, G.me.admin ? ['要用模型生成视频，先在 ', h('a', { href: '#/settings' }, '设置'), ' 里接入模型服务。'] : ODD),
       ex?.relay && !cur && banner(l.length ? '这个时长和画幅，现在接着的模型都拍不了。把时长改短一点，或者换个画幅。' : h('span', {}, allShut(ex.shut)), true),
       h('button', { type: 'button', class: 'tryrow', onclick: () => go('look') }, refs.length ? h('span', { class: 'pile' }, refs.slice(0, 4).map(([a, w]) => h('span', { title: w }, small2(a)))) : h('i', { class: 'th2', 'aria-hidden': 'true', style: `--pic:url(${prop('rack')})` }), h('span', {}, h('b', {}, refs.length ? `照着 ${refs.length} 张参考图拍` : '还可以放参考图'), h('small', {}, G.ui.plain ? '这次不发，只用文字' : refs.length ? '点这里换或者去掉' : '人物和场景会照着它拍')), icon('right', 16)),
       takes && keepit('page', '只用文字生成', '不发送参考图', !!G.ui.plain, (v) => { G.ui.plain = v; render() }),
@@ -197,7 +197,7 @@ S.film = (dv, ex) => {
   const mineRef = own.startsWith('lib:style') || own.startsWith('lib:medium') || !(d.scenes[0]?.place.asset || d.actors.length) ? '这是你选的风格' : '这是你放的参考图', used = film ? film === j : d.timeline.some((c) => c.asset === s.asset)
   // 拍过不止一次：一次一格，点哪格看哪次
   const takes = all.length > 1 && shelf(h('div', { class: 'grid takes', role: 'radiogroup', 'aria-label': '看哪一次拍的' }, all.map((x) => h('button', { class: `pick poster${x === j ? ' on' : ''}${done(x) ? '' : x.active ? ' busy' : ' bad'}`, type: 'button', role: 'radio', 'aria-checked': String(x === j), title: x.came ? '从原片带过来的' : `${day(x.created)}　${x.model}`, onclick: () => { G.ui.job = x.id; render() } }, done(x) ? img(x.segments[0].asset, '', '', 320) : h('div', { class: 'ph' }, x.active ? h('i', { class: 'pulse' }) : icon(lost(x) ? 'trash' : 'alert', 18)), x === film && h('span', { class: 'tag' }, '成片'), h('div', { class: 'cap' }, nth(x)), h('small', {}, x.came ? '带过来的' : done(x) ? day(x.created) : lost(x) ? '已删掉' : STATE[x.segments[0].status])))), 'takes')
-  const cancel = async () => { if (!(await confirm('取消这次生成？', '还没开始的会直接取消并退回点数。已经交给中转站的不能取消，会继续做完并照常扣费。', '申请取消', '先不取消'))) return; const r = await post(`/jobs/${j.id}/cancel`); toast(r.kept ? '已经交给中转站了，不能取消，会继续做完。' : '已申请取消。'); render() }
+  const cancel = async () => { if (!(await confirm('取消这次生成？', '还没开始的会直接取消并退回点数。已经交给模型服务的不能取消，会继续做完并照常扣费。', '申请取消', '先不取消'))) return; const r = await post(`/jobs/${j.id}/cancel`); toast(r.kept ? '已经交给模型服务了，不能取消，会继续做完。' : '已申请取消。'); render() }
   const use = async () => { const p = G.p; await flush(); const v = await cutTo(p, j); if (G.p?.id !== p.id) return; take(v); toast('好，成片换成这一次拍的。'); render() }
   const why = gone ? '这一次拍的视频已经删掉了。' : s.error || (s.status === 'cancelled' ? '这一次取消了。' : '没有拿到视频。')
   // 照这一次拍的时候的画幅放：后来在提示词那一页换过画幅的，以前拍的不能跟着被裁掉。带过来的那一段不知道画幅，等视频读出来再定

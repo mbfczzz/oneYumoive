@@ -90,14 +90,14 @@ await test('a model that takes no references is offered none', () => {
   assert.equal(maxRefsFor({ id: 'x' }, 'edit'), 6)
 })
 await test('what may have been charged is never “top up and try again”', () => {
-  const held = '没有做成：中转站的上游渠道余额不足，请管理员到中转站后台处理，和本站的点数无关。中转站可能先扣着这一单的积分，要管理员到中转站后台核对后才退。核对之前先别重做，免得再扣一份。'
-  for (const t of [held, '提交结果不明，中转站可能已经收单。请先到中转站后台查看，再决定要不要重做。', '中转站超过 45 分钟没有完成。这一单还在它那里。', '第 1 条没有做成：提交的时候服务重启了，可能已经开始生成。请先到中转站查看记录，再决定要不要重试。']) {
+  const held = '没有做成：模型服务的上游渠道余额不足，请管理员到模型服务后台处理，和本站的点数无关。模型服务可能先扣着这一单的积分，要管理员到模型服务后台核对后才退。核对之前先别重做，免得再扣一份。'
+  for (const t of [held, '提交结果不明，模型服务可能已经收单。请先到模型服务后台查看，再决定要不要重做。', '模型服务超过 45 分钟没有完成。这一单还在它那里。', '第 1 条没有做成：提交的时候服务重启了，可能已经开始生成。请先到模型服务查看记录，再决定要不要重试。']) {
     assert.ok(inDoubt(t), t)
     assert.equal(explainFailure(t).id, 'in-doubt')
     assert.deepEqual(explainFailure(t).fixes, [])
   }
-  for (const t of ['中转站余额不足，请充值。', '中转站：内容未通过安全审核。', '', null]) assert.ok(!inDoubt(t), String(t))
-  assert.equal(explainFailure('中转站余额不足').id, 'credits')
+  for (const t of ['模型服务余额不足，请充值。', '模型服务：内容未通过安全审核。', '', null]) assert.ok(!inDoubt(t), String(t))
+  assert.equal(explainFailure('模型服务余额不足').id, 'credits')
 })
 await test('“still being made” after “ready” is asked again; a refusal is the end', async () => {
   process.env.IV_STUDIO_FAL_QUEUE = 'http://q/queue'
@@ -143,7 +143,7 @@ await test('a clip made smaller to go up is smaller, and one to be enlarged keep
   small.done()
 })
 // what the relay's client says when nobody knows whether a run was charged, and a plain refusal
-const DOUBT = '提交结果不明：中转站可能已经收下了这一单'
+const DOUBT = '提交结果不明：模型服务可能已经收下了这一单'
 const NO = '内容没有通过安全检查'
 await test('making the rest of a promo leaves out a piece that may have been charged, until it is taken off', async () => {
   const asked = []

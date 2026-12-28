@@ -1,6 +1,6 @@
-//! 中转站：视频、生图、配音、文本都走这一个地址和密钥，本机不跑模型。
-//! 接口按用户自己的中转站（apirouter）对接：`/v1/models` 自带每个模型的模式、时长、清晰度和参考图上限；
-//! 提交后拿任务号，统一到 `/v1/tasks/{id}` 查。中转站和上游要能下载参考图，所以参考图走本站公网地址下的临时链接。
+//! 模型服务：视频、生图、配音、文本都走这一个地址和密钥，本机不跑模型。
+//! 接口按用户自己的模型服务（apirouter）对接：`/v1/models` 自带每个模型的模式、时长、清晰度和参考图上限；
+//! 提交后拿任务号，统一到 `/v1/tasks/{id}` 查。模型服务和上游要能下载参考图，所以参考图走本站公网地址下的临时链接。
 use crate::app::*;
 use crate::media;
 use axum::extract::{Json, Path as P, Request, State};
@@ -16,25 +16,25 @@ fn list(v: &Value) -> Vec<String> { v.as_array().into_iter().flatten().filter_ma
 pub fn conf(a: &App) -> Value { a.kv("relay") }
 pub fn on(a: &App) -> bool { !s(&conf(a), "url").is_empty() }
 pub fn key(a: &App, c: &Value) -> String { c["key"].as_str().and_then(|k| a.unseal(k)).unwrap_or_default() }
-/// 设置页预填的地址：用户自己的中转站（封装层）
+/// 设置页预填的地址：用户自己的模型服务（封装层）
 const HOME: &str = "https://managed.tcmzhan.com/managed";
-const NOT_YET: &str = "还没有接入中转站。请管理员在“设置”里填写地址和密钥。";
-/// 结果不明时绝不重发：中转站可能已经收单并扣费
-pub const UNSURE: &str = "提交结果不明，中转站可能已经收单。请管理员先到中转站后台查看，再决定要不要重做。";
-/// 中转站说了原因，却没给任务号：按它的记账规则，这一单的积分会先扣着，等管理员在它的后台核对。这时候重做，又会扣着一份
-const HELD: &str = "中转站可能先扣着这一单的积分，要管理员到中转站后台核对后才退。核对之前先别重做，免得再扣一份。";
+const NOT_YET: &str = "还没有接入模型服务。请管理员在“设置”里填写地址和密钥。";
+/// 结果不明时绝不重发：模型服务可能已经收单并扣费
+pub const UNSURE: &str = "提交结果不明，模型服务可能已经收单。请管理员先到模型服务后台查看，再决定要不要重做。";
+/// 模型服务说了原因，却没给任务号：按它的记账规则，这一单的积分会先扣着，等管理员在它的后台核对。这时候重做，又会扣着一份
+const HELD: &str = "模型服务可能先扣着这一单的积分，要管理员到模型服务后台核对后才退。核对之前先别重做，免得再扣一份。";
 /// 收了单，却等不到结果，或者做好了取不回来
-const SPENT: &str = "积分可能已经扣了，请管理员先到中转站后台查看这一单，再决定要不要重做。";
+const SPENT: &str = "积分可能已经扣了，请管理员先到模型服务后台查看这一单，再决定要不要重做。";
 /// 这句话说的是不是“可能已经扣了钱”。这种不能自己再交一次，成批做的时候也要跳过。认的是说法里不变的那一截：以前版本存下来的也要认得
 pub fn in_doubt(e: &str) -> bool { ["提交结果不明，", "核对之前先别重做", "积分可能已经扣了"].iter().any(|x| e.contains(x)) }
-/// 不再等的一单，给人看的话。task 是中转站的任务号
+/// 不再等的一单，给人看的话。task 是模型服务的任务号
 pub fn lost(what: &str, task: &str) -> String { format!("{what}{SPENT}（任务号 {task}）") }
-const FULL: &str = "中转站同时在做的任务太多，等前面的做完再试。";
-const FAST: &str = "中转站说请求太频繁，稍等一会儿再试。";
-const DOWN: &str = "连不上中转站，请求没有发出去。";
+const FULL: &str = "同时在做的任务太多，等前面的做完再试。";
+const FAST: &str = "请求太频繁，稍等一会儿再试。";
+const DOWN: &str = "连不上模型服务，请求没有发出去。";
 /// 连都没连上：这一单肯定没有发出去，过一会儿再交就行
 pub fn down(e: &str) -> bool { e.starts_with(DOWN) }
-/// 中转站说现在忙：这一单它没有收，也没有扣，过一会儿再交就行
+/// 模型服务说现在忙：这一单它没有收，也没有扣，过一会儿再交就行
 pub fn busy(e: &str) -> bool { e.starts_with(FULL) || hasty(e) }
 /// 忙的两种里，嫌请求太频繁的那一种：先停一会儿，别的也别交
 pub fn hasty(e: &str) -> bool { e.starts_with(FAST) }
@@ -48,9 +48,9 @@ async fn call(a: &App, c: &Value, path: &str, body: Option<&Value>, idem: &str, 
     let url = s(c, "url"); if url.is_empty() { return Err(Fail { msg: NOT_YET.into(), unsure: false }) }
     let mut q = match body { Some(b) => a.http.post(format!("{url}{path}")).json(b), None => a.http.get(format!("{url}{path}")) }.bearer_auth(key(a, c)).timeout(Duration::from_secs(secs));
     if !idem.is_empty() { q = q.header("Idempotency-Key", idem) }
-    let r = q.send().await.map_err(|e| Fail { msg: if e.is_connect() { DOWN.into() } else { "中转站没有回应。".into() }, unsure: !e.is_connect() })?;
-    let code = r.status().as_u16(); let t = r.text().await.map_err(|_| Fail { msg: "中转站的回应中断了。".into(), unsure: true })?;
-    match serde_json::from_str(&t) { Ok(v) => Ok((code, v)), Err(_) => Err(Fail { msg: format!("中转站返回了无法识别的内容（{code}）。"), unsure: loose(code) }) }
+    let r = q.send().await.map_err(|e| Fail { msg: if e.is_connect() { DOWN.into() } else { "模型服务没有回应。".into() }, unsure: !e.is_connect() })?;
+    let code = r.status().as_u16(); let t = r.text().await.map_err(|_| Fail { msg: "模型服务的回应中断了。".into(), unsure: true })?;
+    match serde_json::from_str(&t) { Ok(v) => Ok((code, v)), Err(_) => Err(Fail { msg: format!("模型服务返回了无法识别的内容（{code}）。"), unsure: loose(code) }) }
 }
 /// 封装层给每种错误编了固定的号，比 HTTP 状态码说得准。认不出就是 0
 fn kind(v: &Value) -> i64 {
@@ -61,48 +61,52 @@ fn kind(v: &Value) -> i64 {
 fn loose(code: u16) -> bool { !(400..500).contains(&code) || code == 408 || code == 409 }
 /// 说不准收没收单：这时候再交一次，可能付两份钱
 fn unclear(code: u16, v: &Value) -> bool { loose(code) || [4009, 5007, 5011].contains(&kind(v)) }
-/// 报价和收单之间，中转站后台改了价格或模型：它整单作废，没有收，也没有扣
+/// 报价和收单之间，模型服务后台改了价格或模型：它整单作废，没有收，也没有扣
 fn changed(v: &Value) -> bool { kind(v) == 4009 && words(v).contains("已变化，请重试") }
-const CHANGED: &str = "中转站后台刚改过这个模型的价格或设置，这一单没有收，也没有扣积分。请重新核对费用再试。";
-/// 中转站明说没做成。这种它已经把积分退了
+const CHANGED: &str = "模型服务后台刚改过这个模型的价格或设置，这一单没有收，也没有扣积分。请重新核对费用再试。";
+/// 模型服务明说没做成。这种它已经把积分退了
 fn over(v: &Value) -> bool { ["failed", "cancelled", "canceled"].contains(&s(v, "status")) }
-/// 中转站的原话。给人看的那句往往很笼统（“参数不符合要求”），到底哪里不对写在另一个字段里，一并带上
+/// 模型服务的原话。给人看的那句往往很笼统（“参数不符合要求”），到底哪里不对写在另一个字段里，一并带上
 fn words(v: &Value) -> String {
     let m = message(v); if [5002, 5009, 5013].contains(&kind(v)) { return m }
     let raw: String = [&v["error"]["message"], &v["error_message"]].into_iter().filter_map(|x| x.as_str()).map(str::trim).find(|x| !x.is_empty()).unwrap_or("").chars().take(200).collect();
     if raw.is_empty() || m.contains(&raw) { m } else { format!("{m}（{raw}）") }
 }
-/// 中转站回了错：先用一句人话说清是哪一类、该怎么办，原话放在后面的括号里（给管理员排查用）
+/// 照它的编号分：审核、版权、参考素材的毛病是用户能改的（PASS），参数不合再细看是哪一样（FIT），其余是系统的事。给用户看什么，calm 认这几个开头
+pub const PASS: &str = "没有通过：";
+pub const FIT: &str = "参数不合：";
+fn whose(k: i64) -> &'static str { match k { 5002 | 5009 | 5101..=5104 => PASS, 5003 => FIT, _ => "模型服务：" } }
+/// 模型服务回了错：先用一句人话说清是哪一类、该怎么办，原话放在后面的括号里（给管理员排查用）
 fn why(code: u16, v: &Value) -> String {
     let raw = v["error"]["message"].as_str().map(str::trim).filter(|x| !x.is_empty()).map_or_else(|| message(v), |x| x.chars().take(300).collect()); let tail = if raw.is_empty() { String::new() } else { format!("（{raw}）") };
     match (kind(v), code) {
-        (4001, _) | (0, 401) => format!("中转站不认这个密钥，请管理员检查。{tail}"),
-        (5004, _) | (0, 402) => format!("中转站余额不足，充值后再试。{tail}"),
-        (4003, _) | (0, 403) => format!("中转站拒绝了这次请求，请管理员看看这个密钥有没有权限用这个模型。{tail}"),
-        (4004, _) | (0, 404) => format!("中转站上没有这个模型或接口，请管理员在设置里重新选一下模型。{tail}"),
+        (4001, _) | (0, 401) => format!("模型服务不认这个密钥，请管理员检查。{tail}"),
+        (5004, _) | (0, 402) => format!("模型服务余额不足，充值后再试。{tail}"),
+        (4003, _) | (0, 403) => format!("模型服务拒绝了这次请求，请管理员看看这个密钥有没有权限用这个模型。{tail}"),
+        (4004, _) | (0, 404) => format!("没有找到这个模型或接口，请管理员在设置里重新选一下模型。{tail}"),
         (4013, _) | (0, 413) => format!("这次要发的内容太大，请减少参考素材或缩短提示词。{tail}"),
         (5005, _) => format!("{FULL}{tail}"),
-        (5006, _) => format!("中转站里这个模型暂时用不了，过一会儿再试，或换一个模型。{tail}"),
-        (5201, _) => format!("中转站的上游渠道余额不足，请管理员到中转站后台处理；和本站的点数无关。{tail}"),
+        (5006, _) => format!("这个模型暂时用不了，过一会儿再试，或换一个模型。{tail}"),
+        (5201, _) => format!("模型服务的上游渠道余额不足，请管理员到模型服务后台处理；和本站的点数无关。{tail}"),
         (5008, _) | (0, 429) => format!("{FAST}{tail}"),
-        (0, 408) => format!("中转站等上游模型等超时了，稍后再试。{tail}"),
-        (0, 500..=599) => format!("中转站那边出了问题（{code}），稍后再试；一直这样的话请管理员看看中转站。{tail}"),
-        _ => match words(v) { m if m.is_empty() => format!("中转站返回 {code}。"), m => format!("中转站：{m}") },
+        (0, 408) => format!("模型服务等上游模型等超时了，稍后再试。{tail}"),
+        (0, 500..=599) => format!("模型服务那边出了问题（{code}），稍后再试；一直这样的话请管理员看看模型服务。{tail}"),
+        _ => match words(v) { m if m.is_empty() => format!("模型服务返回 {code}。"), m => format!("{}{m}", whose(kind(v))) },
     }
 }
-/// 结果不明时给人看的话：中转站说了原因的把原因说清楚；带上它那边的记录号，好去后台对
+/// 结果不明时给人看的话：模型服务说了原因的把原因说清楚；带上它那边的记录号，好去后台对
 fn unsure(code: u16, v: &Value) -> String {
     let m = v["error"]["message"].as_str().map_or_else(|| message(v), |x| x.trim().chars().take(300).collect()); let id: String = m.find("mg_").map(|i| m[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || "_-".contains(*c)).collect()).unwrap_or_default();
-    let what = match (kind(v), code) { (5001, _) => "上游没有做成", (5006, _) => "中转站里这个模型暂时用不了", (5201, _) => "中转站的上游渠道余额不足，请管理员到中转站后台处理，和本站的点数无关", (0, 500..=599) if !m.is_empty() && code != 504 => "中转站那边出了问题", _ => "" };
-    if !what.is_empty() { format!("没有做成：{what}。{HELD}{}", if m.is_empty() { String::new() } else { format!("（{m}）") }) } else if id.len() < 5 { UNSURE.into() } else { format!("{UNSURE}（中转站记录 {id}）") }
+    let what = match (kind(v), code) { (5001, _) => "上游没有做成", (5006, _) => "这个模型暂时用不了", (5201, _) => "模型服务的上游渠道余额不足，请管理员到模型服务后台处理，和本站的点数无关", (0, 500..=599) if !m.is_empty() && code != 504 => "模型服务那边出了问题", _ => "" };
+    if !what.is_empty() { format!("没有做成：{what}。{HELD}{}", if m.is_empty() { String::new() } else { format!("（{m}）") }) } else if id.len() < 5 { UNSURE.into() } else { format!("{UNSURE}（模型服务记录 {id}）") }
 }
-/// 中转站明说没做成的，给人看的话。超时、断线这几种它自带的说法是“请先查询原任务、别重复提交”，可这时候任务已经结束、积分也退了，照搬会让人白等
+/// 模型服务明说没做成的，给人看的话。超时、断线这几种它自带的说法是“请先查询原任务、别重复提交”，可这时候任务已经结束、积分也退了，照搬会让人白等
 fn failed(v: &Value) -> String {
-    let what = match kind(v) { 5007 => "上游做得太久，超时了", 5010 => "做出来了，但中转站没有存下来", 5011 => "上游一直没有给出结果", 5012 => "中转站内部出了问题", 5202 => "中转站和上游之间的网络断了", _ => return match words(v) { m if m.is_empty() => "中转站没有做成，也没有说明原因。".into(), m => format!("中转站：{m}") } };
-    let raw: String = v["error"]["message"].as_str().or(v["error_message"].as_str()).unwrap_or("").trim().chars().take(200).collect(); format!("没有做成：{what}。这一单中转站已经退了积分，可以再试一次。{}", if raw.is_empty() { String::new() } else { format!("（{raw}）") })
+    let what = match kind(v) { 5007 => "上游做得太久，超时了", 5010 => "做出来了，但模型服务没有存下来", 5011 => "上游一直没有给出结果", 5012 => "模型服务内部出了问题", 5202 => "模型服务和上游之间的网络断了", _ => return match words(v) { m if m.is_empty() => "模型服务没有做成，也没有说明原因。".into(), m => format!("{}{m}", whose(kind(v))) } };
+    let raw: String = v["error"]["message"].as_str().or(v["error_message"].as_str()).unwrap_or("").trim().chars().take(200).collect(); format!("没有做成：{what}。这一单模型服务已经退了积分，可以再试一次。{}", if raw.is_empty() { String::new() } else { format!("（{raw}）") })
 }
-/// 提示词里提到参考素材的地方，换成中转站通用的写法 {{Image 1}}，它再按各家上游的要求改写；别的写法有的上游不认，等于没说是哪张图。
-/// 本站写 @图1，工作室写 @image1、@Image1、@image_1、Image 1，都认。编号超出素材份数的不动（中转站会拒收）
+/// 提示词里提到参考素材的地方，换成模型服务通用的写法 {{Image 1}}，它再按各家上游的要求改写；别的写法有的上游不认，等于没说是哪张图。
+/// 本站写 @图1，工作室写 @image1、@Image1、@image_1、Image 1，都认。编号超出素材份数的不动（模型服务会拒收）
 fn tokens(p: &str, n: [usize; 3]) -> String {
     const NAMES: [(&str, usize); 6] = [("图片", 0), ("图", 0), ("视频", 1), ("音频", 2), ("声音", 2), ("img", 0)]; const EN: [(&str, usize); 3] = [("image", 0), ("video", 1), ("audio", 2)]; const TAG: [&str; 3] = ["Image", "Video", "Audio"];
     let mut o = String::with_capacity(p.len() + 64); let mut i = 0;
@@ -122,7 +126,7 @@ fn wire(path: &str, b: &Value) -> Value {
     let n = ["image_urls", "video_urls", "audio_urls"].map(|k| b[k].as_array().map_or(0, Vec::len)); if let Some(p) = b["prompt"].as_str() { b["prompt"] = json!(tokens(p, n)) } b
 }
 fn task_of(v: &Value) -> &str { match s(v, "id") { "" => s(v, "task_id"), id => id } }
-/// 中转站说没有线路接得了这样的要求。它不说是哪一样：可能是本站为了省积分写上的画质（见 drawn），也可能是参考图太多，或者这个清晰度、画幅做不了。这种它已经退了积分
+/// 模型服务说没有线路接得了这样的要求。它不说是哪一样：可能是本站为了省积分写上的画质（见 drawn），也可能是参考图太多，或者这个清晰度、画幅做不了。这种它已经退了积分
 fn no_line(path: &str, v: &Value) -> bool { path.starts_with("/v1/images/") && kind(v) == 5003 && words(v).contains("no provider route supports the requested parameters") }
 /// 同一类要求：几张参考图、什么清晰度
 fn sort(refs: usize, tier: &str) -> String { format!("{refs}|{tier}") }
@@ -133,10 +137,10 @@ fn plainly(a: &App, b: &Value) -> String {
     let (k, n, tier) = sort_of(b); let refs = if n > 0 { format!("{n} 张参考图") } else { String::new() };
     if b["quality"].is_string() {
         remember(a, |l| if !l.contains(&k) { l.push(k) });
-        return format!("中转站上没有线路接得了这一次的要求，没有画成，也没有扣积分。多半是线路不收“画质”这一项{}。已经改成不写画质，价格会跟着变，请重新核对费用再画。", if n > 0 { format!("，也可能是{refs}太多，可以先减几张") } else { String::new() });
+        return format!("没有线路接得了这一次的要求，没有画成，也没有扣积分。多半是线路不收“画质”这一项{}。已经改成不写画质，价格会跟着变，请重新核对费用再画。", if n > 0 { format!("，也可能是{refs}太多，可以先减几张") } else { String::new() });
     }
     remember(a, |l| l.retain(|x| *x != k)); let what: Vec<String> = [refs, tier.to_uppercase(), s(b, "aspect_ratio").into()].into_iter().filter(|x| !x.is_empty()).collect();
-    format!("中转站上没有线路接得了这一次的要求{}，没有画成，也没有扣积分。请{}换一个清晰度或模型再试。", if what.is_empty() { String::new() } else { format!("（{}）", what.join("、")) }, if n > 0 { "减少参考图，或" } else { "" })
+    format!("没有线路接得了这一次的要求{}，没有画成，也没有扣积分。请{}换一个清晰度或模型再试。", if what.is_empty() { String::new() } else { format!("（{}）", what.join("、")) }, if n > 0 { "减少参考图，或" } else { "" })
 }
 /// 不写画质就收下了。没有参考图也是这样，说明就是线路不收画质，这个模型以后都不写；带着参考图的说不准，只算这一类
 fn taken(a: &App, path: &str, b: &Value) { if !path.starts_with("/v1/images/") || b["quality"].is_string() { return } let (k, n, _) = sort_of(b); let id = s(b, "model").to_string(); let l = list(&a.kv("relay_plain")); if n == 0 && l.contains(&k) && !l.contains(&id) { remember(a, |l| l.push(id)) } }
@@ -147,11 +151,11 @@ fn unquality(a: &App, mut l: Vec<Value>) -> Vec<Value> {
 /// 带几张参考图的提示词，发出去的时候是什么样
 pub fn worded(p: &str, pics: usize) -> String { tokens(p, [pics, 0, 0]) }
 /// 花钱的请求，发之前先存底：编号、发去哪里、原样的内容，有了下文再填上。服务中途重启，靠它把原来那一单问回来。
-/// n：中转站说太忙，挡回来过几次。want：做好了给谁、放到哪里（声音用，见 extra.rs）
+/// n：模型服务说太忙，挡回来过几次。want：做好了给谁、放到哪里（声音用，见 extra.rs）
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS sent(key TEXT PRIMARY KEY, at INT NOT NULL, home TEXT NOT NULL, task TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', n INT NOT NULL DEFAULT 0, want TEXT NOT NULL DEFAULT '', path TEXT NOT NULL, body TEXT NOT NULL); CREATE INDEX IF NOT EXISTS sent_task ON sent(task); CREATE INDEX IF NOT EXISTS sent_want ON sent(want) WHERE want<>'';";
-/// 一单最多等这么久（秒）。中转站自己最多 19 分钟就会给出准话
+/// 一单最多等这么久（秒）。模型服务自己最多 19 分钟就会给出准话
 const PATIENCE: u64 = 20 * 60;
-/// 封装层按编号（Idempotency-Key）认单：同一个编号、同样的内容再发一次，它只把原来那一单的结果还回来，不再做，也不再扣。底层中转站没有这个规矩
+/// 封装层按编号（Idempotency-Key）认单：同一个编号、同样的内容再发一次，它只把原来那一单的结果还回来，不再做，也不再扣。底层模型服务没有这个规矩
 fn numbered(a: &App) -> bool { a.kv("relay_models")["list"].as_array().is_some_and(|l| l.iter().any(|m| m["managed_pricing"].is_object())) }
 /// 还没有下文：断线了，网关等不及先回了错，或者原来那一次还在做
 fn pending(r: &Result<(u16, Value), Fail>) -> bool {
@@ -167,7 +171,7 @@ async fn ask(a: &App, c: &Value, path: &str, body: &Value, idem: &str, secs: u64
     loop {
         let t = now(); let left = ((end - t) / 1000).max(1) as u64; let mut r = call(a, c, path, Some(body), idem, if again { left.min(240) } else { left }).await;
         // 前面已经发出去过一次：这次连不上、被挡在门外，都不能说明那一单没收
-        if sent && !r.as_ref().is_ok_and(|(c, v)| settles(*c, v)) { r = Err(Fail { msg: "中转站没有回应。".into(), unsure: true }) }
+        if sent && !r.as_ref().is_ok_and(|(c, v)| settles(*c, v)) { r = Err(Fail { msg: "模型服务没有回应。".into(), unsure: true }) }
         if note { crate::admin::wire(a, crate::admin::Wire { key: idem, task: r.as_ref().map_or("", |(_, v)| task_of(v)), path, body: Some(body), at: t, r: r.as_ref().map(|(c, v)| (*c, v)).map_err(|f| f.msg.as_str()), urls: &[] }) }
         if !again || !pending(&r) || now() + gap * 1000 >= end { return r }
         sent = true; tokio::time::sleep(Duration::from_secs(gap as u64)).await; gap = (gap * 2).min(15);
@@ -175,9 +179,9 @@ async fn ask(a: &App, c: &Value, path: &str, body: &Value, idem: &str, secs: u64
 }
 /// 存好底、等着交出去的一单。sent：上次停机前可能已经交出去了
 pub struct Order { key: String, idem: String, path: String, body: Value, conf: Value, sent: bool }
-/// 交出去用的编号。被“太忙”挡回来的那一次，中转站已经记了账又退了：再拿原来的编号去，只会得到原来那句“太忙”，所以要换一个
+/// 交出去用的编号。被“太忙”挡回来的那一次，模型服务已经记了账又退了：再拿原来的编号去，只会得到原来那句“太忙”，所以要换一个
 fn idem(key: &str, n: i64) -> String { if n == 0 { key.into() } else { format!("{key}-r{n}") } }
-/// 交给哪个中转站、用的哪个密钥。密钥存着的样子每次保存都不同，要按解开的算，不然同一个密钥重填一遍就认不出来了
+/// 交给哪个模型服务、用的哪个密钥。密钥存着的样子每次保存都不同，要按解开的算，不然同一个密钥重填一遍就认不出来了
 fn home(a: &App, c: &Value) -> String { hash(&format!("{}|{}", s(c, "url"), key(a, c))) }
 pub fn book(a: &App, path: &str, body: &Value, key: &str) -> Result<Order, String> { book_for(a, path, body, key, "") }
 /// want：做好了给谁、放到哪里
@@ -198,7 +202,7 @@ pub fn book_all(a: &App, path: &str, body: &Value, keys: &[String], want: &str) 
 pub async fn place(a: &App, o: Order) -> Result<String, String> {
     let r = match ask(a, &o.conf, &o.path, &o.body, &o.idem, PATIENCE, true, o.sent).await {
         Ok((_, v)) if over(&v) => Err(failed(&v)),
-        // 给了任务号就算收单了，哪怕同时报了错：中转站自己也会照这个号查下去
+        // 给了任务号就算收单了，哪怕同时报了错：模型服务自己也会照这个号查下去
         Ok((_, v)) if !task_of(&v).is_empty() => { taken(a, &o.path, &o.body); Ok(task_of(&v).to_string()) }
         Ok((_, v)) if changed(&v) => Err(CHANGED.into()), Ok((c, v)) if unclear(c, &v) => Err(unsure(c, &v)),
         Ok((_, v)) if no_line(&o.path, &v) => Err(plainly(a, &o.body)),
@@ -230,7 +234,7 @@ pub fn doubts(a: &App, project: &str) -> std::collections::HashMap<String, Strin
 }
 /// 一单里有好几张图的，编号是“单号-第几张”，按先后给
 pub fn answers(a: &App, id: &str) -> Vec<Said> { let db = a.db(); db.prepare("SELECT task,error FROM sent WHERE key=?1 OR (key>?1||'-' AND key<?1||'.') ORDER BY key").and_then(|mut q| q.query_map([id], said)?.collect()).unwrap_or_default() }
-/// 上次停机时还没有下文的，开机就拿原来的编号接着问。隔了一天以上、中转站不认编号、又不知道原来是哪一家的问不得，算结果不明
+/// 上次停机时还没有下文的，开机就拿原来的编号接着问。隔了一天以上、模型服务不认编号、又不知道原来是哪一家的问不得，算结果不明
 pub fn resume(a: &S) {
     let (c, ok) = (conf(a), numbered(a)); let h = home(a, &c); let l: Vec<(String, i64, String, String, String, i64)> = { let db = a.db(); db.prepare("SELECT key,at,home,path,body,n FROM sent WHERE task='' AND error=''").and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?.collect()).unwrap_or_default() };
     for (key, at, was, path, body, n) in l {
@@ -240,14 +244,14 @@ pub fn resume(a: &S) {
     }
 }
 const DAY: i64 = 86_400_000;
-/// 换了中转站或密钥：先前交出去的单子还在原来那一家，钱也花在那里。它的地址和密钥（密钥照样是加密存的）再留两天，好把结果取回来
+/// 换了模型服务或密钥：先前交出去的单子还在原来那一家，钱也花在那里。它的地址和密钥（密钥照样是加密存的）再留两天，好把结果取回来
 fn left(a: &App) -> Vec<Value> { a.kv("relay_left").as_array().into_iter().flatten().filter(|x| now() - x["at"].as_i64().unwrap_or(0) < 2 * DAY).cloned().collect() }
 /// 要在换掉模型目录之前叫：原来那一家认不认编号，是从目录里看出来的
 fn leave(a: &App, old: &Value) {
     let h = home(a, old); let mut l = left(a); l.retain(|x| x["home"] != h.as_str());
     // 这两天没有交过单子的，没有什么要取，不留
     if a.db().query_row("SELECT 1 FROM sent WHERE home=? AND error='' AND at>? LIMIT 1", params![h, now() - 2 * DAY], |_| Ok(())).is_ok() { l.push(json!({"home": h, "url": old["url"], "key": old["key"], "numbered": numbered(a), "at": now()})) }
-    if let Err(e) = a.set_kv("relay_left", &json!(l)) { tracing::warn!("没有记下原来的中转站：{e}") }
+    if let Err(e) = a.set_kv("relay_left", &json!(l)) { tracing::warn!("没有记下原来的模型服务：{e}") }
 }
 /// 过了两天的，把原来那一家的密钥删掉
 pub fn forget(a: &App) { let l = left(a); if a.kv("relay_left").as_array().is_some_and(|o| o.len() > l.len()) { let _ = a.set_kv("relay_left", &json!(l)); } }
@@ -256,28 +260,28 @@ fn homes(a: &App, task: &str) -> Vec<Value> {
     let c = conf(a); let was: Option<String> = a.db().query_row("SELECT home FROM sent WHERE task=? LIMIT 1", [task], |r| r.get(0)).optional().ok().flatten();
     match was.filter(|w| *w != home(a, &c)).and_then(|w| left(a).into_iter().find(|x| x["home"] == w.as_str())) { None => vec![c], Some(o) if s(&o, "url") == s(&c, "url") => vec![c, o], Some(o) => vec![o] }
 }
-/// Wait：问到了，还在做。Away：没有问到（断网、密钥失效、中转站在维护），说明不了那一单怎么样了
+/// Wait：问到了，还在做。Away：没有问到（断网、密钥失效、模型服务在维护），说明不了那一单怎么样了
 pub enum Task { Wait, Away, Done { urls: Vec<String>, cost: Option<f64> }, Bad(String) }
 /// 一单问了几次没有问到、取了几次没有取到。只记在内存里，重启后从头数
 #[derive(Default)] pub struct Tries { miss: u32, bad: u32 }
 impl Tries {
     /// 又看了一次，还没有拿到成品：要是不再等了，返回给人看的理由。bad：取是取回来了，打不开。since：什么时候交的
     pub fn look(&mut self, t: &Task, bad: bool, since: i64, id: &str) -> Option<String> {
-        let n = now() - since; if let Task::Wait = t { *self = Tries::default(); return (n > DAY).then(|| lost("过了一天中转站还没有做完，不再等了。", id)) }
-        self.miss += 1; self.bad += bad as u32; if self.bad > 2 { return Some(lost("中转站做好了，但取回来三次都打不开。", id)) }
+        let n = now() - since; if let Task::Wait = t { *self = Tries::default(); return (n > DAY).then(|| lost("过了一天模型服务还没有做完，不再等了。", id)) }
+        self.miss += 1; self.bad += bad as u32; if self.bad > 2 { return Some(lost("模型服务做好了，但取回来三次都打不开。", id)) }
         // 停了好几天才开机的，头几次没问到、没取到，说明不了什么
         if self.miss < 8 { return None }
-        match t { Task::Away if n > 7 * DAY => Some(lost("一连七天都问不到中转站，不再等了。", id)), Task::Done { .. } if n > DAY => Some(lost("中转站已经做好了，但成品一直取不回来。", id)), _ => None }
+        match t { Task::Away if n > 7 * DAY => Some(lost("一连七天都问不到模型服务，不再等了。", id)), Task::Done { .. } if n > DAY => Some(lost("模型服务已经做好了，但成品一直取不回来。", id)), _ => None }
     }
     /// 成品没有取下来，隔多久（毫秒）再去取：6 秒起，一次比一次久，最多五分钟
     pub fn pause(&self) -> i64 { (6000 << self.miss.saturating_sub(1).min(6)).min(300_000) }
 }
 pub async fn check(a: &App, id: &str) -> Task {
-    if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)) { return Task::Bad(lost("中转站给的任务号不对，问不到结果。", &id.chars().take(60).collect::<String>())) } let mut away = false;
+    if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)) { return Task::Bad(lost("模型服务给的任务号不对，问不到结果。", &id.chars().take(60).collect::<String>())) } let mut away = false;
     // 换过密钥的有两处可问：两处都说没有，才是真的没有。有一处这一次没问到，就下次再问，不能凭另一处的“没有”就算了
     for c in homes(a, id) { match look(a, &c, id).await { Some(Task::Away) => away = true, None => {} Some(t) => { GONE.lock().unwrap().remove(id); return t } } } if away { return Task::Away }
     // 哪一家都说没有：一两次说明不了什么（它自己也可能一时查不到），这时候判没成，点数退了、那一单却可能还在做。连着三次、隔了大半分钟还是没有，才算真的没有
-    let (n, first) = { let mut g = GONE.lock().unwrap(); let e = g.entry(id.to_string()).or_insert((0, now())); e.0 += 1; *e }; if n < 3 || now() - first < GONE_MS { return Task::Away } GONE.lock().unwrap().remove(id); Task::Bad(lost("中转站找不到这个任务。", id))
+    let (n, first) = { let mut g = GONE.lock().unwrap(); let e = g.entry(id.to_string()).or_insert((0, now())); e.0 += 1; *e }; if n < 3 || now() - first < GONE_MS { return Task::Away } GONE.lock().unwrap().remove(id); Task::Bad(lost("模型服务找不到这个任务。", id))
 }
 /// 说过“没有这个任务”的：第几次、头一次是什么时候。只记在内存里
 static GONE: std::sync::Mutex<std::collections::BTreeMap<String, (u32, i64)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -288,7 +292,7 @@ async fn look(a: &App, c: &Value, id: &str) -> Option<Task> {
     crate::admin::wire(a, crate::admin::Wire { key: "", task: id, path: &path, body: None, at: t, r: r.as_ref().map(|(c, v)| (*c, v)).map_err(|f| f.msg.as_str()), urls: &u });
     let Ok((code, v)) = r else { return Some(Task::Away) };
     Some(match s(&v, "status") {
-        // 成功了但还没有地址：中转站可能还在转存
+        // 成功了但还没有地址：模型服务可能还在转存
         "succeeded" | "completed" | "success" => if u.is_empty() { Task::Wait } else { Task::Done { urls: u, cost: v["settled_credits"].as_f64().filter(|c| *c > 0.0) } },
         _ if over(&v) => Task::Bad(failed(&v)), "" if code == 404 => return None, "" => Task::Away, _ => Task::Wait,
     })
@@ -313,7 +317,7 @@ pub async fn fetch(a: &App, url: &str, dir: &Path, name: &str, kind: &str) -> Re
 }
 
 // ---------------------------------------------------------------- 参考图临时链接
-pub const NEED_PUBLIC: &str = "参考图发不出去：中转站要从公网下载参考图，但还没有填本站的公网地址。请管理员在“设置 → 中转站”里填写，或勾选“只用文字生成”。";
+pub const NEED_PUBLIC: &str = "参考图发不出去：模型服务要从公网下载参考图，但还没有填本站的公网地址。请管理员在“设置 → 模型服务”里填写，或勾选“只用文字生成”。";
 pub fn public(a: &App) -> Option<String> { let c = conf(a); Some(s(&c, "public").to_string()).filter(|p| !p.is_empty()) }
 pub fn ref_name(ext: &str) -> String { format!("{}.{ext}", token(24)) }
 /// 把参考图缩到长边 2048 以内，放到猜不到名字的临时地址，三天后删除
@@ -361,7 +365,7 @@ impl Model {
     /// 拍这么多秒大约多少积分：还不知道会带什么素材，按最贵的那种说
     pub fn about(&self, secs: i64) -> Option<f64> { dearest(&self.raw, &self.tier, secs) }
     pub fn by_piece(&self) -> bool { by_piece(&self.raw) }
-    /// 提示词最多几个字。HappyWan 只收两万字，中转站的目录里没有写；中转站自己存提示词的地方是 65535 字节，汉字一个占三字节
+    /// 提示词最多几个字。HappyWan 只收两万字，模型服务的目录里没有写；模型服务自己存提示词的地方是 65535 字节，汉字一个占三字节
     pub fn prompt_max(&self, p: &str) -> usize {
         let r = &self.raw; let n = r["managed_config"]["maxPromptChars"].as_u64().or(r["managed_constraints"]["max_prompt"].as_u64()).filter(|n| *n > 0).unwrap_or(60_000) as usize; let n = if self.id.to_lowercase().contains("happywan") { n.min(20_000) } else { n };
         if p.len() > 65_000 { n.min(p.chars().count() * 65_000 / p.len()) } else { n }
@@ -396,14 +400,14 @@ fn priced_only(m: &Value, p: &mut Value) {
     let part: Vec<Value> = on.iter().filter_map(|t| { let x: Vec<i64> = keep.iter().copied().filter(|s| !listed(m, t, *s)).collect(); (!x.is_empty()).then(|| json!([t, x])) }).collect(); if off.is_empty() && gone.is_empty() && part.is_empty() { return }
     p["resolution"] = json!(on); p["duration"] = json!(keep.iter().map(|x| format!("{x}s")).collect::<Vec<_>>()); p["unpriced"] = json!({"tiers": off, "secs": gone, "part": part});
 }
-/// 中转站里漏标了哪些价，说给管理员听；没有漏的返回空
+/// 漏标了哪些价，说给管理员听；没有漏的返回空
 fn gap(m: &Value) -> Option<String> {
     let u = &m["params_schema"]["unpriced"]; let nice = |t: &str| t.replace('k', "K"); let nums = |v: &Value| -> Vec<i64> { v.as_array().into_iter().flatten().filter_map(Value::as_i64).collect() };
     let top = |t: Option<&str>| { let v = Model::new(m); match t { Some(t) => v.at(t).secs, _ => v.all }.last().copied().unwrap_or(0) };
     // 缺的都比能选的长：说“超过几秒”；零星缺几个就点名，多了说个范围
     let say = |n: &[i64], top: i64| match n { [] => None, n if n.iter().all(|x| *x > top) => Some(format!("超过 {top} 秒")), n if n.len() < 4 => Some(format!("{} 秒", n.iter().map(i64::to_string).collect::<Vec<_>>().join("、"))), n => Some(format!("{}–{} 秒里的 {} 种", n.iter().min()?, n.iter().max()?, n.len())) };
     let mut l: Vec<String> = list(&u["tiers"]).iter().filter(|t| *t != "auto" /* 不是给人选的 */).map(|t| nice(t)).collect(); l.extend(say(&nums(&u["secs"]), top(None))); for x in u["part"].as_array().into_iter().flatten() { let t = x[0].as_str().unwrap_or(""); l.extend(say(&nums(&x[1]), top(Some(t))).map(|w| format!("{} {}{w}", nice(t), if w.starts_with("超过") { "" } else { "的 " }))) }
-    (!l.is_empty()).then(|| format!("{}：中转站里没有标价，先不给选", l.join("、")))
+    (!l.is_empty()).then(|| format!("{}：没有标价，先不给选", l.join("、")))
 }
 /// 生图模型另写了一个“照着图改最多几张”，比上面的还小就以它为准（Midjourney 只收 2 张）
 fn most(m: &Value, p: &mut Value) { if m["modality"] != "image" { return } if let Some(n) = p["edit_images"]["max"].as_u64().filter(|n| *n > 0) { if !p["ref_limits"].is_object() { p["ref_limits"] = json!({}) } let o = p["ref_limits"]["image"].as_u64().unwrap_or(n); p["ref_limits"]["image"] = json!(n.min(o)) } }
@@ -414,7 +418,7 @@ pub fn pics(m: &Value) -> usize { let p = &m["params_schema"]; if p["modes"].as_
 fn amount(v: &Value) -> f64 { v.as_f64().or_else(|| v.as_str()?.trim().parse().ok()).unwrap_or(0.0) }
 /// 只写文字、照着图、带着参考素材，几种拍法里最贵的那个价：报价时还不知道用哪一种，宁可说多，不能说少
 fn dearest(m: &Value, tier: &str, secs: i64) -> Option<f64> { ["t2v", "i2v", "keyframe", "omni_ref"].iter().filter_map(|k| points(m, k, tier, secs)).reduce(f64::max) }
-/// 按封装层公布的价格表算这一次扣多少，算法和它的计价代码一致。mode 要用它计价时的叫法：t2v、i2v、keyframe、omni_ref（改视频也算 omni_ref）。底层中转站不公布完整价格，返回空
+/// 按封装层公布的价格表算这一次扣多少，算法和它的计价代码一致。mode 要用它计价时的叫法：t2v、i2v、keyframe、omni_ref（改视频也算 omni_ref）。底层模型服务不公布完整价格，返回空
 pub fn points(m: &Value, mode: &str, tier: &str, secs: i64) -> Option<f64> { cost(m, mode, "", tier, secs) }
 /// 价格表里的一项，不分大小写
 fn look_up(o: &Value, k: &str) -> Value { o.as_object().and_then(|o| o.iter().find(|(x, _)| x.trim().eq_ignore_ascii_case(k)).map(|(_, v)| v.clone())).unwrap_or(Value::Null) }
@@ -427,7 +431,7 @@ fn cell(c: &Value, video: bool, rows: &[String], tier: &str) -> Option<f64> {
 /// 按条收的视频：不看秒数，每条一个价
 pub fn by_piece(m: &Value) -> bool { m["modality"] == "video" && s(&m["managed_config"], "videoBillingMode").eq_ignore_ascii_case("per_request") }
 fn rows_of(secs: i64) -> [String; 2] { [format!("{secs}s"), secs.to_string()] }
-/// 这个清晰度、这个秒数标了价没有。有价格表却漏了这一格的，中转站按底价（常常是 1 积分）收：等于白送，多半也是上游做不了的，不给选。
+/// 这个清晰度、这个秒数标了价没有。有价格表却漏了这一格的，模型服务按底价（常常是 1 积分）收：等于白送，多半也是上游做不了的，不给选。
 /// 按条收的、整张表都没有的、没分清晰度的，谈不上漏
 fn listed(m: &Value, tier: &str, secs: i64) -> bool {
     let c = &m["managed_config"]; if m["modality"] != "video" || tier.is_empty() || by_piece(m) || table(c).as_object().is_none_or(|t| t.is_empty()) { return true }
@@ -445,7 +449,7 @@ fn cost(m: &Value, mode: &str, fine: &str, tier: &str, secs: i64) -> Option<f64>
     for r in p["rules"].as_array().into_iter().flatten() { let (a, b, d) = (s(r, "mode"), s(r, "resolution"), r["duration"].as_i64().unwrap_or(0)); if (!a.is_empty() && a != mode) || (!b.is_empty() && !b.eq_ignore_ascii_case(tier)) || (d != 0 && d != secs) { continue } let n = !a.is_empty() as i32 + !b.is_empty() as i32 + (d != 0) as i32; if n > best.0 { best = (n, amount(&r["points"])) } } Some(best.1)
 }
 /// 画一张图写什么画质、多少钱。有的模型按“画质 × 清晰度”定价，不写画质就按底价收，反而可能更贵（gpt-image-2 不写收 3 积分，写了 1K 只收 1 积分）。
-/// 写明更便宜才写，同价取最好的一档。反过来，每种画质都标了价、单单“不写画质”漏标的，中转站会按底价收：那是漏标，不占这个便宜，挑标了价的里面最便宜的写上
+/// 写明更便宜才写，同价取最好的一档。反过来，每种画质都标了价、单单“不写画质”漏标的，模型服务会按底价收：那是漏标，不占这个便宜，挑标了价的里面最便宜的写上
 pub fn drawn(m: &Value, tier: &str, refs: usize) -> (Option<&'static str>, Option<f64>) {
     let at = |q: &str| cost(m, if refs > 0 { "i2i" } else { "t2i" }, q, tier, 0); let mut best = (None, at("")); let no = list(&m["plain"]); if no.iter().any(|x| x == "*" || *x == sort(refs, tier)) { return best }
     let c = &m["managed_config"]; let have = list(&m["params_schema"]["quality"]); let marked = |q: &str| cell(c, false, &[q.to_string()], tier); let all: Vec<f64> = have.iter().filter_map(|q| marked(q)).collect();
@@ -467,7 +471,7 @@ fn per_second(m: &Value) -> Vec<(String, f64)> {
     match s(m, "modality") {
         // 本站用到的只有“说话、音乐、音效”这一档
         "audio" if s(c, "audioBillingMode").eq_ignore_ascii_case("per_second") => rows(&c["pricePerSecondByAudioMode"]).into_iter().filter(|x| x.0 == "omni_dubbing_audio").collect(),
-        // 增强档位没写时中转站按 max 收；写了这张表的，清晰度不影响价格
+        // 增强档位没写时模型服务按 max 收；写了这张表的，清晰度不影响价格
         "upscale" => { let l = rows(&c["pricePerSecondByUpscaleModel"]); if l.is_empty() { rows(&c["pricePerSecondByResolution"]) } else { l.into_iter().filter(|x| x.0 == "max").map(|x| ("*".into(), x.1)).collect() } } _ => vec![],
     }
 }
@@ -478,11 +482,11 @@ fn is_video(m: &Value) -> bool { let modes = list(&m["params_schema"]["modes"]);
 async fn load(a: &App, c: &Value, secs: u64) -> Result<Vec<Value>, String> {
     let (code, v) = call(a, c, "/v1/models", None, "", secs).await.map_err(|f| f.msg)?;
     // 取模型目录是在核对“地址和密钥对不对”，所以这两种错直接说该查哪一项
-    if code >= 300 { return Err(match code { 401 | 403 => "中转站不认这个密钥，请检查密钥有没有填对。".into(), 404 => "这个地址上找不到中转站的接口，请检查地址有没有填对。".into(), _ => why(code, &v) }) }
-    let l = v.as_array().or(v["data"].as_array()).ok_or("中转站没有返回模型列表，请检查地址。")?; if !l.iter().any(|m| m["modality"].is_string()) { return Err("这个地址返回的模型没有写明用途（视频、图片、文本），和你的中转站接口对不上，请检查地址。".into()) }
+    if code >= 300 { return Err(match code { 401 | 403 => "模型服务不认这个密钥，请检查密钥有没有填对。".into(), 404 => "这个地址上找不到模型服务的接口，请检查地址有没有填对。".into(), _ => why(code, &v) }) }
+    let l = v.as_array().or(v["data"].as_array()).ok_or("模型服务没有返回模型列表，请检查地址。")?; if !l.iter().any(|m| m["modality"].is_string()) { return Err("这个地址返回的模型没有写明用途（视频、图片、文本），和模型服务接口对不上，请检查地址。".into()) }
     Ok(l.iter().filter(|m| !mid(m).is_empty()).map(|m| json!({"id": mid(m), "name": m["name"], "modality": m["modality"], "credit_cost": m["credit_cost"], "resolution_options": m["resolution_options"], "params_schema": narrow(m), "managed_config": m["managed_config"], "managed_constraints": m["managed_constraints"], "managed_pricing": {"base_points": m["managed_pricing"]["base_points"], "per_second_points": m["managed_pricing"]["per_second_points"], "rules": m["managed_pricing"]["rules"]}})).map(|mut m| { if m["managed_pricing"]["base_points"].is_null() { m["managed_pricing"] = Value::Null } m }).collect())
 }
-/// 模型目录。十分钟刷新一次；中转站暂时连不上就用上次的
+/// 模型目录。十分钟刷新一次；模型服务暂时连不上就用上次的
 pub async fn catalog(a: &App) -> Vec<Value> {
     let c = conf(a); if !on(a) { return vec![] } let k = a.kv("relay_models");
     if now() - k["at"].as_i64().unwrap_or(0) > 600_000 {
@@ -494,11 +498,11 @@ pub async fn catalog(a: &App) -> Vec<Value> {
 }
 /// 拍片的（videos）要能从头生成，只能改现成视频的不算；画图的（images）就是图片
 fn fits(k: &str, m: &Value) -> bool { if k == "videos" { is_video(m) } else { m["modality"] == "image" } }
-/// 中转站标着维护中的，它不收单
+/// 模型服务标着维护中的，它不收单
 fn down_for_care(m: &Value) -> bool { s(&m["managed_config"], "availabilityStatus") == "maintenance" }
 /// 新版本读目录的办法可能和旧版本不一样：每次启动以后，头一次用到时重新取一遍，取不到再用存着的
 pub fn stale(a: &App) { let mut k = a.kv("relay_models"); if k["list"].is_array() { k["at"] = json!(0); if let Err(e) = a.set_kv("relay_models", &k) { tracing::warn!("模型目录没有标成要重取：{e}") } } }
-/// 本站用哪些：中转站里有的都用，管理员关掉的（off）除外。videos、images 里点过名的排前面，头一个就是默认先用的，其余照中转站的顺序
+/// 本站用哪些：模型服务里有的都用，管理员关掉的（off）除外。videos、images 里点过名的排前面，头一个就是默认先用的，其余照模型服务的顺序
 fn used<'a>(l: &'a [Value], c: &Value, k: &str) -> Vec<&'a Value> {
     let (off, first) = (list(&c["off"]), list(&c[k])); let mut v: Vec<&Value> = l.iter().filter(|m| fits(k, m) && !off.contains(&mid(m)) && !down_for_care(m)).collect();
     v.sort_by_key(|m| first.iter().position(|i| *i == mid(m)).unwrap_or(usize::MAX)); v
@@ -506,7 +510,7 @@ fn used<'a>(l: &'a [Value], c: &Value, k: &str) -> Vec<&'a Value> {
 /// 刚接上、还没人挑过的时候谁排前面
 const LEAD: [(&str, &[&str], usize); 2] = [("videos", &["happywan", "kling-4.5", "seedance-2.6", "seedance-2.6-flash", "jmg-video-seedance-2.5"], 4), ("images", &["gpt-image-2", "nano-banana-3", "seedream-5.5"], 3)];
 /// 以前是勾了才用，没勾的谁也看不见。那几个是接上时程序按名字猜着勾的，就当没有挑过，全部放开；勾了别的，说明是管理员自己挑过，没勾的算他关掉的。
-/// 中转站这期间可能上过、下过几款，所以只看还在的那几个是不是都在程序会猜的名单里。只算这一次，算完存下来
+/// 模型服务这期间可能上过、下过几款，所以只看还在的那几个是不是都在程序会猜的名单里。只算这一次，算完存下来
 fn opened(a: &App, l: &[Value]) -> Value {
     let was = conf(a); if !was.is_object() || was["off"].is_array() || l.is_empty() { return was } let mut off: Vec<String> = vec![];
     for (k, want, n) in LEAD {
@@ -523,7 +527,7 @@ pub async fn videos(a: &App) -> Vec<Model> { chosen(a, "videos").await.iter().ma
 pub async fn images(a: &App) -> Vec<Value> { chosen(a, "images").await }
 /// 选着的那个为什么不在单子里了
 pub fn missing(l: &[Value], c: &Value, id: &str) -> &'static str { match l.iter().find(|m| mid(m) == id) { None => "下架了", _ if list(&c["off"]).iter().any(|i| i == id) => "关掉了", Some(m) if down_for_care(m) => "正在维护", _ => "现在用不了" } }
-/// 中转站里有、但在本站关着的视频模型有几个
+/// 模型服务里有、但在本站关着的视频模型有几个
 pub async fn shut(a: &App) -> usize { let (l, c) = shelf(a).await; let off = list(&c["off"]); l.iter().filter(|m| is_video(m) && off.contains(&mid(m))).count() }
 /// Seed Audio 没有固定的音色表，声音靠一句话描述。这里备好常用的几种；每一种第一次用到时先做一段样音，之后照着样音念，同一个角色前后才是同一个声音
 pub const VOICES: [(&str, &str); 13] = [
@@ -544,14 +548,14 @@ fn first(l: &[Value], ok: impl Fn(&Value) -> bool, want: &[&str], n: usize) -> V
 /// 填好的地址去掉多写的 /v1
 fn root(u: &str) -> String { let mut u = u.trim().trim_end_matches('/'); for x in ["/openapi/v1", "/v1"] { u = u.strip_suffix(x).unwrap_or(u) } u.trim_end_matches('/').into() }
 fn http(u: &str) -> bool { reqwest::Url::parse(u).is_ok_and(|u| ["http", "https"].contains(&u.scheme()) && u.host_str().is_some()) }
-/// 内网和本机地址，中转站的上游肯定访问不到
+/// 内网和本机地址，模型服务的上游肯定访问不到
 fn local(u: &str) -> bool {
     let Some(h) = reqwest::Url::parse(u).ok().and_then(|u| u.host_str().map(|h| h.trim_matches(['[', ']']).to_string())) else { return true };
     match h.parse::<std::net::IpAddr>() { Ok(std::net::IpAddr::V4(i)) => i.is_loopback() || i.is_private() || i.is_unspecified() || i.is_link_local(), Ok(std::net::IpAddr::V6(i)) => i.is_loopback() || i.is_unspecified() || (i.segments()[0] & 0xfe00) == 0xfc00, Err(_) => h == "localhost" || !h.contains('.') || h.ends_with(".local") }
 }
 async fn show(a: &App) -> Value {
     let (l, c) = shelf(a).await; let on_ids = |k: &str| -> Vec<String> { used(&l, &c, k).into_iter().map(mid).collect() };
-    let m: Vec<Value> = l.iter().filter(|m| m["modality"] != "video" || is_video(m)).map(|m| { let mut o = json!({"id": m["id"], "name": m["name"], "kind": m["modality"], "cost": tag(m).or(m["credit_cost"].as_f64().filter(|c| *c > 0.0).map(|c| format!("基础价 {c} 积分"))), "voice": if seed_audio(&mid(m)) { json!(VOICES.map(|x| x.0)) } else { m["params_schema"]["voice"].clone() }}); if is_video(m) { let v = Model::new(m); o["note"] = json!(format!("{}–{} 秒　{}　{}", v.min_ms / 1000, v.max_ms / 1000, v.tiers.join(" / "), match v.mode { "multi" => format!("最多 {} 张参考图", v.refs), "frames" => "首尾帧".into(), _ => "只用文字".into() })); for (k, x) in [("mode", json!(v.mode)), ("max_ms", json!(v.max_ms)), ("tiers", json!(v.tiers)), ("refs", json!(v.refs)), ("gap", json!(gap(m)))] { o[k] = x } } else if m["modality"] == "image" { let t = size_of(m); let one = drawn(m, t.unwrap_or(""), 0).1; if let Some(c) = one { o["cost"] = json!(format!("每张 {c} 积分")) } for (k, x) in [("tiers", json!(t.into_iter().collect::<Vec<_>>())), ("refs", json!(pics(m))), ("gap", json!(gap(m)))] { o[k] = x } } if down_for_care(m) { o["gap"] = json!("中转站标着维护中，恢复以后才能用") } o }).collect();
+    let m: Vec<Value> = l.iter().filter(|m| m["modality"] != "video" || is_video(m)).map(|m| { let mut o = json!({"id": m["id"], "name": m["name"], "kind": m["modality"], "cost": tag(m).or(m["credit_cost"].as_f64().filter(|c| *c > 0.0).map(|c| format!("基础价 {c} 积分"))), "voice": if seed_audio(&mid(m)) { json!(VOICES.map(|x| x.0)) } else { m["params_schema"]["voice"].clone() }}); if is_video(m) { let v = Model::new(m); o["note"] = json!(format!("{}–{} 秒　{}　{}", v.min_ms / 1000, v.max_ms / 1000, v.tiers.join(" / "), match v.mode { "multi" => format!("最多 {} 张参考图", v.refs), "frames" => "首尾帧".into(), _ => "只用文字".into() })); for (k, x) in [("mode", json!(v.mode)), ("max_ms", json!(v.max_ms)), ("tiers", json!(v.tiers)), ("refs", json!(v.refs)), ("gap", json!(gap(m)))] { o[k] = x } } else if m["modality"] == "image" { let t = size_of(m); let one = drawn(m, t.unwrap_or(""), 0).1; if let Some(c) = one { o["cost"] = json!(format!("每张 {c} 积分")) } for (k, x) in [("tiers", json!(t.into_iter().collect::<Vec<_>>())), ("refs", json!(pics(m))), ("gap", json!(gap(m)))] { o[k] = x } } if down_for_care(m) { o["gap"] = json!("模型服务标着维护中，恢复以后才能用") } o }).collect();
     let gone = list(&c["off"]); let mut studio: Vec<Value> = STUDIO.iter().map(|(_, n, w)| { let m = pick(&l, &c, w); json!([n, m.as_ref().map(|m| m["name"].clone()), m.is_some_and(|m| gone.contains(&mid(&m)))]) }).collect();
     let sound = studio_audio(a).await.and_then(|id| l.iter().find(|m| mid(m) == id).map(|m| m["name"].clone())); studio.push(json!(["配音、音乐、音效", sound])); studio.push(json!(["改视频（换人、换背景、重拍一段）", editor(&l).map(|m| m["name"].clone())])); studio.push(json!(["放大视频", upscaler(&l).map(|m| m["name"].clone())]));
     // 封装层才有余额接口
@@ -560,8 +564,8 @@ async fn show(a: &App) -> Value {
     json!({"on": on(a), "home": home, "balance": bal, "url": c["url"], "has_key": c["key"].is_string(), "public": if on(a) { &c["public"] } else { &was["public"] }, "text": c["text"], "tts": c["tts"], "voices": c["voices"], "videos": on_ids("videos"), "images": on_ids("images"), /* 存着的先后，这会儿看不见的（在维护、临时下架）也在里面 */ "order": {"videos": c["videos"], "images": c["images"]}, "off": c["off"], "models": m, "studio": studio})
 }
 pub async fn get(u: User, State(a): State<S>) -> R { Ok(Json(if u.admin { show(&a).await } else { json!({"on": on(&a)}) })) }
-/// 改中转站的设置。提到哪一项就只改哪一项，没提的照原来：
-/// url、key、public 是地址、密钥、本站公网地址，提了 url 就向中转站重新取一遍目录；url 空着是断开。refresh 是地址密钥都不动，只重新取目录。
+/// 改模型服务的设置。提到哪一项就只改哪一项，没提的照原来：
+/// url、key、public 是地址、密钥、本站公网地址，提了 url 就向模型服务重新取一遍目录；url 空着是断开。refresh 是地址密钥都不动，只重新取目录。
 /// hide、show 是这次关掉、打开的模型，first 是改成默认先用的，都在存着的上面加减：两个人同时在改，谁也盖不掉谁。
 /// off、videos、images 是整份的“关掉哪些”“谁排前面”。text、tts、voices 是文本、配音、音色；text、tts 写 null 是让本站挑一个，空着是不用
 pub async fn set(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) -> R {
@@ -569,20 +573,20 @@ pub async fn set(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) -> R
     if part && !s(&b, "key").is_empty() { return Err(bad("换密钥要连地址一起填。")) }
     // 断开过的，接回来照原来的
     let stored = || { let known = a.kv("relay_models")["list"].as_array().cloned().unwrap_or_default(); let c = opened(&a, &known); if c.is_object() { c } else { a.kv("relay_was") } };
-    if url.is_empty() { if part { return Err(bad("还没有接入中转站，先填好地址和密钥。")) } leave(&a, &old); let mut w = stored(); w["key"].take(); a.set_kv("relay_was", &w)?; a.set_kv("relay", &Value::Null)?; a.set_kv("relay_models", &Value::Null)?; sync(&a).await; return Ok(Json(show(&a).await)) }
-    if !http(&url) { return Err(bad("中转站地址要以 http:// 或 https:// 开头。")) }
-    let public = b["public"].as_str().map(|p| p.trim().trim_end_matches('/').to_string()); if public.as_ref().is_some_and(|p| !p.is_empty() && (!http(p) || local(p))) { return Err(bad("本站公网地址要填外网能打开的网址，本机或内网地址中转站访问不到。")) }
+    if url.is_empty() { if part { return Err(bad("还没有接入模型服务，先填好地址和密钥。")) } leave(&a, &old); let mut w = stored(); w["key"].take(); a.set_kv("relay_was", &w)?; a.set_kv("relay", &Value::Null)?; a.set_kv("relay_models", &Value::Null)?; sync(&a).await; return Ok(Json(show(&a).await)) }
+    if !http(&url) { return Err(bad("模型服务地址要以 http:// 或 https:// 开头。")) }
+    let public = b["public"].as_str().map(|p| p.trim().trim_end_matches('/').to_string()); if public.as_ref().is_some_and(|p| !p.is_empty() && (!http(p) || local(p))) { return Err(bad("本站公网地址要填外网能打开的网址，本机或内网地址模型服务访问不到。")) }
     let same = part || old["url"] == url.as_str() || old["url"] == format!("{url}/managed"); let k = if !part && !s(&b, "key").is_empty() { json!(a.seal(s(&b, "key"))) } else if same { old["key"].clone() } else { Value::Null }; // 换了地址就不沿用旧密钥
-    if k.is_null() { return Err(bad("请填写中转站密钥。")) }
+    if k.is_null() { return Err(bad("请填写模型服务密钥。")) }
     let mut c = json!({"url": url, "key": k}); let kept = a.kv("relay_models")["list"].as_array().cloned().filter(|l| part && b["refresh"] != true && !l.is_empty()); let asked = kept.is_none();
     // 只填了域名时，封装层的接口其实在 /managed 下面
     let l = match kept { Some(l) => l, None => match load(&a, &c, 25).await { Ok(l) => l, Err(e) if url.ends_with("/managed") => return Err(err(422, "relay", format!("没有保存：{e}"), json!({}))), Err(e) => { let mut m = c.clone(); m["url"] = json!(format!("{url}/managed")); match load(&a, &m, 25).await { Ok(l) => { c = m; l } Err(x) => return Err(err(422, "relay", format!("没有保存：{}", if x.contains("不认这个密钥") { x } else { e }), json!({}))) } } } };
-    // 从这里往下不再等别人：读出存着的、改好、存回去，中间插不进另一个人的改动。换了一家中转站的，那边没有的不算
+    // 从这里往下不再等别人：读出存着的、改好、存回去，中间插不进另一个人的改动。换了一家模型服务的，那边没有的不算
     let was = stored(); c["public"] = json!(public.unwrap_or_else(|| s(&was, "public").to_string()));
     let said = |k: &str| b[k].is_array() && same; let mut off = list(if said("off") { &b["off"] } else { &was["off"] }); 
     // 编号写错的不存；一个都对不上，就说出来
     let mut wrong = vec![]; let mut real = |k: &str| -> Vec<String> { let v = match &b[k] { Value::String(x) => vec![x.clone()], x => list(x) }; let (yes, no): (Vec<_>, Vec<_>) = v.into_iter().partition(|i| l.iter().any(|m| mid(m) == *i) || off.contains(i)); wrong.extend(no); yes }; let (hide, back, lead) = (real("hide"), real("show"), real("first"));
-    if !wrong.is_empty() && hide.is_empty() && back.is_empty() && lead.is_empty() { return Err(bad(format!("中转站里没有这个模型：{}。", wrong.join("、")))) }
+    if !wrong.is_empty() && hide.is_empty() && back.is_empty() && lead.is_empty() { return Err(bad(format!("还没有开通这个模型：{}。", wrong.join("、")))) }
     off.retain(|i| !back.contains(i)); for i in hide { if !off.contains(&i) { off.push(i) } }
     // 不能从“要用的”里推出哪些该关：升级时还开着的旧设置页，存的就是以前勾的那两个
     for (k, want, n) in LEAD {
@@ -602,7 +606,7 @@ pub fn text_room(m: &Value) -> (Option<usize>, Option<usize>) {
     let c = &m["managed_config"]; if c.is_object() { let kinds = list(&c["uploadFormats"]); let n = c["maxFileCount"].as_u64().filter(|n| *n > 0).map(|n| n as usize); return (None, if c["fileUpload"] == true && (kinds.is_empty() || kinds.iter().any(|k| ["jpg", "png"].contains(&&*k.trim_start_matches('.').to_lowercase()))) { n } else { Some(0) }) }
     let c = &m["managed_constraints"]; if !c.is_object() { return (None, None) } (c["max_prompt"].as_u64().filter(|n| *n > 0).map(|n| n as usize), Some(c["max_images"].as_u64().unwrap_or(0) as usize))
 }
-/// 图能不能直接夹在请求里。限了字数的夹不下；限了附件格式的，中转站要看网址里的扩展名。这两种都得换成链接
+/// 图能不能直接夹在请求里。限了字数的夹不下；限了附件格式的，模型服务要看网址里的扩展名。这两种都得换成链接
 fn inline(m: &Value) -> bool { text_room(m).0.is_none() && list(&m["managed_config"]["uploadFormats"]).is_empty() }
 /// 这个文本模型能不能看图。要换成链接才发得出去的，没填公网地址就等于看不了
 pub fn sees(a: &App, m: &Value) -> bool { !mid(m).to_lowercase().contains("deepseek") && text_room(m).1 != Some(0) && (inline(m) || public(a).is_some()) }
@@ -613,7 +617,7 @@ fn link(a: &App, u: &str) -> Option<String> {
     use base64::Engine; let base = public(a)?; let (head, data) = u.strip_prefix("data:image/")?.split_once(";base64,")?; let ext = match head { "png" => "png", "webp" => "webp", _ => "jpg" };
     let name = ref_name(ext); std::fs::write(a.dir.join("refs").join(&name), base64::prelude::BASE64_STANDARD.decode(data).ok()?).ok()?; Some(format!("{base}/ref/{name}"))
 }
-/// 中转站自己存最后一句话的地方只有 65535 字节，汉字一个占三字节
+/// 模型服务自己存最后一句话的地方只有 65535 字节，汉字一个占三字节
 const LAST: usize = 65_000;
 /// 发给文本模型之前收拾一下：图片按它收得下的张数留最新的，其余的换成一句说明；整段还是太长就不发，直接说清楚。发出去也是被拒
 fn pack(a: &App, m: &Value, b: &mut Value) -> Result<(), String> {
@@ -628,11 +632,11 @@ fn pack(a: &App, m: &Value, b: &mut Value) -> Result<(), String> {
         if l.iter().all(|p| p["type"] == "text") { x["content"] = json!(l.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n")) }
     }
     let name = Some(s(m, "name")).filter(|n| !n.is_empty()).unwrap_or("这个文本模型"); let n = b["messages"].to_string().chars().count();
-    if let Some(r) = room.filter(|r| n > *r) { return Err(format!("内容太长：一共 {n} 字，中转站里的“{name}”一次最多收 {r} 字。请缩短一些，或分几次做。")) }
+    if let Some(r) = room.filter(|r| n > *r) { return Err(format!("内容太长：一共 {n} 字，“{name}”一次最多收 {r} 字。请缩短一些，或分几次做。")) }
     let last = b["messages"].as_array().into_iter().flatten().rev().find(|x| x["role"] == "user").map_or(0, |x| match &x["content"] { Value::String(t) => t.len(), Value::Array(l) => l.iter().filter_map(|p| p["text"].as_str()).map(str::len).sum(), _ => 0 });
-    if last > LAST { return Err(format!("这一段话太长：有 {} 千字节，中转站一次最多收 {} 千字节（大约两万字）。请缩短一些，或分几次说。", last / 1000, LAST / 1000)) } Ok(())
+    if last > LAST { return Err(format!("这一段话太长：有 {} 千字节，模型服务一次最多收 {} 千字节（大约两万字）。请缩短一些，或分几次说。", last / 1000, LAST / 1000)) } Ok(())
 }
-/// 成员一小时最多让文本模型写这么多次，和助手的上限一样：不扣他的点数，却要花中转站的积分。管理员不限
+/// 成员一小时最多让文本模型写这么多次，和助手的上限一样：不扣他的点数，却要扣减积分。管理员不限
 const PER_HOUR: usize = 60;
 fn too_often(who: &User) -> bool {
     static SENT: std::sync::Mutex<std::collections::BTreeMap<String, Vec<i64>>> = std::sync::Mutex::new(std::collections::BTreeMap::new()); if who.admin { return false }
@@ -650,7 +654,7 @@ fn said_json(r: Result<(u16, Value), Fail>) -> Result<Value, String> {
     let t = v["choices"][0]["message"]["content"].as_str().unwrap_or(""); let (b, e) = (t.find('{').ok_or("没有返回 JSON")?, t.rfind('}').ok_or("没有返回 JSON")?); if e < b { return Err("没有返回 JSON".into()) } serde_json::from_str(&t[b..=e]).map_err(|_| "返回的 JSON 不完整".into())
 }
 
-/// 工作室聊天助手的一轮对话，带工具调用，转给中转站。401/402 换成别的码：工作室会把它们说成 OpenRouter 的密钥或余额问题；太长的不发，回 413，工作室就不会换个写法再试
+/// 工作室聊天助手的一轮对话，带工具调用，转给模型服务。401/402 换成别的码：工作室会把它们说成 OpenRouter 的密钥或余额问题；太长的不发，回 413，工作室就不会换个写法再试
 /// 工作室见到 422 会换一种更朴素的格式再问，所以只有“请求的写法不收”才给 422；密钥、余额、太频繁、内容审核这些，换格式没有用
 fn refusal(c: u16, v: &Value) -> u16 { if ![400, 404, 415, 422].contains(&c) { c } else if [0, 5003].contains(&kind(v)) { 422 } else { 403 } }
 pub async fn complete(a: &App, body: &mut Value) -> Result<Value, (u16, String)> {
@@ -659,7 +663,7 @@ pub async fn complete(a: &App, body: &mut Value) -> Result<Value, (u16, String)>
 }
 
 // ---------------------------------------------------------------- IV Studio
-/// 工作室里的模型 → 中转站里同一型号的模型。没有同款就明说，不拿别的顶替
+/// 工作室里的模型 → 模型服务里同一型号的模型。没有同款就明说，不拿别的顶替
 pub const STUDIO: &[(&str, &str, &[&str])] = &[
     ("alibaba/happy-wan/", "HappyWan", &["happywan"]), ("kling/v4.5", "Kling 4.5", &["kling-4.5"]), ("bytedance/seedance-2.6/", "Seedance 2.6", &["seedance-2.6", "seedance-2.6-flash"]), ("bytedance/seedance-2.5/flash/", "Seedance 2.5 Flash", &["sd-2.5-flash", "seedance-2.5-flash"]), ("bytedance/seedance-2.5/", "Seedance 2.5", &["seedance-2.5", "seedance_v2.5"]),
     ("google/nano-banana-3", "Nano Banana 3", &["nano-banana-3"]), ("google/nano-banana-2.1", "Nano Banana 2.1", &["nano-banana-2.1"]), ("bytedance/seedream/v5.5/", "Seedream 5.5", &["seedream-5.5"]), ("openai/gpt-image-2.6/", "GPT Image 2.6", &["gpt-image-2.6"]), ("blackforestlabs/flux-3/", "FLUX 3", &["flux-3"]), ("ideogram/v4.6", "Ideogram 4.6", &["ideogram"]),
@@ -693,14 +697,14 @@ pub async fn studio_upscale(a: &App) -> Option<Value> { upscaler(&catalog(a).awa
 /// 工作室里改视频、放大、分轨各用哪个模型，没有就说缺什么
 pub fn tools(l: &[Value], c: &Value) -> Value {
     let tiers = |m: &Value, d: &[&str]| { let mut t = list(&m["params_schema"]["resolution"]); if t.is_empty() { t = list(&m["resolution_options"]) } t = t.into_iter().map(|x| x.to_lowercase()).collect(); if t.is_empty() { t = d.iter().map(|x| x.to_string()).collect() } t.sort_by_key(|x| lines(x)); t };
-    let e = editor(l).map_or(json!({"ready": false, "detail": "中转站里没有能改视频的模型。请给 HappyWan 或 Seedance 2.5 开启“支持视频编辑”，再回设置里点“保存并刷新模型”。"}), |m| { let (a, b) = edit_secs(m); let t = tiers(m, &["720p"]);
+    let e = editor(l).map_or(json!({"ready": false, "detail": "还没有开通能改视频的模型。请给 HappyWan 或 Seedance 2.5 开启“支持视频编辑”，再回设置里点“保存并刷新模型”。"}), |m| { let (a, b) = edit_secs(m); let t = tiers(m, &["720p"]);
         let points: serde_json::Map<String, Value> = t.iter().map(|r| (r.clone(), json!((a..=b).map(|n| points(m, "omni_ref", r, n)).collect::<Vec<_>>()))).collect(); json!({"ready": true, "model": m["name"], "min": a, "max": b, "tiers": t, "points": points, "about": m["credit_cost"]}) });
-    let u = upscaler(l).map_or(json!({"ready": false, "detail": "中转站里没有放大视频的模型。请先上架 rh-upscale 这类超分模型，再回设置里点“保存并刷新模型”。"}), |m| json!({"ready": true, "model": m["name"], "tiers": tiers(m, &["720p", "1080p", "2k", "4k"]), "fps": fps_ok(m), "about": points(m, "", "", 0).or(m["credit_cost"].as_f64()), "rates": per_second(m).into_iter().map(|(k, v)| (k, json!(v))).collect::<serde_json::Map<_, _>>(), "bill": m["managed_config"]["upscaleBilling"]}));
+    let u = upscaler(l).map_or(json!({"ready": false, "detail": "还没有开通放大视频的模型。请先上架 rh-upscale 这类超分模型，再回设置里点“保存并刷新模型”。"}), |m| json!({"ready": true, "model": m["name"], "tiers": tiers(m, &["720p", "1080p", "2k", "4k"]), "fps": fps_ok(m), "about": points(m, "", "", 0).or(m["credit_cost"].as_f64()), "rates": per_second(m).into_iter().map(|(k, v)| (k, json!(v))).collect::<serde_json::Map<_, _>>(), "bill": m["managed_config"]["upscaleBilling"]}));
     // 出片用的模型：有没有、能做多长、每一档多少积分、参考素材最多几份。挑法和真正生成时一样（STUDIO 里同一行），报的价才对得上
     let film: serde_json::Map<String, Value> = [("happywan", "HappyWan"), ("seedance", "Seedance 2.5"), ("kling45", "Kling 4.5")].iter().filter_map(|(k, name)| { let m = pick(l, c, STUDIO.iter().find(|x| x.1 == *name)?.2)?; let v = Model::new(&m); let secs = v.secs.clone(); let t = tiers(&m, &["720p"]);
         let r = &m["params_schema"]["ref_limits"]; let most = if v.mode == "multi" { json!({"picture": v.refs, "video": r["video"], "audio": r["audio"]}) } else { json!({"picture": 0, "video": 0, "audio": 0}) };
         let points: serde_json::Map<String, Value> = t.iter().map(|r| (r.clone(), json!(secs.iter().map(|n| dearest(&m, r, *n)).collect::<Vec<_>>()))).collect(); Some((k.to_string(), json!({"model": m["name"], "secs": secs, "tiers": t, "points": points, "most": most}))) }).collect();
-    // 图片模型：工作室里的哪几款在中转站里有，每一档多少积分
+    // 图片模型：工作室里的哪几款在模型服务里有，每一档多少积分
     let pictures: serde_json::Map<String, Value> = STUDIO.iter().filter_map(|(ep, _, w)| { let m = pick(l, c, w)?; if m["modality"] != "image" { return None } let t = tiers(&m, &[]); let all = if t.is_empty() { vec!["1k".to_string()] } else { t.clone() };
         let price: serde_json::Map<String, Value> = all.iter().map(|r| (r.clone(), json!(drawn(&m, r, 0).1))).collect();
         // 带参考图时价格不一样的档，另按张数列出来：第几个就是带几张
@@ -713,7 +717,7 @@ pub fn tools(l: &[Value], c: &Value) -> Value {
 /// 工作室的声音都交给它：能按提示词出声音，也能照参考录音的音色说话
 fn sounder(l: &[Value]) -> Option<&Value> { l.iter().find(|m| m["modality"] == "audio" && norm(m).contains("seedaudio") && { let l = list(&m["params_schema"]["modes"]); l.is_empty() || !l.iter().any(|x| x == "tts" || x == "audio_separation" || x == "video_translation") || l.iter().any(|x| x == "omni_dubbing") }) }
 pub async fn studio_audio(a: &App) -> Option<String> { sounder(&catalog(a).await).map(mid) }
-/// 把中转站接到工作室：生成走本机转接口，写文字、看图和聊天助手用设置里选的文本模型
+/// 把模型服务接到工作室：生成走本机转接口，写文字、看图和聊天助手用设置里选的文本模型
 pub async fn sync(a: &App) {
     use std::sync::atomic::Ordering; if !a.engine.up.load(Ordering::Relaxed) { return }
     let c = conf(a); let text = if on(a) { s(&c, "text") } else { "" }; let set = async |ch: &str, v: Value| if let Err(e) = a.engine.ipc(&a.http, ch, v, 30).await { tracing::warn!("工作室设置没有写入（{ch}）：{e}") };
@@ -743,14 +747,14 @@ mod tests {
     #[test] fn a_tier_without_a_price_is_not_offered() {
         let m = |res: Value, secs: Value, c: Value| { let mut m = json!({"id": "v", "name": "V", "modality": "video", "params_schema": {"modes": ["t2v"], "resolution": res, "duration": secs}, "managed_config": c}); m["params_schema"] = narrow(&m); m };
         let x = m(json!(["480p", "720p", "4k"]), json!(["4s", "30s"]), json!({"creditCost": 1, "priceMatrix": {"4s": {"480p": 4, "720p": 8}, "5": {"720P": "10"}}, "priceModifiers": {"duration@480p": {"6s": 7}}}));
-        let v = Model::new(&x); assert_eq!((v.tiers.join(","), v.tier.as_str(), v.secs.clone()), ("480p,720p".into(), "720p", vec![4, 5])); assert_eq!(v.clone().at("480p").secs, [4, 6]); assert_eq!((v.points("t2v", 5), v.clone().at("480p").points("t2v", 6)), (Some(10.0), Some(7.0))); assert_eq!(gap(&x).unwrap(), "4K、超过 6 秒、480p 的 5 秒、720p 超过 5 秒：中转站里没有标价，先不给选");
-        let x = m(json!(["720p"]), json!(["4s", "8s"]), json!({"creditCost": 1, "pricing": {"4s": {"720p": 8}, "8s": {"720p": 16}}})); assert_eq!((Model::new(&x).secs, gap(&x).unwrap()), (vec![4, 8], "5、6、7 秒：中转站里没有标价，先不给选".into()));
+        let v = Model::new(&x); assert_eq!((v.tiers.join(","), v.tier.as_str(), v.secs.clone()), ("480p,720p".into(), "720p", vec![4, 5])); assert_eq!(v.clone().at("480p").secs, [4, 6]); assert_eq!((v.points("t2v", 5), v.clone().at("480p").points("t2v", 6)), (Some(10.0), Some(7.0))); assert_eq!(gap(&x).unwrap(), "4K、超过 6 秒、480p 的 5 秒、720p 超过 5 秒：没有标价，先不给选");
+        let x = m(json!(["720p"]), json!(["4s", "8s"]), json!({"creditCost": 1, "pricing": {"4s": {"720p": 8}, "8s": {"720p": 16}}})); assert_eq!((Model::new(&x).secs, gap(&x).unwrap()), (vec![4, 8], "5、6、7 秒：没有标价，先不给选".into()));
         for c in [json!({"creditCost": 1}), json!({"creditCost": 1, "priceMatrix": {"default": {"1k": 4}}}), json!({"videoBillingMode": "per_request", "pricePerRequestByResolution": {"480p": 6, "720p": 12}, "priceMatrix": {"4s": {"480p": 1}}})] { let x = m(json!(["480p", "720p"]), json!(["4s", "9s"]), c); let v = Model::new(&x); assert_eq!((v.tiers.len(), v.secs.len(), gap(&x)), (2, 6, None)); }
         let pic = |c: Value| narrow(&json!({"modality": "image", "params_schema": {"resolution": ["auto", "1k", "2k"]}, "managed_config": c}))["resolution"].clone(); assert_eq!(pic(json!({"priceMatrix": {"default": {"1k": 4, "2k": 5}}})), json!(["1k", "2k"])); assert_eq!(pic(json!({"creditCost": 1})), json!(["auto", "1k", "2k"]));
         // 生图漏标的也说得出来；站里写的是真会画的那一档
-        let mut g = json!({"modality": "image", "params_schema": {"resolution": ["1k", "2k", "4k"]}, "managed_config": {"priceMatrix": {"default": {"1k": 4, "2k": 5}}}}); g["params_schema"] = narrow(&g); assert_eq!((gap(&g).unwrap().as_str(), size_of(&g)), ("4K：中转站里没有标价，先不给选", Some("1k"))); g["params_schema"]["unpriced"] = json!({"tiers": ["auto"]}); assert_eq!(gap(&g), None);
+        let mut g = json!({"modality": "image", "params_schema": {"resolution": ["1k", "2k", "4k"]}, "managed_config": {"priceMatrix": {"default": {"1k": 4, "2k": 5}}}}); g["params_schema"] = narrow(&g); assert_eq!((gap(&g).unwrap().as_str(), size_of(&g)), ("4K：没有标价，先不给选", Some("1k"))); g["params_schema"]["unpriced"] = json!({"tiers": ["auto"]}); assert_eq!(gap(&g), None);
     }
-    /// 中转站里有的都能用，不用一个个勾；关掉的才不给选；以后新上的自己就在，排在后面
+    /// 已开通的都能用，不用一个个勾；关掉的才不给选；以后新上的自己就在，排在后面
     #[tokio::test] async fn every_model_is_open_until_it_is_shut() {
         use std::sync::atomic::{AtomicBool, Ordering::SeqCst}; static MORE: AtomicBool = AtomicBool::new(false);
         fn shop() -> Value { let v = |id: &str| json!({"id": id, "name": id, "modality": "video", "params_schema": {"modes": ["t2v", "i2v"], "duration": ["4s", "10s"]}}); let mut l = vec![v("aa"), v("kling-4.5"), v("happywan"), v("zz"), json!({"id": "cut", "name": "cut", "modality": "video", "params_schema": {"modes": ["video_edit"]}}), json!({"id": "pic", "modality": "image"}), json!({"id": "pic2", "modality": "image"}), json!({"id": "gpt-5.5", "modality": "text"}), json!({"id": "gpt-5.4", "modality": "text"}), json!({"id": "my-tts", "modality": "audio"})]; if MORE.load(SeqCst) { l.push(v("new")) } json!(l) }
@@ -759,7 +763,7 @@ mod tests {
         assert_eq!(put(json!({"key": "k"})).await, ["happywan kling-4.5 aa zz", "pic pic2", ""]);
         assert_eq!(put(json!({"videos": ["zz", "happywan", "kling-4.5"], "off": ["aa"]})).await, ["zz happywan kling-4.5", "pic pic2", "aa"]); assert_eq!(videos(&a).await.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), ["zz", "happywan", "kling-4.5", "preview"]); assert_eq!(shut(&a).await, 1);
         MORE.store(true, SeqCst); assert_eq!(put(json!({})).await, ["zz happywan kling-4.5 new", "pic pic2", "aa"]);
-        // 不提地址：只改提到的，不用再问中转站。两个人同时在改，各自只说自己拨了哪几个，谁也盖不掉谁；关掉默认的那个，接着用排第二的
+        // 不提地址：只改提到的，不用再问模型服务。两个人同时在改，各自只说自己拨了哪几个，谁也盖不掉谁；关掉默认的那个，接着用排第二的
         let tweak = async |b: Value| { let r = set(Admin(User { id: "u".into(), name: "boss".into(), admin: true, points: 0 }), State(a.clone()), Json(b)).await.map_err(|e| e.1["error"].to_string()).unwrap().0; ["videos", "images", "off"].map(|k| list(&r[k]).join(" ")) }; let asked = a.kv("relay_models")["at"].clone();
         assert_eq!(tweak(json!({"hide": ["zz"]})).await, ["happywan kling-4.5 new", "pic pic2", "aa zz"]); assert_eq!(tweak(json!({"hide": ["pic"], "show": ["zz"]})).await, ["zz happywan kling-4.5 new", "pic2", "aa pic"]); assert_eq!(tweak(json!({"show": ["pic"], "first": "kling-4.5"})).await, ["kling-4.5 zz happywan new", "pic pic2", "aa"]); assert_eq!(tweak(json!({"first": ["zz", "pic2"]})).await, ["zz kling-4.5 happywan new", "pic2 pic", "aa"]); assert_eq!(a.kv("relay_models")["at"], asked);
         // 编号写错的不存；一个都对不上、只给密钥不给地址，都说出来
@@ -780,7 +784,7 @@ mod tests {
         let go = |c: Value, l: &[Value]| { let mut r = json!({"url": "https://r"}); for (k, x) in c.as_object().unwrap() { r[k] = x.clone() } a.set_kv("relay", &r).unwrap(); let c = opened(&a, l); assert_eq!(a.kv("relay"), c); ["videos", "images"].map(|k| used(l, &c, k).into_iter().map(mid).collect::<Vec<_>>().join(" ")) };
         assert_eq!(go(json!({"videos": ["kling-4.5", "happywan"], "images": ["gpt-image-2"]}), &l), ["kling-4.5 happywan a", "gpt-image-2 mj"]); assert_eq!(go(json!({"videos": ["a"], "images": []}), &l), ["a", ""]); assert_eq!(go(json!({"videos": ["a"], "images": ["mj"], "off": ["happywan"]}), &l), ["a kling-4.5", "mj gpt-image-2"]);
         l[0]["managed_config"] = json!({"availabilityStatus": "maintenance"}); assert_eq!(go(json!({"videos": [], "images": [], "off": []}), &l)[0], "happywan kling-4.5"); assert_eq!(opened(&a, &[])["off"], json!([])); a.set_kv("relay", &json!({"url": "https://r", "videos": ["a"]})).unwrap(); assert!(opened(&a, &[])["off"].is_null());
-        // 中转站这期间上了一款、下了一款，程序勾的那几个还是程序勾的
+        // 模型服务这期间上了一款、下了一款，程序勾的那几个还是程序勾的
         l.push(v("seedance-2.6", "video")); assert_eq!(go(json!({"videos": ["happywan", "kling-4.5"], "images": ["gpt-image-2", "nano-banana-3", "seedream-5.5"]}), &l), ["happywan kling-4.5 seedance-2.6", "gpt-image-2 mj"]); let _ = std::fs::remove_dir_all(d);
     }
     /// 设置页的价格：按秒的给 5 秒的价，按次的说每条，图片说每张；没有公布价格的不编
@@ -824,44 +828,44 @@ mod tests {
     }
     #[test] fn errors_say_what_to_do() {
         let e = json!({"error": {"message": "Rate limit exceeded"}});
-        assert_eq!(why(429, &e), "中转站说请求太频繁，稍等一会儿再试。（Rate limit exceeded）");
-        assert_eq!(why(500, &json!({"error": "upstream exploded"})), "中转站那边出了问题（500），稍后再试；一直这样的话请管理员看看中转站。（upstream exploded）");
-        assert_eq!(why(401, &json!({})), "中转站不认这个密钥，请管理员检查。");
-        assert_eq!(why(402, &json!({"error": {"user_message": "点数不够"}})), "中转站余额不足，充值后再试。（点数不够）");
-        assert_eq!(why(418, &json!({})), "中转站返回 418。");
-        assert_eq!(why(400, &json!({"error": "bad prompt"})), "中转站：bad prompt");
+        assert_eq!(why(429, &e), "请求太频繁，稍等一会儿再试。（Rate limit exceeded）");
+        assert_eq!(why(500, &json!({"error": "upstream exploded"})), "模型服务那边出了问题（500），稍后再试；一直这样的话请管理员看看模型服务。（upstream exploded）");
+        assert_eq!(why(401, &json!({})), "模型服务不认这个密钥，请管理员检查。");
+        assert_eq!(why(402, &json!({"error": {"user_message": "点数不够"}})), "模型服务余额不足，充值后再试。（点数不够）");
+        assert_eq!(why(418, &json!({})), "模型服务返回 418。");
+        assert_eq!(why(400, &json!({"error": "bad prompt"})), "模型服务：bad prompt");
     }
     /// 封装层给错误编了号，以它为准；说不准收没收单的，一律劝人先查、别重做
     #[test] fn errors_by_the_relays_own_numbers() {
         let e = |code: i64, m: &str, u: &str| json!({"error": {"code": code, "type": "x", "message": m, "user_message": u}});
-        assert_eq!(why(503, &e(5201, "user quota is insufficient", "上游生成渠道额度不足，请联系管理员。")), "中转站的上游渠道余额不足，请管理员到中转站后台处理；和本站的点数无关。（user quota is insufficient）");
-        assert_eq!(why(429, &e(5005, "未结束任务达到上限", "进行中的任务过多")), "中转站同时在做的任务太多，等前面的做完再试。（未结束任务达到上限）");
-        assert_eq!(why(400, &e(5003, "duration must be 4-45 whole seconds", "请求参数不符合模型要求，请检查后重试。")), "中转站：请求参数不符合模型要求，请检查后重试。（duration must be 4-45 whole seconds）");
-        assert_eq!(why(400, &e(5002, "nsfw detail", "内容未通过安全审核，请调整提示词或参考素材。")), "中转站：内容未通过安全审核，请调整提示词或参考素材。");
-        assert_eq!(why(402, &json!({"error": {"code": "5004", "user_message": "可用积分不足"}})), "中转站余额不足，充值后再试。（可用积分不足）");
+        assert_eq!(why(503, &e(5201, "user quota is insufficient", "上游生成渠道额度不足，请联系管理员。")), "模型服务的上游渠道余额不足，请管理员到模型服务后台处理；和本站的点数无关。（user quota is insufficient）");
+        assert_eq!(why(429, &e(5005, "未结束任务达到上限", "进行中的任务过多")), "同时在做的任务太多，等前面的做完再试。（未结束任务达到上限）");
+        assert_eq!(why(400, &e(5003, "duration must be 4-45 whole seconds", "请求参数不符合模型要求，请检查后重试。")), "参数不合：请求参数不符合模型要求，请检查后重试。（duration must be 4-45 whole seconds）");
+        assert_eq!(why(400, &e(5002, "nsfw detail", "内容未通过安全审核，请调整提示词或参考素材。")), "没有通过：内容未通过安全审核，请调整提示词或参考素材。");
+        assert_eq!(why(402, &json!({"error": {"code": "5004", "user_message": "可用积分不足"}})), "模型服务余额不足，充值后再试。（可用积分不足）");
         // 没有任务号：4xx 是没收单（408、409 除外），其余的积分都可能先扣着
         for (h, c) in [(502, 5011), (504, 5007), (502, 5202), (500, 5012), (409, 4009), (500, 5010), (503, 5201), (503, 5006), (502, 5001)] { assert!(unclear(h, &e(c, "m", "u")), "{c}") } for (h, c) in [(429, 5005), (429, 5008), (400, 5003), (400, 5002), (402, 5004), (422, 5009), (413, 4013)] { assert!(!unclear(h, &e(c, "m", "u")), "{c}") }
         assert!(unclear(503, &json!({"error": {"type": "submission_unknown", "message": "x"}}))); for h in [408, 409, 500, 502, 503, 504] { assert!(unclear(h, &json!({"error": "boom"})), "{h}") } assert!(!unclear(429, &json!({"error": "slow down"})));
-        assert_eq!(unsure(502, &e(5011, "提交结果待确认，请保留 Idempotency-Key 并联系管理员；记录 mg_ab12-9", "u")), format!("{UNSURE}（中转站记录 mg_ab12-9）")); assert_eq!(unsure(500, &json!({})), UNSURE); assert_eq!(unsure(504, &e(5007, "context deadline exceeded", "u")), UNSURE);
-        for (h, v, w) in [(503, e(5006, "no healthy provider available", "u"), "中转站里这个模型暂时用不了"), (503, e(5201, "user quota is insufficient", "u"), "上游渠道余额不足"), (502, e(5001, "boom", "u"), "上游没有做成"), (500, json!({"error": "upstream exploded"}), "中转站那边出了问题")] { let t = unsure(h, &v); assert!(t.contains(w) && t.contains(HELD) && in_doubt(&t), "{t}") }
+        assert_eq!(unsure(502, &e(5011, "提交结果待确认，请保留 Idempotency-Key 并联系管理员；记录 mg_ab12-9", "u")), format!("{UNSURE}（模型服务记录 mg_ab12-9）")); assert_eq!(unsure(500, &json!({})), UNSURE); assert_eq!(unsure(504, &e(5007, "context deadline exceeded", "u")), UNSURE);
+        for (h, v, w) in [(503, e(5006, "no healthy provider available", "u"), "这个模型暂时用不了"), (503, e(5201, "user quota is insufficient", "u"), "上游渠道余额不足"), (502, e(5001, "boom", "u"), "上游没有做成"), (500, json!({"error": "upstream exploded"}), "模型服务那边出了问题")] { let t = unsure(h, &v); assert!(t.contains(w) && t.contains(HELD) && in_doubt(&t), "{t}") }
         assert!([UNSURE, HELD, SPENT].iter().all(|x| in_doubt(x)) && !in_doubt(&why(400, &e(5003, "m", "u"))));
         // 以前版本存在库里的说法
-        for x in ["提交结果不明，中转站可能已经收单。请先到中转站后台查看，再决定要不要重做。", "积分可能已经扣了，请先到中转站后台查看这一单，再决定要不要重做。"] { assert!(in_doubt(x), "{x}") }
+        for x in ["提交结果不明，模型服务可能已经收单。请先到模型服务后台查看，再决定要不要重做。", "积分可能已经扣了，请先到模型服务后台查看这一单，再决定要不要重做。"] { assert!(in_doubt(x), "{x}") }
     }
-    /// 中转站明说没做成的已经退了积分，不能再劝人“先查原任务、别重复提交”
+    /// 模型服务明说没做成的已经退了积分，不能再劝人“先查原任务、别重复提交”
     #[test] fn a_finished_failure_is_safe_to_try_again() {
         let f = |code: i64, m: &str, u: &str| json!({"id": "t1", "status": "failed", "error_message": m, "error": {"code": code, "message": m, "user_message": u}});
         for c in [5007, 5010, 5011, 5012, 5202] { let v = f(c, "raw", "请先查询原任务结果，避免重复提交。"); let t = failed(&v); assert!(over(&v) && t.contains("可以再试一次") && t.contains("raw") && !t.contains("重复提交") && !in_doubt(&t), "{t}") }
-        assert_eq!(failed(&f(5002, "nsfw", "内容未通过安全审核，请调整提示词或参考素材。")), "中转站：内容未通过安全审核，请调整提示词或参考素材。"); assert_eq!(failed(&f(5001, "no frames", "生成失败，请查看生成记录或联系管理员。")), "中转站：生成失败，请查看生成记录或联系管理员。（no frames）");
-        assert_eq!(failed(&json!({"status": "failed"})), "中转站没有做成，也没有说明原因。"); assert_eq!(kind(&json!({"status": "failed", "error_code": 5007})), 5007); assert!(!over(&json!({"status": "processing"})) && over(&json!({"status": "canceled"})));
+        assert_eq!(failed(&f(5002, "nsfw", "内容未通过安全审核，请调整提示词或参考素材。")), "没有通过：内容未通过安全审核，请调整提示词或参考素材。"); assert_eq!(failed(&f(5001, "no frames", "生成失败，请查看生成记录或联系管理员。")), "模型服务：生成失败，请查看生成记录或联系管理员。（no frames）");
+        assert_eq!(failed(&json!({"status": "failed"})), "模型服务没有做成，也没有说明原因。"); assert_eq!(kind(&json!({"status": "failed", "error_code": 5007})), 5007); assert!(!over(&json!({"status": "processing"})) && over(&json!({"status": "canceled"})));
         assert_eq!((task_of(&json!({"task_id": "b"})), task_of(&json!({"id": "a", "task_id": "a"})), task_of(&json!({"error": "x"}))), ("b", "a", ""));
     }
-    /// “没有线路接得了”只认中转站那句专门的话，别的参数错照常报
+    /// “没有线路接得了”只认模型服务那句专门的话，别的参数错照常报
     #[test] fn no_line_for_a_picture_is_told_apart() {
         let e = |c: i64, m: &str| json!({"error": {"code": c, "message": m, "user_message": "请求参数不符合模型要求，请检查后重试。"}}); let m = "no provider route supports the requested parameters/input for model=gpt-image-2";
         assert!(no_line("/v1/images/generations", &e(5003, m)) && no_line("/v1/images/edits", &e(5003, m))); assert!(!no_line("/v1/images/edits", &e(5003, "prompt too long")) && !no_line("/openapi/v1/generations", &e(5003, m)) && !no_line("/v1/images/edits", &e(5002, m)));
     }
-    /// 指代参考素材的几种写法都换成中转站通用的；没有对应素材的编号、普通文字、已经换好的都不动
+    /// 指代参考素材的几种写法都换成模型服务通用的；没有对应素材的编号、普通文字、已经换好的都不动
     #[test] fn references_use_the_relays_own_names() {
         let t = |p: &str| tokens(p, [2, 1, 1]);
         assert_eq!(t("第 1 张参考图 @图1 是林远。\n第 2 张参考图 @图2 是码头。"), "第 1 张参考图 {{Image 1}} 是林远。\n第 2 张参考图 {{Image 2}} 是码头。");
@@ -903,7 +907,7 @@ mod tests {
         plainly(&a, &b(9, true)); taken(&a, "/v1/images/edits", &b(9, false)); assert_eq!([see(0, "1k", 9), see(0, "1k", 0)], [Some(3.0), Some(1.0)]); taken(&a, "/v1/images/generations", &b(0, false)); assert_eq!(see(0, "2k", 0), Some(2.0));
         plainly(&a, &b(0, true)); for _ in 0..2 { taken(&a, "/v1/images/generations", &b(0, false)) } assert_eq!([see(0, "1k", 0), see(0, "2k", 4), see(1, "1k", 0)], [Some(3.0), Some(3.0), Some(1.0)]); assert_eq!(drawn(&unquality(&a, l.clone())[0], "1k", 0).0, None); let _ = std::fs::remove_dir_all(d);
     }
-    /// 网关先断了、还在做、被挡在门外：都拿同一个编号、同样的内容接着问，只算一单；中转站给了准话就停
+    /// 网关先断了、还在做、被挡在门外：都拿同一个编号、同样的内容接着问，只算一单；模型服务给了准话就停
     #[tokio::test] async fn an_order_without_an_answer_is_asked_about_again() {
         use crate::app::tests::until; use axum::http::{HeaderMap, StatusCode}; type Got = std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>; let got: Got = Default::default();
         async fn answer(State(g): State<Got>, h: HeaderMap, b: String) -> Response {
@@ -918,7 +922,7 @@ mod tests {
         { let g = got.lock().unwrap(); let n = |k: &str| g.iter().filter(|x| x.0 == k).count(); assert_eq!(["a1", "b1", "c1", "d1", "e1"].map(n), [3, 3, 1, 1, 2]); assert!(g.iter().all(|x| serde_json::from_str::<Value>(&x.1).unwrap() == b)); }
         // 存的底和后台的明细：都只有一条，写着最后的结果和一共问了几次
         assert_eq!((super::answer(&a, "a1"), super::answer(&a, "zz")), (Some(Some(Ok("task_1".into()))), None)); let w: (String, i64, i64) = a.db().query_row("SELECT task,status,n FROM wire WHERE key='a1'", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap(); assert_eq!(w, ("task_1".into(), 200, 3)); assert_eq!(a.db().query_row("SELECT count(*) FROM wire", [], |r| r.get::<_, i64>(0)).unwrap(), 5);
-        // 不认编号的底层中转站：再发就是再买一次，所以不问
+        // 不认编号的底层模型服务：再发就是再买一次，所以不问
         kind(Value::Null); assert_eq!(submit(&a, "/v1/images/generations", &b, "a2").await, Err(UNSURE.into())); assert_eq!(got.lock().unwrap().iter().filter(|x| x.0 == "a2").count(), 1);
         // 重启以后：没有下文的接着问，声音也问；隔了太久的、不知道原来是哪一家的，不问
         kind(json!({"base_points": 1})); for (k, age) in [("i_x-0", 0), ("i_x-1", 0), ("ast_1", 0), ("old", 2 * 86_400_000), ("moved", 0)] { book(&a, "/v1/images/generations", &b, k).unwrap(); a.db().execute("UPDATE sent SET at=at-?,home=CASE WHEN key='moved' THEN 'x' ELSE home END WHERE key=?", params![age, k]).unwrap(); }
@@ -929,7 +933,7 @@ mod tests {
     #[tokio::test] async fn after_a_restart_only_a_real_answer_counts() {
         use crate::app::tests::{app, relay_set, relay_up, until}; let (a, d) = app(); let l = json!([{"id": "m", "modality": "image", "managed_pricing": {"base_points": 1}}]); let at = { std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap() }; relay_set(&a, at, l.clone());
         let (b, ks) = (json!({"model": "m", "prompt": "p", "n": 1}), ["v_net", "v_key", "v_html", "v_busy", "v_no"]); for k in ks { book(&a, "/v1/images/generations", &b, k).unwrap(); } relay_set(&a, at, l); resume(&a); tokio::time::sleep(Duration::from_millis(1200)).await;
-        // 中转站还没起来：不能说“没有发出去”，也不能说没成
+        // 模型服务还没起来：不能说“没有发出去”，也不能说没成
         for k in ks { assert_eq!(super::answer(&a, k), Some(None), "{k}") }
         let got = relay_up(tokio::net::TcpListener::bind(at).await.unwrap(), |k, n| match (k, n) { ("v_key", 1) => (401, json!({"error": {"code": 4001, "message": "key"}})), ("v_html", 1) => (429, json!("<html>429 Too Many Requests</html>")), ("v_busy", 1) => (429, json!({"error": {"code": 5008, "upstream_code": "media_probe_busy", "message": "素材检查忙"}})), ("v_no", _) => (400, json!({"error": {"code": 5003, "message": "bad ratio"}})), _ => (200, json!({"id": format!("t{k}"), "status": "processing"})) });
         until(20, || ks.iter().all(|k| super::answer(&a, k) != Some(None))).await;
@@ -948,7 +952,7 @@ mod tests {
         // 说“没有这个任务”的头两次不算数，连着第三次才是真的没有
         let mut l = vec![]; for _ in 0..6 { l.push(match check(&a, "t1").await { Task::Wait => "在做", Task::Away => "没问到", Task::Bad(e) if in_doubt(&e) => "没有", _ => "别的" }) } assert_eq!(l, ["在做", "没问到", "在做", "没问到", "没问到", "没有"]); let _ = std::fs::remove_dir_all(d);
     }
-    /// 换了一家中转站以后重启：认不认编号，看的是当时交给的那一家。它不认的，再发就是第二单，不发；它认的，照样问回来
+    /// 换了一家模型服务以后重启：认不认编号，看的是当时交给的那一家。它不认的，再发就是第二单，不发；它认的，照样问回来
     #[tokio::test] async fn an_old_relay_is_asked_again_only_if_it_knows_numbers() {
         use crate::app::tests::{app, relay, relay_set, until}; for knows in [false, true] {
             let (a, d) = app(); let list = |yes: bool| json!([if yes { json!({"id": "m", "modality": "image", "managed_pricing": {"base_points": 1}}) } else { json!({"id": "m", "modality": "image"}) }]); let got = relay(&a, list(knows), |_, _| (200, json!({"id": "t", "status": "processing"}))).await;
@@ -956,7 +960,7 @@ mod tests {
             assert_eq!((super::answer(&a, "k1"), got.lock().unwrap().len()), if knows { (Some(Some(Ok("t".into()))), 1) } else { (Some(Some(Err(UNSURE.into()))), 0) }); let _ = std::fs::remove_dir_all(d);
         }
     }
-    /// 工作室报的画图价：带参考图时价格不一样的，按张数另列；和真正发出去、中转站真正收的一样
+    /// 工作室报的画图价：带参考图时价格不一样的，按张数另列；和真正发出去、模型服务真正收的一样
     #[test] fn picture_prices_follow_the_number_of_references() {
         let (a, d) = crate::app::tests::app(); let l = vec![json!({"id": "gpt-image-2.6", "name": "G", "modality": "image", "params_schema": {"quality": ["high"], "resolution": ["1k", "2k"], "ref_limits": {"image": 3}}, "managed_config": {"creditCost": 3, "qualities": ["high"], "priceMatrix": {"high": {"1k": 1, "2k": 3}}}})];
         let see = || tools(&unquality(&a, l.clone()), &Value::Null)["pictures"]["openai/gpt-image-2.6/"].clone(); assert_eq!((&see()["points"], &see()["with"]), (&json!({"1k": 1.0, "2k": 3.0}), &json!({})));
@@ -986,10 +990,10 @@ mod tests {
         // 收了单以后才说不准的，也记在那一单上，任务号还留着；明确没成的不用记
         doubtful(&a, "k3", &lost("取不回来。", "t3")); doubtful(&a, "k2", "没成"); assert!(doubt(&a, "三").unwrap().contains("t3") && doubt(&a, "二").is_none()); assert_eq!(a.db().query_row("SELECT task FROM sent WHERE key='k3'", [], |r| r.get::<_, String>(0)).unwrap(), "t3");
         put("k4", "一", "p", "t4", ""); assert!(doubt(&a, "一").is_none() && doubts(&a, "p").is_empty());
-        // 只提醒七天：中转站那边早该核对过了
+        // 只提醒七天：模型服务那边早该核对过了
         a.db().execute("UPDATE sent SET at=at-?", [6 * DAY]).unwrap(); assert!(doubt(&a, "三").is_some() && doubts(&a, "q").len() == 1); a.db().execute("UPDATE sent SET at=at-?", [2 * DAY]).unwrap(); assert!(doubt(&a, "三").is_none() && doubts(&a, "q").is_empty()); let _ = std::fs::remove_dir_all(d);
     }
-    /// 同一个编号只能存一次。中转站说忙的那一次没有收单：接着用这一条，换一个编号再交
+    /// 同一个编号只能存一次。模型服务说忙的那一次没有收单：接着用这一条，换一个编号再交
     #[tokio::test] async fn a_refused_order_goes_out_under_a_new_number() {
         let (a, d) = crate::app::tests::app(); let (b, p) = (json!({"model": "m", "prompt": "p"}), "/v1/images/generations");
         let got = crate::app::tests::relay(&a, json!([{"id": "m", "modality": "image", "managed_pricing": {"base_points": 1}}]), |k, _| if k == "s-r2" { (200, json!({"id": "t", "status": "processing"})) } else { (429, json!({"error": {"code": 5005, "message": "模型并发上限 3"}})) }).await;

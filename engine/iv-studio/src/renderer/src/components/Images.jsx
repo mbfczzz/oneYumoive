@@ -151,7 +151,7 @@ export default function Images({ kindSwitch, notify, go, pictureToShot, incoming
   const refsNow = takesRefs(form.mode) ? form.refs.length : fam?.edit && characters.find((x) => x.id === form.character)?.picture ? 1 : 0
   const falWords = pointsWords(picturePoints(fam, { refs: refsNow }) * Math.max(1, form.count))
   // where it's paid from, in the summary lines
-  const payWords = '中转站'
+  const payWords = '模型服务'
   // Again (the viewer) and the Library's Use these settings / Re-roll: the form as a set was made.
   const againFrom = (v) => {
     if (v.mode === 'tool' || v.mode === 'frame') set({ mode: 'edit', refs: v.files || [] })
@@ -352,7 +352,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
     }
   })
   // what a model that isn't there yet needs, in the picker's preview
-  const familySetup = (f) => <p className="notice small">中转站里还没有 {f.label}。上架以后，到设置里点“保存并刷新模型”。</p>
+  const familySetup = (f) => <p className="notice small">还没有开通 {f.label}。上架以后，到设置里点“保存并刷新模型”。</p>
   return (<div className="images-page create-v2">
       <Stage compact effect="sparks" art="create" title="新建图片" kicker="写一句话画一张，也能照着现成的图改" help="image" />
       <div className="pk-create-top">

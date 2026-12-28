@@ -54,7 +54,7 @@ const change = (patch) => {
 }
 
 // ---------- the questions ----------
-const taken = (price) => (price.startsWith('约') ? `${price}，由中转站扣除` : price)
+const taken = (price) => (price.startsWith('约') ? `${price}，确认后扣减` : price)
 // Before something goes for good: its own name on the card
 const agreeDelete = (c, what, name, lost = '删除后不能恢复。') => c.ok(`删除${what}“${text(name, 60)}”。${lost}`, { [what]: text(name, 80) })
 // Before new shots of these lengths (relayRun.js askFilm)
@@ -73,7 +73,7 @@ async function painterOf(c, { model = null, edit = false, tier = null } = {}) {
   const { families } = await c.ipc('images:status')
   const fits = (families || []).filter((f) => f.ready && (!edit || f.edit) && (!tier || f.tiers?.includes(tier)))
   const f = model ? fits.find((x) => x.id === model) : byOrder(fits)
-  if (!f) throw new Error(model ? `“${model}”现在不能用来做这一步。list_image_models 里有能用的图片模型。` : '中转站里还没有能做这一步的图片模型。')
+  if (!f) throw new Error(model ? `“${model}”现在不能用来做这一步。list_image_models 里有能用的图片模型。` : '还没有开通能做这一步的图片模型。')
   return f
 }
 // Before n pictures are drawn, refs reference pictures going along with each
@@ -115,12 +115,12 @@ async function agreeTool(c, title, model, points, show = {}) {
 }
 // Before something the relay prices only afterwards
 async function agreeCost(c, title, show = {}) {
-  await c.ok(`${title}，按中转站的价格扣费。`, show)
+  await c.ok(`${title}，按模型的价格扣减积分。`, show)
 }
 // Before a piece of sound: one call to the relay's sound model. Returns the yes to pass on.
 async function agreeSound(c, title, show) {
   const each = (await c.ipc('relay:tools').catch(() => null))?.audio?.points
-  if (each > 0) await c.ok(`${title}，${pointsWords(each)}，由中转站扣除。`, show)
+  if (each > 0) await c.ok(`${title}，${pointsWords(each)}，确认后扣减。`, show)
   else await agreeCost(c, title, show)
   return { approved: true, approvedUsd: 1e9 }
 }
@@ -726,7 +726,7 @@ const shots_more = {
       id: 'enlarge_shot', label: '放大成片', does: "Make a larger version of a shot's finished video, kept with the shot.", args: { jobId: 'the finished version', 'tier?': '1080p, 2k or 4k' }, asks: 'paid',
       run: async (a, c) => {
         const up = (await c.ipc('relay:tools')).upscale
-        if (!up?.ready) throw new Error(up?.detail || '中转站里没有能放大视频的模型。')
+        if (!up?.ready) throw new Error(up?.detail || '还没有开通能放大视频的模型。')
         const tier = a.tier || '1080p'
         if (up.tiers && !up.tiers.includes(tier)) throw new Error(`tier: ${up.tiers.join(', ')}.`)
         // billed by the second on some relays: how long this take is isn't known here, so the price of a second is said
@@ -995,7 +995,7 @@ const media_more = {
         let spend
         if (['retake', 'change'].includes(a.kind)) {
           const tools = await c.ipc('relay:tools')
-          if (!tools.edit?.ready) throw new Error(tools.edit?.detail || '中转站里没有能改视频的模型。')
+          if (!tools.edit?.ready) throw new Error(tools.edit?.detail || '还没有开通能改视频的模型。')
           if (seconds > tools.edit.max + 0.05) throw new Error(`${tools.edit.model} 一次最多改 ${tools.edit.max} 秒。先把片段切短。`)
           spend = await agreeTool(c, `${how ? how.label : GEN_TITLE[a.kind]}，${seconds.toFixed(1)} 秒`, tools.edit.model, editPoints(tools, '720p', Math.max(seconds, 4)), { 剪辑: text(e.name, 60) })
         } else {

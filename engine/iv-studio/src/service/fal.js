@@ -30,13 +30,13 @@ function problem(status, body) {
   if (status === 401) return say('bad_key', '主站没有认出这次请求，请重启后再试。')
   // The site's bridge says these with 422 or 403 and its own words. Nothing was started: the queue holds what is waiting and says why,
   // instead of sending every shot to be turned down one after another.
-  if (status === 402 || (status === 403 && /balance|credit|billing|payment|locked|积分|余额/i.test(detail)) || ((status === 422 || status === 400) && /余额不足|积分不够|积分不足/.test(detail))) return say('no_credit', detail || '中转站的积分不够，请充值后再试。')
-  if (status === 403 && /没有接入中转站/.test(detail)) return say('no_key', detail)
-  if (status === 403) return say('model_unavailable', detail || '中转站不允许使用这个模型。')
-  if (status === 404) return say('not_found', detail || '中转站里没有这个模型或这次请求。')
-  if (status === 422 || status === 400) return say('bad_input', detail || '中转站没有接受这次请求。')
-  if (status === 429) return say('busy', detail || '中转站正忙，请过一分钟再试。')
-  return say('http', detail || `中转站返回了 ${status}。`)
+  if (status === 402 || (status === 403 && /balance|credit|billing|payment|locked|积分|余额/i.test(detail)) || ((status === 422 || status === 400) && /余额不足|积分不够|积分不足/.test(detail))) return say('no_credit', detail || '积分不够，请充值后再试。')
+  if (status === 403 && /没有接入(中转站|模型服务)/.test(detail)) return say('no_key', detail)
+  if (status === 403) return say('model_unavailable', detail || '模型服务不允许使用这个模型。')
+  if (status === 404) return say('not_found', detail || '没有找到这个模型或这次请求。')
+  if (status === 422 || status === 400) return say('bad_input', detail || '模型服务没有接受这次请求。')
+  if (status === 429) return say('busy', detail || '模型服务正忙，请过一分钟再试。')
+  return say('http', detail || `模型服务返回了 ${status}。`)
 }
 
 // The number an order goes by, made here and written down before the order goes out. The site gives the same order back
@@ -56,7 +56,7 @@ export class Fal {
 
   async req(url, { method = 'GET', body, timeout, headers = {} } = {}) {
     const key = this.key()
-    if (!key) throw Object.assign(new Error('还没有接入中转站，请先到设置里填写。'), { code: 'no_key' })
+    if (!key) throw Object.assign(new Error('还没有接入模型服务，请先到设置里填写。'), { code: 'no_key' })
     let res
     try {
       res = await this.fetch(url, {
@@ -66,7 +66,7 @@ export class Fal {
         signal: AbortSignal.timeout(timeout || this.timeout)
       })
     } catch (err) {
-      throw Object.assign(new Error(err.name === 'TimeoutError' ? '中转站没有回应，请稍后再试。' : `连不上主站（${err.message}）。`), { code: 'offline' })
+      throw Object.assign(new Error(err.name === 'TimeoutError' ? '模型服务没有回应，请稍后再试。' : `连不上主站（${err.message}）。`), { code: 'offline' })
     }
     const text = await res.text()
     let json = null
@@ -120,11 +120,11 @@ export class Fal {
           continue
         }
         if ((err.status >= 400 && err.status < 500) || err.code === 'no_key') throw err
-        if (!inDoubt(err.message)) err.message = `${err.message.replace(/。$/, '')}。说不准这一单有没有送到，请先到中转站后台查看，再决定要不要重做。`
+        if (!inDoubt(err.message)) err.message = `${err.message.replace(/。$/, '')}。说不准这一单有没有送到，请先到模型服务后台查看，再决定要不要重做。`
         throw Object.assign(err, { sendState: 'maybe' })
       }
     }
-    if (!r?.request_id) throw Object.assign(new Error('中转站没有返回任务编号，请先到中转站查看有没有扣费。'), { sendState: 'maybe' })
+    if (!r?.request_id) throw Object.assign(new Error('模型服务没有返回任务编号，请先到模型服务查看有没有扣费。'), { sendState: 'maybe' })
     return { requestId: r.request_id, statusUrl: r.status_url || null, responseUrl: r.response_url || null }
   }
 

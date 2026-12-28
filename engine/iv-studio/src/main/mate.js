@@ -14,9 +14,9 @@ import { modelTakes } from '../service/writer.js'
 export const AT_ONCE = 4
 // and how many messages one member may send in an hour: it costs them no points, but it costs the relay
 export const PER_HOUR = 60
-const NOT_READY = '助手还不能用：网站还没有接入文本模型。请告诉管理员。'
+const NOT_READY = '系统异常，请联系客服。'
 // how a turn ended without an answer: the website's own words stay, the relay's (names of models, its account) do not
-const plain = (t) => (/^(已停止|助手已经做了|做了 \d+ 步)/.test(t) ? t : '助手这次没有答上来，请再说一遍。总是这样的话，请告诉管理员看一下中转站的文本模型。')
+const plain = (t) => (/^(已停止|助手已经做了|做了 \d+ 步)/.test(t) ? t : /审核|违规|敏感|moderation|safety/i.test(t) ? '内容没有通过审核，请换个说法再试。' : '系统异常，请联系客服。')
 const readable = (t) => /[\u4e00-\u9fff]/.test(t) && !/[A-Za-z_]{2,}[\s'’]+[A-Za-z_]{2,}/.test(t)
 const cardUp = (t) => t.asking?.()
 

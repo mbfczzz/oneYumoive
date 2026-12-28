@@ -108,12 +108,12 @@ export default function VideoFix({ notify, go, openEdit, openShot, characters = 
   const size = (job === 'upscale' ? u : e)?.tiers || []
   const at = size.includes(tier) ? tier : job === 'upscale' ? (size.includes('1080p') ? '1080p' : size[0]) : size.includes('720p') ? '720p' : size[0]
   const problem = !tools
-    ? '正在读取中转站的模型…'
+    ? '正在读取已开通的模型…'
     : job === 'photo'
       ? !filmModel(tools) ? NO_FILM : !photos.length ? '先加一张照片' : null
       : job === 'change' && !e.ready ? e.detail
         : job === 'upscale' && !u.ready ? u.detail
-          : job === 'sound' && way === 'translate' && !tools.translate ? '中转站里没有能翻译配音的声音模型（Seed Audio 1.5）。'
+          : job === 'sound' && way === 'translate' && !tools.translate ? '还没有开通能翻译配音的声音模型（Seed Audio 1.5）。'
             : !file ? '先选一段视频'
               : len < 0.5 ? '至少选半秒'
                 : job === 'change' && len > e.max + 0.05 ? `${e.model} 一次最多改 ${e.max} 秒，把起止时间缩短一些`

@@ -4,7 +4,7 @@
 // example: what the card's Example pop-up shows (WorkflowExample.jsx), from resources/examples. kind compare: before and
 // after with a wipe line; steps: the pictures that went in, then the video; video: one video, strip its labelled parts.
 // made: the line that says where the example came from.
-const MADE = '原项目自带的示例，用的是另一个视频模型；你的画面由中转站里的模型决定。'
+const MADE = '原项目自带的示例，用的是另一个视频模型；你的画面由所选的模型决定。'
 const PAID = { runs: 'paid' }
 export const WORKFLOWS = [
   {
