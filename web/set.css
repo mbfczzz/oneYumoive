@@ -484,3 +484,29 @@ main:has(>.purse),main:has(>.topper):not(:has(.desk)){max-width:1300px}
 .packs{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:4px 0 18px}.pack{display:grid;justify-items:start;gap:1px;padding:14px 16px;border:1px solid #2a2a2a;border-radius:14px;background:#141414;color:#fff;text-align:left;cursor:pointer;font:inherit}.pack:hover{border-color:#4a4a4a}.pack b{font-size:22px;font-weight:600;line-height:1.2}.pack small{font-size:12px;color:#8d8d8d}.pack span{margin-top:8px;font-size:14px;color:#e0cfa6}.pack.on{border-color:#eab54f;background:#241c0c;box-shadow:0 0 0 1px #eab54f inset}
 .pay-sum{display:flex;align-items:baseline;gap:12px;margin:18px 0 6px;font-size:16px;color:#cfcfcf}.pay-sum b{color:#fff;font-size:20px;font-weight:600}.pay-wait{display:grid;justify-items:center;gap:10px;text-align:center}.pay-wait .pay-sum b{font-size:34px}.pay-qr{display:grid;justify-items:center;gap:10px}.pay-qr img{border-radius:14px;background:#fff}.pay-go{display:grid;justify-items:center;gap:14px;padding:18px 0}.pay-go .btn.big{min-width:220px;justify-content:center}
 .paylink{color:inherit;text-decoration:underline;text-underline-offset:3px;font-weight:600}.tkt .short{color:#7a2410}.purse.gel .btn{margin-top:16px}
+/* 小屏和触屏的适配 */
+@media(max-width:600px){.topper:has(>.ops) .ops:is(*,#x){max-width:none}.topper .chips.seg:is(*,#x){flex-wrap:nowrap}.topper .chips.seg .chip{flex:0 0 auto;white-space:nowrap}
+ .voice{gap:0 9px;padding:11px 10px}.voice>small{white-space:nowrap}.voice .pl select.sm:is(*,#x){max-width:92px}
+ .inout:is(*,#x){gap:8px}.inout input:is(*,#x){width:60px}.inout label:is(*,#x){gap:6px}}
+@media(max-width:430px){header.top{column-gap:8px}header.top>.state{max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+@media(max-width:374px){header.top .mate-btn{font-size:0;gap:0;padding:0 11px}}
+.finder .hud{display:flex;align-items:flex-start;padding-left:26px;padding-right:26px}.finder .hud>b{flex:none}.finder .hud>p{min-width:0;margin:0}
+@media(hover:none) and (pointer:coarse){.token{height:34px}.hd .lim{min-height:36px}.pl select.sm:is(*,#x),.say-row .how select.sm:is(*,#x){font-size:16px!important}.link.ib{min-width:36px}}
+/* 手机横过来：底下两排合成一排，步骤条跟着页面走，把高度让给内容 */
+@media(max-width:860px) and (max-height:500px){.work nav.tabs{right:auto;width:44%;border-right:1px solid var(--line);z-index:22}.work nav.tabs a{height:52px}.hastabs .work>footer.bar:is(*,#x),.work>footer.bar:is(*,#x){bottom:0;width:56%;margin:0 0 0 44%;min-height:0;height:calc(52px + env(safe-area-inset-bottom));padding:5px max(14px,env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) 14px;flex-wrap:nowrap;box-sizing:border-box}.work>footer.bar .btn{min-height:40px;height:40px}.work>footer.bar>:not(.btn){display:none}.work .steps:is(*,#x){position:static}}
+nav.tabs a,nav.site a,.steps a,.subs a{white-space:nowrap}
+@media(min-width:861px) and (max-width:1120px){.work>header.top{gap:10px}.work>header.top .logo span,.work>header.top .logo+.dim,.work>header.top .crumb{display:none}.work>header.top nav.tabs{gap:18px;flex:none}.work>header.top>.state{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap}}
+@media(hover:none) and (pointer:coarse){.lvtag{min-height:34px}.use-u,.desk .card .whoc{min-height:36px}}
+/* 一屏十几个的小标签不用毛玻璃：iPhone 的浏览器给每一个都留一层整屏的底图，十八镜就多吃八百多兆，页面会被系统刷掉 */
+.okay>span:is(*,#x){-webkit-backdrop-filter:none;backdrop-filter:none;background:#000000ad}.okay:hover>span:is(*,#x){background:#000000d9}.okay input:checked+span:is(*,#x){background:#fff}
+@media(hover:none) and (pointer:coarse){:is(.pick,.shot,.board,.shelf,.grid,.seat,.bin) :is(*,*::before,*::after){-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}
+@media(min-width:861px) and (max-width:1100px){.shelf>.grid>.pick:is(*,#x){flex:1 0 168px;width:auto;min-width:168px;max-width:260px}.shelf>.grid .tag{white-space:nowrap}.voice>small{white-space:nowrap}}
+.topper .tt h1{white-space:nowrap}
+/* 大屏手机横过来：画面矮一点，底栏薄一点 */
+@media(min-width:861px) and (max-height:500px){.show-pic:is(*,#x){height:150px}.work>footer.bar:is(*,#x){min-height:0;padding:7px 30px calc(7px + env(safe-area-inset-bottom))}.work>header.top:is(*,#x){height:52px}.work>header.top nav.tabs{height:52px}.work .steps:is(*,#x){position:static}}
+/* 没拍成的说明字多、屏幕小：画框跟着字长高，不切字 */
+@media(max-width:860px){.mon .media.flop:is(*,#x){aspect-ratio:auto;height:auto;min-height:204px;display:grid}.mon .media.flop>img:is(*,#x){position:absolute;inset:0;width:100%;height:100%}.flop .no:is(*,#x){position:relative;inset:auto;padding:22px 18px}.flop .no p{font-size:16px;overflow-wrap:anywhere}}
+@media(max-width:374px){.call .cs-length .ratio{display:none}.how .link small,.say-row .when small{white-space:nowrap}}
+/* Safari 会拿这一行的高去倒推 16:9 的宽，卡片就窄了、字也切了：宽写死，高跟着内容 */
+.lands .ref.land:is(*,#x){width:100%;box-sizing:border-box}.lands .ref.add.land:is(*,#x){aspect-ratio:auto;min-height:158px;height:auto}
+@media(min-width:1101px) and (max-width:1239px){.board .cap b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}

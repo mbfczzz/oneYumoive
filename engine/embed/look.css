@@ -172,4 +172,9 @@ input[type=range]::-webkit-slider-runnable-track{background:color-mix(in oklab,v
 .pk-choice:is(*,#x),.pk-way:is(*,#x){padding:15px 14px 15px 68px!important}:is(.pk-choice,.pk-way):is(*,#x)::before{left:14px}
 .look-posters .workflow-card.wf-card:is(*,#x)::before{left:12px;top:12px;width:34px;height:34px;border-radius:10px}
 .set-card-head:is(*,#x){padding-left:66px!important}.set-card-head::before{left:14px;top:18px}
+.pk-way:is(*,#x){padding:62px 12px 14px 14px!important;align-content:start}.pk-way:is(*,#x)::before{left:14px;top:14px;translate:none;width:38px;height:38px}
+/* 四个并排放不下图标，只留字 */
+.pk-audio-kinds>button::before{display:none}
 }
+/* 最窄的手机：标题折两行也不碰图标 */
+@media(max-width:374px){.look-posters .workflow-card.wf-card:is(*,#x):is(*,#x){aspect-ratio:auto!important;height:auto!important;min-height:172px!important}.look-posters .wf-card .wf-name:is(*,#x){font-size:17px!important}.pk-way:is(*,#x) .pk-way-name{font-size:16px!important;letter-spacing:0}}
