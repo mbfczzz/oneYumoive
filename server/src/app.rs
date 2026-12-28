@@ -228,7 +228,7 @@ pub async fn login(State(a): State<S>, h: HeaderMap, Json(b): Json<Value>) -> R<
     let row: Option<(String, String, bool)> = a.db().query_row("SELECT id,pass,off FROM users WHERE name=?", [&name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?; let off = row.as_ref().is_some_and(|r| r.2);
     let ok = tokio::task::spawn_blocking(move || row.filter(|(_, p, _)| PasswordHash::new(p).is_ok_and(|p| argon2::Argon2::default().verify_password(pass.as_bytes(), &p).is_ok())).map(|r| r.0)).await?;
     match ok {
-        Some(id) if off => { a.log("warn", "login", (&id, &name), "停用的账号想登录", ""); Err(err(403, "off", "这个账号已经停用，请联系管理员。", json!({}))) }
+        Some(id) if off => { a.log("warn", "login", (&id, &name), "停用的账号想登录", ""); Err(err(403, "off", "这个账号已经停用，请联系客服。", json!({}))) }
         Some(id) => { a.fails.lock().unwrap().remove(&name); a.log("info", "login", (&id, &name), "登录", device(&h)); session(&a, &h, &id) }
         None => {
             // 不存在的名字不照抄：有人会把密码错填在用户名里

@@ -281,7 +281,7 @@ async fn speak_all(u: User, State(a): State<S>, P(lid): P<String>, Json(b): Json
     let p = a.project(&u, &id)?; let l = p.doc.lines.iter().find(|l| l.id == lid).ok_or_else(gone)?; if l.text.trim().is_empty() { return Err(bad("这一句还没有文字。")) }
     let v = [Some(speech::voice_of(&p.doc, l).to_string()), b["voice_id"].as_str().map(String::from)].into_iter().flatten().find(|v| all.contains(v)).ok_or_else(|| err(422, "voice", "先给这个角色选一个音色。", json!({})))?;
     let (key, what, again, had) = (speech::audio_key(&p.doc, l), said(&id, &p.doc, l), b["again"] == true, l.audio.clone()); /* 整批配的时候，配好了的和自己录的都不动 */ if b["missing"] == true && !l.audio.is_empty() && (l.original_voice || l.audio_for == key) { return Ok(Json(p.view())) }
-    if !again && let Some(e) = relay::doubt(&a, &what) { return Err(extra::unsure("这一句", &e)) } if u.points < 1 { return Err(err(402, "points", "点数不够：需要 1 点。", json!({}))) }
+    if !again && let Some(e) = relay::doubt(&a, &what) { return Err(extra::unsure("这一句", &e)) } if u.points < 1 { return Err(err(402, "points", "点数不够：需要 1 点。请先充值。", json!({}))) }
     let act = extra::acting(&p.doc, l); let how = format!("{}，{}，{}{}", plan::lang_name(&p.doc.lang_of(l)), l.tone, match l.speed.as_str() { "slow" => "慢速", "fast" => "稍快", _ => "自然语速" }, if act.is_empty() { String::new() } else { format!("。表演要求：{act}。只演出来，不要念出这些说明") });
     // 自带的音色照着样音念，每一句才是同一个声音；没填公网地址时只能靠描述。样音没做成就不往下做，也不扣点
     let like = if relay::described(&m, &v).is_some() && relay::public(&a).is_some() { let f = extra::voice_file(&a, &u.id, &m, &v, again).await?;

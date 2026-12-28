@@ -91,7 +91,7 @@ mod tests {
         // 说不准扣没扣的：还认得出要先核对
         for e in [relay::UNSURE.to_string(), relay::lost("过了一天模型服务还没有做完，不再等了。", "t1"), "这 2 张上次都说不准扣没扣积分，先没有报价。".into()] { let t = say(&e, false, false); assert!(relay::in_doubt(&t) && t.starts_with(ODD) && !t.contains("模型服务"), "{t}") }
         // 本站平常的提示不动
-        for e in ["点数不够：需要 30 点，还有 2 点。", "报价已过期，请重新获取。没有产生费用。", "用户名或密码不对。", "先给这个角色选一个音色。", "还缺 2 段画面，补齐后再导出。", "这个账号已经停用，请联系管理员。", "这一小时用得太多了，过一会儿再试"] { assert_eq!(say(e, false, false), e) }
+        for e in ["点数不够：需要 30 点，还有 2 点。请先充值。", "报价已过期，请重新获取。没有产生费用。", "用户名或密码不对。", "先给这个角色选一个音色。", "还缺 2 段画面，补齐后再导出。", "这个账号已经停用，请联系客服。", "这一小时用得太多了，过一会儿再试"] { assert_eq!(say(e, false, false), e) }
         assert_eq!(say("“片头”剪得太短了。", false, true), "“片头”剪得太短了。");
         // 还在排队的不是出错
         let mut v = json!({"error": "", "segments": [{"status": "queued", "error": "模型服务暂时连不上"}, {"status": "failed", "error": "模型服务返回 418。"}], "doc": {"error": "模型服务"}}); walk(&mut v, false, true); assert_eq!((&v["segments"][0]["error"], &v["segments"][1]["error"], &v["doc"]["error"]), (&json!(WAIT), &json!(ODD), &json!("模型服务")));

@@ -104,7 +104,7 @@ pub async fn sample_file(_: User, State(a): State<S>, P(k): P<String>, r: Reques
 pub async fn through(f: impl std::future::Future<Output = R> + Send + 'static) -> R { match tokio::spawn(f).await { Ok(r) => r, Err(e) => Err(anyhow::anyhow!("{e}").into()) } }
 /// 花 1 点：一段音效、一段配乐、一句配音都是这个数。每一次都要扣减积分，所以不能让人无限地做
 pub fn pay(a: &App, u: &User, why: &str, key: &str) -> R<()> {
-    let mut db = a.db(); let tx = db.transaction()?; if tx.execute("UPDATE users SET points=points-1 WHERE id=? AND points>=1", [&u.id])? == 0 { return Err(err(402, "points", "点数不够：需要 1 点。", json!({}))) }
+    let mut db = a.db(); let tx = db.transaction()?; if tx.execute("UPDATE users SET points=points-1 WHERE id=? AND points>=1", [&u.id])? == 0 { return Err(err(402, "points", "点数不够：需要 1 点。请先充值。", json!({}))) }
     tx.execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,-1,?,?,?)", params![u.id, why, key, now()])?; tx.commit()?; Ok(())
 }
 /// 这一笔在流水里的编号，从生成记录的编号就能推出来：服务重启后才找得到该退哪一笔
