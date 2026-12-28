@@ -1,4 +1,4 @@
-// 入门级：两步出片。第一步定画面（质感、视频风格、人物图、场景图），第二步写提示词、选拍法、定时长和模型，点“生成视频”确认点数就开拍；拍好了在“成片”里看、下载、再来一次
+// 入门级：两步出片。第一步定画面（质感、视频风格、人物图、场景图），第二步写提示词、选拍法、定时长和模型，点“生成视频”确认积分就开拍；拍好了在“成片”里看、下载、再来一次
 import { G, h, api, get, post, take, save, flush, render, toast, modal, confirm, btn, badge, banner, hollow, link, check, chips, chip, card, kv, img, src, thumb, sec, nid, uuid, find, catName, pickImage, upload, act, icon, mic, amend, outdated, MAX, ODD, syncMax, tierName, requote } from './core.js'
 import { issues } from './create.js'
 import { began, askNotice, leftOut, mins, noteOf, instead, allShut } from './kit.js'
@@ -22,7 +22,7 @@ async function shoot(ex) {
   const note = swapped(ex, D().model, cur); let q = await price(), r = null
   while (q && G.p?.id === p.id) {
     const { id } = q, rid = uuid(), refs = [...new Map(q.segments.flatMap((s) => s.refs || []).map((x) => [x[0], x[1]]))]
-    r = await modal('这张票，确认就开拍', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), note && banner(note, true), tix(p.doc.title ? `《${p.doc.title}》` : '这一条', q.points, '', rest(q.balance, q.points), [`${sec(q.ms)}″`, q.aspect, tierName(q.tier)]), h('div', { class: 'kvs' }, kvi('lens', 'blue', '模型', q.model), refs.length > 0 && kvi('image', 'rose', '参考图', h('span', { class: 'pile' }, refs.map(([a, w]) => h('span', { title: w }, small2(a))))), q.usual_ms > 0 && kvi('hourglass', 'teal', '平常要等', mins(q.usual_ms)), G.me.admin && kvi('coins', 'orange', '积分扣减', q.provider || '')), leftOut(q), h('details', { style: 'margin-top:16px' }, h('summary', { class: 'dim' }, '查看将发送的文字'), q.segments.map((s) => h('div', { class: 'pre small', style: 'margin-top:10px' }, s.prompt))), h('p', { class: 'dim small' }, '没有拍成会退回点数。', G.me.admin && '已经扣减的积分以模型服务的账单为准。')), [['取消', null], [`确认生成（${q.points} 点）`, () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch((e) => (e.code === 'same' ? e : outdated(e))), 'p']])
+    r = await modal('这张票，确认就开拍', h('div', {}, q.unsure && banner(`上一次：${q.unsure}`, true), note && banner(note, true), tix(p.doc.title ? `《${p.doc.title}》` : '这一条', q.points, '', rest(q.balance, q.points), [`${sec(q.ms)}″`, q.aspect, tierName(q.tier)]), h('div', { class: 'kvs' }, kvi('lens', 'blue', '模型', q.model), refs.length > 0 && kvi('image', 'rose', '参考图', h('span', { class: 'pile' }, refs.map(([a, w]) => h('span', { title: w }, small2(a))))), q.usual_ms > 0 && kvi('hourglass', 'teal', '平常要等', mins(q.usual_ms))), leftOut(q), h('p', { class: 'dim small' }, '没有拍成会退回积分。')), [['取消', null], [`确认生成（${q.points} 积分）`, () => post('/jobs', { quote_id: id, request_id: rid, confirmed: true }).catch((e) => (e.code === 'same' ? e : outdated(e))), 'p']])
     if (!r?.outdated) break; q = await requote(price)
   }
   if (!r || r.outdated || G.p?.id !== p.id) return
@@ -134,14 +134,7 @@ S.say = (dv, ex) => {
   const refs = [...d.actors.map((a) => [a.looks.find((l) => l.asset)?.asset || a.photo, a.name]), ...spotsOf(d).map((x) => [x.asset, x.name])].filter((x) => x[0])
   // 模型就在这一页选：默认用推荐的那个；这个时长、画幅拍不了的点不了，写明为什么
   const lens = [...new Set([...SECS.map((x) => x * 1000), d.duration_ms])].sort((a, b) => a - b), [l, cur, tier] = modelOf(ex, d), takes = cur && ['multi', 'frames'].includes(cur.mode) && refs.length > 0; if (cur && !d.model) save({ model: cur.id }, 500, true) // 选过的不覆盖：这会儿拍不了，先用别的顶着，改回去还是它
-  // 会这样告诉模型：和真正发出去的一样。先说每张参考图是谁、是哪里（同一张图只发一次），再是服务端拼好的开头、他写的原话、选的拍法
-  const told = h('p', { class: 'told' }), n = h('small', { class: 'dim' }), head = (dv.full || '').split('\n\n')[0]
-  const intro = () => {
-    if (cur?.mode !== 'multi' || G.ui.plain) return ''; const say = new Map(), put = (a, w) => a && (say.has(a) ? say.set(a, `${say.get(a)}，也是${w}`) : say.size < cur.refs && say.set(a, w))
-    for (const a of d.actors) { const x = a.looks.find((k) => k.asset)?.asset; put(x || a.photo, x ? `${a.name}的人物图，全片保持这个长相和服装` : `${a.name}的长相参考${a.looks.length ? '，衣服按文字里写的' : ''}`) }
-    for (const x of spotsOf(d)) put(x.asset, `“${x.name}”的场景图`); return [...say.values()].map((w, i) => `第 ${i + 1} 张参考图 @图${i + 1} 是${w}。`).join('\n')
-  }
-  const tell = () => { const t = (D().tails || []).map((x) => (x.text || x.name).trim().replace(/。+$/, '')).filter(Boolean).join('，') /* 用选的时候存下的那句：词库后来改过的，发出去的还是它 */, v = box.value.trim(), i = intro(); told.replaceChildren(...[i && `${i}\n\n`, head, '\n\n', h('b', { class: v ? null : 'none' }, v || '（还没写想拍的画面）'), t && `\n\n${t}。`].filter(Boolean)); n.textContent = `${[...box.value].length} / 4000` }
+  const n = h('small', { class: 'dim' }), tell = () => { n.textContent = `${[...box.value].length} / 4000` }
   const box = h('textarea', { class: 'ask', rows: 2, 'aria-label': '提示词', 'data-n': '提示词', maxlength: 4000, placeholder: '例如：清晨的海边，浪花一层层拍在礁石上，一只海鸥从画面左边飞过。镜头贴着海面慢慢向前推', value: d.ask || '', oninput: () => { save({ ask: box.value }); tell() } })
   // 点人物的名字，写到光标那里；还没点进去过就接在最后
   const names = d.actors.map((a) => a.name).filter(Boolean), put = (t) => { const seen = box.dataset.used, a = seen ? box.selectionStart : box.value.length, b = seen ? box.selectionEnd : a; box.setRangeText(t, a, b, 'end'); box.dispatchEvent(new Event('input', { bubbles: true })); box.focus() }; box.addEventListener('focus', () => { box.dataset.used = 1 })
@@ -173,8 +166,7 @@ S.say = (dv, ex) => {
       ex?.relay && !cur && banner(l.length ? '这个时长和画幅，现在接着的模型都拍不了。把时长改短一点，或者换个画幅。' : h('span', {}, allShut(ex.shut)), true),
       h('button', { type: 'button', class: 'tryrow', onclick: () => go('look') }, refs.length ? h('span', { class: 'pile' }, refs.slice(0, 4).map(([a, w]) => h('span', { title: w }, small2(a)))) : h('i', { class: 'th2', 'aria-hidden': 'true', style: `--pic:url(${prop('rack')})` }), h('span', {}, h('b', {}, refs.length ? `照着 ${refs.length} 张参考图拍` : '还可以放参考图'), h('small', {}, G.ui.plain ? '这次不发，只用文字' : refs.length ? '点这里换或者去掉' : '人物和场景会照着它拍')), icon('right', 16)),
       takes && keepit('page', '只用文字生成', '不发送参考图', !!G.ui.plain, (v) => { G.ui.plain = v; render() }),
-      takes && ex && !ex.public && !G.ui.plain && banner('还没有填本站公网地址，参考图发不出去。请管理员在设置里填写，或打开“只用文字生成”。', true),
-      h('details', { class: 'tells', open: !!G.ui.tells, ontoggle: (e) => (G.ui.tells = e.target.open) }, h('summary', {}, '会这样告诉模型'), told))),
+      takes && ex && !ex.public && !G.ui.plain && banner(G.me.admin ? '还没有填本站公网地址，参考图发不出去。请在设置里填写，或打开“只用文字生成”。' : '现在发不了参考图，请联系客服，或打开“只用文字生成”。', true))),
   status: '先报价，你确认了才开始', back: ['上一步', () => go('look')], next: ['生成视频', () => shoot(ex), blocked] }
 }
 
@@ -184,7 +176,7 @@ const spell = (ms) => { const s = Math.max(1, Math.round(ms / 1000)), m = Math.f
 /** 成片：左边是片子，底下一排是每一次拍的；右边等的时候看进度，拍好了看这一条用了什么。入门级一次拍一整段，所以每次只有一段 */
 S.film = (dv, ex) => {
   const d = D(), all = (ex || []).filter((x) => x.kind === 'video' && !x.parent), f = { ...d.film, came: d.film?.came || d.timeline.find((c) => c.asset && !c.job_id)?.asset /* 以前另存的没有记下来：没有生成编号的那一格就是 */ }, done = (x) => x.segments[0].status === 'done' && !!x.segments[0].asset, lost = (x) => x.segments[0].status === 'done' && !x.segments[0].asset
-  // 另存来的：从原片带过来的那一段也算一次，排在最后；它是在原片里拍的，这里没有模型和点数
+  // 另存来的：从原片带过来的那一段也算一次，排在最后；它是在原片里拍的，这里没有模型和积分
   if (f.came) { const c = d.timeline.find((x) => x.asset === f.came); all.push({ id: 'came', came: true, active: 0, turned: !!c?.fill, same: !!c && !c.fill, segments: [{ status: 'done', asset: f.came, start_ms: 0, end_ms: c ? c.out_ms - c.in_ms : 0 }] }) }
   // 哪一次当成片（服务端在排粗剪时记下）：挑过的就用挑的，挑完又拍好了新的用新的；没挑过用最新的。它排进粗剪，升到精品级以后还在，接着配音、剪辑
   const last = all.findIndex((x) => x.id === (f.last || 'came')), pick = find(all, f.job || (f.came ? 'came' : '')), film = all.slice(0, Math.max(0, last)).find(done) || (pick && done(pick) ? pick : all[0] && done(all[0]) ? all[0] : d.timeline.some((c) => c.asset) ? null : all.find(done))
@@ -197,21 +189,21 @@ S.film = (dv, ex) => {
   const mineRef = own.startsWith('lib:style') || own.startsWith('lib:medium') || !(d.scenes[0]?.place.asset || d.actors.length) ? '这是你选的风格' : '这是你放的参考图', used = film ? film === j : d.timeline.some((c) => c.asset === s.asset)
   // 拍过不止一次：一次一格，点哪格看哪次
   const takes = all.length > 1 && shelf(h('div', { class: 'grid takes', role: 'radiogroup', 'aria-label': '看哪一次拍的' }, all.map((x) => h('button', { class: `pick poster${x === j ? ' on' : ''}${done(x) ? '' : x.active ? ' busy' : ' bad'}`, type: 'button', role: 'radio', 'aria-checked': String(x === j), title: x.came ? '从原片带过来的' : `${day(x.created)}　${x.model}`, onclick: () => { G.ui.job = x.id; render() } }, done(x) ? img(x.segments[0].asset, '', '', 320) : h('div', { class: 'ph' }, x.active ? h('i', { class: 'pulse' }) : icon(lost(x) ? 'trash' : 'alert', 18)), x === film && h('span', { class: 'tag' }, '成片'), h('div', { class: 'cap' }, nth(x)), h('small', {}, x.came ? '带过来的' : done(x) ? day(x.created) : lost(x) ? '已删掉' : STATE[x.segments[0].status])))), 'takes')
-  const cancel = async () => { if (!(await confirm('取消这次生成？', '还没开始的会直接取消并退回点数。已经交给模型服务的不能取消，会继续做完并照常扣费。', '申请取消', '先不取消'))) return; const r = await post(`/jobs/${j.id}/cancel`); toast(r.kept ? '已经交给模型服务了，不能取消，会继续做完。' : '已申请取消。'); render() }
+  const cancel = async () => { if (!(await confirm('取消这次生成？', '还没开始的会直接取消并退回积分。已经交给模型服务的不能取消，会继续做完并照常扣费。', '申请取消', '先不取消'))) return; const r = await post(`/jobs/${j.id}/cancel`); toast(r.kept ? '已经交给模型服务了，不能取消，会继续做完。' : '已申请取消。'); render() }
   const use = async () => { const p = G.p; await flush(); const v = await cutTo(p, j); if (G.p?.id !== p.id) return; take(v); toast('好，成片换成这一次拍的。'); render() }
   const why = gone ? '这一次拍的视频已经删掉了。' : s.error || (s.status === 'cancelled' ? '这一次取消了。' : '没有拿到视频。')
   // 照这一次拍的时候的画幅放：后来在提示词那一页换过画幅的，以前拍的不能跟着被裁掉。带过来的那一段不知道画幅，等视频读出来再定
   const face = ok ? monitor(() => h('video', { src: `${src(s.asset)}#t=0.1`, poster: thumb(s.asset, 1280), controls: true, playsinline: true, preload: 'metadata', 'aria-label': d.title, onloadedmetadata: j.came && ((e) => { const v = e.target; if (v.videoWidth) v.closest('.mon')?.style.setProperty('--ar', (v.videoWidth / v.videoHeight).toFixed(4)) }) }), { key: `film:${s.asset}`, ar: j.spec?.aspect || d.aspect, under: takes })
     : busy ? monitor(() => h('div', { class: 'media wait' }, img(own, '', '', 1280), h('i', { class: 'sweep', 'aria-hidden': 'true' })), { key: `film:wait:${j.id}:${own}`, cls: 'dev', tag: `${mineRef}，片子做好会换成视频`, under: takes })
-      : monitor(h('div', { class: 'media flop' }, img(own, '', '', 1280), h('div', { class: 'no' }, icon(gone ? 'trash' : 'alert', 26), h('p', {}, why), h('small', {}, gone ? '是在素材里删的，找不回来，点数也不退。' : '没有拍成的点数会退回。'))), { under: takes })
-  const long = s.end_ms - s.start_ms, facts = h('div', { class: 'kvs' }, long > 0 && kvi('timer', 'orange', '时长', `${sec(long)} 秒`), (!j.came || j.same) && kvi('crop', 'teal', '画幅', [j.spec?.aspect || d.aspect, tierName(j.spec?.tier)].filter(Boolean).join('，')), j.came ? kvi('copy', 'violet', '来自', '原片，不另收点数') : kvi('lens', 'blue', '模型', j.model), !j.came && kvi('coins', 'amber', ok || gone ? '用了' : '点数', ok || gone ? `${j.points} 点` : busy ? `${j.points} 点，没拍成会退` : '已退回'), !ok && kvi('camera', 'violet', '开拍', day(j.created))), late = j.usual_ms > 0 && spent > j.usual_ms * 1.15
+      : monitor(h('div', { class: 'media flop' }, img(own, '', '', 1280), h('div', { class: 'no' }, icon(gone ? 'trash' : 'alert', 26), h('p', {}, why), h('small', {}, gone ? '是在素材里删的，找不回来，积分也不退。' : '没有拍成的积分会退回。'))), { under: takes })
+  const long = s.end_ms - s.start_ms, facts = h('div', { class: 'kvs' }, long > 0 && kvi('timer', 'orange', '时长', `${sec(long)} 秒`), (!j.came || j.same) && kvi('crop', 'teal', '画幅', [j.spec?.aspect || d.aspect, tierName(j.spec?.tier)].filter(Boolean).join('，')), j.came ? kvi('copy', 'violet', '来自', '原片，不另收积分') : kvi('lens', 'blue', '模型', j.model), !j.came && kvi('coins', 'amber', ok || gone ? '用了' : '积分', ok || gone ? `${j.points} 积分` : busy ? `${j.points} 积分，没拍成会退` : '已退回'), !ok && kvi('camera', 'violet', '开拍', day(j.created))), late = j.usual_ms > 0 && spent > j.usual_ms * 1.15
   return { poll: busy ? 3000 : 0, title: busy ? (s.status === 'queued' ? '排上队了' : '正在生成') : ok ? '拍好了' : gone ? '这一次的视频删掉了' : s.status === 'cancelled' ? '这一次取消了' : '这一次没有拍成',
     body: h('div', { class: 'g21' }, face, h('div', { class: 'card' },
-      crown('film', busy ? spell(spent) : ok ? d.title : gone ? '删掉了' : s.status === 'cancelled' ? '取消了' : '没有拍成', busy ? (late ? '比平常久一点，还在做' : j.usual_ms ? `平常要 ${mins(j.usual_ms)}` : '这个模型头一次用，还不知道要多久') : j.came ? '另存时从原片带过来的' : ok ? `${all.length > 1 ? `${nth(j)}拍的，` : ''}${day(j.created)}` : gone ? (all.some(done) ? '另外几次拍的都还在' : '可以照现在的提示词再拍一次') : '点数会退回'),
+      crown('film', busy ? spell(spent) : ok ? d.title : gone ? '删掉了' : s.status === 'cancelled' ? '取消了' : '没有拍成', busy ? (late ? '比平常久一点，还在做' : j.usual_ms ? `平常要 ${mins(j.usual_ms)}` : '这个模型头一次用，还不知道要多久') : j.came ? '另存时从原片带过来的' : ok ? `${all.length > 1 ? `${nth(j)}拍的，` : ''}${day(j.created)}` : gone ? (all.some(done) ? '另外几次拍的都还在' : '可以照现在的提示词再拍一次') : '积分会退回'),
       busy && [h('div', { class: 'bar2 live' }, h('i', { style: `width:${j.usual_ms > 0 ? Math.min(95, Math.round((spent / j.usual_ms) * 100)) : 30}%` })), pilled(askNotice(), 'bell')],
       facts, noteOf(s).map((x) => h('p', { class: 'small', style: 'margin-top:10px' }, x)),
       j.turned && h('p', { class: 'dim' }, `这是换画幅之前拍的。想要 ${d.aspect} 的，点“再生成一次”。`),
-      j === film && j !== all[0] && !all[0].active && !done(all[0]) && !lost(all[0]) && h('p', { class: 'dim' }, `${nth(all[0])}${all[0].segments[0].status === 'cancelled' ? '取消了' : '没有拍成'}，点数已退回。`, link('看原因', () => { G.ui.job = all[0].id; render() })),
+      j === film && j !== all[0] && !all[0].active && !done(all[0]) && !lost(all[0]) && h('p', { class: 'dim' }, `${nth(all[0])}${all[0].segments[0].status === 'cancelled' ? '取消了' : '没有拍成'}，积分已退回。`, link('看原因', () => { G.ui.job = all[0].id; render() })),
       ok && all.length > 1 && (j !== all[0] || !used) && h('p', { class: 'dim' }, j === all[0] ? '这是最新拍的一次。' : j.came ? '' : '这是之前拍的一次。', used ? '现在的成片用的就是它。' : link('把它当成片', use)),
       ok && h('button', { type: 'button', class: 'nextup', style: `--pic:url(${prop('mixer')})`, onclick: () => G.raise?.() }, h('b', {}, '接着做成精品'), h('small', {}, '加台词、配音、字幕和剪辑，这一段会带过去'), h('span', { class: 'link pill2' }, icon('up', 15), '升到精品级')))),
     status: busy ? '关掉网页也不会停，做好了回来就能看到' : ok ? '之前拍的都留着' : '改一改提示词，或者直接再试一次',

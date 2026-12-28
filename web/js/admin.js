@@ -1,10 +1,10 @@
-// 管理后台：概览、用户、生成记录、点数流水、日志。词库也归在这一栏里，页面本身在 main.js
+// 管理后台：概览、用户、生成记录、积分流水、日志。词库也归在这一栏里，页面本身在 main.js
 import { G, h, api, get, post, toast, modal, confirm, btn, link, badge, kv, chips, select, check, field, act, loading, icon, bytes } from './core.js'
 import { copy as toClip } from './create.js'
 import { GEL, topper, stat, ava, ktag, coin, hd, prop, kvi } from './art.js'
 import { mlogo } from './lens.js'
 /** 每一页：名字、颜色、图标、页头上的实物 */
-const NAV = [['overview', '概览', 'blue', 'chart', 'sheet'], ['users', '用户', 'red', 'users', 'rack'], ['records', '生成记录', 'teal', 'film', 'cabinet'], ['models', '模型', 'violet', 'lens', 'camera'], ['points', '点数流水', 'amber', 'coins', 'tokens'], ['logs', '日志', 'sand', 'page', 'paste'], ['lexicon', '词库', 'orange', 'marks', 'marks']]
+const NAV = [['overview', '概览', 'blue', 'chart', 'sheet'], ['users', '用户', 'red', 'users', 'rack'], ['records', '生成记录', 'teal', 'film', 'cabinet'], ['models', '模型', 'violet', 'lens', 'camera'], ['points', '积分流水', 'amber', 'coins', 'tokens'], ['pays', '充值订单', 'green', 'ticket', 'tokens'], ['logs', '日志', 'sand', 'page', 'paste'], ['lexicon', '词库', 'orange', 'marks', 'marks']]
 /** 后台一页的页头 */
 export const cover = (k, ...ops) => { const [, n, c, ic, p] = NAV.find((x) => x[0] === k); return topper(c, ic, n, p, '', ...ops) }
 /** main.js 给的：外框、菜单、改名和改密码的弹窗、重画本页 */
@@ -49,7 +49,7 @@ function table(cols, rows, open) {
 const query = (o) => new URLSearchParams(Object.entries({ ...o, tz: tz() }).filter(([, v]) => v !== '' && v != null)).toString()
 const RANGE = [['', '全部时间'], ['1', '今天'], ['7', '最近 7 天'], ['30', '最近 30 天'], ['90', '最近 90 天']]
 
-/** 生成记录、点数流水、日志共用：上面一排筛选，下面表格和翻页。只重画表格，正在输入的搜索不会丢 */
+/** 生成记录、积分流水、日志共用：上面一排筛选，下面表格和翻页。只重画表格，正在输入的搜索不会丢 */
 function browse(key, title, path, { filters, columns, open, sum, empty, live, hint }) {
   const f = mind(key); f.page ||= 1; const box = h('div', { class: 'tb-box' }, loading()), total = badge(''), save = h('a', { class: 'btn s', download: '' }, '导出表格'); let seq = 0, timer = 0
   const load = async (quiet) => {
@@ -73,79 +73,79 @@ const people = async (key) => { const l = await get('/users').catch((e) => { if 
 function chart(v) {
   const max = Math.max(4, ...v.chart.map((d) => d.done + d.failed)), step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000, 2000, 5000, 10000].find((s) => max / s <= 4) || Math.ceil(max / 4), top = Math.ceil(max / step) * step, day = (t) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()}` }
   const tip = h('div', { class: 'bars-tip', hidden: true }), each = v.days > 7 ? 5 : 1
-  const show = (d, e) => { const b = e.currentTarget; tip.hidden = false; tip.replaceChildren(h('b', {}, day(d.at)), h('span', {}, `做成 ${num(d.done)}`), h('span', {}, `失败 ${num(d.failed)}`), h('span', {}, `用掉 ${num(d.points)} 点`)); const x = b.offsetLeft, side = x - tip.offsetWidth - 8; tip.style.left = `${side >= 0 ? side : x + b.offsetWidth + 8}px` }
+  const show = (d, e) => { const b = e.currentTarget; tip.hidden = false; tip.replaceChildren(h('b', {}, day(d.at)), h('span', {}, `做成 ${num(d.done)}`), h('span', {}, `失败 ${num(d.failed)}`), h('span', {}, `用掉 ${num(d.points)} 积分`)); const x = b.offsetLeft, side = x - tip.offsetWidth - 8; tip.style.left = `${side >= 0 ? side : x + b.offsetWidth + 8}px` }
   return h('figure', { class: 'bars' }, h('figcaption', {}, hd('每天的生成量', 'bars'), h('span', {}, h('i', {}), '做成'), h('span', {}, h('i', { class: 'x' }), '失败')),
     h('div', { class: 'bars-in' }, h('div', { class: 'bars-y', 'aria-hidden': 'true' }, Array.from({ length: top / step + 1 }, (_, i) => h('span', { style: `bottom:${(i * step / top) * 100}%` }, num(i * step)))),
-      h('div', { class: 'bars-x' }, v.chart.map((d, i) => h('div', { class: 'day', tabindex: '0', role: 'img', 'aria-label': `${day(d.at)}，做成 ${d.done}，失败 ${d.failed}，用掉 ${d.points} 点`, onpointerenter: (e) => show(d, e), onfocus: (e) => show(d, e), onpointerleave: () => (tip.hidden = true), onblur: () => (tip.hidden = true) }, h('div', {}, d.failed > 0 && h('i', { class: 'x', style: `height:${(d.failed / top) * 100}%` }), d.done > 0 && h('i', { style: `height:${(d.done / top) * 100}%` })), h('small', { 'aria-hidden': 'true' }, (v.chart.length - 1 - i) % each === 0 ? day(d.at) : ''))), tip)))
+      h('div', { class: 'bars-x' }, v.chart.map((d, i) => h('div', { class: 'day', tabindex: '0', role: 'img', 'aria-label': `${day(d.at)}，做成 ${d.done}，失败 ${d.failed}，用掉 ${d.points} 积分`, onpointerenter: (e) => show(d, e), onfocus: (e) => show(d, e), onpointerleave: () => (tip.hidden = true), onblur: () => (tip.hidden = true) }, h('div', {}, d.failed > 0 && h('i', { class: 'x', style: `height:${(d.failed / top) * 100}%` }), d.done > 0 && h('i', { style: `height:${(d.done / top) * 100}%` })), h('small', { 'aria-hidden': 'true' }, (v.chart.length - 1 - i) % each === 0 ? day(d.at) : ''))), tip)))
 }
 async function overview(ok) {
   const days = mind('overview').days || '7', v = await get(`/admin/overview?${query({ days })}`); if (!ok()) return
   const all = v.done + v.failed, rate = all ? `${Math.round((v.done / all) * 1000) / 10}%` : '还没有', to = (page, f) => () => go(page, f)
   return [cover('overview', chips([['7', '最近 7 天'], ['30', '最近 30 天']], days, (x) => { mind('overview', { days: x }); M.again() })),
-    h('div', { class: 'stats3' }, stat('users', 'red', '用户', num(v.users), `新来 ${num(v.new_users)}，活跃 ${num(v.active)}`, to('users', {})), stat('film', 'blue', '生成', num(all), v.running ? `${num(v.running)} 条正在进行` : '现在没有在生成的', to('records', { days })), stat('check', 'green', '成功率', rate, `失败 ${num(v.failed)} 条`, to('records', { days, status: 'failed' }), all ? v.done / all : 0), stat('coins', 'amber', '用掉的点数', num(v.spent), '已扣除退回的', to('points', { days, dir: 'out' }))),
+    h('div', { class: 'stats3' }, stat('users', 'red', '用户', num(v.users), `新来 ${num(v.new_users)}，活跃 ${num(v.active)}`, to('users', {})), stat('film', 'blue', '生成', num(all), v.running ? `${num(v.running)} 条正在进行` : '现在没有在生成的', to('records', { days })), stat('check', 'green', '成功率', rate, `失败 ${num(v.failed)} 条`, to('records', { days, status: 'failed' }), all ? v.done / all : 0), stat('coins', 'amber', '用掉的积分', num(v.spent), '已扣除退回的', to('points', { days, dir: 'out' }))),
     h('section', { class: 'card' }, chart(v)),
     h('div', { class: 'g2' }, h('section', { class: 'card' }, hd('最近失败', 'flag'), v.fails.length ? h('div', { class: 'mini' }, v.fails.map((x) => h('button', { type: 'button', onclick: act(() => detail(x.id, M.again)) }, h('b', {}, x.title || x.kind), h('span', {}, x.error || '没有给出原因'), h('small', {}, `${x.name}，${x.kind}，${clock(x.at)}`)))) : h('p', { class: 'dim' }, '这段时间没有失败的生成。')),
-      h('section', { class: 'card' }, hd('用得最多', 'star'), v.top.length ? h('div', { class: 'rank' }, v.top.map((x) => h('div', {}, x.user ? h('a', { href: `#/admin/users/${x.user}` }, ava(x.name), x.name) : h('span', {}, ava(x.name), x.name), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${(x.n / v.top[0].n) * 100}%` })), h('b', {}, `${num(x.n)} 次`), h('small', {}, `${num(x.points)} 点`)))) : h('p', { class: 'dim' }, '这段时间还没有人生成。'))),
+      h('section', { class: 'card' }, hd('用得最多', 'star'), v.top.length ? h('div', { class: 'rank' }, v.top.map((x) => h('div', {}, x.user ? h('a', { href: `#/admin/users/${x.user}` }, ava(x.name), x.name) : h('span', {}, ava(x.name), x.name), h('i', { 'aria-hidden': 'true' }, h('u', { style: `width:${(x.n / v.top[0].n) * 100}%` })), h('b', {}, `${num(x.n)} 次`), h('small', {}, `${num(x.points)} 积分`)))) : h('p', { class: 'dim' }, '这段时间还没有人生成。'))),
     h('section', { class: 'card' }, hd('系统状态', 'gear'), h('div', { class: 'sys' }, kv('模型服务', v.relay ? '已接入' : h('a', { class: 'link', href: '#/settings' }, '还没接入，去设置')), kv('工作室引擎', v.engine ? '正常' : '没有启动', v.engine ? '' : 'red'), kv('磁盘剩余', `${bytes(v.free)} / ${bytes(v.size)}`, v.size && v.free / v.size < 0.1 ? 'red' : ''), kv('今天的报错', v.errors ? h('button', { class: 'link', type: 'button', onclick: to('logs', { level: 'error', days: '1' }) }, `${num(v.errors)} 条，去看看`) : '没有'), kv('今天登录失败', v.bad_logins ? h('button', { class: 'link', type: 'button', onclick: to('logs', { kind: 'login', level: 'warn', days: '1' }) }, `${num(v.bad_logins)} 次，去看看`) : '没有'), kv('影片总数', num(v.films))))]
 }
 
 // ---------- 用户 ----------
 const again = async (m) => { G.me = (await get('/me')).user || G.me; M.again(); if (m) toast(m) }
-/** 调整一个人或一批人的点数 */
+/** 调整一个人或一批人的积分 */
 async function grant(l) {
-  let p = 0, raw = '', note = ''; const one = l.length === 1 && l[0], poor = () => l.filter((u) => u.points + p < 0), after = h('span', {}, one ? `${num(one.points)} 点` : '')
-  const say = () => { const x = poor(); after.className = x.length ? 'red' : ''; after.textContent = one ? (x.length ? `不够扣，最多能扣 ${num(one.points)} 点` : `${num(one.points + p)} 点`) : p && x.length ? `${x.length} 个人的点数不够扣` : '' }
-  const f = field(one ? '增加多少（要扣减就填负数）' : '每人增加多少（要扣减就填负数）', '', (x) => { raw = x.trim(); p = /^[+-]?\d+$/.test(raw) ? +raw : 0; say() }, { type: 'text', focus: 1, ph: '0' }); f.classList.add('unit'); const i = f.querySelector('input'); i.setAttribute('inputmode', 'text'); i.after(h('span', { 'aria-hidden': 'true' }, '点'))
+  let p = 0, raw = '', note = ''; const one = l.length === 1 && l[0], poor = () => l.filter((u) => u.points + p < 0), after = h('span', {}, one ? `${num(one.points)} 积分` : '')
+  const say = () => { const x = poor(); after.className = x.length ? 'red' : ''; after.textContent = one ? (x.length ? `不够扣，最多能扣 ${num(one.points)} 积分` : `${num(one.points + p)} 积分`) : p && x.length ? `${x.length} 个人的积分不够扣` : '' }
+  const f = field(one ? '增加多少（要扣减就填负数）' : '每人增加多少（要扣减就填负数）', '', (x) => { raw = x.trim(); p = /^[+-]?\d+$/.test(raw) ? +raw : 0; say() }, { type: 'text', focus: 1, ph: '0' }); f.classList.add('unit'); const i = f.querySelector('input'); i.setAttribute('inputmode', 'text'); i.after(h('span', { 'aria-hidden': 'true' }, '积分'))
   const no = (m) => (toast(m, true), i.focus(), false)
-  const ok = () => !p ? no(raw && !/^[+-]?0+$/.test(raw) ? '点数要填整数。' : '先填要增加或扣减多少。') : Math.abs(p) > 1e6 ? no('一次最多调整 100 万点。') : one && poor().length ? no(`“${one.name}”只有 ${num(one.points)} 点，不够扣。`) : one ? post(`/users/${one.id}/points`, { points: p, note }) : true
-  if (!(await modal(one ? `调整“${one.name}”的点数` : `调整 ${l.length} 个人的点数`, h('div', {}, one && kv('现在有', `${num(one.points)} 点`), f, field('原因（选填，对方在点数记录里看得到）', '', (x) => (note = x), { max: 60, ph: '活动赠送' }), one ? kv('调整后', after) : h('p', { class: 'small' }, after)), [['取消', false], ['确认', ok, 'p']]))) return
-  if (one) await again('点数已调整。'); else await each(l, (u) => post(`/users/${u.id}/points`, { points: p, note }), (n) => `${n} 个人的点数已调整。`)
+  const ok = () => !p ? no(raw && !/^[+-]?0+$/.test(raw) ? '积分要填整数。' : '先填要增加或扣减多少。') : Math.abs(p) > 1e6 ? no('一次最多调整 100 万积分。') : one && poor().length ? no(`“${one.name}”只有 ${num(one.points)} 积分，不够扣。`) : one ? post(`/users/${one.id}/points`, { points: p, note }) : true
+  if (!(await modal(one ? `调整“${one.name}”的积分` : `调整 ${l.length} 个人的积分`, h('div', {}, one && kv('现在有', `${num(one.points)} 积分`), f, field('原因（选填，对方在积分记录里看得到）', '', (x) => (note = x), { max: 60, ph: '活动赠送' }), one ? kv('调整后', after) : h('p', { class: 'small' }, after)), [['取消', false], ['确认', ok, 'p']]))) return
+  if (one) await again('积分已调整。'); else await each(l, (u) => post(`/users/${u.id}/points`, { points: p, note }), (n) => `${n} 个人的积分已调整。`)
 }
 const set = async (u, b, m) => { await api('PATCH', `/users/${u.id}`, b); await again(m) }
-const stop = async (u) => { if (await confirm(`停用“${u.name}”？`, '对方会立刻退出，不能再登录。影片和点数都留着，可以随时恢复。', '停用')) await set(u, { off: true }, '已停用。') }
+const stop = async (u) => { if (await confirm(`停用“${u.name}”？`, '对方会立刻退出，不能再登录。影片和积分都留着，可以随时恢复。', '停用')) await set(u, { off: true }, '已停用。') }
 const kill = async (u) => { if (await confirm(`删除“${u.name}”？`, `${u.films ? `对方的 ${u.films} 部影片，连同素材和成片` : '这个账号和它的记录'}都会从服务器删掉，不能恢复。只是不想让对方登录，可以改用“停用”。`, '删除')) { await api('DELETE', `/users/${u.id}`); if (location.hash.startsWith('#/admin/users/')) { toast('已删除。'); location.replace('#/admin/users') } else await again('已删除。') } }
 const role = async (u) => { if (u.admin || (await confirm(`把“${u.name}”设为管理员？`, '管理员能进工作室和管理后台、改模型服务设置、管理其他用户。', '设为管理员'))) await set(u, { admin: !u.admin }, u.admin ? '已改为普通成员。' : '已设为管理员。') }
 const kick = async (u) => { if (await confirm(`让“${u.name}”退出登录？`, '对方在所有设备上都要重新登录，密码不变。', '退出登录')) { const r = await post(`/admin/users/${u.id}/logout`); await again(r.devices ? `已退出 ${r.devices} 台设备。` : '对方现在没有登录的设备。') } }
-const actions = (u) => [['调整点数', () => grant([u])], ['改用户名', () => M.rename(u)], [u.id === G.me.id ? '修改密码' : '重设密码', () => M.password(u)], ...(u.id === G.me.id ? [] : [['让对方退出登录', () => kick(u)], [u.admin ? '改为普通成员' : '设为管理员', () => role(u)], u.off ? ['恢复使用', () => set(u, { off: false }, '已恢复，对方可以登录了。')] : ['停用', () => stop(u)], ['删除', () => kill(u), { red: true }]])]
+const actions = (u) => [['调整积分', () => grant([u])], ['改用户名', () => M.rename(u)], [u.id === G.me.id ? '修改密码' : '重设密码', () => M.password(u)], ...(u.id === G.me.id ? [] : [['让对方退出登录', () => kick(u)], [u.admin ? '改为普通成员' : '设为管理员', () => role(u)], u.off ? ['恢复使用', () => set(u, { off: false }, '已恢复，对方可以登录了。')] : ['停用', () => stop(u)], ['删除', () => kill(u), { red: true }]])]
 const tags = (u) => [u.id === G.me.id && h('em', {}, '你'), u.admin && h('em', {}, '管理员'), u.off && h('em', { class: 'red' }, '已停用')]
 async function add() {
   const n = { name: '', password: '', admin: false }
-  if (await modal('添加用户', h('div', {}, field('用户名', '', (x) => (n.name = x), { max: 40, auto: 'off', focus: 1 }), field('初始密码（至少 8 位）', '', (x) => (n.password = x), { type: 'password' }), check('设为管理员（能进工作室和管理后台）', false, (x) => (n.admin = x)), h('p', { class: 'dim small' }, '新用户开户送 1000 点。')), [['取消', false], ['添加', async () => { if (!n.name.trim()) return toast('请填写用户名。', true), false; await post('/users', n) }, 'p']])) await again(`已添加“${n.name.trim()}”。把用户名和初始密码告诉对方就能登录。`)
+  if (await modal('添加用户', h('div', {}, field('用户名', '', (x) => (n.name = x), { max: 40, auto: 'off', focus: 1 }), field('初始密码（至少 8 位）', '', (x) => (n.password = x), { type: 'password' }), check('设为管理员（能进工作室和管理后台）', false, (x) => (n.admin = x)), h('p', { class: 'dim small' }, '新用户没有积分，添加以后点“调整积分”给对方加。')), [['取消', false], ['添加', async () => { if (!n.name.trim()) return toast('请填写用户名。', true), false; await post('/users', n) }, 'p']])) await again(`已添加“${n.name.trim()}”。把用户名和初始密码告诉对方就能登录。`)
 }
 async function users(ok) {
   const l = await get('/users'); if (!ok()) return
   const f = mind('users'), box = h('div', { class: 'tb-box' }), bar = h('div', { class: 'picked', hidden: true }), n = badge(''), on = picked, SORT = { new: (a, b) => b.created - a.created, seen: (a, b) => b.seen - a.seen, points: (a, b) => b.points - a.points, used: (a, b) => b.used - a.used, bytes: (a, b) => b.bytes - a.bytes }
   const seen = () => { const s = (f.q || '').toLowerCase(); return l.filter((u) => (!s || u.name.toLowerCase().includes(s)) && (!f.role || (f.role === 'admin') === u.admin) && (!f.off || (f.off === '1') === u.off)).sort(SORT[f.sort] || SORT.new) }
-  const flip = (off) => async () => { const t = l.filter((u) => on.has(u.id) && u.id !== G.me.id && u.off !== off); if (off && !(await confirm(`停用 ${t.length} 个人？`, `${t.slice(0, 8).map((u) => u.name).join('、')}${t.length > 8 ? '等' : ''}会立刻退出，不能再登录。影片和点数都留着，可以随时恢复。`, '停用'))) return; await each(t, (u) => api('PATCH', `/users/${u.id}`, { off }), (n) => (off ? `已停用 ${n} 人。` : `已恢复 ${n} 人，可以登录了。`)) }
-  const save = () => { const cell = (x) => `"${String(x).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`, day = (t) => (t ? new Date(t).toLocaleString('zh-CN') : ''), rows = [['用户名', '身份', '状态', '点数', '用掉', '影片', '占用（MB）', '上次来', '加入时间'], ...seen().map((u) => [u.name, u.admin ? '管理员' : '普通成员', u.off ? '已停用' : '正常', u.points, u.used, u.films, Math.round(u.bytes / 2 ** 20), day(u.seen), day(u.created)])], a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' })), download: 'users.csv' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000) }
+  const flip = (off) => async () => { const t = l.filter((u) => on.has(u.id) && u.id !== G.me.id && u.off !== off); if (off && !(await confirm(`停用 ${t.length} 个人？`, `${t.slice(0, 8).map((u) => u.name).join('、')}${t.length > 8 ? '等' : ''}会立刻退出，不能再登录。影片和积分都留着，可以随时恢复。`, '停用'))) return; await each(t, (u) => api('PATCH', `/users/${u.id}`, { off }), (n) => (off ? `已停用 ${n} 人。` : `已恢复 ${n} 人，可以登录了。`)) }
+  const save = () => { const cell = (x) => `"${String(x).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`, day = (t) => (t ? new Date(t).toLocaleString('zh-CN') : ''), rows = [['用户名', '身份', '状态', '积分', '用掉', '影片', '占用（MB）', '上次来', '加入时间'], ...seen().map((u) => [u.name, u.admin ? '管理员' : '普通成员', u.off ? '已停用' : '正常', u.points, u.used, u.films, Math.round(u.bytes / 2 ** 20), day(u.seen), day(u.created)])], a = h('a', { href: URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' })), download: 'users.csv' }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9000) }
   const draw = () => {
     mind('users'); const v = seen(); for (const id of on) if (!v.some((u) => u.id === id)) on.delete(id)
     const tick = (label, yes, go) => h('input', { type: 'checkbox', 'aria-label': label, checked: yes, onchange: (e) => { go(e.target.checked); draw() } }), wide = f.q || f.role || f.off
     n.textContent = v.length === l.length ? `共 ${num(l.length)} 人` : `${num(v.length)} / ${num(l.length)} 人`
     keep(() => box, () => box.replaceChildren(v.length ? table([{ t: tick('全选', v.every((u) => on.has(u.id)), (y) => v.forEach((u) => (y ? on.add(u.id) : on.delete(u.id)))), c: 'pickbox', f: (u) => tick(`选中 ${u.name}`, on.has(u.id), (y) => (y ? on.add(u.id) : on.delete(u.id))) },
-      { t: '用户', c: 'who', f: (u) => h('div', { class: 'whoc' }, ava(u.name), h('a', { href: `#/admin/users/${u.id}` }, u.name), tags(u)) }, { t: '点数', c: 'n', f: (u) => num(u.points) }, { t: '用掉', c: 'n', f: (u) => num(u.used) }, { t: '影片', c: 'n', f: (u) => num(u.films) }, { t: '占用空间', c: 'n', f: (u) => bytes(u.bytes) }, { t: '上次来', c: 'lab nw', f: (u) => ago(u.seen) }, { t: '加入时间', c: 'opt nw', f: (u) => new Date(u.created).toLocaleDateString('zh-CN') }, { t: '', c: 'more', f: (u) => M.menu(actions(u), u.name) }], v, (u) => (location.hash = `#/admin/users/${u.id}`)) : h('div', { class: 'none' }, h('p', {}, '没有符合条件的用户。'), wide && btn('清除筛选', () => { mind('users', { sort: f.sort }); M.again() }, 's'))))
+      { t: '用户', c: 'who', f: (u) => h('div', { class: 'whoc' }, ava(u.name), h('a', { href: `#/admin/users/${u.id}` }, u.name), tags(u)) }, { t: '积分', c: 'n', f: (u) => num(u.points) }, { t: '用掉', c: 'n', f: (u) => num(u.used) }, { t: '影片', c: 'n', f: (u) => num(u.films) }, { t: '占用空间', c: 'n', f: (u) => bytes(u.bytes) }, { t: '上次来', c: 'lab nw', f: (u) => ago(u.seen) }, { t: '加入时间', c: 'opt nw', f: (u) => new Date(u.created).toLocaleDateString('zh-CN') }, { t: '', c: 'more', f: (u) => M.menu(actions(u), u.name) }], v, (u) => (location.hash = `#/admin/users/${u.id}`)) : h('div', { class: 'none' }, h('p', {}, '没有符合条件的用户。'), wide && btn('清除筛选', () => { mind('users', { sort: f.sort }); M.again() }, 's'))))
     const p = l.filter((u) => on.has(u.id)), can = (off) => p.some((u) => u.id !== G.me.id && u.off !== off); bar.hidden = !p.length
-    keep(() => bar, () => bar.replaceChildren(...[h('span', {}, `选中 ${p.length} 人`), btn('调整点数', () => grant(p), 's'), can(true) && btn('停用', flip(true), 's'), can(false) && btn('恢复使用', flip(false), 's'), link('取消选择', () => { on.clear(); draw() })].filter(Boolean)))
+    keep(() => bar, () => bar.replaceChildren(...[h('span', {}, `选中 ${p.length} 人`), btn('调整积分', () => grant(p), 's'), can(true) && btn('停用', flip(true), 's'), can(false) && btn('恢复使用', flip(false), 's'), link('取消选择', () => { on.clear(); draw() })].filter(Boolean)))
   }
   const by = (k, list, label) => select(list, f[k] || list[0][0], (x) => { f[k] = x; draw() }, '', label)
-  draw(); return [cover('users', n, btn('导出表格', save, 's'), btn('添加用户', add, 'p s')), h('div', { class: 'sift' }, h('input', { type: 'search', placeholder: '搜索用户名', 'aria-label': '搜索用户名', value: f.q || '', oninput: (e) => { f.q = e.target.value.trim(); draw() } }), by('role', [['', '所有身份'], ['admin', '管理员'], ['member', '普通成员']], '身份'), by('off', [['', '所有状态'], ['0', '正常'], ['1', '已停用']], '状态'), by('sort', [['new', '最近加入'], ['seen', '最近来过'], ['points', '点数最多'], ['used', '用得最多'], ['bytes', '占用最多']], '排序')), bar, box]
+  draw(); return [cover('users', n, btn('导出表格', save, 's'), btn('添加用户', add, 'p s')), h('div', { class: 'sift' }, h('input', { type: 'search', placeholder: '搜索用户名', 'aria-label': '搜索用户名', value: f.q || '', oninput: (e) => { f.q = e.target.value.trim(); draw() } }), by('role', [['', '所有身份'], ['admin', '管理员'], ['member', '普通成员']], '身份'), by('off', [['', '所有状态'], ['0', '正常'], ['1', '已停用']], '状态'), by('sort', [['new', '最近加入'], ['seen', '最近来过'], ['points', '积分最多'], ['used', '用得最多'], ['bytes', '占用最多']], '排序')), bar, box]
 }
 /** 一张表的名字：图标和颜色跟着左边那一栏 */
 const named = (t, page) => { const [, , c, ic] = NAV.find((x) => x[0] === page); return h('h2', { style: `--c:${GEL[c]}` }, icon(ic, 18), t) }
 async function person(id, ok) {
   const [u, use, rec, led, log] = await Promise.all([get(`/admin/users/${id}`), get(`/admin/models?user=${id}`), get(`/admin/records?user=${id}`), get(`/admin/ledger?user=${id}`), get(`/admin/logs?user=${id}`)]); if (!ok()) return
   const more = (page) => h('button', { class: 'link', type: 'button', onclick: () => go(page, { user: id }) }, '查看全部'), sec = (t, page, v, cols, none, open) => h('section', { class: 'card' }, h('div', { class: 'head sm' }, named(t, page), v.total > 5 && more(page)), v.items.length ? table(cols, v.items.slice(0, 5), open) : h('p', { class: 'dim' }, none)), r = u.records
-  return [h('a', { class: 'back', href: '#/admin/users' }, '‹ 所有用户'), h('div', { class: 'head person' }, ava(u.name), h('h1', {}, u.name), h('span', { class: 'tags' }, tags(u)), btn('调整点数', () => grant([u]), 'p s'), M.menu(actions(u).slice(1), u.name)),
-    h('div', { class: 'stats3' }, stat('coins', 'amber', '可用点数', num(u.points), `生成一共用掉 ${num(u.used)}`), stat('film', 'blue', '生成', num(Object.values(r).reduce((a, b) => a + b, 0)), `做成 ${num(r.done)}，失败 ${num(r.failed)}`), stat('slate', 'violet', '影片', num(u.films), u.binned ? `回收站里还有 ${num(u.binned)} 部` : `素材占用 ${bytes(u.bytes)}`), stat('screen', 'teal', '登录中的设备', num(u.devices), `上次来：${ago(u.seen)}`)),
+  return [h('a', { class: 'back', href: '#/admin/users' }, '‹ 所有用户'), h('div', { class: 'head person' }, ava(u.name), h('h1', {}, u.name), h('span', { class: 'tags' }, tags(u)), btn('调整积分', () => grant([u]), 'p s'), M.menu(actions(u).slice(1), u.name)),
+    h('div', { class: 'stats3' }, stat('coins', 'amber', '可用积分', num(u.points), `生成一共用掉 ${num(u.used)}`), stat('film', 'blue', '生成', num(Object.values(r).reduce((a, b) => a + b, 0)), `做成 ${num(r.done)}，失败 ${num(r.failed)}`), stat('slate', 'violet', '影片', num(u.films), u.binned ? `回收站里还有 ${num(u.binned)} 部` : `素材占用 ${bytes(u.bytes)}`), stat('screen', 'teal', '登录中的设备', num(u.devices), `上次来：${ago(u.seen)}`)),
     h('section', { class: 'card' }, h('div', { class: 'head sm' }, named('用过的模型', 'models')), use.length ? uses(use, { user: id }) : h('p', { class: 'dim' }, '还没有用过模型。')),
-    sec('最近生成', 'records', rec, RECORD().filter((c) => c.t !== '用户'), '还没有生成过。', (x) => detail(x.id, M.again)), sec('点数流水', 'points', led, POINTS.filter((c) => c.t !== '用户'), '没有点数记录。'), sec('操作日志', 'logs', log, LOGS().filter((c) => c.t !== '用户'), '还没有操作记录。'),
+    sec('最近生成', 'records', rec, RECORD().filter((c) => c.t !== '用户'), '还没有生成过。', (x) => detail(x.id, M.again)), sec('积分流水', 'points', led, POINTS.filter((c) => c.t !== '用户'), '没有积分记录。'), sec('操作日志', 'logs', log, LOGS().filter((c) => c.t !== '用户'), '还没有操作记录。'),
     h('p', { class: 'dim small' }, `${new Date(u.created).toLocaleDateString('zh-CN')} 加入`)]
 }
 
 // ---------- 生成记录 ----------
 /** 每一类生成的图标和颜色 */
 const SORT2 = { video: ['film', 'blue'], redo: ['again', 'blue'], trial: ['split', 'violet'], image: ['image', 'rose'], voice: ['mic', 'green'], music: ['music', 'rose'], fx: ['ear', 'teal'], text: ['page', 'sand'], preview: ['frames', 'teal'], export: ['screen', 'amber'], s_image: ['image', 'rose'], s_video: ['camera', 'blue'], s_edit: ['wand', 'violet'], s_upscale: ['crop', 'violet'], s_audio: ['ear', 'green'] }
-const RECORD = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { class: 'whoc', href: `#/admin/users/${r.user}` }, ava(r.name), h('span', {}, r.name)) : nobody(r)) }, { t: '类型', c: 'nw', f: (r) => ktag(...(SORT2[r.kind] || ['spark', 'sand']), r.kind_name) }, { t: '内容', c: 'wide', f: (r) => h('div', { class: 'has-thumb' }, thumb(r), h('div', {}, h('b', {}, r.title || '没有标题'), h('small', {}, r.error || [r.film && `《${r.film}》`, r.model].filter(Boolean).join('　')))) }, { t: '结果', c: 'nw', f: (r) => state(r.status, STAGE[r.stage] || r.status_name) }, { t: '点数', c: 'n', f: (r) => num(r.points) }]
+const RECORD = () => [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { class: 'whoc', href: `#/admin/users/${r.user}` }, ava(r.name), h('span', {}, r.name)) : nobody(r)) }, { t: '类型', c: 'nw', f: (r) => ktag(...(SORT2[r.kind] || ['spark', 'sand']), r.kind_name) }, { t: '内容', c: 'wide', f: (r) => h('div', { class: 'has-thumb' }, thumb(r), h('div', {}, h('b', {}, r.title || '没有标题'), h('small', {}, r.error || [r.film && `《${r.film}》`, r.model].filter(Boolean).join('　')))) }, { t: '结果', c: 'nw', f: (r) => state(r.status, STAGE[r.stage] || r.status_name) }, { t: '积分', c: 'n', f: (r) => num(r.points) }]
 /** 列表里的小图：图片和视频放缩略图，声音放图标，还没有结果的留空 */
 const thumb = (r) => h('span', { class: 'thumb', 'aria-hidden': 'true' }, r.file && !/^(export|voice|music|fx)$/.test(r.kind) ? h('img', { src: `/api/admin/records/${r.id}/file?w=320`, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : icon(/^(voice|music|fx|s_audio)$/.test(r.kind) ? 'wave' : 'play'))
 const PARAM = { ratio: '画幅', aspect_ratio: '画幅', size: '尺寸', image_size: '尺寸', resolution: '清晰度', duration: '时长', seconds: '时长', max_duration_seconds: '最长', mode: '生成方式', n: '张数', num_images: '张数', quality: '质量', voice: '音色', speed: '语速', seed: '随机种子', audio: '同时出声音', generate_audio: '同时出声音', with_audio: '同时出声音', response_format: '格式', output_format: '格式', fps: '帧率', target_fps: '帧率', negative_prompt: '不要出现', scale: '放大倍数' }
@@ -169,7 +169,7 @@ function wire(c, open) {
 }
 async function detail(id, done) {
   const r = await get(`/admin/records/${id}`), src = `/api/admin/records/${id}`, wait = r.stage === 'queued' && /^(video|image|redo|trial|preview)$/.test(r.kind), fail = r.status === 'failed'
-  const cells = [['模型', r.model], ...Object.entries(r.params || {}).filter(([k]) => PARAM[k]).map(([k, v]) => [PARAM[k], said(k, v)]), ['点数', num(r.points)], ['用时', took(r)]].filter(([, v]) => v)
+  const cells = [['模型', r.model], ...Object.entries(r.params || {}).filter(([k]) => PARAM[k]).map(([k, v]) => [PARAM[k], said(k, v)]), ['积分', num(r.points)], ['用时', took(r)]].filter(([, v]) => v)
   const v = await modal('生成记录', h('div', { class: 'rec' },
     h('div', { class: 'rec-top' }, r.name ? h('a', { href: `#/admin/users/${r.user}` }, r.name) : h('span', {}, nobody(r)), h('span', {}, r.kind_name), r.film && h('span', {}, `《${r.film}》`), h('time', {}, clock(r.at, true)), state(r.status, STAGE[r.stage] || r.stage)),
     fail && h('p', { class: 'gen-bad' }, r.error || '没有给出原因。'),
@@ -180,20 +180,20 @@ async function detail(id, done) {
     r.model_id && r.model_id !== 'preview' && part('模型调用', '请求和返回', r.calls.length ? r.calls.map((c, i) => wire(c, c.method === 'POST' && i === 0)) : gone(wait ? '还没有提交' : '没有留下调用记录：这条早于这个版本，或已超过 90 天')),
     part('技术信息', '', kv('记录编号', h('code', {}, r.id)), r.task && kv('模型服务任务号', h('code', {}, r.task)), r.model_id && kv('模型编号', h('code', {}, r.model_id)), r.note && kv('备注', r.note)),
     h('p', { class: 'dim small' }, '密钥已隐藏，太长的内容截短了。')), [wait && ['停下，不生成了', 'stop'], ['关闭', null]].filter(Boolean), true)
-  if (v === 'stop' && (await confirm('停下这一条？', `“${r.title}”还在排队。停下后不会生成，点数会退回给对方。`, '停下'))) { await post(`/admin/records/${id}/stop`); toast('已停下，点数退回了。'); await done?.() }
+  if (v === 'stop' && (await confirm('停下这一条？', `“${r.title}”还在排队。停下后不会生成，积分会退回给对方。`, '停下'))) { await post(`/admin/records/${id}/stop`); toast('已停下，积分退回了。'); await done?.() }
 }
 
 // ---------- 按模型统计 ----------
-/** 一个模型一行：成功、失败、进行中的比例，次数和点数。点一行看它的生成记录 */
+/** 一个模型一行：成功、失败、进行中的比例，次数和积分。点一行看它的生成记录 */
 const uses = (l, f, who) => h('div', { class: 'uses' }, l.map((m) => { const w = (n) => `width:${(n / m.calls) * 100}%`; return h('button', { type: 'button', onclick: () => go('records', { ...f, model: m.id }) }, h('span', { class: 'use-n' }, mlogo(m), h('b', {}, m.name), h('small', {}, m.kinds.join('、'))),
   h('span', { class: 'use-b', role: 'img', 'aria-label': `成功 ${m.done}，失败 ${m.failed}，进行中 ${m.running}` }, h('i', { style: w(m.done) }), h('i', { class: 'x', style: w(m.failed) }), h('i', { class: 'r', style: w(m.running) })),
   h('span', { class: 'use-s' }, [`成功 ${num(m.done)}`, `失败 ${num(m.failed)}`, m.running && `进行中 ${num(m.running)}`, m.ms && `平均等 ${Math.max(1, Math.round(m.ms / 1000))} 秒`, who && m.users && `${num(m.users)} 人用过`, `最近 ${clock(m.last)}`].filter(Boolean).map((t) => h('span', {}, t))),
-  h('span', { class: 'use-f' }, h('b', {}, `${num(m.calls)} 次`), h('small', {}, `${num(m.points)} 点`))) }))
+  h('span', { class: 'use-f' }, h('b', {}, `${num(m.calls)} 次`), h('small', {}, `${num(m.points)} 积分`))) }))
 async function models(ok) {
   const f = mind('models'), l = await get(`/admin/models?${query({ days: f.days, user: f.user })}`), us = await people('models'); if (!ok()) return
   const sum = (k) => l.reduce((a, m) => a + m[k], 0), end = sum('done') + sum('failed'), set = (k) => (v) => { mind('models', { ...f, [k]: v }); M.again() }
   return [cover('models', badge(`用过 ${num(l.length)} 个`), h('a', { class: 'btn s', href: '#/settings' }, '用哪些模型')), h('div', { class: 'sift' }, select(us, f.user || '', set('user'), '', '用户'), select(RANGE, f.days || '', set('days'), '', '时间')),
-    l.length ? [h('div', { class: 'stats3' }, stat('lens', 'violet', '用过的模型', num(l.length), '点一个看它的记录'), stat('film', 'blue', '生成', num(sum('calls')), sum('running') ? `${num(sum('running'))} 条正在进行` : '现在没有在生成的'), stat('check', 'green', '成功率', end ? `${Math.round((sum('done') / end) * 1000) / 10}%` : '还没有', `失败 ${num(sum('failed'))} 条`, null, end ? sum('done') / end : 0), stat('coins', 'amber', '用掉的点数', num(sum('points')), '已扣除退回的')), h('section', { class: 'card' }, uses(l, { user: f.user || '', days: f.days || '' }, !f.user))]
+    l.length ? [h('div', { class: 'stats3' }, stat('lens', 'violet', '用过的模型', num(l.length), '点一个看它的记录'), stat('film', 'blue', '生成', num(sum('calls')), sum('running') ? `${num(sum('running'))} 条正在进行` : '现在没有在生成的'), stat('check', 'green', '成功率', end ? `${Math.round((sum('done') / end) * 1000) / 10}%` : '还没有', `失败 ${num(sum('failed'))} 条`, null, end ? sum('done') / end : 0), stat('coins', 'amber', '用掉的积分', num(sum('points')), '已扣除退回的')), h('section', { class: 'card' }, uses(l, { user: f.user || '', days: f.days || '' }, !f.user))]
       : h('div', { class: 'none' }, h('p', {}, f.user || f.days ? '这个范围里还没有用过模型。' : '还没有人用过模型。生成图片、视频或声音后，会按模型统计在这里。'), (f.user || f.days) && btn('清除筛选', () => { mind('models', { user: '', days: '' }); M.again() }, 's'))]
 }
 async function records(ok) {
@@ -203,11 +203,20 @@ async function records(ok) {
     columns: RECORD(), open: (r, load) => act(() => detail(r.id, load))(), empty: '还没有人生成过。用户生成图片、视频、声音或导出成片后，会出现在这里。', live: (r) => r.status === 'running' })
 }
 
-// ---------- 点数流水 ----------
-const POINTS = [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { class: 'whoc', href: `#/admin/users/${r.user}` }, ava(r.name), h('span', {}, r.name)) : '已删除的用户') }, { t: '原因', c: 'wide', f: (r) => ktag(...coin(r.reason, r.delta), r.reason) }, { t: '点数', c: 'n', f: (r) => h('b', { class: r.delta > 0 ? 'plus3' : null }, `${r.delta > 0 ? '+' : '−'}${num(Math.abs(r.delta))}`) }]
+// ---------- 积分流水 ----------
+const POINTS = [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, { t: '用户', c: 'who', f: (r) => (r.name ? h('a', { class: 'whoc', href: `#/admin/users/${r.user}` }, ava(r.name), h('span', {}, r.name)) : '已删除的用户') }, { t: '原因', c: 'wide', f: (r) => ktag(...coin(r.reason, r.delta), r.reason) }, { t: '积分', c: 'n', f: (r) => h('b', { class: r.delta > 0 ? 'plus3' : null }, `${r.delta > 0 ? '+' : '−'}${num(Math.abs(r.delta))}`) }]
 async function points(ok) {
   const us = await people('points'); if (!ok()) return
-  return browse('points', '点数流水', '/admin/ledger', { hint: '搜索原因、用户', filters: (f, set) => [select(us, f.user || '', set('user'), '', '用户'), select([['', '增加和扣减'], ['in', '只看增加'], ['out', '只看扣减']], f.dir || '', set('dir'), '', '方向'), select(RANGE, f.days || '', set('days'), '', '时间')], columns: POINTS, empty: '还没有点数记录。', sum: (v) => h('p', { class: 'sum' }, '合计增加 ', h('b', {}, num(v.got)), '，扣减 ', h('b', {}, num(v.used))) })
+  return browse('points', '积分流水', '/admin/ledger', { hint: '搜索原因、用户', filters: (f, set) => [select(us, f.user || '', set('user'), '', '用户'), select([['', '增加和扣减'], ['in', '只看增加'], ['out', '只看扣减']], f.dir || '', set('dir'), '', '方向'), select(RANGE, f.days || '', set('days'), '', '时间')], columns: POINTS, empty: '还没有积分记录。', sum: (v) => h('p', { class: 'sum' }, '合计增加 ', h('b', {}, num(v.got)), '，扣减 ', h('b', {}, num(v.used))) })
+}
+
+// ---------- 充值订单 ----------
+const PAID = { paid: ['done', '已到账'], owed: ['failed', '要退款'], new: ['warn', '等付款'], closed: ['failed', '没有付'] }, yuan = (n) => `¥${(n / 100).toLocaleString()}`
+const PAYS = [{ t: '时间', c: 'when', f: (r) => clock(r.at) }, POINTS[1], { t: '金额', c: 'n', f: (r) => h('b', {}, yuan(r.fen)) }, { t: '积分', c: 'n', f: (r) => num(r.points) }, { t: '状态', c: 'nw', f: (r) => state(...PAID[r.status]) }, { t: '商户订单号', c: 'wide', f: (r) => h('code', {}, r.id) }]
+async function pays(ok) {
+  const us = await people('pays'); if (!ok()) return
+  return browse('pays', '充值订单', '/admin/pays', { hint: '搜索订单号、用户', filters: (f, set) => [select(us, f.user || '', set('user'), '', '用户'), select([['', '所有状态'], ['paid', '已到账'], ['new', '等付款'], ['closed', '没有付'], ['owed', '要退款']], f.status || '', set('status'), '', '状态'), select(RANGE, f.days || '', set('days'), '', '时间')], columns: PAYS, empty: '还没有人充值。', sum: (v) => h('p', { class: 'sum' }, '到账 ', h('b', {}, num(v.paid)), ' 笔，共 ', h('b', {}, yuan(v.fen)), `，${num(v.points)} 积分`),
+    open: (r, load) => modal('充值订单', h('div', { class: 'rec' }, h('div', { class: 'kvs' }, kvi('user', 'red', '用户', r.name || '已删除的用户'), kvi('ticket', 'green', '金额', yuan(r.fen)), kvi('coins', 'amber', '积分', num(r.points)), kvi('timer', 'orange', '下单', clock(r.at, true)), r.paid > 0 && kvi('check', 'green', '到账', clock(r.paid, true)), kvi('screen', 'blue', '付款方式', r.way === 'h5' ? '手机跳转微信' : '扫码'), kv('商户订单号', h('code', {}, r.id)), r.tx && kv('微信支付单号', h('code', {}, r.tx))), h('p', { class: 'dim small' }, r.status === 'owed' ? '付款的时候这个用户已经删除，积分没有地方加。请到微信支付商户平台把钱退给对方。' : r.status === 'paid' ? '要退款，请到微信支付商户平台退，再到“用户”里把积分扣回来。' : '用户说付了却没有到账，点“去微信查一下”，查到付了会马上补上。')), [['关闭', null], ...(['paid', 'owed'].includes(r.status) ? [] : [['去微信查一下', async () => { const v = await post(`/admin/pays/${r.id}/check`); toast(v.added ? '查到已经付款，积分补上了。' : v.state === 'paid' ? '已经到账了。' : '微信那边没有付款。'); await load() }, 'p']])]) })
 }
 
 // ---------- 日志 ----------
@@ -227,5 +236,5 @@ export async function open(p, ok) {
     let v; try { v = await person(p[2], ok) } catch (e) { if (e.status !== 404) throw e; v = [h('a', { class: 'back', href: '#/admin/users' }, '‹ 所有用户'), h('div', { class: 'none' }, h('p', {}, '没有这位用户，可能已经删除了。'))] }
     return ok() && show('用户', 'users', v)
   }
-  const v = await { overview, users, records, models, points, logs }[at](ok); if (ok()) show(NAV.find((x) => x[0] === at)[1], at, v)
+  const v = await { overview, users, records, models, points, pays, logs }[at](ok); if (ok()) show(NAV.find((x) => x[0] === at)[1], at, v)
 }

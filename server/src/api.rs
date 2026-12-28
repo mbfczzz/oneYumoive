@@ -66,7 +66,7 @@ pub async fn remove(u: User, State(a): State<S>, P(id): P<String>, Query(q): Q) 
     if q.contains_key("purge") { if a.db().query_row("SELECT 1 FROM projects WHERE id=? AND owner=? AND deleted=1", [&id, &u.id], |_| Ok(())).optional()?.is_none() { return Err(gone()) } crate::app::purge(&a, &u.id, &id)?; return Ok(Json(json!({"ok": true}))) }
     let n = a.db().execute("UPDATE projects SET deleted=?,updated=? WHERE id=? AND owner=?", params![!q.contains_key("restore"), now(), id, u.id])?; if n == 0 { return Err(gone()) } Ok(Json(json!({"ok": true})))
 }
-/// 另存为新影片，原片不动。照原样存的什么都带着；换了画幅的，花点数做好的片段也带着，铺满新画面；换了片长的要重新分镜，粗剪不再对得上
+/// 另存为新影片，原片不动。照原样存的什么都带着；换了画幅的，花积分做好的片段也带着，铺满新画面；换了片长的要重新分镜，粗剪不再对得上
 pub async fn fork(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json<Value>) -> R {
     let p = a.project(&u, &id)?; let mut d = p.doc; let ms = b["duration_ms"].as_i64().filter(|m| (1000..=3_600_000).contains(m) && *m != d.duration_ms); let shape = Some(st(&b, "aspect")).filter(|x| ["16:9", "9:16", "1:1"].contains(x) && *x != d.aspect);
     d.title = if st(&b, "title").is_empty() { format!("{} 副本", d.title) } else { st(&b, "title").into() }; d.parent = id; (d.brief.confirmed_seq, d.brief.confirmed_version) = (0, 0); d.brief.hash.clear(); for c in &mut d.timeline { c.job_id.clear() }
@@ -105,9 +105,9 @@ pub async fn restore(u: User, State(a): State<S>, P((id, v)): P<(String, i64)>) 
 }
 /// 界面要用的计算结果：检查项、台词估时、创作要求、镜头稿、字幕
 pub async fn derived(u: User, State(a): State<S>, P(id): P<String>) -> R {
-    let p = a.project(&u, &id)?; let d = &p.doc; let (list, full) = plan::prompts(d); let h = plan::content(d); let (at, total) = media::layout(d); let doubt = relay::doubts(&a, &p.id);
+    let p = a.project(&u, &id)?; let d = &p.doc; let (list, full) = plan::prompts(d); let h = plan::content(d); let (at, total) = media::layout(d); let doubt = relay::doubts(&a, &p.id); let voice = relay::model_of(&a, &relay::voices(&a).await.0).await;
     Ok(Json(json!({"seq": p.seq, "issues": plan::check(d), "brief": if d.brief.edited { d.brief.text.clone() } else { plan::brief(d) }, "brief_auto": plan::brief(d), "brief_key": plan::brief_key(d), "brief_old": plan::old_brief(d), "prompts": list, "full": full, "full_auto": if d.prompts.edited.is_empty() { None } else { Some(plan::prompts(&Doc { prompts: Prompts::default(), ..d.clone() }).1) }, "hash": h, "prompts_stale": !d.prompts.hash.is_empty() && d.prompts.hash != h, "brief_stale": d.brief.confirmed_version > 0 && d.brief.hash != h,
-        "lines": d.lines.iter().map(|l| json!({"id": l.id, "est": speech::estimate(d, l), "lang_name": plan::lang_name(&d.lang_of(l)), "key": speech::audio_key(d, l), "doubt": doubt.get(&said(&p.id, d, l)).map(|e| crate::calm::say(e, u.admin, true))})).collect::<Vec<_>>(), "subs": media::subs(d), "sheet": d.sheets.get(&d.video_type).filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| story::sheet(d)), "sheet_auto": story::sheet(d), "sub_issues": media::sub_issues(d), "clips_at": at, "clips_ms": d.timeline.iter().map(|c| if c.asset.is_empty() { 0 } else { crate::jobs::meta(&a, &c.asset)["ms"].as_i64().unwrap_or(0) }).collect::<Vec<_>>(), "cut_ms": total, "question": brief::next_question(d)})))
+        "lines": d.lines.iter().map(|l| json!({"id": l.id, "est": speech::estimate(d, l), "points": relay::sound_price(&voice, extra::spoken_ms(&l.text)), "lang_name": plan::lang_name(&d.lang_of(l)), "key": speech::audio_key(d, l), "doubt": doubt.get(&said(&p.id, d, l)).map(|e| crate::calm::say(e, u.admin, true))})).collect::<Vec<_>>(), "subs": media::subs(d), "sheet": d.sheets.get(&d.video_type).filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| story::sheet(d)), "sheet_auto": story::sheet(d), "sub_issues": media::sub_issues(d), "clips_at": at, "clips_ms": d.timeline.iter().map(|c| if c.asset.is_empty() { 0 } else { crate::jobs::meta(&a, &c.asset)["ms"].as_i64().unwrap_or(0) }).collect::<Vec<_>>(), "cut_ms": total, "question": brief::next_question(d)})))
 }
 
 // ---------------------------------------------------------------- 分镜
@@ -269,7 +269,7 @@ pub async fn del_asset(u: User, State(a): State<S>, P(id): P<String>, Query(q): 
     for u2 in &used { let r = a.edit(&u.id, st(u2, "project_id"), |d| { if let Ok(mut v) = serde_json::to_value(&*d) { clear(&mut v, &id); if let Ok(n) = Doc::from_value(v) { *d = n } } }); if let Err(e) = r && e.0 != axum::http::StatusCode::NOT_FOUND { return Err(e) } }
     { let db = a.db(); db.execute("DELETE FROM assets WHERE id=?", [&id])?; db.execute("UPDATE segments SET asset='' WHERE asset=?", [&id])?; db.execute("UPDATE segments SET candidate='' WHERE candidate=?", [&id])?; for x in [format!("\"{id}\","), format!(",\"{id}\""), format!("\"{id}\"")] { db.execute("UPDATE segments SET takes=REPLACE(takes,?,'') WHERE instr(takes,?)", [&x, &x])?; } } let _ = std::fs::remove_file(a.dir.join("assets").join(format!("{id}.{ext}"))); media::drop_thumbs(&a, &id); Ok(Json(json!({"used": used, "deleted": true})))
 }
-pub async fn voices(u: User, State(a): State<S>) -> R { let (m, v) = relay::voices(&a).await; let cost = if u.admin { relay::catalog(&a).await.iter().find(|x| x["id"] == m.as_str()).and_then(relay::tag) } else { None }; Ok(Json(json!({"ready": !m.is_empty(), "cost": cost, "sampled": relay::seed_audio(&m), "voices": v.iter().map(|v| json!({"id": v, "name": v, "hint": relay::described(&m, v)})).collect::<Vec<_>>()}))) }
+pub async fn voices(_: User, State(a): State<S>) -> R { let (m, v) = relay::voices(&a).await; Ok(Json(json!({"ready": !m.is_empty(), "voices": v.iter().map(|v| json!({"id": v, "name": v, "hint": relay::described(&m, v)})).collect::<Vec<_>>()}))) }
 /// 这一句、这一版原句的录音
 fn said(film: &str, d: &Doc, l: &Line) -> String { format!("line|{film}/{}|{}", l.id, speech::audio_key(d, l)) }
 /// 用模型服务的配音模型读这一句。结果按“原句+语言+语速”绑定，改字后自动作废。again：上次说不准扣没扣积分，人核对过了还是要做
@@ -281,18 +281,18 @@ async fn speak_all(u: User, State(a): State<S>, P(lid): P<String>, Json(b): Json
     let p = a.project(&u, &id)?; let l = p.doc.lines.iter().find(|l| l.id == lid).ok_or_else(gone)?; if l.text.trim().is_empty() { return Err(bad("这一句还没有文字。")) }
     let v = [Some(speech::voice_of(&p.doc, l).to_string()), b["voice_id"].as_str().map(String::from)].into_iter().flatten().find(|v| all.contains(v)).ok_or_else(|| err(422, "voice", "先给这个角色选一个音色。", json!({})))?;
     let (key, what, again, had) = (speech::audio_key(&p.doc, l), said(&id, &p.doc, l), b["again"] == true, l.audio.clone()); /* 整批配的时候，配好了的和自己录的都不动 */ if b["missing"] == true && !l.audio.is_empty() && (l.original_voice || l.audio_for == key) { return Ok(Json(p.view())) }
-    if !again && let Some(e) = relay::doubt(&a, &what) { return Err(extra::unsure("这一句", &e)) } if u.points < 1 { return Err(err(402, "points", "点数不够：需要 1 点。请先充值。", json!({}))) }
+    if !again && let Some(e) = relay::doubt(&a, &what) { return Err(extra::unsure("这一句", &e)) } let n = relay::sound_price(&relay::model_of(&a, &m).await, extra::spoken_ms(&l.text)); if u.points < n { return Err(err(402, "points", format!("积分不够：需要 {n} 积分，还有 {} 积分。请先充值。", u.points), json!({}))) }
     let act = extra::acting(&p.doc, l); let how = format!("{}，{}，{}{}", plan::lang_name(&p.doc.lang_of(l)), l.tone, match l.speed.as_str() { "slow" => "慢速", "fast" => "稍快", _ => "自然语速" }, if act.is_empty() { String::new() } else { format!("。表演要求：{act}。只演出来，不要念出这些说明") });
-    // 自带的音色照着样音念，每一句才是同一个声音；没填公网地址时只能靠描述。样音没做成就不往下做，也不扣点
+    // 自带的音色照着样音念，每一句才是同一个声音；没填公网地址时只能靠描述。样音没做成就不往下做，也不扣积分
     let like = if relay::described(&m, &v).is_some() && relay::public(&a).is_some() { let f = extra::voice_file(&a, &u.id, &m, &v, again).await?;
         // 做样音可能要几分钟：这会儿影片移走了、这一句删了或者改了，就不往下做
-        let q = a.project(&u, &id)?; if q.doc.lines.iter().find(|l| l.id == lid).ok_or_else(gone).map(|l| speech::audio_key(&q.doc, l))? != key { return Err(err(409, "changed", "准备音色的时候，这一句改过了。还没有配，也没有扣点，请再点一次。", json!({}))) }
+        let q = a.project(&u, &id)?; if q.doc.lines.iter().find(|l| l.id == lid).ok_or_else(gone).map(|l| speech::audio_key(&q.doc, l))? != key { return Err(err(409, "changed", "准备音色的时候，这一句改过了。还没有配，也没有扣积分，请再点一次。", json!({}))) }
         Some(relay::lend(&a, &f).map_err(|e| err(422, "voice", e, json!({})))?) } else { None };
-    // 一句 1 点，没配成就退回。扣了点马上记一条，这之后服务重启也接得上
-    let aid = format!("ast_{}", token(10)); extra::pay(&a, &u, &format!("{} · 配音", p.doc.title), &extra::bill("voice", &aid))?;
-    crate::admin::began(&a, crate::admin::Call { id: &aid, user: &u.id, project: &id, kind: "voice", model: &m, title: &l.text, points: 1 });
+    // 没配成就退回。扣了积分马上记一条，这之后服务重启也接得上
+    let aid = format!("ast_{}", token(10)); extra::pay(&a, &u, n, &format!("{} · 配音", p.doc.title), &extra::bill("voice", &aid))?;
+    crate::admin::began(&a, crate::admin::Call { id: &aid, user: &u.id, project: &id, kind: "voice", model: &m, title: &l.text, points: n });
     let (path, q) = extra::say(&m, &v, l.text.trim(), &how, like.as_deref()); let name = format!("配音 {}", l.text.chars().take(16).collect::<String>());
-    extra::order(&a, &aid, (path, &q), extra::Want { what, seat: format!("line|{id}/{lid}"), kind: "voice".into(), user: u.id.clone(), project: id.clone(), name, line: lid, key, had, ..Default::default() }, seat).await?; Ok(Json(a.project(&u, &id)?.view()))
+    extra::order(&a, &aid, (path, &q), extra::Want { what, seat: format!("line|{id}/{lid}"), kind: "voice".into(), user: u.id.clone(), project: id.clone(), name, line: lid, key, had, ..Default::default() }, seat).await?; let mut v = a.project(&u, &id)?.view(); v["paid"] = json!(n); Ok(Json(v))
 }
 
 // ---------------------------------------------------------------- 导出

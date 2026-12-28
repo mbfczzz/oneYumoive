@@ -31,7 +31,7 @@ const account = {
   note: 'Never ask for a password in the chat, and never pass one on: the actions that need one show a card where they type it, and you do not see it. member is a name or an id.',
   actions: [
     { id: 'my_account', label: '看了你的账号', does: 'Who they are: name, role, points; and how many reference pictures an entry film may have.', args: {}, reads: true, run: async (_a, c) => ({ ...(await self(c)), entryFilm: await entryMax(c) }) },
-    { id: 'my_points_history', label: '看了点数记录', does: 'Their points: balance, total got and used, and the newest records (before: the id of the last one you saw, for older ones).', args: { 'before?': 'record id' }, reads: true, run: (a, c) => c.api('GET', `/ledger${a.before ? `?before=${q(a.before)}` : ''}`) },
+    { id: 'my_points_history', label: '看了积分记录', does: 'Their points: balance, total got and used, and the newest records (before: the id of the last one you saw, for older ones).', args: { 'before?': 'record id' }, reads: true, run: (a, c) => c.api('GET', `/ledger${a.before ? `?before=${q(a.before)}` : ''}`) },
     {
       id: 'rename_me', label: '改你的用户名', does: 'Change their own user name. They log in with the new one from then on.', args: { name: 'the new name, 1 to 40 characters' }, asks: 'account',
       run: async (a, c) => {
@@ -91,16 +91,16 @@ const account = {
         const u = await member(c, a.member)
         if (typeof a.on !== 'boolean') throw new Error('on must be true or false.')
         if (u.off !== a.on) return nothing(`They are already ${a.on ? 'on' : 'off'}.`)
-        await c.ok(a.on ? `恢复“${u.name}”，对方可以重新登录。` : `停用“${u.name}”。对方会立刻退出、不能登录，影片和点数都留着，可以随时恢复。`)
+        await c.ok(a.on ? `恢复“${u.name}”，对方可以重新登录。` : `停用“${u.name}”。对方会立刻退出、不能登录，影片和积分都留着，可以随时恢复。`)
         return c.api('PATCH', `/users/${u.id}`, { off: !a.on })
       }
     },
     {
-      id: 'change_member_points', label: '调整点数', does: 'Add points to a member (or to themselves), or take some off with a negative number.', args: { member: 'who', points: 'whole number, negative to take off', 'note?': 'why, up to 60 characters: they see it in their points history' }, asks: 'account',
+      id: 'change_member_points', label: '调整积分', does: 'Add points to a member (or to themselves), or take some off with a negative number.', args: { member: 'who', points: 'whole number, negative to take off', 'note?': 'why, up to 60 characters: they see it in their points history' }, asks: 'account',
       run: async (a, c) => {
         const u = await member(c, a.member)
         const n = whole(a.points, 'points')
-        await c.ok(`${n > 0 ? `给“${u.name}”增加 ${num(n)} 点` : `从“${u.name}”扣减 ${num(-n)} 点`}。现在有 ${num(u.points)} 点，调整后 ${num(u.points + n)} 点。${a.note ? `原因：${a.note}` : ''}`)
+        await c.ok(`${n > 0 ? `给“${u.name}”增加 ${num(n)} 积分` : `从“${u.name}”扣减 ${num(-n)} 积分`}。现在有 ${num(u.points)} 积分，调整后 ${num(u.points + n)} 积分。${a.note ? `原因：${a.note}` : ''}`)
         return c.api('POST', `/users/${u.id}/points`, { points: n, ...(a.note ? { note: String(a.note) } : {}) })
       }
     },
@@ -134,11 +134,11 @@ const backoffice = {
       id: 'stop_record', label: '停下排队的生成', does: 'Stop someone’s generation that is still queued; the points go back to them. One already at the relay cannot be stopped.', args: { record: 'its id' }, asks: 'change',
       run: async (a, c) => {
         const x = await c.api('GET', `/admin/records/${q(a.record)}`)
-        await c.ok(`停下“${x.name || '未知'}”正在排队的“${x.title}”。停下后不会生成，点数退回给对方。`)
+        await c.ok(`停下“${x.name || '未知'}”正在排队的“${x.title}”。停下后不会生成，积分退回给对方。`)
         return c.api('POST', `/admin/records/${q(a.record)}/stop`)
       }
     },
-    { id: 'list_points_ledger', label: '看了点数流水', does: 'Everyone’s points in and out, with sums.', args: { ...when, 'dir?': 'in | out' }, reads: true, run: async (a, c) => c.api('GET', `/admin/ledger?${await sift(a, c, ['user', 'dir', 'days', 'search', 'page'])}`) },
+    { id: 'list_points_ledger', label: '看了积分流水', does: 'Everyone’s points in and out, with sums.', args: { ...when, 'dir?': 'in | out' }, reads: true, run: async (a, c) => c.api('GET', `/admin/ledger?${await sift(a, c, ['user', 'dir', 'days', 'search', 'page'])}`) },
     { id: 'list_logs', label: '看了日志', does: 'Logins, what administrators and members did, and the system’s own errors, newest first.', args: { ...when, 'kind?': 'login | admin | work | system', 'level?': 'info | warn | error' }, reads: true, run: async (a, c) => c.api('GET', `/admin/logs?${await sift(a, c, ['user', 'kind', 'level', 'days', 'search', 'page'])}`) },
     { id: 'read_member', label: '看了一位用户', does: 'One person: points, films, space, generations by result, devices logged in, last seen.', args: { member: 'who' }, reads: true, run: async (a, c) => c.api('GET', `/admin/users/${(await member(c, a.member)).id}`) },
     {
@@ -503,9 +503,7 @@ async function order(c, body, words, again = false) {
   told += quotes.filter((x) => x.unsure).map((x) => `上一次：${x.unsure}${checked(c)}`).join('')
   if (quotes.some((x) => x.segments && !x.segments.length)) throw new Error('There is nothing to make with that, so nothing was ordered. Check the shot or the part.')
   const sum = quotes.reduce((n, x) => n + x.points, 0)
-  // what the relay takes: administrators only, members' quotes come without it
-  const also = [...new Set(quotes.map((x) => x.provider).filter(Boolean))].join('；')
-  await c.ok(`${told}${words(quotes)}消耗 ${num(sum)} 点（还有 ${num(quotes[0].balance)} 点）${also ? `，${/^\d/.test(also) ? '扣减 ' : also[0] === '以' ? '积分' : ''}${also}` : ''}。没做成的会退回点数。`, { 模型: [...new Set(quotes.map((x) => `${x.model}${x.tier ? ` ${x.tier}` : ''}`))].join('、') })
+  await c.ok(`${told}${words(quotes)}消耗 ${num(sum)} 积分（还有 ${num(quotes[0].balance)} 积分）。没做成的会退回。`, { 模型: [...new Set(quotes.map((x) => `${x.model}${x.tier ? ` ${x.tier}` : ''}`))].join('、') })
   const jobs = []
   let skipped = 0
   for (const x of quotes) {
@@ -550,7 +548,7 @@ const movies = {
       member: { args: { ...M, file: 'the file’s name as the message gives it', kind: 'image | audio | clip' } }
     },
     { id: 'delete_movie_file', label: '删除影片素材', does: 'Delete a picture, sound or clip for good; wherever it is used it is taken out.', args: { asset: 'asset id' }, asks: 'delete', run: async (a, c) => { const u = await c.api('DELETE', `/assets/${q(a.asset)}`); await c.ok(`删除这个素材，不能恢复。${u.used.length ? `用到它的地方会空出来：${u.used.map((x) => `《${x.title}》${x.where.join('、')}`).join('；')}。` : '没有地方在用它。'}`); return c.api('DELETE', `/assets/${q(a.asset)}?confirm`) } },
-    { id: 'list_movie_models', label: '看了能用的模型', does: 'The video models for a film: which fit it, how long and how sharp each can go, how many pictures it takes, and for administrators what the relay charges for this film; and the picture models and voices.', args: M, reads: true, run: async (a, c) => { const [v, i, s] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/models`), c.api('GET', '/image-models'), c.api('GET', '/voices')]); return { video: v.models.map((m) => ({ id: m.id, name: m.name, usable: m.usable, limit: m.limit || undefined, tiers: m.tiers, ...(m.mode === 'stills' ? { free: 'the pictures as a slideshow' } : { seconds: `${m.min_ms / 1000}-${m.max_ms / 1000}`, pictures: m.refs }), pointsPerSecond: m.points_per_second, relayCredits: m.cost?.all ?? undefined, recommended: m.recommended || undefined })), why: v.reason, picture: i, voices: s.voices.map((x) => x.id), speechReady: s.ready } } },
+    { id: 'list_movie_models', label: '看了能用的模型', does: 'The video models for a film: which fit it, how long and how sharp each can go, how many pictures it takes, and the points (积分) this film would take with each; and the picture models and voices.', args: M, reads: true, run: async (a, c) => { const [v, i, s] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/models`), c.api('GET', '/image-models'), c.api('GET', '/voices')]); return { video: v.models.map((m) => ({ id: m.id, name: m.name, usable: m.usable, limit: m.limit || undefined, tiers: m.tiers, ...(m.mode === 'stills' ? { free: 'the pictures as a slideshow' } : { seconds: `${m.min_ms / 1000}-${m.max_ms / 1000}`, pictures: m.refs }), points: m.cost?.all ?? undefined, recommended: m.recommended || undefined })), why: v.reason, picture: i, voices: s.voices.map((x) => x.id), speechReady: s.ready } } },
     {
       id: 'draw_movie_pictures', label: '画影片的图', does: 'Draw pictures for a film. targets: list of { type: still, shot_id } | { type: look, actor_id } | { type: scene, scene_id, part? } | { type: style, style_id }; or all true for every shot without a picture. What is drawn for a shot is put there by itself.', args: { ...M, 'targets?': 'list', 'all?': 'true', 'wish?': 'what every picture should mind', 'model?': 'picture model id', 'words_only?': 'true to send no reference pictures', 'again?': 'true: they checked the relay, draw the doubtful ones too' }, asks: 'paid',
       run: async (a, c) => {
@@ -564,7 +562,7 @@ const movies = {
       run: async (a, c) => { const redo = a.redo ? { job_id: String(a.redo.job || a.redo.job_id || ''), idx: whole(a.redo.part ?? a.redo.idx, 'redo.part') } : null; if (redo && !redo.job_id) throw new Error('redo needs job and part, from movie_jobs.'); return order(c, { project_id: a.movie, model: a.model, ...(a.tier ? { tier: a.tier } : {}), ...(a.shot ? { only: a.shot } : {}), ...(redo ? { redo } : {}), ...(a.words_only === true ? { no_refs: true } : {}) }, (x) => `${a.shot ? '试拍一个镜头' : a.redo ? '重做一段' : '生成全片视频'}，${sec(x[0].ms)}${x[0].segments.length > 1 ? `，分 ${x[0].segments.length} 段` : ''}，`) }
     },
     { id: 'movie_jobs', label: '看了影片的生成进度', does: 'What is being or was made for a film, with each part; without movie, everything being made now.', args: { 'movie?': 'movie id' }, reads: true, run: async (a, c) => (await c.api('GET', a.movie ? `/projects/${q(a.movie)}/jobs` : '/jobs')).slice(0, 8).map(jobView) },
-    { id: 'cancel_movie_job', label: '取消生成', does: 'Cancel the parts of a job that haven’t started (their points come back); those with the relay go on.', args: { job: 'job id' }, asks: 'change', run: async (a, c) => { await c.ok('取消还没开始的片段，并退回点数。已经交给模型服务的不能取消，会继续做完并照常扣费。'); return c.api('POST', `/jobs/${q(a.job)}/cancel`) } },
+    { id: 'cancel_movie_job', label: '取消生成', does: 'Cancel the parts of a job that haven’t started (their points come back); those with the relay go on.', args: { job: 'job id' }, asks: 'change', run: async (a, c) => { await c.ok('取消还没开始的片段，并退回积分。已经交给模型服务的不能取消，会继续做完并照常扣费。'); return c.api('POST', `/jobs/${q(a.job)}/cancel`) } },
     { id: 'choose_movie_take', label: '选用了一个版本', does: 'After a part was remade: use the new version (or another one), or keep the one in use. The others stay to choose from.', args: { job: 'job id', part: 'its number n', 'asset?': 'the version to use', 'keep_old?': 'true' }, run: async (a, c) => { if (!a.asset && a.keep_old !== true) throw new Error('Give asset, or keep_old: true.'); await c.api('POST', `/jobs/${q(a.job)}/segments/${whole(a.part, 'part')}/adopt`, a.asset ? { asset: a.asset } : { discard: true }); return { ok: true } } },
     { id: 'dub_movie_lines', label: '给台词配音', does: 'Speak a film’s lines with the speech model, each in its person’s voice (set with change_movie actors/<id>/voice, or voice here). lines: only these, one with a recording of their own is replaced too (the card says so); without it, every line not spoken yet, or changed since.', args: { ...M, 'lines?': 'list of line ids', 'voice?': 'voice name', 'again?': 'true: they checked the relay, speak the doubtful ones too' }, asks: 'paid', run: async (a, c) => {
       const d = (await film(c, a.movie)).doc
@@ -578,7 +576,7 @@ const movies = {
       const list = all ? want : want.filter((l) => !odd.includes(l))
       const told = all && (odd.length || a.again === true) ? `${odd.length ? `其中 ${odd.length} 句上次说不准扣没扣积分。` : '上次说不准扣没扣积分的也照样做。'}${checked(c)}` : odd.length ? `另外 ${odd.length} 句上次说不准扣没扣积分，这次先不配。` : ''
       const own = list.filter((l) => l.audio && l.original_voice).length
-      await c.ok(`${told}给 ${list.length} 句台词配音，消耗 ${list.length} 点${c.member ? '' : '，另外按配音模型的价格扣减积分'}。没配成的会退回点数。${own ? `其中 ${own} 句现在用的是自己录的声音，配好会换上去，原来录的留在“素材”里。` : ''}`, { 台词: list.slice(0, 5).map((l) => clip(l.text, 30)).join('\n') })
+      await c.ok(`${told}给 ${list.length} 句台词配音，消耗 ${num(list.reduce((n, l) => n + (now[l.id]?.points || 1), 0))} 积分。没配成的会退回。${own ? `其中 ${own} 句现在用的是自己录的声音，配好会换上去，原来录的留在“素材”里。` : ''}`, { 台词: list.slice(0, 5).map((l) => clip(l.text, 30)).join('\n') })
       const out = []
       const until = Date.now() + 11 * 60 * 1000
       let stop = false
@@ -600,7 +598,7 @@ const movies = {
       if (!out.some((x) => x.ok)) throw new Error(out[0].error)
       return out
     } },
-    { id: 'make_movie_sound', label: '生成影片的声音', does: 'Make background music or a sound effect for a film. It is returned as an asset: music goes to audio/music with change_movie, an effect into audio/fx (add { shot_id, text, asset, at_ms, volume: 80 }).', args: { ...M, kind: 'music | fx', text: 'what it should sound like', 'seconds?': 'length' }, asks: 'paid', run: async (a, c) => { await c.ok(`生成一段${a.kind === 'music' ? '配乐' : '音效'}，消耗 1 点${c.member ? '' : '，另外按音频模型的价格扣减积分'}。没做成会退回点数。`, { 声音: a.text }); const make = (more) => c.api('POST', `/projects/${q(a.movie)}/sound`, { kind: a.kind, text: a.text, ...(a.seconds ? { seconds: Math.round(a.seconds) } : {}), confirmed: true, ...more }); const r = await make().catch(async (e) => { if (e.code !== 'unsure' || e.status !== 409) throw e; await c.ok(`${e.message}${checked(c)}`, { 声音: a.text }); return make({ again: true }) }); return { asset: r.id, seconds: r.meta?.ms / 1000 } } },
+    { id: 'make_movie_sound', label: '生成影片的声音', does: 'Make background music or a sound effect for a film. It is returned as an asset: music goes to audio/music with change_movie, an effect into audio/fx (add { shot_id, text, asset, at_ms, volume: 80 }).', args: { ...M, kind: 'music | fx', text: 'what it should sound like', 'seconds?': 'length' }, asks: 'paid', run: async (a, c) => { const secs = Math.min(360, Math.max(1, Math.round(a.seconds || (a.kind === 'music' ? 60 : 5)))), price = (await c.api('GET', '/audio-ready')).points?.[secs - 1] || 1; await c.ok(`生成一段${a.kind === 'music' ? '配乐' : '音效'}，消耗 ${num(price)} 积分。没做成会退回。`, { 声音: a.text }); const make = (more) => c.api('POST', `/projects/${q(a.movie)}/sound`, { kind: a.kind, text: a.text, ...(a.seconds ? { seconds: Math.round(a.seconds) } : {}), confirmed: true, ...more }); const r = await make().catch(async (e) => { if (e.code !== 'unsure' || e.status !== 409) throw e; await c.ok(`${e.message}${checked(c)}`, { 声音: a.text }); return make({ again: true }) }); return { asset: r.id, seconds: r.meta?.ms / 1000 } } },
     { id: 'movie_rough_cut', label: '拼好了影片粗剪', does: 'Put a finished job’s clips on the film’s timeline (what was there is replaced); fill true only fills the empty places. On an entry film this is how an earlier take becomes the film; in a copied one, job original is the video that came along with it.', args: { ...M, job: 'job id | original', 'fill?': 'true' }, asks: 'change', run: async (a, c) => { const p = await film(c, a.movie); if (p.doc.timeline.length && a.fill !== true) await c.ok('用这次生成的片段重新粗剪，现在时间轴上的剪辑会被替换。'); else await c.ok('把生成好的片段拼进时间轴。'); return brief(await c.api('POST', `/projects/${q(a.movie)}/cut`, { ...(a.job === 'original' ? { came: true } : { job_id: a.job }), ...(a.fill === true ? { fill: true } : {}) })) } },
     { id: 'check_movie_cut', label: '检查了影片的剪辑', does: 'Whether subtitles cover faces, and joins where the movement repeats (trim_ms: how much to take off that clip’s in_ms with change_movie).', args: M, reads: true, run: async (a, c) => { const [s, j] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/cover`), c.api('GET', `/projects/${q(a.movie)}/joins`)]); return { subtitlesOverFaces: s, repeatedJoins: j } } },
     { id: 'movie_to_studio', label: '把影片送进了剪辑台', does: 'Open the film’s cut as an edit in the studio’s editor, to go on there with edit_timeline. again true makes a new one.', args: { ...M, 'again?': 'true' }, run: (a, c) => c.api('POST', `/projects/${q(a.movie)}/studio-edit`, a.again === true ? { again: true } : {}) },

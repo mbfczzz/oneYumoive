@@ -90,7 +90,7 @@ await test('a model that takes no references is offered none', () => {
   assert.equal(maxRefsFor({ id: 'x' }, 'edit'), 6)
 })
 await test('what may have been charged is never “top up and try again”', () => {
-  const held = '没有做成：模型服务的上游渠道余额不足，请管理员到模型服务后台处理，和本站的点数无关。模型服务可能先扣着这一单的积分，要管理员到模型服务后台核对后才退。核对之前先别重做，免得再扣一份。'
+  const held = '没有做成：模型服务的上游渠道余额不足，请管理员到模型服务后台处理，和本站的积分无关。模型服务可能先扣着这一单的积分，要管理员到模型服务后台核对后才退。核对之前先别重做，免得再扣一份。'
   for (const t of [held, '提交结果不明，模型服务可能已经收单。请先到模型服务后台查看，再决定要不要重做。', '模型服务超过 45 分钟没有完成。这一单还在它那里。', '第 1 条没有做成：提交的时候服务重启了，可能已经开始生成。请先到模型服务查看记录，再决定要不要重试。']) {
     assert.ok(inDoubt(t), t)
     assert.equal(explainFailure(t).id, 'in-doubt')

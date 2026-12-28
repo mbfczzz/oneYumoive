@@ -1,4 +1,4 @@
-//! 管理后台：概览、用户、生成记录、点数流水、日志。只读为主，写操作都留下记录。
+//! 管理后台：概览、用户、生成记录、积分流水、日志。只读为主，写操作都留下记录。
 use crate::app::*;
 use crate::{jobs, media, relay};
 use axum::extract::{Json, Path as P, Query, Request, State};
@@ -82,10 +82,10 @@ async fn settle(a: &App) {
     let l: Vec<String> = { let db = a.db(); db.prepare("SELECT id FROM calls WHERE status='running' AND at<? AND kind IN ('s_video','s_edit','s_upscale','s_audio','s_image') ORDER BY at DESC LIMIT 20").and_then(|mut s| s.query_map([now() - 600_000], |r| r.get(0))?.collect()).unwrap_or_default() };
     for id in l { let _ = tokio::time::timeout(std::time::Duration::from_secs(10), crate::bridge::state(a, &id)).await; }
 }
-/// 重启前没等到结果的：配音、配乐和音效交出去过的接着等，做好了照样入库；还没有交出去的不会再有结果，花掉的点数退回去。写文字的也是
+/// 重启前没等到结果的：配音、配乐和音效交出去过的接着等，做好了照样入库；还没有交出去的不会再有结果，花掉的积分退回去。写文字的也是
 fn cut_off(a: &S) -> Vec<impl Future<Output = ()> + Send + 'static + use<>> {
     let l: Vec<(String, String, String, i64)> = { let db = a.db(); db.prepare("SELECT id,user,kind,points FROM calls WHERE status='running' AND kind IN ('voice','music','fx','text')").and_then(|mut q| q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()).unwrap_or_default() };
-    let mut on = vec![]; for (id, user, kind, points) in l { if let Some(f) = crate::extra::resume(a, &id) { on.push(f); continue } let back = points > 0 && crate::extra::give_back(a, &user, &crate::extra::bill(&kind, &id)).unwrap_or(false); ended(a, &id, Err(if back { "做到一半服务重启了，点数已退回" } else { "做到一半服务重启了" })) } on
+    let mut on = vec![]; for (id, user, kind, points) in l { if let Some(f) = crate::extra::resume(a, &id) { on.push(f); continue } let back = points > 0 && crate::extra::give_back(a, &user, &crate::extra::bill(&kind, &id)).unwrap_or(false); ended(a, &id, Err(if back { "做到一半服务重启了，积分已退回" } else { "做到一半服务重启了" })) } on
 }
 /// 接着等的那些，座位在这里就占上，赶在有人能点之前
 pub fn worker(a: S) -> impl Future<Output = ()> + Send + 'static {
@@ -103,7 +103,7 @@ impl<T: tracing::Subscriber> tracing_subscriber::Layer<T> for Tap {
     }
 }
 /// 反向代理写的来访地址。X-Forwarded-For 前面几段是访客自己能编的，只信最后一段
-fn ip(h: &HeaderMap) -> String { let g = |k: &str| h.get(k).and_then(|v| v.to_str().ok()); g("x-real-ip").or_else(|| g("x-forwarded-for").and_then(|v| v.rsplit(',').next())).and_then(|v| v.trim().parse::<std::net::IpAddr>().ok()).map(|x| x.to_string()).unwrap_or_default() }
+pub fn ip(h: &HeaderMap) -> String { let g = |k: &str| h.get(k).and_then(|v| v.to_str().ok()); g("x-real-ip").or_else(|| g("x-forwarded-for").and_then(|v| v.rsplit(',').next())).and_then(|v| v.trim().parse::<std::net::IpAddr>().ok()).map(|x| x.to_string()).unwrap_or_default() }
 /// 哪些操作值得记：名称，以及是不是后台的事。用户管理和登录在各自的函数里记，写得更细
 fn label(m: &Method, p: &[&str], q: &str) -> Option<(&'static str, &'static str)> {
     let has = |k: &str| q.split('&').any(|x| x.split('=').next() == Some(k));
@@ -111,7 +111,7 @@ fn label(m: &Method, p: &[&str], q: &str) -> Option<(&'static str, &'static str)
         ("POST", ["projects"] | ["start"]) => ("work", "新建影片"), ("DELETE", ["projects", _]) => ("work", if has("purge") { "彻底删除影片" } else if has("restore") { "从回收站恢复影片" } else { "把影片放进回收站" }),
         ("POST", ["projects", _, "fork"]) => ("work", "另存影片"), ("POST", ["projects", _, "versions", _, "restore"]) => ("work", "恢复旧版本"), ("DELETE", ["assets", _]) if has("confirm") => ("work", "删除素材"),
         ("POST", ["jobs"]) => ("work", "确认生成"), ("POST", ["jobs", _, "cancel"]) => ("work", "取消生成"), ("POST", ["exports"]) => ("work", "开始导出"), ("POST", ["exports", _, "share"]) => ("work", "打开分享链接"), ("DELETE", ["exports", _, "share"]) => ("work", "关闭分享链接"),
-        ("PUT", ["relay"]) => ("admin", "修改模型服务设置"), ("POST", ["live"]) => ("admin", "制作活的画面"), ("DELETE", ["live"]) => ("admin", if has("clips") { "撤掉活的画面" } else { "停下排队的活的画面" }),
+        ("PUT", ["relay"]) => ("admin", "修改模型服务设置"), ("PUT", ["admin", "pay"]) => ("admin", "修改微信支付设置"), ("POST", ["pay"]) => ("work", "下充值单"), ("POST", ["live"]) => ("admin", "制作活的画面"), ("DELETE", ["live"]) => ("admin", if has("clips") { "撤掉活的画面" } else { "停下排队的活的画面" }),
         ("PUT", ["terms"]) => ("admin", "保存词条草稿"), ("POST", ["terms", _, "publish"]) => ("admin", "发布词条"), ("PUT", ["styles"]) => ("admin", "保存画风"), ("POST", ["styles", _, "image"]) => ("admin", "更换画风封面"), _ => return None,
     })
 }
@@ -205,9 +205,9 @@ impl Where {
 fn tz(q: &HashMap<String, String>) -> i64 { q.get("tz").and_then(|x| x.parse::<i64>().ok()).filter(|x| x.abs() <= 840).unwrap_or(-480) * 60_000 }
 fn midnight(tz: i64) -> i64 { let t = now() - tz; t - t.rem_euclid(DAY) + tz }
 const PAGE: i64 = 40;
-/// 用在生成上的点数：扣的减去退的，管理员调整的不算
+/// 用在生成上的积分：扣的减去退的，管理员调整的不算
 pub const SPENT: &str = "(delta<0 OR ref LIKE 'refund-%') AND ref NOT LIKE 'grant-%'";
-/// 退回的点数记在当初扣点的那一天，不然隔天退回会让当天变成负数
+/// 退回的积分记在当初扣积分的那一天，不然隔天退回会让当天变成负数
 const SPENDING: &str = "(SELECT user,delta,CASE WHEN ref LIKE 'refund-%' THEN coalesce((SELECT j.created FROM segments s JOIN jobs j ON j.id=s.job WHERE s.id=substr(l.ref,8)),(SELECT o.at FROM ledger o WHERE o.ref=substr(l.ref,8)),at) ELSE at END AS at FROM ledger l WHERE (delta<0 OR ref LIKE 'refund-%') AND ref NOT LIKE 'grant-%')";
 /// 一页一页地给；带 csv 就把筛出来的都导成表格（最多 2 万行）
 fn list(a: &App, q: &HashMap<String, String>, from: &str, w: Where, cols: &[&str], order: &str) -> R<(Vec<Value>, i64)> {
@@ -216,7 +216,7 @@ fn list(a: &App, q: &HashMap<String, String>, from: &str, w: Where, cols: &[&str
     let mut s = db.prepare(&format!("SELECT {} FROM {from} WHERE {} ORDER BY {order} LIMIT {n} OFFSET {skip}", cols.join(","), w.text()))?;
     let v = s.query_map(rusqlite::params_from_iter(&w.args), |r| { let mut o = serde_json::Map::new(); for (i, c) in cols.iter().enumerate() { let k = c.rsplit(" AS ").next().unwrap(); o.insert(k.into(), match r.get::<_, Sql>(i)? { Sql::Integer(n) => json!(n), Sql::Text(t) => json!(t), Sql::Real(f) => json!(f), _ => Value::Null }); } Ok(Value::Object(o)) })?.collect::<Result<_, _>>()?; Ok((v, total))
 }
-fn time(ms: i64, tz: i64) -> String { let s = (ms - tz).div_euclid(1000); let (d, s) = (s.div_euclid(86400), s.rem_euclid(86400)); let z = d + 719_468; let era = z.div_euclid(146_097); let doe = z.rem_euclid(146_097); let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365; let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); let mp = (5 * doy + 2) / 153; let (day, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 }); format!("{:04}-{m:02}-{day:02} {:02}:{:02}:{:02}", yoe + era * 400 + i64::from(m <= 2), s / 3600, s / 60 % 60, s % 60) }
+pub fn time(ms: i64, tz: i64) -> String { let s = (ms - tz).div_euclid(1000); let (d, s) = (s.div_euclid(86400), s.rem_euclid(86400)); let z = d + 719_468; let era = z.div_euclid(146_097); let doe = z.rem_euclid(146_097); let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365; let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); let mp = (5 * doy + 2) / 153; let (day, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 }); format!("{:04}-{m:02}-{day:02} {:02}:{:02}:{:02}", yoe + era * 400 + i64::from(m <= 2), s / 3600, s / 60 % 60, s % 60) }
 /// 表格软件会把 = + - @ 开头的格子当公式算，前面加一个撇号
 fn cell(v: &Value) -> String { let s = match v { Value::String(s) => if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.clone() }, Value::Null => String::new(), v => v.to_string() }; format!("\"{}\"", s.replace('"', "\"\"")) }
 fn csv(name: &str, head: &[(&str, &str)], rows: &[Value], tz: i64) -> Response {
@@ -238,14 +238,14 @@ pub async fn records(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R<Resp
     let (mut v, total) = list(&a, &q, RECORDS, w, &["id", "at", "updated", "user", "name", "film", "kind", "model", "title", "stage", "status", "error", "points", "file"], "at DESC,id DESC")?; let m = jobs::names(&a);
     for x in &mut v { let id = x["model"].as_str().unwrap_or("").to_string(); x["model"] = json!(m(&id)); x["kind_name"] = json!(named(&KINDS, x["kind"].as_str().unwrap_or(""))); x["status_name"] = json!(named(&STATES, x["status"].as_str().unwrap_or(""))) }
     if q.contains_key("csv") { for x in &mut v { if x["name"].is_null() { x["name"] = json!(if x["kind"].as_str().is_some_and(|k| k.starts_with("s_")) { "工作室" } else { "已删除的用户" }) } } }
-    if q.contains_key("csv") { return Ok(csv("records", &[("at", "时间"), ("name", "用户"), ("kind_name", "类型"), ("film", "影片"), ("title", "内容"), ("model", "模型"), ("status_name", "结果"), ("points", "点数"), ("error", "原因")], &v, tz(&q))) }
+    if q.contains_key("csv") { return Ok(csv("records", &[("at", "时间"), ("name", "用户"), ("kind_name", "类型"), ("film", "影片"), ("title", "内容"), ("model", "模型"), ("status_name", "结果"), ("points", "积分"), ("error", "原因")], &v, tz(&q))) }
     Ok(Json(json!({"items": v, "total": total, "size": PAGE, "kinds": KINDS})).into_response())
 }
 pub async fn record(Admin(_): Admin, State(a): State<S>, P(id): P<String>) -> R {
     let mut w = Where::new(); w.eq("id", Some(&id)); let (v, _) = list(&a, &HashMap::new(), RECORDS, w, &["id", "at", "updated", "user", "name", "film", "kind", "model", "title", "stage", "status", "error", "points", "file"], "at")?;
     let mut v = v.into_iter().next().ok_or_else(gone)?; let m = v["model"].as_str().unwrap_or("").to_string(); v["model"] = json!(jobs::names(&a)(&m)); v["model_id"] = json!(m); v["kind_name"] = json!(named(&KINDS, v["kind"].as_str().unwrap_or("")));
     let s: Option<(String, String, String, i64, i64)> = a.db().query_row("SELECT s.payload,s.external,s.note,s.start_ms,s.end_ms FROM segments s WHERE s.id=?", [&id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).optional()?;
-    if let Some((p, ext, note, from, to)) = s { let p: Value = serde_json::from_str(&p).unwrap_or_default(); let r = &p["request"]; v["prompt"] = r["prompt"].clone(); v["params"] = params_of(r); v["task"] = json!(ext); v["note"] = json!(note); v["ms"] = json!(to - from) }
+    if let Some((p, ext, note, from, to)) = s { let p: Value = serde_json::from_str(&p).unwrap_or_default(); let r = &p["request"]; v["prompt"] = r["prompt"].clone(); v["params"] = params_of(r); v["task"] = json!(ext); v["note"] = json!(note.split('　').filter(|n| !n.trim().starts_with("扣减")).collect::<Vec<_>>().join("　")); v["ms"] = json!(to - from) }
     let l = wires(&a, &id)?;
     if v["prompt"].is_null() && let Some(r) = l.iter().find_map(|w| serde_json::from_str::<Value>(w["req"].as_str()?).ok()) {
         // 写文字的：最后一句是要它写的内容，前面是固定的要求（在下面的入参里看得到全部）
@@ -291,8 +291,17 @@ pub async fn ledger(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R<Respo
     match q.get("dir").map(|s| s.as_str()) { Some("in") => w.sql.push("delta>0".into()), Some("out") => w.sql.push("delta<0".into()), _ => {} }
     let (got, used): (i64, i64) = a.db().query_row(&format!("SELECT coalesce(sum(max(delta,0)),0),coalesce(sum(max(-delta,0)),0) FROM {from} WHERE {}", w.text()), rusqlite::params_from_iter(&w.args), |r| Ok((r.get(0)?, r.get(1)?)))?;
     let (v, total) = list(&a, &q, from, w, &["id", "at", "user", "name", "delta", "reason"], "id DESC")?;
-    if q.contains_key("csv") { return Ok(csv("points", &[("at", "时间"), ("name", "用户"), ("delta", "点数"), ("reason", "原因")], &v, tz(&q))) }
+    if q.contains_key("csv") { return Ok(csv("points", &[("at", "时间"), ("name", "用户"), ("delta", "积分"), ("reason", "原因")], &v, tz(&q))) }
     Ok(Json(json!({"items": v, "total": total, "size": PAGE, "got": got, "used": used})).into_response())
+}
+const PAY_STATES: [(&str, &str); 4] = [("paid", "已到账"), ("owed", "要退款"), ("new", "等付款"), ("closed", "没有付")];
+/// 充值订单
+pub async fn pays(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R<Response> {
+    let from = "(SELECT p.id AS id,p.created AS at,p.user AS user,coalesce(u.name,'') AS name,p.way AS way,p.fen AS fen,p.points AS points,p.status AS status,p.tx AS tx,p.paid AS paid FROM pays p LEFT JOIN users u ON u.id=p.user)"; let mut w = Where::new(); w.eq("user", q.get("user")).eq("status", q.get("status")).since(&q).find(&["id", "tx", "name"], q.get("q"));
+    let (n, fen, points): (i64, i64, i64) = a.db().query_row(&format!("SELECT coalesce(sum(status='paid'),0),coalesce(sum(CASE WHEN status='paid' THEN fen END),0),coalesce(sum(CASE WHEN status='paid' THEN points END),0) FROM {from} WHERE {}", w.text()), rusqlite::params_from_iter(&w.args), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+    let (mut v, total) = list(&a, &q, from, w, &["id", "at", "user", "name", "way", "fen", "points", "status", "tx", "paid"], "at DESC,id DESC")?; for x in &mut v { x["state"] = json!(named(&PAY_STATES, x["status"].as_str().unwrap_or(""))); x["yuan"] = json!(x["fen"].as_i64().unwrap_or(0) as f64 / 100.0) }
+    if q.contains_key("csv") { return Ok(csv("pays", &[("at", "时间"), ("name", "用户"), ("yuan", "金额（元）"), ("points", "积分"), ("state", "状态"), ("id", "商户订单号"), ("tx", "微信支付单号")], &v, tz(&q))) }
+    Ok(Json(json!({"items": v, "total": total, "size": PAGE, "paid": n, "fen": fen, "points": points})).into_response())
 }
 const LOG_KINDS: [(&str, &str); 4] = [("login", "登录"), ("admin", "管理操作"), ("work", "创作操作"), ("system", "系统")];
 pub async fn logs(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R<Response> {
@@ -331,7 +340,7 @@ pub async fn overview(Admin(_): Admin, State(a): State<S>, Query(q): Q) -> R {
 }
 pub fn routes() -> axum::Router<S> {
     use axum::routing::{get, post};
-    axum::Router::new().route("/admin/overview", get(overview)).route("/admin/records", get(records)).route("/admin/records/{id}", get(record)).route("/admin/records/{id}/file", get(record_file)).route("/admin/records/{id}/input/{n}", get(record_input)).route("/admin/models", get(models)).route("/admin/records/{id}/stop", post(stop)).route("/admin/ledger", get(ledger)).route("/admin/logs", get(logs)).route("/admin/users/{id}", get(user)).route("/admin/users/{id}/logout", post(sign_out))
+    axum::Router::new().route("/admin/overview", get(overview)).route("/admin/records", get(records)).route("/admin/records/{id}", get(record)).route("/admin/records/{id}/file", get(record_file)).route("/admin/records/{id}/input/{n}", get(record_input)).route("/admin/models", get(models)).route("/admin/records/{id}/stop", post(stop)).route("/admin/ledger", get(ledger)).route("/admin/pays", get(pays)).route("/admin/pays/{id}/check", post(crate::pay::recheck)).route("/admin/pay", get(crate::pay::conf_get).put(crate::pay::conf_put)).route("/admin/logs", get(logs)).route("/admin/users/{id}", get(user)).route("/admin/users/{id}/logout", post(sign_out))
 }
 
 #[cfg(test)]
@@ -353,11 +362,11 @@ mod tests {
         let get = async |l: &[(&str, &str)]| serde_json::from_str::<Value>(&body(records(boss(), State(a.clone()), q(l)).await.unwrap()).await).unwrap();
         assert_eq!(get(&[]).await["total"], 4); assert_eq!(get(&[("status", "running")]).await["total"], 2); let f = get(&[("status", "failed"), ("days", "1")]).await; assert_eq!((f["items"][0]["error"].as_str(), f["items"][0]["points"].as_i64()), (Some("没有额度"), Some(0))); assert_eq!(get(&[("q", "钢琴")]).await["total"], 1); assert_eq!(get(&[("q", "' OR 1=1 --")]).await["total"], 0); assert_eq!(get(&[("user", &me)]).await["total"], 0);
         assert_eq!(record(boss(), State(a.clone()), P("s0".into())).await.unwrap().0["prompt"], "雨");
-        // 只停得下排队的，点数退回本人
+        // 只停得下排队的，积分退回本人
         let had = user_of(&a, &id).unwrap().points; assert!(stop(boss(), State(a.clone()), P("s2".into())).await.is_err()); let _ = stop(boss(), State(a.clone()), P("s1".into())).await.unwrap(); assert_eq!(user_of(&a, &id).unwrap().points, had + 10); assert!(stop(boss(), State(a.clone()), P("s1".into())).await.is_err());
         let _ = grant(boss(), State(a.clone()), P(id.clone()), Json(json!({"points": -5, "note": "试用"}))).await.unwrap();
         let l: Value = serde_json::from_str(&body(ledger(boss(), State(a.clone()), q(&[("user", &id), ("dir", "out")])).await.unwrap()).await).unwrap(); assert_eq!((l["total"].as_i64(), l["used"].as_i64()), (Some(1), Some(5)));
-        let l: Value = serde_json::from_str(&body(logs(boss(), State(a.clone()), q(&[("kind", "admin")])).await.unwrap()).await).unwrap(); assert_eq!(l["total"], 2); assert_eq!(l["items"][0]["detail"], "小林 -5 点，试用");
+        let l: Value = serde_json::from_str(&body(logs(boss(), State(a.clone()), q(&[("kind", "admin")])).await.unwrap()).await).unwrap(); assert_eq!(l["total"], 2); assert_eq!(l["items"][0]["detail"], "小林 -5 积分，试用");
         let l: Value = serde_json::from_str(&body(logs(boss(), State(a.clone()), q(&[("user", &id), ("q", "调整 《小林》")])).await.unwrap()).await).unwrap(); assert_eq!(l["total"], 1); // 按被操作的人也筛得到，几个词都要有
         let e = grant(boss(), State(a.clone()), P(id.clone()), Json(json!({"points": -999_999}))).await.unwrap_err(); assert!(e.1["error"].as_str().unwrap().contains("不够扣"));
         let t = body(logs(boss(), State(a.clone()), q(&[("csv", "1")])).await.unwrap()).await; assert!(t.starts_with('\u{feff}') && t.contains("停下排队的生成"));
@@ -365,14 +374,14 @@ mod tests {
         // 昨天扣、今天退：两边都算在昨天，今天不会是负数
         let mine = async || crate::app::ledger(user_of(&a, &id).unwrap(), State(a.clone()), q(&[])).await.unwrap().0; let was = mine().await;
         let y = now() - DAY; for (d, r, at) in [(-7, "job_x", y), (7, "refund-job_x", now())] { a.db().execute("INSERT INTO ledger(user,delta,reason,ref,at) VALUES(?,?,'x',?,?)", params![id, d, r, at]).unwrap(); }
-        // 本人的点数页：扣了又退回的，不算用掉，也不算拿到；开户送的 1000 和管理员扣的 5 算在“获得”里
+        // 本人的积分页：扣了又退回的，不算用掉，也不算拿到；开户送的 1000 和管理员扣的 5 算在“获得”里
         let l = mine().await; assert_eq!((l["got"].as_i64(), l["used"].as_i64()), (was["got"].as_i64(), was["used"].as_i64()), "{l}"); assert_eq!(l["got"].as_i64(), Some(995), "{l}");
         let o = overview(boss(), State(a.clone()), q(&[])).await.unwrap().0; assert!(o["chart"].as_array().unwrap().iter().all(|x| x["points"].as_i64().unwrap() >= -10)); assert_eq!(o["chart"][5]["points"], 0);
         // 猛刷登录失败：并成一条，挤不掉别的
         for _ in 0..9000 { a.log("warn", "login", ("", ""), "登录失败", "没有这个用户名") } flush(&a); a.log("warn", "login", ("", ""), "登录失败", "没有这个用户名"); flush(&a);
         let l: Value = serde_json::from_str(&body(logs(boss(), State(a.clone()), q(&[("kind", "login"), ("level", "warn")])).await.unwrap()).await).unwrap(); assert_eq!((l["total"].as_i64(), l["items"][0]["n"].as_i64()), (Some(1), Some(9001))); prune(&a).unwrap();
         let u = user(boss(), State(a.clone()), P(id.clone())).await.unwrap().0; assert_eq!((u["films"].as_i64(), u["records"]["done"].as_i64()), (Some(1), Some(1)));
-        // 退过点的一段后来换上了重做的版本（状态变回完成）：记录里的点数还是 0，同一笔钱不算两次
+        // 退过点的一段后来换上了重做的版本（状态变回完成）：记录里的积分还是 0，同一笔钱不算两次
         a.db().execute("UPDATE segments SET status='done' WHERE id='s1'", []).unwrap(); let r = get(&[("q", "第1段")]).await; assert_eq!((r["items"][0]["status"].as_str(), r["items"][0]["points"].as_i64()), (Some("done"), Some(0)), "{r}");
         a.db().execute("INSERT INTO sessions VALUES('x',?,?)", params![id, now() + 9999]).unwrap(); assert_eq!(sign_out(boss(), State(a.clone()), P(id.clone())).await.unwrap().0["devices"], 1); assert!(sign_out(boss(), State(a.clone()), P(me.clone())).await.is_err()); std::fs::remove_dir_all(d).unwrap();
     }

@@ -87,7 +87,7 @@ fn why(code: u16, v: &Value) -> String {
         (4013, _) | (0, 413) => format!("这次要发的内容太大，请减少参考素材或缩短提示词。{tail}"),
         (5005, _) => format!("{FULL}{tail}"),
         (5006, _) => format!("这个模型暂时用不了，过一会儿再试，或换一个模型。{tail}"),
-        (5201, _) => format!("模型服务的上游渠道余额不足，请管理员到模型服务后台处理；和本站的点数无关。{tail}"),
+        (5201, _) => format!("模型服务的上游渠道余额不足，请管理员到模型服务后台处理；和本站的积分无关。{tail}"),
         (5008, _) | (0, 429) => format!("{FAST}{tail}"),
         (0, 408) => format!("模型服务等上游模型等超时了，稍后再试。{tail}"),
         (0, 500..=599) => format!("模型服务那边出了问题（{code}），稍后再试；一直这样的话请管理员看看模型服务。{tail}"),
@@ -97,7 +97,7 @@ fn why(code: u16, v: &Value) -> String {
 /// 结果不明时给人看的话：模型服务说了原因的把原因说清楚；带上它那边的记录号，好去后台对
 fn unsure(code: u16, v: &Value) -> String {
     let m = v["error"]["message"].as_str().map_or_else(|| message(v), |x| x.trim().chars().take(300).collect()); let id: String = m.find("mg_").map(|i| m[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || "_-".contains(*c)).collect()).unwrap_or_default();
-    let what = match (kind(v), code) { (5001, _) => "上游没有做成", (5006, _) => "这个模型暂时用不了", (5201, _) => "模型服务的上游渠道余额不足，请管理员到模型服务后台处理，和本站的点数无关", (0, 500..=599) if !m.is_empty() && code != 504 => "模型服务那边出了问题", _ => "" };
+    let what = match (kind(v), code) { (5001, _) => "上游没有做成", (5006, _) => "这个模型暂时用不了", (5201, _) => "模型服务的上游渠道余额不足，请管理员到模型服务后台处理，和本站的积分无关", (0, 500..=599) if !m.is_empty() && code != 504 => "模型服务那边出了问题", _ => "" };
     if !what.is_empty() { format!("没有做成：{what}。{HELD}{}", if m.is_empty() { String::new() } else { format!("（{m}）") }) } else if id.len() < 5 { UNSURE.into() } else { format!("{UNSURE}（模型服务记录 {id}）") }
 }
 /// 模型服务明说没做成的，给人看的话。超时、断线这几种它自带的说法是“请先查询原任务、别重复提交”，可这时候任务已经结束、积分也退了，照搬会让人白等
@@ -280,7 +280,7 @@ pub async fn check(a: &App, id: &str) -> Task {
     if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)) { return Task::Bad(lost("模型服务给的任务号不对，问不到结果。", &id.chars().take(60).collect::<String>())) } let mut away = false;
     // 换过密钥的有两处可问：两处都说没有，才是真的没有。有一处这一次没问到，就下次再问，不能凭另一处的“没有”就算了
     for c in homes(a, id) { match look(a, &c, id).await { Some(Task::Away) => away = true, None => {} Some(t) => { GONE.lock().unwrap().remove(id); return t } } } if away { return Task::Away }
-    // 哪一家都说没有：一两次说明不了什么（它自己也可能一时查不到），这时候判没成，点数退了、那一单却可能还在做。连着三次、隔了大半分钟还是没有，才算真的没有
+    // 哪一家都说没有：一两次说明不了什么（它自己也可能一时查不到），这时候判没成，积分退了、那一单却可能还在做。连着三次、隔了大半分钟还是没有，才算真的没有
     let (n, first) = { let mut g = GONE.lock().unwrap(); let e = g.entry(id.to_string()).or_insert((0, now())); e.0 += 1; *e }; if n < 3 || now() - first < GONE_MS { return Task::Away } GONE.lock().unwrap().remove(id); Task::Bad(lost("模型服务找不到这个任务。", id))
 }
 /// 说过“没有这个任务”的：第几次、头一次是什么时候。只记在内存里
@@ -336,10 +336,10 @@ pub async fn serve_ref(State(a): State<S>, P(n): P<String>, r: Request) -> Respo
 
 // ---------------------------------------------------------------- 模型目录
 #[derive(Clone)]
-pub struct Model { pub id: String, pub name: String, /* 眼下这一档清晰度能拍的秒数 */ pub secs: Vec<i64>, /* 不分清晰度的全部 */ all: Vec<i64>, pub min_ms: i64, pub max_ms: i64, pub tiers: Vec<String>, pub tier: String, pub refs: usize, pub mode: &'static str, pub modes: Vec<String>, pub aspects: Vec<String>, pub pps: i64, pub cost: f64, caps: Value, raw: Value }
+pub struct Model { pub id: String, pub name: String, /* 眼下这一档清晰度能拍的秒数 */ pub secs: Vec<i64>, /* 不分清晰度的全部 */ all: Vec<i64>, pub min_ms: i64, pub max_ms: i64, pub tiers: Vec<String>, pub tier: String, pub refs: usize, pub mode: &'static str, pub modes: Vec<String>, pub aspects: Vec<String>, caps: Value, raw: Value }
 fn num(v: &Value) -> Option<i64> { v.as_i64().or_else(|| v.as_str()?.trim().trim_end_matches(['s', 'S']).parse().ok()) }
 impl Model {
-    pub fn preview() -> Self { Model { id: "preview".into(), name: "分镜预演".into(), secs: vec![], all: vec![], min_ms: 500, max_ms: 180_000, tiers: ["480p", "720p", "1080p"].map(String::from).into(), tier: "720p".into(), refs: 999, mode: "stills", modes: vec![], aspects: vec![], pps: 0, cost: 0.0, caps: Value::Null, raw: Value::Null } }
+    pub fn preview() -> Self { Model { id: "preview".into(), name: "分镜预演".into(), secs: vec![], all: vec![], min_ms: 500, max_ms: 180_000, tiers: ["480p", "720p", "1080p"].map(String::from).into(), tier: "720p".into(), refs: 999, mode: "stills", modes: vec![], aspects: vec![], caps: Value::Null, raw: Value::Null } }
     fn new(m: &Value) -> Self {
         let p = &m["params_schema"]; let mut d: Vec<i64> = p["duration"].as_array().into_iter().flatten().filter_map(num).filter(|n| *n > 0).collect(); d.sort(); d.dedup();
         // 严格模式是逐个允许值，否则列表只表示最短和最长
@@ -348,7 +348,7 @@ impl Model {
         let mode = if has("omni_ref") && cap > 2 { "multi" } else if has("keyframe") || has("i2v") { "frames" } else { "text" };
         let mut tiers = list(&p["resolution"]); if tiers.is_empty() { tiers = list(&m["resolution_options"]) }
         let tier = tiers.iter().find(|t| *t == "720p").or(tiers.first()).cloned().unwrap_or_default(); tiers.sort_by_key(|t| lines(t));
-        Model { id: mid(m), name: Some(s(m, "name").to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| mid(m)), min_ms: 0, max_ms: 0, secs: vec![], all: d, tiers, tier: String::new(), refs: match mode { "multi" => cap, "frames" => 2, _ => 0 }, mode, modes, aspects: list(&p["aspect"]), pps: 1, cost: m["credit_cost"].as_f64().unwrap_or(0.0), caps: p["duration_max_by_resolution"].clone(), raw: m.clone() }.at(&tier)
+        Model { id: mid(m), name: Some(s(m, "name").to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| mid(m)), min_ms: 0, max_ms: 0, secs: vec![], all: d, tiers, tier: String::new(), refs: match mode { "multi" => cap, "frames" => 2, _ => 0 }, mode, modes, aspects: list(&p["aspect"]), caps: p["duration_max_by_resolution"].clone(), raw: m.clone() }.at(&tier)
     }
     /// 选定清晰度；有的模型清晰度越高，能做的时长越短
     pub fn at(mut self, t: &str) -> Self {
@@ -364,6 +364,8 @@ impl Model {
     pub fn points(&self, mode: &str, secs: i64) -> Option<f64> { points(&self.raw, mode, &self.tier, secs) }
     /// 拍这么多秒大约多少积分：还不知道会带什么素材，按最贵的那种说
     pub fn about(&self, secs: i64) -> Option<f64> { dearest(&self.raw, &self.tier, secs) }
+    /// 价格表里算不出来时的底价
+    pub fn floor(&self) -> Option<f64> { self.raw["credit_cost"].as_f64() }
     pub fn by_piece(&self) -> bool { by_piece(&self.raw) }
     /// 提示词最多几个字。HappyWan 只收两万字，模型服务的目录里没有写；模型服务自己存提示词的地方是 65535 字节，汉字一个占三字节
     pub fn prompt_max(&self, p: &str) -> usize {
@@ -636,7 +638,7 @@ fn pack(a: &App, m: &Value, b: &mut Value) -> Result<(), String> {
     let last = b["messages"].as_array().into_iter().flatten().rev().find(|x| x["role"] == "user").map_or(0, |x| match &x["content"] { Value::String(t) => t.len(), Value::Array(l) => l.iter().filter_map(|p| p["text"].as_str()).map(str::len).sum(), _ => 0 });
     if last > LAST { return Err(format!("这一段话太长：有 {} 千字节，模型服务一次最多收 {} 千字节（大约两万字）。请缩短一些，或分几次说。", last / 1000, LAST / 1000)) } Ok(())
 }
-/// 成员一小时最多让文本模型写这么多次，和助手的上限一样：不扣他的点数，却要扣减积分。管理员不限
+/// 成员一小时最多让文本模型写这么多次，和助手的上限一样：不扣他的积分，却要扣减积分。管理员不限
 const PER_HOUR: usize = 60;
 fn too_often(who: &User) -> bool {
     static SENT: std::sync::Mutex<std::collections::BTreeMap<String, Vec<i64>>> = std::sync::Mutex::new(std::collections::BTreeMap::new()); if who.admin { return false }
@@ -716,6 +718,10 @@ pub fn tools(l: &[Value], c: &Value) -> Value {
 }
 /// 工作室的声音都交给它：能按提示词出声音，也能照参考录音的音色说话
 fn sounder(l: &[Value]) -> Option<&Value> { l.iter().find(|m| m["modality"] == "audio" && norm(m).contains("seedaudio") && { let l = list(&m["params_schema"]["modes"]); l.is_empty() || !l.iter().any(|x| x == "tts" || x == "audio_separation" || x == "video_translation") || l.iter().any(|x| x == "omni_dubbing") }) }
+/// 做一段声音扣多少积分：按秒收的照这一段的长度，按次收的一次一个价
+pub fn sound_price(m: &Value, ms: i64) -> i64 { let rate = per_second(m).into_iter().map(|x| x.1).reduce(f64::max); crate::jobs::worth(rate.map(|r| r * ((ms + 999) / 1000).max(1) as f64).or_else(|| points(m, "omni_dubbing", "", 0)).or(m["credit_cost"].as_f64()), 1) }
+/// 目录里的一个模型；不在了就是空的
+pub async fn model_of(a: &App, id: &str) -> Value { catalog(a).await.into_iter().find(|m| mid(m) == id).unwrap_or(Value::Null) }
 pub async fn studio_audio(a: &App) -> Option<String> { sounder(&catalog(a).await).map(mid) }
 /// 把模型服务接到工作室：生成走本机转接口，写文字、看图和聊天助手用设置里选的文本模型
 pub async fn sync(a: &App) {
@@ -831,14 +837,14 @@ mod tests {
         assert_eq!(why(429, &e), "请求太频繁，稍等一会儿再试。（Rate limit exceeded）");
         assert_eq!(why(500, &json!({"error": "upstream exploded"})), "模型服务那边出了问题（500），稍后再试；一直这样的话请管理员看看模型服务。（upstream exploded）");
         assert_eq!(why(401, &json!({})), "模型服务不认这个密钥，请管理员检查。");
-        assert_eq!(why(402, &json!({"error": {"user_message": "点数不够"}})), "模型服务余额不足，充值后再试。（点数不够）");
+        assert_eq!(why(402, &json!({"error": {"user_message": "积分不够"}})), "模型服务余额不足，充值后再试。（积分不够）");
         assert_eq!(why(418, &json!({})), "模型服务返回 418。");
         assert_eq!(why(400, &json!({"error": "bad prompt"})), "模型服务：bad prompt");
     }
     /// 封装层给错误编了号，以它为准；说不准收没收单的，一律劝人先查、别重做
     #[test] fn errors_by_the_relays_own_numbers() {
         let e = |code: i64, m: &str, u: &str| json!({"error": {"code": code, "type": "x", "message": m, "user_message": u}});
-        assert_eq!(why(503, &e(5201, "user quota is insufficient", "上游生成渠道额度不足，请联系管理员。")), "模型服务的上游渠道余额不足，请管理员到模型服务后台处理；和本站的点数无关。（user quota is insufficient）");
+        assert_eq!(why(503, &e(5201, "user quota is insufficient", "上游生成渠道额度不足，请联系管理员。")), "模型服务的上游渠道余额不足，请管理员到模型服务后台处理；和本站的积分无关。（user quota is insufficient）");
         assert_eq!(why(429, &e(5005, "未结束任务达到上限", "进行中的任务过多")), "同时在做的任务太多，等前面的做完再试。（未结束任务达到上限）");
         assert_eq!(why(400, &e(5003, "duration must be 4-45 whole seconds", "请求参数不符合模型要求，请检查后重试。")), "参数不合：请求参数不符合模型要求，请检查后重试。（duration must be 4-45 whole seconds）");
         assert_eq!(why(400, &e(5002, "nsfw detail", "内容未通过安全审核，请调整提示词或参考素材。")), "没有通过：内容未通过安全审核，请调整提示词或参考素材。");

@@ -16,7 +16,7 @@ const answers = (method, path) => {
   if (path.startsWith('/live')) return { items: [{ name: 'cover', v: 1 }], todo: { wall: 2, all: 5 }, failed: [], tiers: [], each: 2, model: 'V1' }
   if (path === '/terms') return method === 'GET' ? { terms: [{ id: 'a.b.c', group: 'a', cat: 'b', cat_name: '走路', name: '快走', text: '快步', aliases: [], conflicts: [] }], drafts: { 'a.b.c': { id: 'a.b.c', name: '快走', text: '快步' } } } : { id: 'a.b.c' }
   if (path === '/catalog') return { catalog: { styles: [{ id: 's1', name: '冷', words: 'x', mediums: ['live'] }], mediums: [{ id: 'live', name: '真人' }] } }
-  if (path === '/quotes') return { id: 'q1', points: 7, balance: 100, provider: '3 积分', model: 'V1', count: 1, ms: 9000, segments: [{}] }
+  if (path === '/quotes') return { id: 'q1', points: 7, balance: 100, model: 'V1', count: 1, ms: 9000, segments: [{}] }
   if (path === '/jobs' && method === 'POST') return { id: 'j1' }
   if (path.startsWith('/projects?deleted')) return [{ id: 'p9', title: '旧片' }]
   if (path === '/projects/p1' || path.endsWith('/cut') || path.endsWith('/restore')) return { id: 'p1', seq: 4, version: 1, doc }
@@ -72,13 +72,11 @@ await ok('what asks first really does: refused, nothing was changed; allowed, it
     assert.ok(!JSON.stringify(v).includes('secret-word'), `${x.id} keeps what was typed to itself`)
   }
 })
-await ok('the card says what the relay takes to administrators only: a member’s quote comes without it', async () => {
-  for (const [provider, want] of [['3 积分', '消耗 7 点（还有 100 点），扣减 3 积分。没做成的会退回点数。'], ['以实际扣减为准，做完显示', '消耗 7 点（还有 100 点），积分以实际扣减为准，做完显示。没做成的会退回点数。'], [null, '消耗 7 点（还有 100 点）。没做成的会退回点数。']]) {
-    const c = site(); const api = c.api
-    c.api = async (m, p, b) => { const r = await api(m, p, b); return p === '/quotes' ? { ...r, provider } : r }
-    await doAction('make_movie_video', ARGS.make_movie_video, c)
-    assert.ok(c.log.find(([m]) => m === 'OK')[1].endsWith(want), c.log.find(([m]) => m === 'OK')[1])
-  }
+await ok('the card says what it takes: one number, with what they have', async () => {
+  const c = site()
+  await doAction('make_movie_video', ARGS.make_movie_video, c)
+  const said = c.log.find(([m]) => m === 'OK')[1]
+  assert.ok(said.endsWith('消耗 7 积分（还有 100 积分）。没做成的会退回。'), said)
 })
 await ok('the ones that only look change nothing', async () => {
   const look = { get_movie: { movie: 'p1' }, movie_exports: { movie: 'p1' }, find_words: { find: '走' }, read_record: { record: 's1' }, read_member: { member: '小林' }, list_records: { user: '小林', search: '雨' } }
@@ -163,7 +161,7 @@ const told = (more, o) => {
   return c
 }
 const no = (status, code, more = {}) => Object.assign(new Error(`答复 ${code}`), { status, code, ...more })
-const quote = { id: 'q1', points: 2, balance: 100, provider: '2 积分', model: 'P1', count: 2 }
+const quote = { id: 'q1', points: 2, balance: 100, model: 'P1', count: 2 }
 await ok('pictures whose last order may have been charged: left out and said so, drawn only once the person has looked', async () => {
   const held = [{ title: '镜头 02 分镜图', error: '说不准' }]
   const site1 = () => told((m, p, b) => (p === '/quotes' ? { ...quote, held: b.again ? [] : held, count: b.again ? 3 : 2 } : undefined))
@@ -201,7 +199,7 @@ await ok('lines whose last order may have been charged are left out; a changed l
   const c = film()
   const v = await doAction('dub_movie_lines', { movie: 'p1' }, c)
   assert.deepEqual(spoken(c), [['L1', false, true], ['L3', false, true]])
-  assert.match(c.cards()[0], /^另外 1 句上次说不准扣没扣积分，这次先不配。给 2 句台词配音，消耗 2 点/)
+  assert.match(c.cards()[0], /^另外 1 句上次说不准扣没扣积分，这次先不配。给 2 句台词配音，消耗 2 积分/)
   assert.ok(v.at(-1).line === 'L2' && /look at the relay/.test(v.at(-1).leftOut))
   const c2 = film()
   await doAction('dub_movie_lines', { movie: 'p1', again: true }, c2)

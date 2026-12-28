@@ -1,4 +1,4 @@
-//! 出错时给用户看什么。用户自己能改的（素材超限、内容太长、审核没过、点数不够、没填完整）照实说；
+//! 出错时给用户看什么。用户自己能改的（素材超限、内容太长、审核没过、积分不够、没填完整）照实说；
 //! 其余一律“系统异常，请联系客服”。真正的原因只有管理员看得到，后台的生成记录里也有。
 use crate::app::*;
 use crate::relay;
@@ -31,8 +31,8 @@ fn trimmed(e: &str) -> String { ASIDE.replace_all(e, |c: &regex::Captures| if HA
 /// 用户自己能改的，说清楚改什么；不是这一类就是 None
 fn theirs(e: &str) -> Option<String> {
     if relay::in_doubt(e) || e.contains("说不准扣没扣") { return None }
-    let t = trimmed(e); let back = if e.contains("点数已退回") { "点数已退回。" } else { "" };
-    if e.contains(relay::PASS) && HAN.is_match(&t.replace("没有成功。", "").replace("点数已退回。", "")) { return Some(t) }
+    let t = trimmed(e); let back = if e.contains("积分已退回") { "积分已退回。" } else { "" };
+    if e.contains(relay::PASS) && HAN.is_match(&t.replace("没有成功。", "").replace("积分已退回。", "")) { return Some(t) }
     if BANNED.is_match(e) { return Some(if BANNED.is_match(&t) { t } else { format!("内容没有通过审核，请调整提示词或参考素材后再试。{back}") }) }
     if e.contains("没有线路") { return (e.contains("张参考图")).then(|| format!("参考图太多，或者这个清晰度这个模型做不了。请减少参考图，或换一个清晰度、模型再试。{back}")) }
     if e.contains("改过这个模型的价格") { return Some("费用刚刚有变化，这一次没有做，也没有扣费。请重新核对费用再试。".into()) }
@@ -48,7 +48,7 @@ fn theirs(e: &str) -> Option<String> {
 pub fn say(e: &str, admin: bool, strict: bool) -> String {
     if e.is_empty() || e.starts_with(ODD) { return e.into() } if let Some(t) = theirs(e) { return t }
     let doubt = relay::in_doubt(e) || e.contains("说不准扣没扣"); let mine = HAN.is_match(e) && !INSIDE.is_match(e) && (!strict || MINE.is_match(e)); if mine && !doubt { return e.into() }
-    let mut o = ODD.to_string(); if doubt { o += "核对之前先别重做。" } else if e.contains("点数已退回") { o += "点数已退回。" }
+    let mut o = ODD.to_string(); if doubt { o += "核对之前先别重做。" } else if e.contains("积分已退回") { o += "积分已退回。" }
     if admin && !e.starts_with("服务器内部错误") { o += &format!("（管理员可见：{}）", e.trim_end_matches('。')) } o
 }
 /// 一份回答里，凡是写着“为什么没成”的地方都换掉
@@ -70,8 +70,8 @@ pub async fn calm(State(a): State<S>, r: Request, next: Next) -> Response {
     let (mut h, b) = o.into_parts(); let Ok(b) = axum::body::to_bytes(b, 64 << 20).await else { return E(axum::http::StatusCode::INTERNAL_SERVER_ERROR, json!({"error": ODD})).into_response() };
     let Ok(mut v) = serde_json::from_slice::<Value>(&b) else { return Response::from_parts(h, b.into()) };
     walk(&mut v, admin, !bad || st.is_server_error());
-    // 上次说不准的，这次没有做：给用户补上这一句，不然他不知道扣没扣点
-    if !admin && st.as_u16() == 409 && v["code"] == "unsure" { v["error"] = json!(format!("{ODD}上一次说不准做没做成，这次先没有做，也没有扣点。核对之前先别重做。")) } h.headers.remove(header::CONTENT_LENGTH); Response::from_parts(h, v.to_string().into())
+    // 上次说不准的，这次没有做：给用户补上这一句，不然他不知道扣没扣积分
+    if !admin && st.as_u16() == 409 && v["code"] == "unsure" { v["error"] = json!(format!("{ODD}上一次说不准做没做成，这次先没有做，也没有扣积分。核对之前先别重做。")) } h.headers.remove(header::CONTENT_LENGTH); Response::from_parts(h, v.to_string().into())
 }
 use axum::response::IntoResponse;
 
@@ -80,18 +80,18 @@ mod tests {
     use super::*;
     #[test] fn what_a_person_can_fix_is_said_and_the_rest_is_ours() {
         // 用户能改的：照实说，不带英文原话，也不带“模型服务：”
-        for (e, w) in [("模型服务：内容未通过安全审核，请调整提示词或参考素材。（blocked by moderation）", "内容未通过安全审核，请调整提示词或参考素材。"), ("配音没有成功。模型服务：文字内容违规。点数已退回。", "配音没有成功。文字内容违规。点数已退回。"),
+        for (e, w) in [("模型服务：内容未通过安全审核，请调整提示词或参考素材。（blocked by moderation）", "内容未通过安全审核，请调整提示词或参考素材。"), ("配音没有成功。模型服务：文字内容违规。积分已退回。", "配音没有成功。文字内容违规。积分已退回。"),
             ("这次要发的内容太大，请减少参考素材或缩短提示词。（413）", "这次要发的内容太大，请减少参考素材或缩短提示词。"), ("模型服务：参考图最多 9 张", "参考图最多 9 张"), ("没有通过：参考音视频无法解析，请重新编码或更换文件。（unsupported media stream）", "参考音视频无法解析，请重新编码或更换文件。")] { for st in [true, false] { assert_eq!(say(e, false, st), w); assert_eq!(say(e, true, st), w) } }
         for (e, w) in [("模型服务：请求参数不符合模型要求，请检查后重试。（duration must be between 4 and 30 seconds）", "时长"), ("模型服务：x（too many reference images, max 9）", "参考图"), ("模型服务：x（audio file exceeds 15s）", "音频"), ("模型服务：x（reference video is too large）", "视频"), ("模型服务：请求参数不符合模型要求。（Your prompt was rejected by our safety system）", "审核"), ("参数不合：x（Haoji prompts are at most 10000 characters）", "提示词"), ("参数不合：x（Seedance 2.5 supports 4 to 30 seconds）", "时长"), ("参数不合：x（reference_images cannot exceed 10）", "参考图"), ("参数不合：x（Seed Audio text exceeds 10000 characters）", "提示词"), ("参数不合：x（H3 permits seven images at this duration）", "换一个时长"), ("参数不合：x（something odd）", "换一个时长"), ("没有线路接得了这一次的要求（8 张参考图、4K），没有画成，也没有扣积分。请减少参考图，或换一个清晰度或模型再试。", "参考图太多")] { let t = say(e, false, true); assert!(t.contains(w) && !t.contains("系统异常") && !t.contains("模型服务") && !t.contains("线路"), "{e} → {t}") }
         // 系统的事：用户只看到一句话，管理员多看到原话
-        for e in ["模型服务余额不足，充值后再试。（点数不够）", "模型服务不认这个密钥，请管理员检查。", "连不上模型服务，请求没有发出去。", "模型服务返回 418。", "请求太频繁，稍等一会儿再试。（image rate limit reached）", "同时在做的任务太多，等前面的做完再试。", "没有做成：上游做得太久，超时了。这一单模型服务已经退了积分，可以再试一次。（timeout）", "没有写成：没有返回 JSON", "服务器内部错误，请稍后重试。", "ffmpeg exited 1", "参考图发不出去：模型服务要从公网下载参考图，但还没有填本站的公网地址。", "模型服务：生成失败，请查看生成记录或联系管理员。（no frames）", "工作室正在启动或重启，请稍等几秒再试。", "还没有选用配音模型。", "参数不合：x（reference images must be public HTTP(S) URLs）", "模型服务：x（video media redirected too many times）", "声音文件放不出去：No space left on device (os error 28)", "模型服务：x（failed to download image url, max retries）"] {
+        for e in ["模型服务余额不足，充值后再试。（积分不够）", "模型服务不认这个密钥，请管理员检查。", "连不上模型服务，请求没有发出去。", "模型服务返回 418。", "请求太频繁，稍等一会儿再试。（image rate limit reached）", "同时在做的任务太多，等前面的做完再试。", "没有做成：上游做得太久，超时了。这一单模型服务已经退了积分，可以再试一次。（timeout）", "没有写成：没有返回 JSON", "服务器内部错误，请稍后重试。", "ffmpeg exited 1", "参考图发不出去：模型服务要从公网下载参考图，但还没有填本站的公网地址。", "模型服务：生成失败，请查看生成记录或联系管理员。（no frames）", "工作室正在启动或重启，请稍等几秒再试。", "还没有选用配音模型。", "参数不合：x（reference images must be public HTTP(S) URLs）", "模型服务：x（video media redirected too many times）", "声音文件放不出去：No space left on device (os error 28)", "模型服务：x（failed to download image url, max retries）"] {
             for st in [true, false] { assert_eq!(say(e, false, st), ODD, "{e}"); let t = say(e, true, st); assert!(t.starts_with(ODD) && (e.starts_with("服务器") || t.contains("管理员可见")), "{t}") }
         }
-        assert_eq!(say("配音没有成功。连不上模型服务，请求没有发出去。点数已退回。", false, false), format!("{ODD}点数已退回。")); assert_eq!(say("没有拍成", false, true), ODD);
+        assert_eq!(say("配音没有成功。连不上模型服务，请求没有发出去。积分已退回。", false, false), format!("{ODD}积分已退回。")); assert_eq!(say("没有拍成", false, true), ODD);
         // 说不准扣没扣的：还认得出要先核对
         for e in [relay::UNSURE.to_string(), relay::lost("过了一天模型服务还没有做完，不再等了。", "t1"), "这 2 张上次都说不准扣没扣积分，先没有报价。".into()] { let t = say(&e, false, false); assert!(relay::in_doubt(&t) && t.starts_with(ODD) && !t.contains("模型服务"), "{t}") }
         // 本站平常的提示不动
-        for e in ["点数不够：需要 30 点，还有 2 点。请先充值。", "报价已过期，请重新获取。没有产生费用。", "用户名或密码不对。", "先给这个角色选一个音色。", "还缺 2 段画面，补齐后再导出。", "这个账号已经停用，请联系客服。", "这一小时用得太多了，过一会儿再试"] { assert_eq!(say(e, false, false), e) }
+        for e in ["积分不够：需要 30 积分，还有 2 积分。请先充值。", "报价已过期，请重新获取。没有产生费用。", "用户名或密码不对。", "先给这个角色选一个音色。", "还缺 2 段画面，补齐后再导出。", "这个账号已经停用，请联系客服。", "这一小时用得太多了，过一会儿再试"] { assert_eq!(say(e, false, false), e) }
         assert_eq!(say("“片头”剪得太短了。", false, true), "“片头”剪得太短了。");
         // 还在排队的不是出错
         let mut v = json!({"error": "", "segments": [{"status": "queued", "error": "模型服务暂时连不上"}, {"status": "failed", "error": "模型服务返回 418。"}], "doc": {"error": "模型服务"}}); walk(&mut v, false, true); assert_eq!((&v["segments"][0]["error"], &v["segments"][1]["error"], &v["doc"]["error"]), (&json!(WAIT), &json!(ODD), &json!("模型服务")));

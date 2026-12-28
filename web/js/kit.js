@@ -38,8 +38,8 @@ const busy = new Map(); let timer = 0
 /** 记住哪些影片有任务在跑，跑完提醒一次 */
 export function noteBusy(list) { for (const p of list) if (p.active) busy.set(p.id, p.title); if (busy.size && !timer) timer = setInterval(async () => { if (!G.me) return stop(); let l; try { l = await get(`/projects?only=${[...busy.keys()]}`) } catch (e) { if (!e.net) stop(); return } for (const [id, title] of busy) { const p = find(l, id); if (p?.active) continue; busy.delete(id); if (p) tell(id, title, '的任务结束了，可以来看结果。') } if (!busy.size) stop() }, 12000) }
 function stop() { clearInterval(timer); timer = 0; busy.clear() }
-/** 一段片子做好以后记的话（黑帧、少取回几张）。另外扣减了多少积分只给管理员看 */
-export const noteOf = (s) => (s.note || '').split('　').map((x) => x.trim()).filter((x) => x && (G.me?.admin || !x.startsWith('扣减'))).map((x) => h('span', { class: x.startsWith('扣减') ? 'dim' : 'gold' }, x))
+/** 一段片子做好以后记的话（黑帧、少取回几张） */
+export const noteOf = (s) => (s.note || '').split('　').map((x) => x.trim()).filter(Boolean).map((x) => h('span', { class: 'gold' }, x))
 export const began = (p = G.p) => p && noteBusy([{ id: p.id, title: p.doc.title, active: 1 }])
 export const askNotice = () => window.Notification?.permission === 'default' && link('做好后通知我', async () => { const r = await Notification.requestPermission(); toast(r === 'granted' ? '好，做完会弹出系统通知。请别关掉这个网页。' : '浏览器没有允许通知。留在本站时，仍会在底部提示。'); render() })
 
@@ -47,7 +47,7 @@ export const askNotice = () => window.Notification?.permission === 'default' && 
 /** 盯着一批图：画好一张换上一张。离开页面也会在服务器上画完 */
 export async function track(job) {
   if (following.has(job)) return; following.add(job)
-  const t = h('span', {}, '正在画图…'), e = h('div', { role: 'status', class: 'long' }, h('i', { class: 'pulse' }), ' ', t, link('停下', async () => { const r = await post(`/jobs/${job}/cancel`); toast(r.kept ? `已经交给模型服务的 ${r.kept} 张会画完，其余取消并退回点数。` : '已取消，点数已退回。') })); let n = 0
+  const t = h('span', {}, '正在画图…'), e = h('div', { role: 'status', class: 'long' }, h('i', { class: 'pulse' }), ' ', t, link('停下', async () => { const r = await post(`/jobs/${job}/cancel`); toast(r.kept ? `已经交给模型服务的 ${r.kept} 张会画完，其余取消并退回积分。` : '已取消，积分已退回。') })); let n = 0
   try {
     for (;;) {
       let j = null; try { j = await get('/jobs/' + job) } catch (x) { if (!x.net) return }
@@ -55,7 +55,7 @@ export async function track(job) {
         const here = G.p?.id === j.project; if (here !== e.isConnected) here ? document.querySelector('#toast').append(e) : e.remove()
         t.textContent = `正在画图 ${j.done + j.failed}/${j.segments.length}${((w) => (w ? (/频繁/.test(w) ? '，要歇一会儿，剩下的到时候接着画' : '，前面满了，剩下的排着，空出来就画') : ''))(j.segments.find((s) => s.status === 'queued' && s.error)?.error) || (j.usual_ms ? `，平常一批约 ${mins(j.usual_ms)}` : '')}`
         if (j.done !== n && here) { n = j.done; await pull() }
-        if (!j.active) { const more = j.segments.reduce((n, s) => n + (s.takes?.length || 0), 0), odd = j.segments.filter((s) => s.unsure), loose = j.segments.filter((s) => s.loose).length; if (here) toast((j.failed ? `画好 ${j.done} 张，${j.failed} 张没有画成，点数已退回。${odd.length ? `其中 ${odd.length} 张要先核对：${odd[0].error}` : j.segments.find((s) => s.error)?.error || ''}` : loose ? `画好 ${j.done} 张。` : `${j.done} 张都画好了。`) + (loose ? `${loose < j.done ? `其中 ${loose} 张` : ''}没有换上去：画的时候那${j.segments[0].target?.type === 'scene' ? '一场' : '一镜'}改过、换过或者确认过画面。图在“素材”里，换图时可以选它。` : '') + (more ? `这个模型一次出好几张，另外 ${more} 张放在“素材”里，换图时可以挑。` : ''), !!j.failed); return }
+        if (!j.active) { const more = j.segments.reduce((n, s) => n + (s.takes?.length || 0), 0), odd = j.segments.filter((s) => s.unsure), loose = j.segments.filter((s) => s.loose).length; if (here) toast((j.failed ? `画好 ${j.done} 张，${j.failed} 张没有画成，积分已退回。${odd.length ? `其中 ${odd.length} 张要先核对：${odd[0].error}` : j.segments.find((s) => s.error)?.error || ''}` : loose ? `画好 ${j.done} 张。` : `${j.done} 张都画好了。`) + (loose ? `${loose < j.done ? `其中 ${loose} 张` : ''}没有换上去：画的时候那${j.segments[0].target?.type === 'scene' ? '一场' : '一镜'}改过、换过或者确认过画面。图在“素材”里，换图时可以选它。` : '') + (more ? `这个模型一次出好几张，另外 ${more} 张放在“素材”里，换图时可以挑。` : ''), !!j.failed); return }
       }
       await nap(3000)
     }
@@ -67,7 +67,7 @@ export async function resume(id) { const l = await get(`/projects/${id}/jobs`).c
 async function late(j) {
   if (following.has(j.id)) return; const g = await drawn(j.id).catch(() => null); if (!g) return
   const here = G.p?.id === j.project, to = `#/p/${j.project}/${{ still: 'shots', look: 'people', scene: 'place', style: 'style' }[g.target?.type] || 'shots'}`
-  if (g.status !== 'done') return toast(`上次要的那张图没有画成：${g.error || '点数已退回。'}`, true)
+  if (g.status !== 'done') return toast(`上次要的那张图没有画成：${g.error || '积分已退回。'}`, true)
   if (here) await pull(); toast('上次要的那张图画好了，放在“素材”里，换图的时候可以选它。', false, location.hash === to ? null : ['去看看', () => { location.hash = to }])
 }
 /** groups：[说法, 目标列表]，多于一组时让用户选画哪些 */
@@ -80,7 +80,7 @@ export async function drawBatch(title, groups, hint) {
   let q = await modal(title, h('div', {}, seen, groups.length > 1 ? [hd('画哪些', 'image'), chips(groups.map((g, i) => [i, g[0]]), 0, function pick(v) { s.k = v; show(); for (const [i, c] of [...document.querySelectorAll('dialog [role=radiogroup] .chip')].entries()) { c.classList.toggle('on', i === v); c.setAttribute('aria-checked', String(i === v)) } })] : h('p', { class: 'lead2' }, groups[0][0]), field('每一张都要注意的（可不填）', '', (v) => (s.note = v), { area: 1, rows: 2, ph: '例如：画面偏冷，人物不看镜头' }), h('label', { class: 'f' }, '生图模型'), lens, h('label', { class: 'chk' }, h('input', { type: 'checkbox', onchange: (e) => (s.plain = e.target.checked) }), h('span', {}, '只用文字生成，不发送参考图')), hint && h('p', { class: 'dim small' }, hint)), [['取消', null], ['查看费用', () => price(false), 'p']])
   for (;;) {
     if (!q) return
-    const out = q.held || [], rid = uuid(), j = await modal(`确认画这 ${q.count} 张`, (close) => h('div', {}, out.length > 0 && banner(`另外 ${out.length} 张上次说不准扣没扣积分，这次先不画：${some(out.map((x) => x.title))}。${ASK()}。`, true, link('核对过了，一起画', () => close('all'))), tix(`《${p.doc.title}》`, q.points, '', rest(q.balance, q.points, '画'), [`${q.count} 张`, p.doc.aspect]), kv('模型', q.model), G.me.admin && kv('积分扣减', q.provider || ''), q.usual_ms && kv('平常一批要等', mins(q.usual_ms)), h('p', { class: 'dim small' }, '画好一张换上一张，画的时候可以继续做别的。没画成的会退回点数。')), [['取消', null], ['确认生成', () => post('/jobs', { quote_id: q.id, request_id: rid, confirmed: true }).catch(outdated), 'p']])
+    const out = q.held || [], rid = uuid(), j = await modal(`确认画这 ${q.count} 张`, (close) => h('div', {}, out.length > 0 && banner(`另外 ${out.length} 张上次说不准扣没扣积分，这次先不画：${some(out.map((x) => x.title))}。${ASK()}。`, true, link('核对过了，一起画', () => close('all'))), tix(`《${p.doc.title}》`, q.points, '', rest(q.balance, q.points, '画'), [`${q.count} 张`, p.doc.aspect]), kv('模型', q.model), q.usual_ms && kv('平常一批要等', mins(q.usual_ms)), h('p', { class: 'dim small' }, '画好一张换上一张，画的时候可以继续做别的。没画成的会退回积分。')), [['取消', null], ['确认生成', () => post('/jobs', { quote_id: q.id, request_id: rid, confirmed: true }).catch(outdated), 'p']])
     if (j === 'all' || j?.outdated) { if (G.p?.id !== p.id) return; q = await requote(() => price(j === 'all')); continue }
     if (j) { if (j.skipped) toast(`有 ${j.skipped} 张正在画，或者画面已经换过、确认过了，这次没有重复下单。`); began(p); track(j.id) }
     return
@@ -106,7 +106,7 @@ export async function trial(models, ex) {
   const p = G.p, ids = qs.map(uuid), sum = qs.reduce((n, q) => n + q.points, 0), dup = [], old = []
   // 有一个模型正拍着一模一样的，或者报价以后情况变了，不耽误别的
   const sent = new Set(), order = async () => { dup.length = old.length = 0; for (const [i, q] of qs.entries()) try { await post('/jobs', { quote_id: q.id, request_id: ids[i], confirmed: true }); sent.add(q.model) } catch (e) { if (e.code === 'same') dup.push(q.model); else if (['quote_expired', 'quote_stale'].includes(e.code)) old.push(`${q.model}：${e.message}`); else throw e } }
-  if (await modal('确认试拍', h('div', {}, tix(D().shots.find((x) => x.id === s.shot)?.title || '这一镜', sum, '', rest(qs[0].balance, sum), [`${sec(qs[0].ms)}″`, `${qs.length} 个模型`]), qs.map((q) => [q.unsure && banner(`${q.model}上一次：${q.unsure}`, true), h('div', { class: 'kv' }, h('span', {}, q.model), h('span', {}, `${tierName(q.tier)}　${q.points} 点${G.me.admin ? `　${q.provider}` : ''}`)), leftOut(q)])), [['取消', null], ['确认试拍', order, 'p']])) { const said = `${dup.length + old.length < qs.length ? '已提交，拍好后会排在模型下面。' : ''}${dup.length ? `${dup.join('、')}正在拍一模一样的，没有重复下单。` : ''}`; if (said) { began(p); toast(said) } for (const x of old) toast(x, true); refresh() }
+  if (await modal('确认试拍', h('div', {}, tix(D().shots.find((x) => x.id === s.shot)?.title || '这一镜', sum, '', rest(qs[0].balance, sum), [`${sec(qs[0].ms)}″`, `${qs.length} 个模型`]), qs.map((q) => [q.unsure && banner(`${q.model}上一次：${q.unsure}`, true), h('div', { class: 'kv' }, h('span', {}, q.model), h('span', {}, `${tierName(q.tier)}　${q.points} 积分`)), leftOut(q)])), [['取消', null], ['确认试拍', order, 'p']])) { const said = `${dup.length + old.length < qs.length ? '已提交，拍好后会排在模型下面。' : ''}${dup.length ? `${dup.join('、')}正在拍一模一样的，没有重复下单。` : ''}`; if (said) { began(p); toast(said) } for (const x of old) toast(x, true); refresh() }
   // 有的下成了、后面的报了错，人点了取消：下成的照样在拍，说一声
   else if (sent.size) { began(p); toast(`${[...sent].join('、')}已经提交，拍好后会排在模型下面。`); refresh() }
 }
@@ -117,7 +117,7 @@ export function trials(jobs, models) {
   const l = jobs.filter((j) => j.kind === 'trial'); if (!l.length) { tried.clear(); return null } const used = new Set()
   const player = (a) => { used.add(a); if (!tried.has(a)) tried.set(a, h('video', { src: `${src(a)}#t=0.1`, controls: true, playsinline: true, preload: 'metadata', loop: true })); return tried.get(a) }, tidy = (x) => { for (const k of [...tried.keys()]) if (!used.has(k)) tried.delete(k); return x }
   const name = (j) => (j.segments[0]?.title || '').replace(/^试拍 /, ''), which = (j) => `${j.spec.trial}|${name(j)}`
-  return tidy(h('div', { class: 'trials' }, [...new Set(l.map(which))].slice(0, 3).map((id) => { const t = id.slice(id.indexOf('|') + 1), i = D().shots.findIndex((s) => `${s.id}|${s.title}` === id), seen = new Set(); return h('section', {}, hd(i < 0 ? `试拍　${t}（这一镜后来改过或删了）` : `试拍　第 ${i + 1} 镜 ${t}`, 'camera'), h('div', { class: 'g3' }, l.filter((j) => which(j) === id && !seen.has(j.model) && seen.add(j.model)).map((j) => { const s = j.segments[0], m = find(models, j.model_id); return h('div', { class: 'try' }, s.asset ? player(s.asset) : h('div', { class: 'loading' }, s.status === 'failed' ? s.error || '没有拍成，点数已退回' : [h('i', { class: 'pulse' }), j.usual_ms ? `正在拍，平常约 ${mins(j.usual_ms)}` : '正在拍…']), h('div', { class: 'flex' }, h('b', {}, j.model), h('span', { class: 'right' }, m?.usable && (D().model === m.id ? h('span', { class: 'dim small' }, '整片用它') : link('整片用它', () => { save({ model: m.id }); render() }))))) }))) })))
+  return tidy(h('div', { class: 'trials' }, [...new Set(l.map(which))].slice(0, 3).map((id) => { const t = id.slice(id.indexOf('|') + 1), i = D().shots.findIndex((s) => `${s.id}|${s.title}` === id), seen = new Set(); return h('section', {}, hd(i < 0 ? `试拍　${t}（这一镜后来改过或删了）` : `试拍　第 ${i + 1} 镜 ${t}`, 'camera'), h('div', { class: 'g3' }, l.filter((j) => which(j) === id && !seen.has(j.model) && seen.add(j.model)).map((j) => { const s = j.segments[0], m = find(models, j.model_id); return h('div', { class: 'try' }, s.asset ? player(s.asset) : h('div', { class: 'loading' }, s.status === 'failed' ? s.error || '没有拍成，积分已退回' : [h('i', { class: 'pulse' }), j.usual_ms ? `正在拍，平常约 ${mins(j.usual_ms)}` : '正在拍…']), h('div', { class: 'flex' }, h('b', {}, j.model), h('span', { class: 'right' }, m?.usable && (D().model === m.id ? h('span', { class: 'dim small' }, '整片用它') : link('整片用它', () => { save({ model: m.id }); render() }))))) }))) })))
 }
 
 // ---------- 音色 ----------
@@ -126,7 +126,7 @@ export const voiceList = async () => { if (!G.voices) try { G.voices = await get
 /** 选音色：每一行都能先听。返回音色编号；选“不指定”返回空字；取消返回 null */
 export function pickVoice(voices, cur = '', none = '') {
   let q = ''
-  return modal('选一个音色', (close) => { const box = h('div', { class: 'voices' }), draw = () => box.replaceChildren(...[none && !q && [none, ''], ...voices.filter((v) => !q || `${v.name}${v.hint || ''}`.toLowerCase().includes(q)).map((v) => [v.name, v.id, v.hint])].filter(Boolean).map(([n, id, hint]) => h('div', { class: 'flex nw' }, h('button', { type: 'button', class: 'row' + (id === cur ? ' on' : ''), onclick: () => close(id) }, id ? ava(n) : h('i', { class: 'ava', 'aria-hidden': 'true' }, icon('mute', 17)), h('span', {}, n, hint && h('span', { class: 'dim small', style: 'display:block' }, hint))), id && ib('play', `试听 ${n}`, async () => { const v = await sure((again) => waiting('正在取试听…', post('/voices/sample', { voice: id, again }))); if (v) await hear(v.url) })))); draw(); return h('div', {}, voices.length > 8 && h('input', { type: 'search', placeholder: '搜索音色', 'aria-label': '搜索音色', oninput: (e) => { q = e.target.value.trim().toLowerCase(); draw() } }), box, h('p', { class: 'dim small' }, G.me.admin ? '每个音色第一次试听会扣一点积分，之后直接播放存下的那一段。' : '第一次试听要等一会儿，之后直接播放。')) }, [['取消', null]]).finally(hush)
+  return modal('选一个音色', (close) => { const box = h('div', { class: 'voices' }), draw = () => box.replaceChildren(...[none && !q && [none, ''], ...voices.filter((v) => !q || `${v.name}${v.hint || ''}`.toLowerCase().includes(q)).map((v) => [v.name, v.id, v.hint])].filter(Boolean).map(([n, id, hint]) => h('div', { class: 'flex nw' }, h('button', { type: 'button', class: 'row' + (id === cur ? ' on' : ''), onclick: () => close(id) }, id ? ava(n) : h('i', { class: 'ava', 'aria-hidden': 'true' }, icon('mute', 17)), h('span', {}, n, hint && h('span', { class: 'dim small', style: 'display:block' }, hint))), id && ib('play', `试听 ${n}`, async () => { const v = await sure((again) => waiting('正在取试听…', post('/voices/sample', { voice: id, again }))); if (v) await hear(v.url) })))); draw(); return h('div', {}, voices.length > 8 && h('input', { type: 'search', placeholder: '搜索音色', 'aria-label': '搜索音色', oninput: (e) => { q = e.target.value.trim().toLowerCase(); draw() } }), box, h('p', { class: 'dim small' }, '第一次试听要等一会儿，之后直接播放。试听不扣积分。')) }, [['取消', null]]).finally(hush)
 }
 
 // ---------- 音效和配乐 ----------
@@ -134,11 +134,13 @@ export const NOAUDIO = '还没有开通能生成音效和配乐的模型，可�
 /** 现成的几句：点一下填进去，再自己改 */
 const NOISES = [['rain', 'blue', '雨声', '雨点打在铁皮雨棚上，远处一声船笛'], ['wind', 'teal', '风声', '山谷里的风，一阵紧一阵慢，衣摆被吹得作响'], ['walk', 'sand', '脚步', '皮鞋踩在湿木板上，由远到近，停下'], ['door', 'orange', '开门', '老木门吱呀推开，门上的铃铛响了一下'], ['bolt', 'violet', '打击', '一记重拳打在身上，闷响，接着碎石落地'], ['users', 'rose', '人群', '傍晚的夜市，人声嘈杂，锅铲碰着铁锅']]
 const TUNES = [['music', 'amber', '钢琴弦乐', '钢琴和弦乐，前面克制，结尾慢慢打开'], ['bolt', 'red', '紧张', '低沉的鼓点和弦乐短音，越来越急'], ['sun', 'orange', '温暖', '木吉他和口哨，轻快，像周末早晨'], ['moon', 'blue', '夜晚', '慢板爵士，低音提琴和刷子鼓'], ['sword', 'violet', '国风', '古筝和笛子，开阔，中段加入大鼓'], ['spark', 'teal', '电子', '合成器和电子鼓，干净，有推进感']]
+/** 做一段几秒的声音要多少积分 */
+export const soundCost = async () => { const l = (await get('/audio-ready')).points || []; return (secs) => l[Math.min(360, Math.max(1, Math.round(secs) || 1)) - 1] || 1 }
 /** 用一句话生成声音，返回素材编号 */
 export async function makeSound(kind, text = '', seconds = 5) {
-  const s = { text, seconds }, music = kind === 'music'
+  const s = { text, seconds }, music = kind === 'music', due = h('span', {}), cost = await soundCost(), tell = () => { due.textContent = `${cost(s.seconds || seconds)} 积分，没做成会退` }; tell()
   const box = field(music ? '想要什么感觉的音乐' : '想听到什么声音', s.text, (x) => (s.text = x), { area: 1, rows: 3, ph: music ? '钢琴和弦乐，前面克制，结尾慢慢打开' : '雨点打在铁皮雨棚上，远处一声船笛' }), put = (x) => { const e = box.querySelector('textarea'); e.value = s.text = x; e.focus() }
-  const v = await modal(music ? '生成配乐' : '生成音效', h('div', {}, box, egs('现成的几句', music ? TUNES : NOISES, put), field('大约几秒', s.seconds, (x) => (s.seconds = +x), { type: 'number' }), kv('要用', '1 点，没做成会退'), G.me.admin && h('p', { class: 'dim small' }, '另外按模型的价格扣减积分。')), [['取消', null], ['生成', () => { if (!s.text.trim()) { toast('先写一句想要什么声音。', true); return false } return true }, 'p']])
+  const v = await modal(music ? '生成配乐' : '生成音效', h('div', {}, box, egs('现成的几句', music ? TUNES : NOISES, put), field('大约几秒', s.seconds, (x) => { s.seconds = +x; tell() }, { type: 'number' }), kv('要用', due)), [['取消', null], ['生成', () => { if (!s.text.trim()) { toast('先写一句想要什么声音。', true); return false } return true }, 'p']])
   if (!v) return null; await flush(); const p = G.p, t = music ? '正在生成配乐，一般要一两分钟…' : '正在生成音效…'
   const r = await sure((again) => waiting(t, post(`/projects/${p.id}/sound`, { kind, text: s.text.trim(), seconds: Math.round(s.seconds) || seconds, confirmed: true, again }))).catch((e) => { if (e.net) e.message = STILL; throw e })
   return !r || moved(p, `的${music ? '配乐' : '音效'}做好了`) ? null : r.id

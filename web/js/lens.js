@@ -30,11 +30,11 @@ const facts = (m, entry) => {
   return [video && ['timer', `最长 ${m.max_ms / 1000} 秒`, `一次最多能拍 ${m.max_ms / 1000} 秒`], ['image', one ? (entry ? '1 张图' : '首尾帧') : none ? '只用文字' : video ? `${refs} 张图` : `参考 ${refs} 张`, one ? (entry ? '只收一张图，当开头用' : '收两张图，当开头和结尾用') : none ? '不收参考图' : `最多带 ${refs} 张参考图`, one || none ? '' : `能带 ${refs} 张参考图`], best && ['screen', big(best), m.max_refs != null ? `画出来是 ${big(best)}` : `最高 ${big(best)}`, m.max_refs == null && top.length > 1 && `最高 ${big(best)}`]].filter(Boolean)
 }
 const spec = (m, entry) => h('span', { class: 'spec' }, facts(m, entry).map(([ic, t, x]) => h('i', { title: x }, icon(ic, 13), t)))
-/** 要扣减多少积分，只有管理员看得到：[数, 牌子上写的, 全话]。视频按这部片子算；给了 ms 就按这么长的一段算；生图按张 */
+/** 要扣减多少积分：[数, 牌子上写的, 全话]。视频按这部片子算；给了 ms 就按这么长的一段算；生图按张 */
 const fee = (m, ms) => {
   const c = m.cost; if (!c) return null; if (typeof c === 'string') return [parseFloat(c.replace(/^\D+/, '')), c.replace(/^每\S+ /, '').replace(/ 积分$/, ''), c]
   const each = c.each && `每${c.by} ${n0(c.each)} 积分`, n = ms ? c.each && c.each * (c.by === '条' ? 1 : Math.max(Math.ceil(ms / 1000), m.min_ms / 1000)) : c.all; if (!n) return each ? [c.each * 1e4, null, each] : null
-  return [n, n < 10 ? n0(n) : Math.ceil(n - 0.01).toLocaleString(), `${ms ? '这一段' : '这部片子'}按 ${big(m.tier)} 拍，大约扣减 ${n0(n)} 积分。${each}`]
+  const whole = Math.max(1, Math.ceil(n - 0.01)); return [whole, whole.toLocaleString(), `${ms ? '这一段' : '这部片子'}按 ${big(m.tier)} 拍，大约扣减 ${whole} 积分。${each}`]
 }
 /** ask 是影片选的那一档：它没有这一档、按别的档算的，价钱旁边写明 */
 const price = (m, ms, ask) => { const f = fee(m, ms); return f?.[1] && h('span', { class: 'fee', title: f[2] }, icon('coins', 14), h('b', {}, f[1]), h('small', {}, other(m, ask) ? `按 ${big(m.tier)}` : '积分')) }

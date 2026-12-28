@@ -114,7 +114,7 @@ const DYE = ['amber', 'orange', 'red', 'rose', 'violet', 'blue', 'teal', 'green'
 export const ava = (name) => { const s = [...(name || '？')]; return h('i', { class: 'ava', 'aria-hidden': 'true', style: `--c:${GEL[DYE[s.reduce((n, x) => (n * 31 + x.codePointAt(0)) % 997, 7) % DYE.length]]}` }, s[0].toUpperCase()) }
 /** 小标签：图标加颜色，一眼分得出是哪一类 */
 export const ktag = (ic, c, t) => h('span', { class: 'ktag', style: `--c:${GEL[c]}` }, h('i', { 'aria-hidden': 'true' }, icon(ic, 14)), t)
-/** 一笔点数是哪来的 */
+/** 一笔积分是哪来的 */
 export const coin = (reason, delta) => (/退回/.test(reason) ? ['again', 'teal'] : /配音|音效|配乐|声音/.test(reason) ? ['ear', 'green'] : /图|画/.test(reason) && delta < 0 ? ['image', 'rose'] : delta > 0 ? ['coins', 'amber'] : ['film', 'blue'])
 
 // ---------- 能用画面说的就不用字 ----------
@@ -134,9 +134,9 @@ export const pilled = (e, ic) => { if (e) { e.className = 'link pill2'; e.prepen
 export const act2 = (ic, t, f, c = '') => Object.assign(link([icon(ic, 15), t], f), { className: `link pill2 ${c}`.trim() })
 /** 一行事实：图标、名目、内容。名目短，图标带颜色，扫一眼就知道是哪一项 */
 export const kvi = (ic, c, k, v) => h('div', { class: 'kvi', style: `--c:${GEL[c]}` }, icon(ic, 17), h('span', {}, k), h('b', {}, v))
-/** 一张票：片名、要用多少点、怎么算的、还剩多少；副券上是规格 */
-export const tix = (title, points, calc, foot, cells) => h('div', { class: 'price tkt' }, h('div', { class: 'l' }, h('small', {}, title), h('p', {}, h('b', {}, String(points)), '点', calc && h('i', {}, calc)), h('small', {}, foot)), h('div', { class: 'r' }, cells.filter(Boolean).map((x) => h('span', {}, x)), h('i', { class: 'code', 'aria-hidden': 'true' })))
-export const rest = (have, use, did = '拍') => (have < use ? `有 ${have} 点，还差 ${use - have} 点，请充值` : `现在有 ${have} 点，${did}完还剩 ${have - use} 点`)
+/** 一张票：片名、要用多少积分、怎么算的、还剩多少；副券上是规格 */
+export const tix = (title, points, calc, foot, cells) => h('div', { class: 'price tkt' }, h('div', { class: 'l' }, h('small', {}, title), h('p', {}, h('b', {}, String(points)), '积分', calc && h('i', {}, calc)), h('small', {}, foot)), h('div', { class: 'r' }, cells.filter(Boolean).map((x) => h('span', {}, x)), h('i', { class: 'code', 'aria-hidden': 'true' })))
+export const rest = (have, use, did = '拍') => (have < use ? G.more(have, use, did) : `现在有 ${have} 积分，${did}完还剩 ${have - use} 积分`)
 /** 表单里的一行：左边一枚带颜色的图标，右边是名目和要填的，字写在线上。外面那层加上 fine */
 export const fi = (ic, c, e) => h('div', { class: 'fi', style: `--c:${GEL[c]}` }, h('i', { 'aria-hidden': 'true' }, icon(ic, 17)), e)
 /** 一格开关：图标、名字、一句说明 */
@@ -206,13 +206,13 @@ export const barOf = (asset) => { const b = tone[asset]?.bar; if (asset && !b) r
 // ---------- 弹窗 ----------
 /** 弹窗标题前的图标和颜色：看标题说的是什么事，头一条对上的算数 */
 const MARK = [
-  [/^彻底删除|^清空回收站/, 'trash', 'red'],   [/没有成功|没有保存|不保存|放弃/, 'alert', 'orange'], [/^(删除|撤掉|去掉)|去掉“/, 'trash', 'red'], [/停用|退出登录|断开|停止|停下|取消/, 'hand', 'red'], [/别处也改了/, 'fork', 'violet'], [/^还差|还没处理|没处理/, 'flag', 'orange'], [/积分|这张票|费用/, 'ticket', 'amber'], [/点数/, 'coins', 'amber'],
+  [/^彻底删除|^清空回收站/, 'trash', 'red'],   [/没有成功|没有保存|不保存|放弃/, 'alert', 'orange'], [/^(删除|撤掉|去掉)|去掉“/, 'trash', 'red'], [/停用|退出登录|断开|停止|停下|取消/, 'hand', 'red'], [/别处也改了/, 'fork', 'violet'], [/^还差|还没处理|没处理/, 'flag', 'orange'], [/这张票|费用/, 'ticket', 'amber'], [/积分/, 'coins', 'amber'],
   [/录音|原声|麦克风|说话/, 'mic', 'green'], [/音色/, 'wave', 'green'], [/配乐|音乐/, 'music', 'green'], [/音效|声音/, 'ear', 'green'], [/台词|口播|念|谁说的/, 'quote', 'green'], [/字幕/, 'caption', 'green'], [/管理员|密码/, 'key', 'violet'], [/用户|改名/, 'user', 'blue'],
   [/试拍|比一比|模型/, 'lens', 'blue'], [/造型|想穿|换成“|换装/, 'hanger', 'red'], [/角色|的人|这几位|这一个人|照片/, 'users', 'red'], [/场景|局部图/, 'pin', 'teal'], [/重新生成|重做|另做/, 'again', 'red'], [/片段|粗剪|剪辑台|动作重复|对比|其他版本/, 'scissors', 'violet'], [/版本/, 'layers', 'violet'], [/素材/, 'folder', 'sand'], [/分享/, 'link', 'blue'],
   [/片长/, 'ruler', 'blue'], [/竖屏|横屏|方形|画幅/, 'crop', 'teal'], [/哪一集|短剧/, 'film', 'amber'], [/重写|改写|重新写|写好了|写法|写一份/, 'pen', 'amber'], [/镜头|分镜|镜/, 'frames', 'teal'], [/图|画|短片|逐张/, 'image', 'teal'], [/^改成|是.*画风|大师级/, 'palette', 'rose'], [/生成记录|对话/, 'list', 'blue'], [/词条|这一项/, 'page', 'sand'],
 ]
 /** 一行名目前面的图标。认不出来的不加 */
-const KEY = [[/模型/, 'lens', 'blue'], [/点数|合计|积分|消耗|另收|要用/, 'coins', 'amber'], [/要等|时长|多久|时间|开始|片长/, 'timer', 'orange'], [/更新|重做|重新/, 'again', 'orange'], [/复查|核对/, 'search', 'amber'], [/沿用/, 'check', 'green'], [/保留|不变|不动/, 'lock', 'green'], [/画幅|规格|清晰度/, 'crop', 'teal'], [/编号|任务号/, 'key', 'sand'], [/版本/, 'layers', 'violet'], [/参考图|画面/, 'image', 'rose'], [/字幕/, 'caption', 'green'], [/台词|对白/, 'quote', 'green'], [/范围|内容/, 'page', 'violet'], [/用户|谁/, 'user', 'blue']]
+const KEY = [[/模型/, 'lens', 'blue'], [/合计|积分|消耗|用了|要用/, 'coins', 'amber'], [/要等|时长|多久|时间|开始|片长/, 'timer', 'orange'], [/更新|重做|重新/, 'again', 'orange'], [/复查|核对/, 'search', 'amber'], [/沿用/, 'check', 'green'], [/保留|不变|不动/, 'lock', 'green'], [/画幅|规格|清晰度/, 'crop', 'teal'], [/编号|任务号/, 'key', 'sand'], [/版本/, 'layers', 'violet'], [/参考图|画面/, 'image', 'rose'], [/字幕/, 'caption', 'green'], [/台词|对白/, 'quote', 'green'], [/范围|内容/, 'page', 'violet'], [/用户|谁/, 'user', 'blue']]
 const hit = (l, t) => l.find(([re]) => re.test(t))
 /** core.js 先于这里载入，不能反过来引；它要用的几样挂在 G 上 */
 Object.assign(G, {
