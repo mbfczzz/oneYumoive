@@ -53,7 +53,7 @@ pub fn find(name: &str) -> Option<Term> { all().into_iter().find(|t| t.name == n
 pub fn pick(name: &str) -> Pick { find(name).map(|t| Pick { id: t.id, v: t.v, name: t.name, text: t.text, ..Default::default() }).unwrap_or_default() }
 /// 在一段话里找出词库动作（含别名），同一动作只算一次；引号里的台词由调用方先遮掉
 pub fn scan(text: &str) -> Vec<(Term, usize, usize)> {
-    let mut hit: Vec<(Term, usize, usize)> = all().into_iter().filter(|t| t.group != "persona" && t.group != "tail").filter_map(|t| {
+    let mut hit: Vec<(Term, usize, usize)> = all().into_iter().filter(|t| t.group != "persona").filter_map(|t| {
         std::iter::once(&t.name).chain(&t.aliases).filter(|n| n.chars().count() >= 2).filter_map(|n| text.find(n.as_str()).map(|p| (p, n.len()))).min().map(|(p, n)| (t.clone(), p, n))
     }).collect();
     hit.sort_by_key(|h| h.1);
@@ -98,10 +98,10 @@ mod tests {
     #[test]
     fn lexicon_is_complete() {
         let t = all();
-        assert_eq!(t.len(), 374); assert_eq!(t.iter().filter(|t| t.group == "tail").count(), 37); assert!(scan("逆光下的特写，慢动作").is_empty(), "拍法只给入门级点选，读故事时不认");
+        assert_eq!(t.len(), 337);
         let mut ids: Vec<_> = t.iter().map(|t| &t.id).collect();
         ids.sort(); ids.dedup();
-        assert_eq!(ids.len(), 374);
+        assert_eq!(ids.len(), 337);
         assert_eq!(find("侧闪").unwrap().id, "fight.deflect.side");
         // 故事里听得出来的天气和时间，词库里都有对应的一项；后来加的排在中间，原来那几项的编号不变（老片子里存着）
         for (n, id) in [("黎明", 1), ("清晨", 2), ("正午", 3), ("傍晚", 4), ("深夜", 5)] { assert_eq!(find(n).unwrap().id, format!("env.time.{id}")) } for (n, id) in [("暴雨", 1), ("薄雾", 2), ("阴天", 3), ("飘雪", 4), ("雨后初晴", 5)] { assert_eq!(find(n).unwrap().id, format!("env.weather.{id}")) }

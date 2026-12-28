@@ -23,11 +23,11 @@ export const mlogo = (m) => { const f = famOf(m); return h('i', { class: 'mlogo'
 
 // ---------- 一张卡上写什么 ----------
 const n0 = (x) => (Math.round(x * 100) / 100).toLocaleString()
-/** 能做什么：单次最长、收几张参考图、最高清晰度。生图的没有长短。每样是 [图标, 小格里写的, 停在上面看的整句, 连成一行时写的] */
+/** 能做什么：单次最长、收几张参考图（入门级说的是收不收首帧和尾帧）、最高清晰度。生图的没有长短。每样是 [图标, 小格里写的, 停在上面看的整句, 连成一行时写的] */
 const facts = (m, entry) => {
   if (m.id === 'preview') return []; const video = m.max_ms != null, refs = m.refs ?? m.max_refs, top = (m.tiers || []).filter((t) => t !== 'auto'), k = (t) => parseFloat(t) * (/k$/i.test(t) ? 1000 : 1), best = [...top].sort((a, b) => k(b) - k(a))[0]
-  const one = video && m.mode === 'frames', none = !one && !(refs > 0 && m.mode !== 'text')
-  return [video && ['timer', `最长 ${m.max_ms / 1000} 秒`, `一次最多能拍 ${m.max_ms / 1000} 秒`], ['image', one ? (entry ? '1 张图' : '首尾帧') : none ? '只用文字' : video ? `${refs} 张图` : `参考 ${refs} 张`, one ? (entry ? '只收一张图，当开头用' : '收两张图，当开头和结尾用') : none ? '不收参考图' : `最多带 ${refs} 张参考图`, one || none ? '' : `能带 ${refs} 张参考图`], best && ['screen', big(best), m.max_refs != null ? `画出来是 ${big(best)}` : `最高 ${big(best)}`, m.max_refs == null && top.length > 1 && `最高 ${big(best)}`]].filter(Boolean)
+  const one = video && m.mode === 'frames', none = !one && !(refs > 0 && m.mode !== 'text'), pics = entry ? (m.last ? ['首帧和尾帧', '能从一张图拍到另一张图'] : m.first ? ['首帧', '能从一张图拍起，收不了尾帧'] : ['只用文字', '不收首帧和尾帧']) : one ? ['首尾帧', '收两张图，当开头和结尾用'] : none ? ['只用文字', '不收参考图'] : [video ? `${refs} 张图` : `参考 ${refs} 张`, `最多带 ${refs} 张参考图`, `能带 ${refs} 张参考图`]
+  return [video && ['timer', `最长 ${m.max_ms / 1000} 秒`, `一次最多能拍 ${m.max_ms / 1000} 秒`], ['image', ...pics], best && ['screen', big(best), m.max_refs != null ? `画出来是 ${big(best)}` : `最高 ${big(best)}`, m.max_refs == null && top.length > 1 && `最高 ${big(best)}`]].filter(Boolean)
 }
 const spec = (m, entry) => h('span', { class: 'spec' }, facts(m, entry).map(([ic, t, x]) => h('i', { title: x }, icon(ic, 13), t)))
 /** 要扣减多少积分：[数, 牌子上写的, 全话]。视频按这部片子算；给了 ms 就按这么长的一段算；生图按张 */

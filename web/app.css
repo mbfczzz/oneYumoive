@@ -565,23 +565,12 @@ dialog.lvstage::backdrop{background:#000000f0;-webkit-backdrop-filter:blur(26px)
 /* 右侧助手栏开着时，工作室那一页也让出位置；管理员那句“工作室的助手” */
 @media(min-width:1000px){:is(.mated,.mfold) .studio{right:var(--mate)}}
 .m-studio{margin-right:8px;color:var(--dim);font-size:13px;white-space:nowrap;text-decoration:underline;text-underline-offset:3px}.m-studio:hover{color:#d6d6d6}.m-also{margin-top:10px;color:var(--dim);font-size:13px}.m-also a{color:#d6d6d6;text-decoration:underline;text-underline-offset:3px}
-/* 入门级“画面”页的参考图：人物一排、场景另起一排；还没放满的人物格连成一块。地方宽就排成一排四格 */
-.refbox{container-type:inline-size;width:min(100%,max(66.667% - 7px,1080px))}
-.refs{display:grid;grid-template-columns:repeat(3,minmax(0,3fr)) minmax(0,7.11fr);gap:16px;align-items:stretch}
+/* 入门级“提示词”页的首帧、尾帧：放了图的一格，和空着的一格 */
 .ref{position:relative;display:block;min-width:0;padding:0;border:0;border-radius:16px;overflow:hidden;background:var(--panel);box-shadow:var(--edge),var(--lift);color:var(--text);text-align:left;font:inherit}
-.ref.land{aspect-ratio:16/9}
-.ref[data-span="2"]{grid-column:span 2}.ref[data-span="3"]{grid-column:span 3}
 .ref .pic{position:absolute;inset:0;display:block;width:100%;height:100%;min-height:0;padding:0;border:0;border-radius:0;background:var(--up);cursor:pointer}
 .ref .pic img{display:block;width:100%;height:100%;object-fit:cover;transition:transform .6s cubic-bezier(.2,.7,.2,1)}
 .ref:hover .pic img{transform:scale(1.035)}
 .ref .pic:focus-visible{outline:2px solid #fff;outline-offset:-2px}
-.ref .shade{position:absolute;inset:auto 0 0;height:52%;background:linear-gradient(transparent,#000000d1);pointer-events:none}
-.ref .nm{position:absolute;left:8px;right:8px;bottom:8px;display:flex;align-items:center}
-.ref .nm input{flex:1;min-width:0;min-height:36px;padding:4px 30px 4px 10px;border:0;border-radius:9px;background:transparent;box-shadow:none;color:#fff;font-size:16px;font-weight:500;text-align:left;text-overflow:ellipsis;transition:background .15s,box-shadow .15s}
-.ref .nm input:hover{background:#ffffff1a}
-.ref .nm input:focus{background:#000000c7;box-shadow:inset 0 0 0 1px #ffffff4d;outline:0}
-.ref .nm .ic{position:absolute;right:10px;color:#ffffff80;pointer-events:none;transition:opacity .15s}
-.ref .nm input:focus+.ic{opacity:0}
 .ref>.x{position:absolute;top:10px;right:10px;display:grid;place-items:center;width:30px;height:30px;min-height:0;padding:0;border:0;border-radius:50%;background:#000000a6;color:#fff;opacity:0;transition:opacity .15s,background .15s}
 .ref>.x:hover{background:#000000e6}
 .ref:hover>.x,.ref:focus-within>.x{opacity:1}
@@ -591,8 +580,6 @@ dialog.lvstage::backdrop{background:#000000f0;-webkit-backdrop-filter:blur(26px)
 .ref.add small{color:var(--dim);font-size:13px;line-height:1.5}
 .ref.add:hover,.ref.add.over,.ref.add:focus-visible{background:linear-gradient(#ffffff14,#ffffff07);box-shadow:inset 0 0 0 1px #ffffff52;outline:0}
 .ref.add:hover i,.ref.add.over i,.ref.add:focus-visible i{background:#fff;color:#000;transform:translateY(-3px)}
-@container (min-width:1200px){.ref.add i{width:60px;height:60px;margin-bottom:14px}.ref.add b{font-size:17px}.ref.add small{font-size:14px}.ref .nm{left:12px;right:12px;bottom:12px}.ref .nm input{font-size:17px}}
-@container (max-width:700px){.refs{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ref>.x{top:6px;right:6px;width:26px;height:26px}.ref:not(.land){aspect-ratio:3/4}.ref.add[data-span="2"]{aspect-ratio:auto}.ref.add[data-span="3"]{aspect-ratio:9/4}.ref.land{grid-column:1/-1}.ref.add{padding:10px 6px}.ref.add i{width:44px;height:44px;margin-bottom:8px}.ref .nm input{font-size:15px;padding-right:10px}.ref .nm .ic{display:none}.ref:not(.land)>.x{top:auto;bottom:14px;right:5px;width:24px;height:24px}.ref:not(.land) .nm{left:5px;right:5px}.ref:not(.land) .nm input{font-size:14px;padding:4px 27px 4px 8px}}
 @media(hover:none){.ref>.x{opacity:1}}
 /* ============================================================
    剪辑台（web/js/deck.js）
@@ -760,34 +747,10 @@ h3>small{margin-left:10px;font-size:13px;font-weight:400;color:#7d7d7d}
 }
 @media(hover:hover){.shelf.l>.flip.left,.shelf.r>.flip.right{display:grid}}
 /* 划过先看：大画面叠上那一张，大字跟着换 */
-img.try{opacity:0;transition:opacity .4s}img.try.in{opacity:1}:is(.show-name,.bill) p.hold{min-height:1.6em}.look .media>.in{animation:dissolve .7s ease both,settle 1.8s cubic-bezier(.2,.7,.2,1) both}
-/* ---------- 入门级 ---------- 画面：选中的风格铺满画布 */.look .bill p{max-width:30em}
-.look .shelf>.grid>.poster{flex:1 0 0;min-width:138px;max-width:220px;aspect-ratio:16/10;border-radius:12px}.look .grid .cap{font-size:14px;bottom:10px;padding:0 12px}.look .grid .on.poster{box-shadow:0 0 0 2px #fff}.look .grid .poster.on .dot{display:none}.look .grid>.poster:not(.on,:hover)>img{filter:brightness(.74)}
-.insp>.refbox{margin-top:16px}
-/* 提示词：字直接写在页面上，拍法跟在后面，下面的取景器把选上的演给人看 */
-.asking{flex:none}.asking textarea.ask:is(*,#x){display:block;width:100%;min-height:0;max-height:210px;padding:2px 0 14px;border-radius:0;background:none!important;box-shadow:0 1px 0 #ffffff2e!important;font-size:22px;line-height:1.6;letter-spacing:-.005em;color:#fff;field-sizing:content;transition:box-shadow .2s}.asking textarea.ask:is(*,#x):focus{box-shadow:0 1px 0 #ffffffd9!important}.asking textarea.ask::placeholder{color:#5e5e5e}
-.under{display:flex;align-items:flex-start;gap:14px;padding-top:10px}.under>.right{display:flex;align-items:center;gap:6px;flex:none;font-size:13px;line-height:28px;font-variant-numeric:tabular-nums}.under small{font-size:13px}.tokens{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;min-height:28px}.tokens>.dim:first-child{margin-right:4px}
-.token{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 10px 0 12px;border:0;border-radius:999px;background:#ffffff1f;color:#f0f0f0;font-size:13px;white-space:nowrap;transition:background .15s}.token .ic{opacity:.6}.token:hover{background:#ffffff33}.token:hover .ic{opacity:1}.token.add{padding:0 12px;background:none;box-shadow:inset 0 0 0 1px #ffffff2b}.token.add:hover{background:#ffffff14}.names{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0 0}
-/* 取景器 */
-.finder{background:#0b0b0b;--t:8s}.finder[data-pace="1"]{--t:15s}.finder[data-pace="3"]{--t:3.6s}.finder[data-pace="4"]{--t:2.6s}
-.finder .cam,.finder .veil{position:absolute;inset:0;pointer-events:none}.finder .cam>img:is(*,#x){position:absolute;inset:0;width:100%;height:100%;max-height:none;aspect-ratio:auto;object-fit:cover;object-position:40% 50%;opacity:0;filter:none;scale:none;transition:opacity .45s}.finder .cam>img.on:is(*,#x){opacity:1}
-.finder .corners{z-index:3}.hud{position:absolute;inset:auto 0 0;z-index:2;display:flex;align-items:baseline;gap:10px;padding:64px 30px 26px;background:linear-gradient(transparent,#000000c2);font-size:14px;line-height:1.55}.hud b{flex:none;padding:1px 7px;border-radius:5px;background:#ffffff33;font-size:12px;font-weight:500;line-height:18px}.hud p{margin:0;text-wrap:pretty;text-shadow:0 1px 6px #0009}
-/* 竖着的画面窄：标签和字接在一起走，不左右分栏，不然字被挤成一条 */
-[data-tall] .hud{display:block;padding:52px 18px 16px}[data-tall] .hud b{display:inline-block;margin-right:8px;vertical-align:1px}[data-tall] .hud p{display:inline}
-/* 电脑上竖画面两边空着：字放到画面右边，不压在图上 */
-.finder>.glass{position:absolute;inset:0;overflow:hidden;border-radius:inherit}@media(min-width:1101px){@container (min-width:460px){[data-tall] .finder:is(*,#x){overflow:visible}[data-tall] .finder .hud:is(*,#x){inset:auto auto 2px calc(100% + 20px);width:calc((100cqw - 100%)/2 - 24px);max-width:340px;padding:0;background:none;color:#dcdcdc}}}
-.finder[data-move="2"] .cam{animation:cam-in var(--t) cubic-bezier(.35,0,.3,1) infinite}.finder[data-move="3"] .cam{animation:cam-out var(--t) cubic-bezier(.35,0,.3,1) infinite}.finder[data-move="4"] .cam{animation:cam-side var(--t) cubic-bezier(.45,.05,.55,.95) infinite}.finder[data-move="5"] .cam{animation:cam-round var(--t) cubic-bezier(.45,.05,.55,.95) infinite;transform-origin:42% 50%}.finder[data-move="6"] .cam{animation:cam-hand calc(var(--t)*.5) ease-in-out infinite}
-@keyframes cam-in{0%{transform:none;opacity:0}7%,91%{opacity:1}100%{transform:scale(1.42);opacity:0}}@keyframes cam-out{0%{transform:scale(1.48);opacity:0}7%,91%{opacity:1}100%{transform:none;opacity:0}}@keyframes cam-side{0%{transform:scale(1.24) translateX(8.5%);opacity:0}7%,91%{opacity:1}100%{transform:scale(1.24) translateX(-8.5%);opacity:0}}@keyframes cam-round{0%{transform:perspective(900px) scale(1.42) rotateY(-24deg) translateX(5%);opacity:0}7%,91%{opacity:1}100%{transform:perspective(900px) scale(1.42) rotateY(24deg) translateX(-5%);opacity:0}}
-@keyframes cam-hand{0%,100%{transform:scale(1.09) translate(0,0)}13%{transform:scale(1.09) translate(-.9%,.7%) rotate(.3deg)}29%{transform:scale(1.09) translate(.8%,-.6%) rotate(-.35deg)}44%{transform:scale(1.09) translate(1.2%,.8%) rotate(.2deg)}61%{transform:scale(1.09) translate(-.5%,-1%) rotate(-.25deg)}78%{transform:scale(1.09) translate(-1.1%,.3%) rotate(.35deg)}}
-.finder[data-grade="1"] .cam>img:is(*,#x){filter:contrast(1.12) saturate(.86)}.finder[data-grade="1"] .veil{background:linear-gradient(200deg,#ff9a4a38,transparent 46%,#0f6f8a4d);box-shadow:inset 0 0 0 0 #000;border-block:clamp(9px,6%,30px) solid #000;border-block-width:max(8px,1.6vw)}
-.finder[data-grade="2"] .cam>img:is(*,#x){filter:sepia(.24) contrast(.9) brightness(1.06) saturate(.9)}.finder[data-grade="2"] .veil{opacity:.3;mix-blend-mode:overlay;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 2.6 -1'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
-.finder[data-grade="3"] .veil{-webkit-backdrop-filter:blur(7px);backdrop-filter:blur(7px);-webkit-mask-image:radial-gradient(ellipse 34% 62% at 38% 52%,transparent 62%,#000);mask-image:radial-gradient(ellipse 34% 62% at 38% 52%,transparent 62%,#000)}
-.finder[data-grade="4"] .cam>img:is(*,#x){filter:contrast(1.5) brightness(.96)}.finder[data-grade="5"] .cam>img:is(*,#x){filter:saturate(.28) contrast(1.02)}.finder[data-grade="6"] .cam>img:is(*,#x){filter:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='s'%3E%3CfeConvolveMatrix order='3' kernelMatrix='0 -.45 0 -.45 2.8 -.45 0 -.45 0' preserveAlpha='true'/%3E%3C/filter%3E%3C/svg%3E#s") contrast(1.06)}
-.finder.mini{position:absolute;inset:0;overflow:hidden;border-radius:inherit}
-/* 拍法：上面挑类别，下面一格一个样子，划过先看 */
-.catline{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:-4px}.cats .chip{gap:7px;padding:4px 13px}.cats .has{width:5px;height:5px;border-radius:50%;background:currentColor}.catline>.dim{flex:none}
-.opts>.pick:is(*,#x){flex:1 0 0;min-width:104px;max-width:230px;height:88px;aspect-ratio:auto;border-radius:10px;background:#141414}.opts .cap{font-size:13px;bottom:8px;padding:0 10px}.opts .on.poster{box-shadow:0 0 0 2px #fff}.opts .on.poster::before{display:none}.opts .poster:not(.on,:hover) .cam{filter:brightness(.8)}
-.opts>.rule:is(*,#x){position:relative;flex:1 0 190px;max-width:none;padding:12px 14px;background:#ffffff0f;box-shadow:inset 0 0 0 1px #ffffff1a;text-align:left;transition:background .15s}.opts>.rule:hover{background:#ffffff1c}.rule .cap:is(*,#x){position:static;padding:0 26px 0 0;font-size:14px}.rule p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin:4px 0 0;font-size:13px;line-height:1.5;color:#a3a3a3}.rule>.dot{position:absolute;top:12px;right:12px}.opts>.rule.on:is(*,#x){background:#ffffff24;box-shadow:inset 0 0 0 1.5px #fff}.opts>.rule.on::before{display:none}
+img.try{opacity:0;transition:opacity .4s}img.try.in{opacity:1}:is(.show-name,.bill) p.hold{min-height:1.6em}
+/* ---------- 入门级 ---------- 提示词：字直接写在页面上 */
+.asking{flex:none}.asking textarea.ask:is(*,#x){display:block;width:100%;min-height:0;max-height:max(210px,30vh);padding:2px 0 14px;border-radius:0;background:none!important;box-shadow:0 1px 0 #ffffff2e!important;font-size:22px;line-height:1.6;letter-spacing:-.005em;color:#fff;field-sizing:content;transition:box-shadow .2s}.asking textarea.ask:is(*,#x):focus{box-shadow:0 1px 0 #ffffffd9!important}.asking textarea.ask::placeholder{color:#5e5e5e}
+.under{display:flex;align-items:center;justify-content:space-between;gap:14px;padding-top:10px}.under>.right{display:flex;align-items:center;gap:6px;flex:none;font-size:13px;line-height:28px;font-variant-numeric:tabular-nums}.under small{font-size:13px}
 /* 右边：参数、模型，和拼好的那段话 */
 .insp>.chips.seg{display:flex}.insp>.chips.seg .chip{flex:1 1 auto;justify-content:center;gap:7px;padding-inline:8px}.insp h3>small{display:inline}
 .refs-l .link{margin-left:auto}
@@ -795,7 +758,7 @@ img.try{opacity:0;transition:opacity .4s}img.try.in{opacity:1}:is(.show-name,.bi
 .takes>.pick:is(*,#x){flex:0 0 168px;aspect-ratio:16/9;border-radius:10px}.takes .cap{font-size:14px;bottom:9px;padding:0 11px}.takes small{position:absolute;right:10px;top:8px;z-index:1;font-size:12px;color:#ffffffd1;text-shadow:0 1px 4px #000;font-variant-numeric:tabular-nums}.takes .on.poster{box-shadow:0 0 0 2px #fff}.takes .poster.on .dot{display:none}.takes .ph{position:absolute;inset:0;display:grid;place-items:center;width:100%;height:100%;padding:0 0 16px;background:#161616;color:#8d8d8d}
 .mon .media.wait>img:is(*,#x){filter:brightness(.6) saturate(.8)}.sweep{position:absolute;inset:0;z-index:1;background:linear-gradient(102deg,transparent 42%,#ffffff24 50%,transparent 58%) 0 0/280% 100% no-repeat;animation:glint 3.6s cubic-bezier(.45,.1,.5,.9) infinite;pointer-events:none}@keyframes glint{from{background-position:120% 0}to{background-position:-20% 0}}
 .mon .media.flop>img:is(*,#x){filter:grayscale(1) brightness(.26)}.flop .no{position:absolute;inset:0;z-index:1;display:grid;place-content:center;justify-items:center;gap:8px;padding:24px;text-align:center;color:#f0f0f0}.flop .no .ic{color:#ffb3a8}.flop .no p{margin:6px 0 0;max-width:28em;font-size:18px;line-height:1.6;text-wrap:balance}.flop .no small{color:#b0b0b0;font-size:14px}
-@media(prefers-reduced-motion:reduce){.finder .cam,.sweep,.look .media>.in{animation:none!important}}
+@media(prefers-reduced-motion:reduce){.sweep{animation:none!important}}
 /* ---------- 首页大画面以下 ---------- 最近那部占一整条，别的片子一张一张海报，字都压在画面上 */
 .home .below{padding-top:64px}.home .below>*+*{margin-top:72px}.home .below>[hidden]+*{margin-top:0}.below>.mine-l:not(:has(.grid>*)):has(.head[hidden]){display:none}
 .latest{position:relative;isolation:isolate}.latest .go{position:relative;display:block;aspect-ratio:21/9;max-height:62vh;width:100%;border-radius:20px;overflow:hidden;color:#fff;background:#101010;box-shadow:0 0 0 1px #ffffff14,0 50px 100px -50px #000}.latest .go:hover{text-decoration:none}.latest .go:focus-visible{outline:2px solid #fff;outline-offset:3px}
@@ -848,7 +811,7 @@ a.pick.mine:is(*,#x){position:relative;aspect-ratio:16/10;background:#101010;box
 .ends:is(*,#x){grid-template-columns:minmax(0,1fr);gap:10px}.ends .poster{min-height:112px}
 
 .show-name{margin-bottom:50px}
-.asking{margin-bottom:4px}.asking .under:is(*,#x){flex-wrap:wrap}.asking .under>.right{flex:1 0 100%;justify-content:space-between;margin:0}.catline{flex-direction:column;align-items:stretch;gap:8px}.cats:is(*,#x){display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}.cats .chip:is(*,#x){padding:4px 2px;gap:5px;font-size:14px;white-space:nowrap}
+.asking{margin-bottom:4px}.asking .under:is(*,#x){flex-wrap:wrap}.asking .under>.right{flex:1 0 100%;justify-content:space-between;margin:0}
 .still2 .sub>.ago{display:none}nav.subs+main{padding-top:26px}
 }
 /* 右边开着助手：检查器已经排到画布下面，大画面就用满整块画布，不再给它留位置 */

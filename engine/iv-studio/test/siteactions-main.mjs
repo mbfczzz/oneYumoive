@@ -34,7 +34,7 @@ const changes = (log) => log.filter(([m, p]) => ['POST', 'PUT', 'PATCH', 'DELETE
 // good arguments for each action that asks first
 const ARGS = {
   stop_record: { record: 's1' }, sign_out_member: { member: '小林' }, rename_me: { name: '新名' }, change_my_password: {}, add_member: { name: '阿禾' }, rename_member: { member: '小林', name: '林' }, reset_member_password: { member: '小林' }, set_member_role: { member: '小林', admin: true }, switch_member: { member: '小林', on: false }, change_member_points: { member: '小林', points: 5 }, delete_member: { member: '小林' },
-  connect_relay: {}, pick_models: { video: ['v2'] }, disconnect_relay: {}, set_entry_pictures: { characters: 3 }, make_live_pictures: { which: 'wall' }, remove_live_pictures: {}, save_word: { id: 'a.b.c', text: '更快' }, publish_word: { id: 'a.b.c' }, discard_word: { id: 'a.b.c' }, save_look: { id: 's1', name: '暖' }, log_out: {},
+  connect_relay: {}, pick_models: { video: ['v2'] }, disconnect_relay: {}, make_live_pictures: { which: 'wall' }, remove_live_pictures: {}, save_word: { id: 'a.b.c', text: '更快' }, publish_word: { id: 'a.b.c' }, discard_word: { id: 'a.b.c' }, save_look: { id: 's1', name: '暖' }, log_out: {},
   delete_movie: { movie: 'p1' }, purge_movie: { movie: 'p9' }, empty_movie_bin: {}, restore_movie_version: { movie: 'p1', version: 1 }, delete_movie_file: { asset: 'ast_1' }, cancel_movie_job: { job: 'j1' }, draw_movie_pictures: { movie: 'p1', all: true }, make_movie_video: { movie: 'p1', model: 'v1' }, dub_movie_lines: { movie: 'p1' }, make_movie_sound: { movie: 'p1', kind: 'music', text: '安静' }, movie_rough_cut: { movie: 'p1', job: 'j1' }, share_movie: { export: 'e1' }
 }
 const main = Object.values(MAIN_AREAS).flatMap((a) => a.actions)
@@ -43,6 +43,15 @@ await ok('every action is described, named once, and named in Chinese for the pe
   assert.equal(new Set(allActions().map((x) => x.id)).size, Object.values(AREAS).reduce((k, a) => k + a.actions.length, 0))
   for (const x of allActions()) assert.ok(/^[a-z_0-9]+$/.test(x.id) && /[\u4e00-\u9fff]/.test(x.label) && x.does && typeof x.run === 'function' && !(x.asks && x.reads), x.id)
   for (const k of Object.keys(AREAS)) assert.ok(listArea(k).length < 15500, `${k}: ${listArea(k).length}`)
+})
+await ok('an entry film: its first and last frame can be set though the document leaves them out while empty; their own picture is asked about, its length is not', async () => {
+  const entry = { title: '海边', level: 'entry', ask: '海边日出', duration_ms: 10000, aspect: '16:9', form: {}, chat: [], actors: [], scenes: [{ id: 'S01', title: '画面', place: {} }], shots: [{ id: 'H1', start_ms: 0, end_ms: 10000, actors: [] }], lines: [], timeline: [] }
+  const put = async (changes, d = entry) => { const s = site(); s.api = async (m, p, b) => (s.log.push([m, p, b]), { id: 'p1', seq: 4, version: 1, doc: d }); await actionOf('change_movie').run({ movie: 'p1', changes }, s); return [s.log.find(([m]) => m === 'PATCH')[2].patch, s.log.find(([m]) => m === 'OK')?.[1]] }
+  assert.deepEqual(await put([{ path: 'frames/first', value: 'lib:scene-dock' }, { path: 'duration_ms', value: 5000 }]), [{ frames: { first: 'lib:scene-dock', last: '' }, duration_ms: 5000 }, undefined])
+  const [patch, card] = await put([{ path: 'frames/last', value: 'ast_9' }], { ...entry, frames: { first: 'ast_1', last: '' } })
+  assert.deepEqual(patch, { frames: { first: 'ast_1', last: 'ast_9' } })
+  assert.match(card, /当作片子的结尾.*使用许可/)
+  await assert.rejects(put([{ path: 'frames/first', value: 'lib:a' }], { ...entry, level: '' }), /There's no "frames\/first"/)
 })
 await ok('which models people can use: only what changes is sent, so nobody else’s change is undone', async () => {
   const relay = { on: true, url: 'https://r', has_key: true, public: 'https://me', videos: ['v1', 'v2', 'v3'], images: ['p1'], off: ['v4', 'p2'], text: 't1', tts: '', voices: [], models: [...['v1', 'v2', 'v3', 'v4', 'v5'].map((id) => ({ id, name: id.toUpperCase(), kind: 'video', cost: '5 秒 8 积分' })), { id: 'p1', name: 'P1', kind: 'image' }, { id: 'p2', name: 'P2', kind: 'image' }, { id: 't1', name: 'T1', kind: 'text' }] }

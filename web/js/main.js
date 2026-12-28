@@ -4,7 +4,7 @@ import { all, setup as setupAll } from './all.js'
 import Create, { isAction, llm } from './create.js'
 import Make from './make.js'
 import Easy from './easy.js'
-import { full, icon, ib, upload, holdFocus, dirty, out, waiting, pickFile, ACCEPT, LINES, syncLive, syncMax, MAX, LIVE, liveUrl, openFilm, refresh, fresh, ODD, settled, ASK, pinned, unpin, thumb, tierName } from './core.js'
+import { full, icon, ib, upload, holdFocus, dirty, out, waiting, pickFile, ACCEPT, LINES, syncLive, LIVE, liveUrl, openFilm, refresh, fresh, ODD, settled, ASK, pinned, unpin, thumb, tierName } from './core.js'
 import { stage, wallPic } from './scene.js'
 import * as studio from './studio.js'
 import * as mate from './mate.js'
@@ -32,7 +32,7 @@ const tabOf = (s) => tabs().findIndex((t) => t[1]().some((x) => x[0] === s))
 const ORDER = ['look', 'say', 'film', ...TABS.flatMap((t) => t[1]().map((x) => x[0]))]
 const near = (step, from) => { const seen = tabs().flatMap((t) => t[1]().map((x) => x[0])); if (seen.includes(step)) return step; /* 入门级没有“模型”“费用”“进度”“剪辑”“导出”这几页：选模型在提示词那一页，其余都在成片里 */ if (levelOf(G.p?.doc) === 'entry') { if (['models', 'quote'].includes(step)) return 'say'; if (['progress', 'cut', 'sound', 'export'].includes(step)) return 'film' } const i = ORDER.indexOf(step), back = i >= 0 && ORDER.indexOf(from) > i, after = ORDER.slice(i + 1).find((x) => seen.includes(x)), before = ORDER.slice(0, Math.max(i, 0)).reverse().find((x) => seen.includes(x)); return (back ? before || after : after || before) || seen[0] }
 /** 每一档的那块银幕：放哪张画面、画面取哪一侧、一句话说它怎么拍、里面有什么、带着一句话来的时候怎么说 */
-const SCREENS = { entry: ['scene-station', '50%', '定好画面，写一句提示词，一次生成整段', '质感 · 视频风格 · 人物图 · 场景图 · 提示词 · 拍法', '这句话就是提示词，再定一下画面就能生成'], plus: ['type-film', '50%', '讲一个故事，定下角色和场景，排好分镜再拍', '类型 · 故事 · 角色 · 场景 · 台词 · 分镜 · 剪辑', '从这句话讲起，定下角色和场景，排好分镜再拍'], master: ['act-cloud', '8%', '性格、表演、动作运镜，一镜一镜地磨', '比精品级多 7 步精修 · 短剧续集 · 动作短片', '从这句话讲起，性格、表演、动作运镜，一镜一镜地磨'] }
+const SCREENS = { entry: ['scene-station', '50%', '定好画面，写一句提示词，一次生成整段', '质感 · 视频风格 · 提示词 · 首帧 · 尾帧', '这句话就是提示词，再定一下画面就能生成'], plus: ['type-film', '50%', '讲一个故事，定下角色和场景，排好分镜再拍', '类型 · 故事 · 角色 · 场景 · 台词 · 分镜 · 剪辑', '从这句话讲起，定下角色和场景，排好分镜再拍'], master: ['act-cloud', '8%', '性格、表演、动作运镜，一镜一镜地磨', '比精品级多 7 步精修 · 短剧续集 · 动作短片', '从这句话讲起，性格、表演、动作运镜，一镜一镜地磨'] }
 /** 银幕上的那张图：银幕是竖的、图是横的，要的宽度大约是窗口宽度的六成多，窗口再宽银幕也不再变大。普通屏用小图就够，高分屏才下大图 */
 const screenPic = (pic) => { const e = img('lib:' + pic, '', '', 1280); e.srcset = `${thumb('lib:' + pic)} 960w, ${src('lib:' + pic)} 1672w`; e.sizes = '(max-width:860px) 100vw, (min-width:1520px) 960px, 63vw'; return e }
 /** 选一档：三块并排的银幕，两边的朝中间收着；指到哪块，哪块转正、往前、亮起来，选哪一块就从哪一块进去。
@@ -62,7 +62,7 @@ function pickLevel({ text = '', cur = myLevel() || 'entry', off = {}, title = te
 /** 升档：步骤变多，已经填的都留着；只能往上升。want：先停在哪一档；step：升好以后去哪一步 */
 const raise = async (want, step) => {
   const from = levelOf(G.p.doc), rank = (k) => LEVELS.findIndex((l) => l[0] === k); if (from === 'master') return toast('已经是大师级，全部步骤都在。')
-  const id = G.p.id, to = await pickLevel({ cur: want || (from === 'entry' ? 'plus' : 'master'), off: Object.fromEntries(LEVELS.filter((l) => rank(l[0]) <= rank(from)).map((l) => [l[0], l[0] === from ? '现在就是这一档' : '已经在这一档以上'])), title: '升到哪一档？', note: `${from === 'entry' ? `写过的提示词、选的风格和参考图都留着，${step ? '' : '接下来从“类型”一步步往下做。'}` : '已经填的都留着，'}${step ? `升好就到“${stepName(step)}”。` : from === 'entry' ? '' : '原来的步骤一步不少。'}升上去以后不能直接降回来。现在的样子会先替你存一版，想回来就在“保存与恢复版本”里恢复。` })
+  const id = G.p.id, to = await pickLevel({ cur: want || (from === 'entry' ? 'plus' : 'master'), off: Object.fromEntries(LEVELS.filter((l) => rank(l[0]) <= rank(from)).map((l) => [l[0], l[0] === from ? '现在就是这一档' : '已经在这一档以上'])), title: '升到哪一档？', note: `${from === 'entry' ? `写过的提示词、选的风格都留着，传过的图在“素材”里，${step ? '' : '接下来从“类型”一步步往下做。'}` : '已经填的都留着，'}${step ? `升好就到“${stepName(step)}”。` : from === 'entry' ? '' : '原来的步骤一步不少。'}升上去以后不能直接降回来。现在的样子会先替你存一版，想回来就在“保存与恢复版本”里恢复。` })
   if (!to || rank(to) <= rank(from) || G.p?.id !== id) return; save({ level: to }); await flush(); if (G.p?.id !== id) return; const next = step && tabOf(step) >= 0 ? step : from === 'entry' ? 'type' : ''; if (next && place() !== `p/${id}/${next}`) location.hash = `#/p/${id}/${next}`; else route()
 }
 const stepName = (k) => TABS.flatMap((t) => t[1]()).find((x) => x[0] === k)?.[1] || ''
@@ -358,16 +358,16 @@ function chit(k, d) {
   return what ? h('span', { class: `chit${k === 'people' ? ' heads' : ''}`, 'aria-hidden': 'true' }, what) : null
 }
 function rail(d, id, t, step, href, state, more) {
-  const cut = d.timeline.find((c) => c.asset)?.asset, cover = (levelOf(d) === 'entry' && cut) || d.shots.find((s) => s.still)?.still || d.scenes.find((s) => s.place.asset)?.place.asset || cut // 和“我的影片”里的封面一样
+  const cut = d.timeline.find((c) => c.asset)?.asset, cover = (levelOf(d) === 'entry' && (cut || d.frames?.first)) || d.shots.find((s) => s.still)?.still || d.scenes.find((s) => s.place.asset)?.place.asset || cut // 和“我的影片”里的封面一样
   const how = (k) => (DONE[k]?.(d) ? ['done', '已填写'] : SKIP().includes(k) ? ['skip', '可以跳过'] : ['', ''])
   return h('aside', { class: 'rail' }, h('div', { class: 'flex nw' }, logo(), h('span', { class: 'right' }), talkTo(true), allBtn(), more), h('div', { class: 'film' }, cover && img(cover, '', '', 640), h('div', {}, h('input', { value: d.title, 'aria-label': '片名', maxlength: 60, onchange: rename }), h('p', {}, [d.duration_ms && `${sec(d.duration_ms)} 秒`, d.aspect, levelOf(d) !== 'entry' && d.shots.length > 0 && `${d.shots.length} 镜`].filter(Boolean).join('　'), lvTag()))),
     h('nav', { class: 'stages', 'aria-label': '制作阶段', style: `grid-template-columns:repeat(${tabs().length},1fr)` }, tabs().map((x, i) => h('a', { href: href(i), style: `--c:${gel(step)}`, 'aria-current': i === t ? 'page' : null }, icon(STAGE[x[0]] || 'film', 17), x[0]))), h('nav', { class: 'list', 'aria-label': '制作步骤' }, tabs()[t][1]().map(([k, n]) => { const [c, say] = how(k); return h('a', { href: `#/p/${id}/${k}`, class: c || null, style: `--c:${gel(k)}`, title: say || null, 'aria-current': k === step ? 'step' : null }, h('i', {}, icon(SET[k][1], 15)), h('span', {}, n), chit(k, d)) })), h('div', { class: 'keep' }, [['版本', versions, 'layers'], ['素材', materials, 'folder'], ['另存一份', copyFilm, 'copy']].map(([n, f, i]) => h('button', { type: 'button', onclick: act(f) }, icon(i, 16), n))), state)
 }
 /** 每一步用哪种版面：scene 满屏画面加胶片条；split 画布加右侧检查器；rev 检查器在前 */
-const LAY = { look: 'split', say: 'split', film: 'split', type: 'scene', medium: 'scene', style: 'scene', length: 'split', story: 'split', paste: 'split', people: 'split', persona: 'split', ending: 'split', place: 'split', emotion: 'split', lines: 'split', brief: 'split rev', prompts: 'split', models: 'split', quote: 'split', progress: 'split', cut: 'split', sound: 'split', export: 'split', positions: 'split', fight: 'split' }
+const LAY = { look: 'scene', say: 'split', film: 'split', type: 'scene', medium: 'scene', style: 'scene', length: 'split', story: 'split', paste: 'split', people: 'split', persona: 'split', ending: 'split', place: 'split', emotion: 'split', lines: 'split', brief: 'split rev', prompts: 'split', models: 'split', quote: 'split', progress: 'split', cut: 'split', sound: 'split', export: 'split', positions: 'split', fight: 'split' }
 /** 满屏画面：选中的那一项铺满画布，换选项时叠化过去；大字是它的名字 */
 function backdrop(step, d) {
-  const c = G.cat.catalog, [l, id] = { type: [c.types, d.video_type], medium: [c.mediums, d.medium], style: [c.styles, d.style_id] }[step], o = find(l, id), pic = (step === 'style' && G.ui.tried?.[id]) || o?.img || { type: 'cover', medium: 'still-1', style: 'still-6' }[step]
+  const c = G.cat.catalog, [l, id] = { type: [c.types, d.video_type], medium: [c.mediums, d.medium], style: [c.styles, d.style_id], look: d.style_id ? [c.styles, d.style_id] : [c.mediums, d.medium] }[step], o = find(l, id), pic = (step === 'style' && G.ui.tried?.[id]) || o?.img || { type: 'cover', medium: 'still-1', style: 'still-6', look: 'cover' }[step]
   const rest = step === 'medium' && id !== 'mix' ? l.filter((x) => x.id !== id && x.id !== 'mix' && x.img) : []
   return [h('div', { class: 'show-pic' }, backing(pic), rest.length > 0 && h('div', { class: 'slices', 'aria-hidden': 'true', style: `--n:${rest.length}` }, rest.map((x, k) => Object.assign(img(full(x.img), '', '', 1280), { style: `--k:${k}` })))), h('div', { class: 'show-name' }, h('b', {}, o?.name || ''), h('p', {}, o?.words && o.words !== o.name ? o.words : ''))]
 }
@@ -390,13 +390,11 @@ async function renameUser(u) {
 // 工作室那几项里，按用途列的（其余是按模型名列的）
 const USE = /^(配音|改视频|放大)/
 /** 设置里的一段：左边写它是什么、现在怎么样，右边是能改的 */
-const SECT = { 模型服务: ['blue', 'link', 'patch'], 微信支付: ['green', 'coins', 'tokens'], 用哪些模型: ['violet', 'lens', 'camera'], 工作室用的模型: ['teal', 'camera', 'dolly'], 活的画面: ['orange', 'screen', 'wall'], 入门级参考图: ['rose', 'image', 'rack'], 账号: ['red', 'user', 'chair'], 没有接入时: ['sand', 'link', 'ghost'] }
+const SECT = { 模型服务: ['blue', 'link', 'patch'], 微信支付: ['green', 'coins', 'tokens'], 用哪些模型: ['violet', 'lens', 'camera'], 工作室用的模型: ['teal', 'camera', 'dolly'], 活的画面: ['orange', 'screen', 'wall'], 账号: ['red', 'user', 'chair'], 没有接入时: ['sand', 'link', 'ghost'] }
 const sect = (t, say, now, ...r) => { const [c, ic, p] = SECT[t] || ['sand', 'gear', 'patch']; return h('section', { class: 'set gel', style: `--gel:${GEL[c]};--pic:url(${prop(p)})` }, h('div', { class: 'l' }, h('div', { class: 'sp' }, h('i', { 'aria-hidden': 'true' }, icon(ic, 18)), h('h2', {}, t), now), say && h('p', {}, say)), h('div', { class: 'r' }, r)) }
 /** 右边的一行：名目、现在是什么、能做什么 */
-const LINE = [[/^人物图/, 'users'], [/^场景图/, 'pin'], [/视频|镜头/, 'film'], [/生图|图片/, 'image'], [/文本|助手/, 'page'], [/配音|声音/, 'mic'], [/用户名|身份/, 'user'], [/密码/, 'key'], [/积分|价格/, 'coins'], [/模型/, 'lens'], [/清晰度/, 'screen'], [/放大/, 'crop'], [/能做的|接入才有/, 'spark'], [/还没有/, 'help']]
+const LINE = [[/视频|镜头/, 'film'], [/生图|图片/, 'image'], [/文本|助手/, 'page'], [/配音|声音/, 'mic'], [/用户名|身份/, 'user'], [/密码/, 'key'], [/积分|价格/, 'coins'], [/模型/, 'lens'], [/清晰度/, 'screen'], [/放大/, 'crop'], [/能做的|接入才有/, 'spark'], [/还没有/, 'help']]
 const line = (k, v, ...a) => h('div', { class: 'sl' }, h('span', { class: 'k' }, h('i', { 'aria-hidden': 'true' }, icon(LINE.find(([re]) => re.test(k))?.[1] || 'spark', 16)), k), h('span', { class: 'v' }, v), a.some(Boolean) && h('span', { class: 'a' }, a))
-/** 最多几张：点哪个数字就是哪个，当场生效 */
-const maxPick = (k, name, top) => { const box = h('div', {}), draw = () => { const c = chips(Array.from({ length: top }, (_, i) => [i + 1, String(i + 1)]), MAX[k], (v) => act(async () => { syncMax(await api('PUT', '/easy', { [k]: v })); draw(); toast(`${name}最多放 ${v} 张，现在就生效。`) })()); c.setAttribute('aria-label', `${name}最多几张`); box.replaceChildren(c) }; draw(); return box }
 /** 段名下面的状态：亮点是通的，数字写大 */
 const lamp = (on, t, big, unit) => h('div', { class: 'lamp' }, h('span', { class: on ? 'on' : null }, t), big != null && h('strong', {}, String(big), unit && h('small', {}, unit)))
 /** 设置页里“活的画面”那一段：随附图各配一段短片，做不做、做多少由管理员定，先看价格。
@@ -430,7 +428,7 @@ function liveBox() {
 }
 /** typed 是地址、密钥、公网地址那几格里填了还没存的：改了别的一项，页面重画时要留着 */
 async function settings(typed) {
-  const at = token, [r, me] = await Promise.all([get('/relay'), get('/me')]); if (at !== token || !me.user) return; G.me = me.user; syncLive(me.live); syncMax(me.easy)
+  const at = token, [r, me] = await Promise.all([get('/relay'), get('/me')]); if (at !== token || !me.user) return; G.me = me.user; syncLive(me.live)
   const kept0 = { url: r.url || r.home || '', key: '', public: r.public || '' }, v = { ...kept0, ...typed }, of = (k) => (r.models || []).filter((m) => m.kind === k), name = (id) => find(r.models, id)?.name || `${id}（已下架）`
   let said = r.voices || []; const priced = (m) => (m.cost ? `${m.name}　${m.cost}` : m.name)
   /** 改了哪一项就只发哪一项，没提的服务端照原来：别人刚改的、这会儿看不见的，都不会被这一页盖掉。没存成的，那一格退回存着的样子 */
@@ -466,7 +464,6 @@ async function settings(typed) {
       line('配音', [select([['', '不用'], ...of('audio').map((m) => [m.id, priced(m)])], r.tts || '', (x) => act(() => put({ tts: x }, () => (x ? `已保存，配音用 ${name(x)}。` : '已保存，配音不用模型。')))(), '', '配音模型'), !r.tts && of('audio').length > 0 && h('p', { class: 'dim small' }, h('b', { class: 'gold' }, '现在没有选，影片里的台词配不了音。')), r.tts && [field('另外可用的音色名（用顿号分开）', said.join('、'), (x) => (said = x.split(/[、,，]/).map((y) => y.trim()).filter(Boolean))), h('p', { class: 'dim small' }, find(r.models, r.tts)?.voice?.length ? `模型自带：${find(r.models, r.tts).voice.join('、')}` : '模型服务没有列出这个模型的音色，可以把知道的音色名填在上面。'), h('div', { class: 'flex', style: 'margin-top:10px' }, btn('保存音色', () => put({ voices: said }, () => '已保存，配音时能选到这些音色。'), 's'))]])) : sect('没有接入时', '剧本、分镜、提示词、分镜预演、剪辑和导出都能照常使用。', null, line('要接入才有的', ['生成视频', '生图', '配音', '助手'].map((n) => h('span', { class: 'name' }, n)))),
     r.on && sect('工作室用的模型', `镜头、剪辑、声音、工具和助手都走模型服务，用${beside()}这些模型。积分以实际扣减为准。${(r.studio || []).some((x) => x[2]) ? '写着“关着”的，拍片和画图那边选不到，工作室里照样能用：工作室只有管理员进得去。' : ''}`, null, line('镜头和图片', (r.studio || []).filter((x) => x[1] && !USE.test(x[0])).map(([a, b, shut]) => h('span', { class: 'name' }, nb([a, [a !== b && `用 ${b}`, shut && '关着'].filter(Boolean).join('，')].filter(Boolean).map((t, i) => (i ? `（${t}）` : t)).join(''))))), (r.studio || []).filter((x) => x[1] && USE.test(x[0])).map(([a, b]) => line(a, nb(b))), lack.length > 0 && line('还没有的', h('span', { class: 'dim' }, `${lack.map(nb).join('、')}。在模型服务后台开通后，回来点“保存并刷新模型”。`))),
     pays,
-    sect('入门级参考图', '两步出片的那一档，第一步能照着几张图拍。只管以后再放的，影片里已经放着的不会少。', null, ...[['faces', '人物图'], ['places', '场景图']].map(([k, n], i) => line(n, maxPick(k, n, MAX.top[i])))),
     liveBox(), account))
 }
 async function points() {
@@ -523,7 +520,7 @@ async function route(beat) {
     if (!['/', '/index.html'].includes(location.pathname)) return nowhere('没有这个页面', '地址可能写错了，或者内容已经移走。')
     if (p[0] === 'login') { if (!G.me) mate.drop(); if (G.me) return void location.replace('#/'); return await login() }
     if (!G.me) {
-      const m = await get('/me'); if (my !== token) return; syncLive(m.live); syncMax(m.easy)
+      const m = await get('/me'); if (my !== token) return; syncLive(m.live)
       if (!m.user) { if (!p.length) { landing(); return void scrollTo(0, 0) } return out() }
       if (G.uid && G.uid !== m.user.id) { forget(); unpin(); studio.drop(); mate.drop() } G.cat ||= await get('/catalog'); G.uid = sessionStorage.yy_who = m.user.id; G.me = m.user; $('#toast').classList.remove('shut'); mate.wake({ render: again, logout }); if (my !== token) return
       if (dirty()) flush().catch(() => {}) // 登录过期时没存上的改动，回来接着存

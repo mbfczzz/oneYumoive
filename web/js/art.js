@@ -147,13 +147,11 @@ export const keepit = (ic, t, x, on, f) => h('button', { type: 'button', class: 
 const PLACE = ['scene-dock', 'scene-camera', 'scene-bridge', 'scene-seacity', 'scene-station'], ALIAS = { 'fight.deflect.side': 'fight.deflect.1' }
 export const termPic = (t) => {
   if (!t || t.custom || t.v > 1) return ''; const id = ALIAS[t.id] || t.id, [g, c, n] = id.split('.'); if (!n || g === 'own') return ''
-  // 入门级的拍法：动作、打斗的在 img/term；景别、光线、节奏用取景器里那几张大图；运镜、调色是取景器里演出来的，没有图，用图标
-  if (g === 'tail' && !['action', 'fight'].includes(c)) return ['shot', 'light', 'pace'].includes(c) ? thumb(`lib:tail-${c}-${n}`) : ''
   return g === 'env' && c === 'place' ? thumb(`lib:${PLACE[n - 1]}`) : `/img/term/${id}.webp?v=3`
 }
 export const termOf = (id) => G.cat?.terms.find((t) => t.id === id)
 /** 每一组词的图标 */
-export const TERM = { fight: 'bolt', cam: 'camera', impact: 'spark', fx: 'wind', emotion: 'heart', face: 'smile', body: 'hand', voice: 'wave', env: 'pin', persona: 'mask', tail: 'film', own: 'edit' }
+export const TERM = { fight: 'bolt', cam: 'camera', impact: 'spark', fx: 'wind', emotion: 'heart', face: 'smile', body: 'hand', voice: 'wave', env: 'pin', persona: 'mask', own: 'edit' }
 /** 一个词的画面：有小图放小图，没有的放图标 */
 export const termImg = (t, id = t?.id || '') => { const p = termPic(t); return p ? h('img', { src: p, alt: '', loading: 'lazy', decoding: 'async' }) : h('span', { class: 'noimg' }, icon(TERM[id.split('.')[0]] || 'edit', 22)) }
 

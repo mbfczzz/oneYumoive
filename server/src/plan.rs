@@ -606,18 +606,16 @@ pub fn easy(d: &mut Doc) {
     if d.shots.is_empty() { d.shots.push(Shot { id: format!("{sid}-H01"), title: "全片".into(), ..Default::default() }) }
     let all: Vec<String> = d.actors.iter().map(|a| a.id.clone()).collect(); let s = &mut d.shots[0]; s.scene_id = sid; s.start_ms = 0; s.end_ms = ms; s.actors = all;
 }
-/// 入门级发给模型的文字：开头一句交代片长、质感、风格和画幅，然后是用户写的提示词原文，最后是选的拍法
-pub fn entry_text(d: &Doc) -> String {
-    let tails: Vec<&str> = d.tails.iter().map(|p| if p.text.trim().is_empty() { p.name.trim() } else { p.text.trim() }.trim_end_matches('。')).filter(|x| !x.is_empty()).collect();
-    [head(d, d.duration_ms), d.ask.trim().to_string(), if tails.is_empty() { String::new() } else { format!("{}。", tails.join("，")) }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n")
-}
-/// 入门级只查它用得到的几样：质感、风格、提示词、照片授权、时长
+/// 入门级发给模型的文字：开头一句交代片长、质感、风格和画幅，然后是用户写的提示词原文
+pub fn entry_text(d: &Doc) -> String { [head(d, d.duration_ms), d.ask.trim().to_string()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n") }
+/// 入门级只查它用得到的几样：质感、风格、提示词、首尾帧、时长
 fn easy_check(d: &Doc) -> Vec<Issue> {
     let mut v = vec![];
     if d.medium.is_empty() { v.push(issue("need-medium".into(), "block", "missing", "look", "还没有选质感", "真人实拍、3D、2D 选一种。")) }
     if d.style_id.is_empty() { v.push(issue("need-style".into(), "block", "missing", "look", "还没有选视频风格", "选一种风格，全片统一。")) }
     else if !d.medium.is_empty() && !lexicon::style_fits(&d.style_id, &d.medium) { v.push(issue("style-medium".into(), "block", "style", "look", format!("“{}”不适用于{}", lexicon::name_of("styles", &d.style_id), lexicon::name_of("mediums", &d.medium)), "换一种风格，或者换一种质感。")) }
-    for a in &d.actors { if !a.photo.is_empty() && !a.consent { v.push(issue(format!("consent-{}", a.id), "block", "consent", "look", format!("{}的照片还没有确认使用授权", a.name), "确认本人或已获准使用后，照片才会用于生成。")) } }
+    // 只有尾帧的，哪个模型都不收
+    if d.frames.first.is_empty() && !d.frames.last.is_empty() { let mut i = issue("need-first".into(), "block", "missing", "say", "只放了尾帧，还差首帧", "再放一张首帧，或者把尾帧去掉。"); i.options.push(Opt { label: "去掉尾帧".into(), hint: "只照提示词拍".into(), preview: String::new(), patch: json!({"frames": {"first": "", "last": ""}}) }); v.push(i) }
     if d.ask.trim().is_empty() { v.push(issue("need-ask".into(), "block", "missing", "say", "还没有写提示词", "写一句想拍的画面。")) }
     over(d, &mut v); v
 }
@@ -1324,7 +1322,7 @@ mod tests {
         let mut d = Doc::blank(); d.video_type = "docu".into(); d.form.entry("docu".into()).or_default().insert("idea".into(), "记录一条河从雪山到入海，一路上遇见了谁".into()); assert!(nobody(&d)); assert!(cover(&d, 0, "").text.contains("全景") && !(0..5).any(|k| cover(&d, k, "").text.contains("画面里的人")));
         d.form.get_mut("docu").unwrap().insert("idea".into(), "记录一条河，河边住着一位老人".into()); assert!(!nobody(&d));
     }
-    /// 三档：入门级只有一场一镜，跟着片长和人物走；发出去的是提示词原文加拍法；只查它用得到的几样；超过这一档的上限给两条路
+    /// 三档：入门级只有一场一镜，跟着片长和人物走；发出去的是提示词原文；只查它用得到的几样；超过这一档的上限给两条路
     #[test] fn the_three_levels() {
         let mut d = Doc::blank(); crate::story::graded(&mut d, "entry", "  小周把最后一个饭团递给阿宁  ").unwrap();
         assert_eq!((d.level.as_str(), d.duration_ms, d.scenes.len(), d.shots.len(), d.shots[0].end_ms, d.ask.as_str(), d.last_step.as_str()), ("entry", 10_000, 1, 1, 10_000, "小周把最后一个饭团递给阿宁", "look"));
@@ -1332,8 +1330,9 @@ mod tests {
         let ids = |d: &Doc| check(d).iter().map(|i| i.id.clone()).collect::<Vec<_>>(); assert_eq!(ids(&d), ["need-medium", "need-style"]);
         d.medium = "live".into(); d.style_id = "hollywood".into(); assert!(ids(&d).is_empty(), "{:?}", ids(&d)); d.ask = "  ".into(); assert_eq!(ids(&d), ["need-ask"]); d.ask = "海边日出".into();
         d.style_id = "cel".into(); assert_eq!(ids(&d), ["style-medium"]); d.style_id = "hollywood".into();
-        d.tails = vec![lexicon::pick("缓慢推近"), lexicon::pick("逆光")]; assert!(d.tails.iter().all(|t| t.id.starts_with("tail.")), "{:?}", d.tails); let t = entry_text(&d);
-        assert!(t.starts_with("拍一部 30 秒的短片，真人实拍质感") && t.contains("\n\n海边日出\n\n") && t.ends_with("镜头缓慢向前推近主体，逆光，主体边缘有一圈亮边。"), "{t}"); { let mut o = d.clone(); o.custom_type = "短视频".into(); assert!(entry_text(&o).starts_with("拍一部 30 秒的短片，")); }
+        let t = entry_text(&d); assert!(t.starts_with("拍一部 30 秒的短片，真人实拍质感") && t.ends_with("\n\n海边日出"), "{t}"); { let mut o = d.clone(); o.custom_type = "短视频".into(); assert!(entry_text(&o).starts_with("拍一部 30 秒的短片，")); }
+        // 首帧、尾帧都可以不放；只有尾帧的不行，能一下去掉
+        d.frames.last = "lib:b".into(); let i = check(&d); assert_eq!((ids(&d), i[0].step, i[0].options[0].patch.clone()), (vec!["need-first".to_string()], "say", json!({"frames": {"first": "", "last": ""}}))); d.frames.first = "lib:a".into(); assert!(ids(&d).is_empty()); d.frames.last.clear(); assert!(ids(&d).is_empty()); d.frames.first.clear();
         d.duration_ms = 60_000; easy(&mut d); let i = check(&d); assert_eq!((i.len(), i[0].id.as_str(), i[0].level, i[0].step, i[0].options[0].patch.clone(), i[0].options[1].patch.clone()), (1, "level-long", "block", "say", json!({"duration_ms": 45_000}), json!({"level": "plus"})));
         // 精品级不拍短剧和动作短片，要升上去；别的类型不拦
         let mut p = Doc::blank(); p.level = "plus".into(); p.video_type = "action".into(); assert!(check(&p).iter().any(|i| i.id == "level-type" && i.level == "block" && i.options[0].patch == json!({"level": "master"}))); p.video_type = "film".into(); assert!(!check(&p).iter().any(|i| i.id == "level-type")); p.level.clear(); p.video_type = "action".into(); assert!(!check(&p).iter().any(|i| i.id == "level-type"));
@@ -1343,7 +1342,7 @@ mod tests {
         let mut p = Doc::blank(); p.level = "plus".into(); p.duration_ms = 180_000; assert!(check(&p).iter().any(|i| i.id == "level-long" && i.step == "length" && i.options[1].patch == json!({"level": "master"}))); p.duration_ms = 120_000; assert!(!check(&p).iter().any(|i| i.id == "level-long"));
         p.level.clear(); p.duration_ms = 180_000; assert!(!check(&p).iter().any(|i| i.id == "level-long"));
         // 以前的片子存出来没有多出这几项，读回来还是大师级
-        let v = serde_json::to_value(Doc::blank()).unwrap(); assert!(v.get("level").is_none() && v.get("ask").is_none() && v.get("tails").is_none()); assert_eq!(cap_ms(&Doc::from_value(v).unwrap().level), 3_600_000);
+        let v = serde_json::to_value(Doc::blank()).unwrap(); assert!(v.get("level").is_none() && v.get("ask").is_none() && v.get("frames").is_none()); assert_eq!(cap_ms(&Doc::from_value(v).unwrap().level), 3_600_000);
         // 不是入门级的，那副架子不动它
         let mut m = Doc::blank(); let was = m.clone(); easy(&mut m); assert!(m == was);
     }
@@ -1663,8 +1662,6 @@ mod tests {
         let ids: Vec<String> = mine.iter().map(|s| s.id.clone()).collect(); let t = part(&d, &ids, mine[0].start_ms, mine.last().unwrap().end_ms); assert_eq!((t.matches("运镜法则：").count(), t.matches("打斗法则：").count()), (1, 1), "{t}"); assert!(t.contains(inertia.text.trim().trim_end_matches('。')) && t.contains(solid.text.trim().trim_end_matches('。')), "{t}");
         // 别的场没有选法则：那一段里不出现
         let other: Vec<String> = n.shots.iter().filter(|s| s.scene_id != sid).map(|s| s.id.clone()).take(1).collect(); let o = n.shots.iter().find(|s| s.id == other[0]).unwrap(); assert!(!part(&d, &other, o.start_ms, o.end_ms).contains("法则："));
-        // 入门级：动作分镜、打斗这两类拍法可以选几个，都接在提示词后面
-        let mut e = Doc::blank(); e.level = "entry".into(); e.ask = "两个人在屋顶对打".into(); e.medium = "live".into(); e.style_id = "hollywood".into(); e.duration_ms = 10_000; easy(&mut e); e.tails = vec![lexicon::pick("日式动作分镜"), lexicon::pick("招招打实"), lexicon::pick("一招做全")]; assert!(e.tails.iter().all(|t| t.id.starts_with("tail.")), "{:?}", e.tails.iter().map(|t| &t.id).collect::<Vec<_>>()); let t = entry_text(&e); assert!(e.tails.iter().all(|x| t.contains(x.text.trim().trim_end_matches('。'))), "{t}");
     }
     #[test]
     fn c3_recognition_from_scene_four() {
