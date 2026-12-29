@@ -172,7 +172,7 @@ pub async fn conf_put(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>)
     a.set_kv("pay", &c)?; Ok(Json(json!({"ok": true})))
 }
 /// 替用户查一单：付了没到账的，在这里补上
-pub async fn recheck(Admin(_): Admin, State(a): State<S>, P(id): P<String>) -> R { let c = conf(&a); let st = |a: &App| a.db().query_row("SELECT status FROM pays WHERE id=?", [&id], |r| r.get::<_, String>(0)).optional(); let was = st(&a)?.ok_or_else(gone)?; if was != "paid" && was != "owed" { if !ready(&c) { return Err(bad("微信支付还没有接入。")) } ask(&a, &c, &id).await.map_err(|e| bad(format!("没有查成：{e:#}")))? } let is = st(&a)?.unwrap_or_default(); Ok(Json(json!({"state": is, "added": was != "paid" && is == "paid"}))) }
+pub async fn recheck(crate::staff::Desk(_): crate::staff::Desk<{ crate::staff::PAYS }>, State(a): State<S>, P(id): P<String>) -> R { let c = conf(&a); let st = |a: &App| a.db().query_row("SELECT status FROM pays WHERE id=?", [&id], |r| r.get::<_, String>(0)).optional(); let was = st(&a)?.ok_or_else(gone)?; if was != "paid" && was != "owed" { if !ready(&c) { return Err(bad("微信支付还没有接入。")) } ask(&a, &c, &id).await.map_err(|e| bad(format!("没有查成：{e:#}")))? } let is = st(&a)?.unwrap_or_default(); Ok(Json(json!({"state": is, "added": was != "paid" && is == "paid"}))) }
 
 #[cfg(test)]
 mod tests {
@@ -220,7 +220,7 @@ mod tests {
         for _ in 0..3 { assert_eq!(send(heads(&w, &good, t), &good).await, 204) } *say.lock().unwrap() = paid(&id, 1000); ask(&a, &conf(&a), &id).await.unwrap(); assert_eq!(left(), had + 100);
         assert_eq!(a.db().query_row("SELECT count(*),sum(delta) FROM ledger WHERE ref=?", [format!("pay-{id}")], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap(), (1, 100)); assert_eq!(get(me(), State(a.clone()), P(id.clone())).await.unwrap().0["state"], "paid"); assert!(get(User { id: boss.clone(), name: "b".into(), admin: true, points: 0 }, State(a.clone()), P(id)).await.is_err());
         // 通知没到：自己查到了照样加；到点没付的去关掉
-        *say.lock().unwrap() = Value::Null; let two = s(&buy(json!({"yuan": 50})).await.unwrap().0, "id").to_string(); *say.lock().unwrap() = paid("", 5000); assert_eq!(recheck(adm(), State(a.clone()), P(two)).await.unwrap().0["added"], true); assert_eq!(left(), had + 600);
+        *say.lock().unwrap() = Value::Null; let two = s(&buy(json!({"yuan": 50})).await.unwrap().0, "id").to_string(); *say.lock().unwrap() = paid("", 5000); assert_eq!(recheck(crate::staff::Desk(adm().0), State(a.clone()), P(two)).await.unwrap().0["added"], true); assert_eq!(left(), had + 600);
         let three = s(&buy(json!({"yuan": 30})).await.unwrap().0, "id").to_string(); *say.lock().unwrap() = json!({"trade_state": "NOTPAY"}); ask(&a, &conf(&a), &three).await.unwrap(); let st = || a.db().query_row("SELECT status FROM pays WHERE id=?", [&three], |r| r.get::<_, String>(0)).unwrap(); assert_eq!(st(), "new"); a.db().execute("UPDATE pays SET expires=1 WHERE id=?", [&three]).unwrap(); ask(&a, &conf(&a), &three).await.unwrap(); assert_eq!((st().as_str(), left()), ("closed", had + 600)); assert!(got.lock().unwrap().last().unwrap().0.ends_with("/close"));
         // 公钥填错了：开通前那一问就看得出来。换了 AppID，先前那一单照样到账。人删了的记成要退款，不反复报警
         assert!(put(json!({"pub": pair().1})).await.unwrap_err().contains("公钥")); let four = s(&buy(json!({"yuan": 20})).await.unwrap().0, "id").to_string(); let _ = put(json!({"appid": "wxaaaaaaaaaaaaaaaa"})).await.unwrap(); let b = letter(&paid(&four, 2000)); assert_eq!(send(heads(&w, &b, t), &b).await, 204); assert_eq!(left(), had + 800); let _ = put(json!({"appid": "wx1234567890abcdef"})).await.unwrap();

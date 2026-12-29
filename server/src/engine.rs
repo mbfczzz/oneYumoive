@@ -90,7 +90,12 @@ pub async fn stream(Admin(u): Admin, State(a): State<S>, r: Request) -> R<Respon
     let p = r.uri().path_and_query().map(|p| p.as_str().trim_start_matches("/studio").to_string()).unwrap_or_default();
     // 刚拖进来的文件可能还在上传，预览请求等它写完
     if let Some(f) = Query::<std::collections::HashMap<String, String>>::try_from_uri(r.uri()).ok().and_then(|q| q.get("p").map(PathBuf::from)).filter(|f| f.starts_with(a.engine.uploads())) { for _ in 0..240 { if f.exists() { break } tokio::time::sleep(Duration::from_millis(500)).await } }
-    forward(&a, &u, reqwest::Method::GET, p, r.headers(), None, false).await
+    let live = p.starts_with("/events"); let o = forward(&a, &u, reqwest::Method::GET, p, r.headers(), None, false).await?; Ok(if live { while_in(&a, &u, o, true) } else { o })
+}
+/// 一直开着的消息：每十秒看一眼这个人还能不能听。停用了、不再是管理员了，马上断开，不等他自己关网页
+fn while_in(a: &S, u: &User, o: Response, boss: bool) -> Response {
+    use futures_util::StreamExt; const EVERY: Duration = if cfg!(test) { Duration::from_millis(40) } else { Duration::from_secs(10) }; let (a, id) = (a.clone(), u.id.clone()); let (h, b) = o.into_parts();
+    let out = Box::pin(async move { loop { tokio::time::sleep(EVERY).await; if !user_of(&a, &id).is_some_and(|u| u.admin || !boss) { break } } }); Response::from_parts(h, Body::from_stream(b.into_data_stream().take_until(out)))
 }
 pub async fn upload(Admin(_): Admin, State(a): State<S>, P((id, name)): P<(String, String)>, body: Body) -> R {
     if id.len() != 36 || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') || name.contains(['/', '\\', '\0']) || name.starts_with('.') || name.len() > 240 { return Err(bad("文件名不合适。")) }
@@ -120,7 +125,7 @@ pub async fn mate_do(u: User, State(a): State<S>, P(what): P<String>, axum::Json
     if !MATE.contains(&what.as_str()) { return Err(gone()) }
     let mut b = if b.is_object() { b } else { json!({}) }; b["admin"] = json!(u.admin); /* 是不是管理员以登录状态为准，不听页面发来的 */ a.engine.ipc_as(&a.http, &u.id, &format!("mate:{what}"), json!([b]), 60).await.map(axum::Json).map_err(|e| bad(e.replace("工作室", "助手")))
 }
-pub async fn mate_events(u: User, State(a): State<S>, h: HeaderMap) -> R<Response> { forward(&a, &u, reqwest::Method::GET, "/mate/events".into(), &h, None, false).await }
+pub async fn mate_events(u: User, State(a): State<S>, h: HeaderMap) -> R<Response> { let o = forward(&a, &u, reqwest::Method::GET, "/mate/events".into(), &h, None, false).await?; Ok(while_in(&a, &u, o, false)) }
 const MATE_FILES: &[&str] = &["png", "jpg", "jpeg", "webp", "mp4", "mov", "webm", "wav", "mp3", "m4a", "flac", "ogg", "aac", "txt", "md", "srt", "csv"];
 pub async fn mate_file(u: User, State(a): State<S>, Query(q): Query<std::collections::HashMap<String, String>>, body: Body) -> R {
     let name: String = q.get("name").map(String::as_str).unwrap_or("").chars().filter(|c| !c.is_control() && !['/', '\\'].contains(c)).collect(); let (stem, ext) = name.rsplit_once('.').unwrap_or(("", "")); let ext = ext.to_lowercase();
@@ -148,3 +153,14 @@ pub async fn download(Admin(_): Admin, State(a): State<S>, Query(q): Query<Dl>, 
     Ok(attach(ServeFile::new(&f).oneshot(r).await.into_response(), &f.file_name().unwrap_or_default().to_string_lossy()))
 }
 pub fn attach(mut r: Response, name: &str) -> Response { let enc: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b".-_".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect(); r.headers_mut().insert(header::CONTENT_DISPOSITION, format!("attachment; filename*=UTF-8''{enc}").parse().unwrap()); r }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// 开着的消息：人还在就一直开着；不是管理员了，工作室的就断开；停用了，自己的助手也断开
+    #[tokio::test] async fn live_messages_end_with_the_right_to_hear_them() {
+        let (a, d) = crate::app::tests::app(); let id = create_user(&a, "boss", "12345678", true, true).unwrap(); let u = user_of(&a, &id).unwrap();
+        let ends = async |boss: bool| { let b = Body::from_stream(futures_util::stream::pending::<Result<axum::body::Bytes, std::io::Error>>()); tokio::time::timeout(Duration::from_millis(300), axum::body::to_bytes(while_in(&a, &u, Response::new(b), boss).into_body(), 10)).await.is_ok() };
+        assert!(!ends(true).await && !ends(false).await); a.db().execute("UPDATE users SET admin=0 WHERE id=?", [&id]).unwrap(); assert!(ends(true).await && !ends(false).await); a.db().execute("UPDATE users SET off=1 WHERE id=?", [&id]).unwrap(); assert!(ends(false).await); std::fs::remove_dir_all(d).unwrap();
+    }
+}

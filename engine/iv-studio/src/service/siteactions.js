@@ -65,7 +65,7 @@ export async function doAction(id, args, c, { member = false } = {}) {
   if (!x && member && actionOf(id)) throw new Error(`“${actionOf(id).label}”这件事只有管理员能做，没有执行。`)
   if (!x) {
     const words = String(id || '').toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2)
-    const near = (member ? [...MINE.values()] : allActions()).filter((y) => words.some((w) => y.id.includes(w))).slice(0, 8)
+    const near = (member ? [...MINE.values()] : allActions()).map((y) => [y, words.filter((w) => y.id.includes(w)).length]).filter(([, n]) => n).sort((p, q) => q[1] - p[1]).slice(0, 8).map(([y]) => y)
     throw new Error(`There's no action called "${id}". ${near.length ? `Did you mean: ${near.map((y) => y.id).join(', ')}? ` : ''}site_actions lists an area's actions: ${Object.keys(member ? MEMBER_AREAS : AREAS).join(', ')}.`)
   }
   const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {}

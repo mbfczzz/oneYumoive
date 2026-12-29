@@ -205,7 +205,7 @@ export const barOf = (asset) => { const b = tone[asset]?.bar; if (asset && !b) r
 /** 弹窗标题前的图标和颜色：看标题说的是什么事，头一条对上的算数 */
 const MARK = [
   [/^彻底删除|^清空回收站/, 'trash', 'red'],   [/没有成功|没有保存|不保存|放弃/, 'alert', 'orange'], [/^(删除|撤掉|去掉)|去掉“/, 'trash', 'red'], [/停用|退出登录|断开|停止|停下|取消/, 'hand', 'red'], [/别处也改了/, 'fork', 'violet'], [/^还差|还没处理|没处理/, 'flag', 'orange'], [/这张票|费用/, 'ticket', 'amber'], [/积分/, 'coins', 'amber'],
-  [/录音|原声|麦克风|说话/, 'mic', 'green'], [/音色/, 'wave', 'green'], [/配乐|音乐/, 'music', 'green'], [/音效|声音/, 'ear', 'green'], [/台词|口播|念|谁说的/, 'quote', 'green'], [/字幕/, 'caption', 'green'], [/管理员|密码/, 'key', 'violet'], [/用户|改名/, 'user', 'blue'],
+  [/录音|原声|麦克风|说话/, 'mic', 'green'], [/音色/, 'wave', 'green'], [/配乐|音乐/, 'music', 'green'], [/音效|声音/, 'ear', 'green'], [/台词|口播|念|谁说的/, 'quote', 'green'], [/字幕/, 'caption', 'green'], [/平台用户|岗位|改为普通用户/, 'shield', 'rose'], [/备注/, 'pen', 'amber'], [/管理员|密码/, 'key', 'violet'], [/用户|改名/, 'user', 'blue'],
   [/试拍|比一比|模型/, 'lens', 'blue'], [/造型|想穿|换成“|换装/, 'hanger', 'red'], [/角色|的人|这几位|这一个人|照片/, 'users', 'red'], [/场景|局部图/, 'pin', 'teal'], [/重新生成|重做|另做/, 'again', 'red'], [/片段|粗剪|剪辑台|动作重复|对比|其他版本/, 'scissors', 'violet'], [/版本/, 'layers', 'violet'], [/素材/, 'folder', 'sand'], [/分享/, 'link', 'blue'],
   [/片长/, 'ruler', 'blue'], [/竖屏|横屏|方形|画幅/, 'crop', 'teal'], [/哪一集|短剧/, 'film', 'amber'], [/重写|改写|重新写|写好了|写法|写一份/, 'pen', 'amber'], [/镜头|分镜|镜/, 'frames', 'teal'], [/图|画|短片|逐张/, 'image', 'teal'], [/^改成|是.*画风|大师级/, 'palette', 'rose'], [/生成记录|对话/, 'list', 'blue'], [/词条|这一项/, 'page', 'sand'],
 ]

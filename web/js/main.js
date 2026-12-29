@@ -75,7 +75,7 @@ let token = 0, poll = 0
 const logo = () => h('a', { class: 'logo', href: '/#/' }, h('i', {}, '影'), h('span', {}, '一语成影'))
 /** “更多”菜单。每项是 [文字, 动作或地址, { red 会删东西, why 现在不能用的原因 }]，没有动作的是说明文字，“—”是分隔线。
  *  同时只开一个；方向键移动，Esc 收起；靠近屏幕底部时往上开 */
-const MENU = [[/^我的影片/, 'film'], [/^积分记录|积分/, 'coins'], [/^回收站/, 'trash'], [/^设置$/, 'gear'], [/^无痕/, 'eyeoff'], [/^管理后台/, 'chart'], [/^退出登录|让对方退出/, 'door'], [/^升一档|升到/, 'up'], [/用户名|改名|重命名/, 'user'], [/密码/, 'key'], [/管理员|成员/, 'shield'], [/^停用/, 'hand'], [/^恢复/, 'again'], [/^删除|删掉/, 'trash'], [/版本/, 'layers'], [/素材/, 'folder'], [/另存|复制/, 'copy'], [/记录/, 'list']]
+const MENU = [[/^我的影片/, 'film'], [/^积分记录|积分/, 'coins'], [/^回收站/, 'trash'], [/^设置$/, 'gear'], [/^无痕/, 'eyeoff'], [/^管理后台/, 'chart'], [/^退出登录|让对方退出/, 'door'], [/^升一档|升到/, 'up'], [/岗位|平台用户|普通用户/, 'shield'], [/用户名|改名|重命名/, 'user'], [/备注/, 'pen'], [/密码/, 'key'], [/^停用/, 'hand'], [/^恢复/, 'again'], [/^删除|删掉/, 'trash'], [/版本/, 'layers'], [/素材/, 'folder'], [/另存|复制/, 'copy'], [/记录/, 'list']]
 const lead = (t) => { const ic = typeof t === 'string' && MENU.find(([re]) => re.test(t))?.[1]; return h('span', { class: 'mi', 'aria-hidden': 'true' }, ic && icon(ic, 16)) }
 let shut = null
 function menu(items, name = '') {
@@ -85,7 +85,7 @@ function menu(items, name = '') {
   const open = (first) => {
     shut?.(); shut = close; b.setAttribute('aria-expanded', 'true')
     const box = h('div', {}, items.filter(Boolean).map(([t, f, o = {}]) => t === '—' ? h('hr') : !f ? h('span', { class: 'me' }, t) : o.why ? h('button', { class: 'link no', type: 'button', 'aria-disabled': 'true', onclick: (e) => e.stopPropagation() }, lead(t), h('span', {}, t, h('small', {}, o.why))) : typeof f === 'string' ? h('a', { href: f, onclick: close }, lead(t), t) : h('button', { class: `link${o.red ? ' red' : ''}`, type: 'button', onclick: (e) => { b.focus(); close(); act(f)(e) } }, lead(t), t)))
-    m.append(box); const r = box.getBoundingClientRect(), k = b.getBoundingClientRect(); if (r.bottom > innerHeight - 8 && k.top - r.height > 8) box.className = 'up'; if (first) move(0)
+    m.append(box); const r = box.getBoundingClientRect(), k = b.getBoundingClientRect(); if (r.bottom > innerHeight - 8 && k.top - r.height > 8) box.className = 'up'; if (r.left < 8) box.style.right = `${r.left - 8}px` /* 按钮靠左时往右挪，不让菜单跑出屏幕 */; if (first) move(0)
   }
   m.onkeydown = (e) => { const i = all().indexOf(document.activeElement); if (e.key === 'Escape' && m.children[1]) { e.stopPropagation(); close(); b.focus() } else if (e.key === 'ArrowDown') { e.preventDefault(); m.children[1] ? move(i + 1) : open(true) } else if (e.key === 'ArrowUp' && m.children[1]) { e.preventDefault(); move(i < 0 ? -1 : i - 1) } }
   m.addEventListener('focusout', (e) => { if (e.relatedTarget && !m.contains(e.relatedTarget)) close() })
@@ -93,14 +93,14 @@ function menu(items, name = '') {
 }
 addEventListener('click', () => shut?.())
 /** 右上角的菜单，每一页都是同一份；影片页在最前面多出这部片子自己的几项 */
-const mainMenu = (film) => menu([[G.me.name], ...(film ? [...film, ['—']] : []), ['我的影片', () => toHome('films')], ['积分记录', '#/points'], ['回收站', '#/bin'], ['设置', '#/settings'], G.me.admin && ['—'], G.me.admin && ['无痕模式', () => studio.incognito()], G.me.admin && ['管理后台', '#/admin/overview'], ['—'], ['退出登录', logout]])
+const mainMenu = (film) => menu([[G.me.name], ...(film ? [...film, ['—']] : []), ['我的影片', () => toHome('films')], ['积分记录', '#/points'], ['回收站', '#/bin'], ['设置', '#/settings'], admin.pages().length > 0 && ['—'], G.me.admin && ['无痕模式', () => studio.incognito()], admin.pages().length > 0 && ['管理后台', admin.pages()[0][2]], ['—'], ['退出登录', logout]])
 /** “全部功能”：每一页的右上角都有，也可以按 Ctrl+K */
 const allBtn = () => h('button', { class: 'btn s ib all-btn', type: 'button', 'aria-label': '全部功能', title: matchMedia('(hover:hover)').matches ? '全部功能（Ctrl+K）' : '全部功能', onclick: () => all().catch((e) => toast(e.message, true)) }, icon('grid', 16))
 /** 助手按钮：成员用自己的助手，管理员的在工作室里 */
 const talkTo = (small) => mate.button(small)
 async function logout() { if (pinned() && !(await confirm('还有没处理的内容', '下面挂着的录音或稿子还没有放好，现在退出就没有了。', '仍然退出', '先去处理'))) return; await leave(); unpin(); studio.drop(); mate.drop(); await post('/logout'); forget(); admin.drop(); G.me = null; G.voices = null; G.ui = {}; for (const k of ['yy_back', 'yy_late', 'yy_who', 'yy_line', 'yy_mate_open', 'yy_mate_draft']) sessionStorage.removeItem(k); location.replace('#/login') }
-/** 成员没有工作室，主导航只有自己用得上的几页 */
-const own = (at) => h('nav', { class: 'site', 'aria-label': '主导航' }, [['', '首页'], ['points', '积分'], ['bin', '回收站'], ['settings', '设置']].map(([k, n]) => h('a', { href: `#/${k}`, ...studio.tint(k), 'aria-current': at === n || (!at && !k) ? 'page' : null }, studio.mark(k), n)))
+/** 不是管理员的没有工作室，主导航只有自己用得上的几页；帮着管平台的，多一个管理后台 */
+const own = (at) => { const l = admin.pages(), here = /^#\/(admin|lexicon)/.test(location.hash); return h('nav', { class: 'site', 'aria-label': '主导航' }, [['', '首页'], ['points', '积分'], ['bin', '回收站'], ['settings', '设置'], ...(l.length ? [['desk', '管理后台', l[0][2]]] : [])].map(([k, n, to]) => h('a', { href: to || `#/${k}`, ...studio.tint(k), 'aria-current': (k === 'desk' ? here : !here && (at === n || (!at && !k))) ? 'page' : null }, studio.mark(k), n))) }
 const shell = (title, body, head = [], foot) => { document.title = title ? `${title} · 一语成影` : '一语成影'; app.replaceChildren(h('header', { class: 'top' }, logo(), G.me && (G.me.admin ? studio.bar(title ? 'none' : '') : own(title)), h('span', { class: 'right' }), G.me && talkTo(), G.me && allBtn(), G.me && h('span', { class: 'state', 'data-points': '' }, `${G.me.points.toLocaleString()} 积分`), G.me && mainMenu()), title === '设置' && G.me?.admin ? studio.subs('#/settings') : '', h('main', {}, body), foot || '') }
 
 /** 工作室页面的外框：只有主站的页头，内容在 studio.js 的框里 */
@@ -382,7 +382,7 @@ const lenses = async () => { await flush(); return P('models')() }
 const NEEDS = { say: { derive: 1, extra: lenses }, film: { extra: () => get(`/projects/${G.p.id}/jobs`) }, ending: { derive: 1 }, scenes: { derive: 1 }, fight: { derive: 1 }, lines: { derive: 1, extra: async () => ({ voices: await voiceList() }) }, brief: { derive: 1, extra: () => (G.p.doc.shots.length ? false : llm()) }, timing: { derive: 1 }, shots: { derive: 1 }, prompts: { derive: 1 }, models: { derive: 1, extra: async () => { const [m, jobs] = await Promise.all([lenses(), P('jobs')()]); return { ...m, jobs } } }, progress: { extra: P('jobs') }, cut: { derive: 1 }, sound: { derive: 1, extra: () => get('/audio-ready').catch(() => ({})) }, export: { derive: 1, extra: P('exports') } }
 
 // ---------- 设置与管理 ----------
-/** 改自己的密码，或由管理员替成员重设 */
+/** 改自己的密码，或由管后台的人替用户重设 */
 async function password(u) {
   const own = u.id === G.me.id, v = { old: '', password: '' }
   if (await modal(own ? '修改密码' : `重设“${u.name}”的密码`, h('div', {}, own && field('现在的密码', '', (x) => (v.old = x), { type: 'password', auto: 'current-password' }), field('新密码（至少 8 位）', '', (x) => (v.password = x), { type: 'password' }), h('p', { class: 'dim small' }, own ? '改完后，其他设备需要重新登录。' : '改完后请把新密码告诉对方，对方已登录的设备会退出。')), [['取消', false], ['保存', () => post(`/users/${u.id}/password`, v), 'p']])) toast('密码已更新。')
@@ -455,7 +455,7 @@ async function settings(typed) {
     return line(t, all.length ? h('div', { class: 'mfam' }, fams.length > 0 && h('span', { class: 'stackl big', 'aria-hidden': 'true' }, fams.slice(0, 8).map(mlogo)), h('div', {}, h('b', {}, !on.length ? '一个都没开' : shut || care ? [`开着 ${on.length} 个`, shut && `关了 ${shut} 个`, care > 0 && `${care} 个在维护`].filter(Boolean).join('，') : all.length < 2 ? '有 1 个，开着' : `${all.length} 个都能用`), h('p', { class: 'dim small' }, !on.length ? '打开以后才有得选。' : `${fams.length > 1 ? `${fams.length} 个系列，` : ''}默认先用 ${name(on[0])}${first !== on[0] ? `（${name(first)} 在维护，好了还先用它）` : ''}`), lack > 0 && h('p', { class: 'gold small' }, `${lack} 个有漏标价的档位，那几档先不给选`), odd > 0 && h('p', { class: 'gold small' }, `${odd} 个和模型服务里写的不一样，点“管理”看是哪里`))) : h('span', { class: 'dim' }, '还没有开通这一类模型'), all.length > 0 && btn('管理', edit, 's'))
   }
   const lack = (r.studio || []).filter((x) => !x[1]).map((x) => x[0]), nb = (x) => String(x).replace(/ /g, '\u00a0')
-  const account = sect('账号', G.me.admin ? '管理员：能管用户、积分、词库和模型服务。' : '积分不够了，点“充值”用微信付款。', null, line('用户名', h('b', {}, G.me.name), btn('修改用户名', () => renameUser(G.me), 's')), line('密码', h('span', { class: 'dim' }, '改完后，其他设备要重新登录'), btn('修改密码', () => password(G.me), 's')), line('身份', G.me.admin ? '管理员' : '成员'), line('可用积分', h('span', { 'data-points': '' }, `${G.me.points.toLocaleString()} 积分`), h('span', { class: 'flex' }, btn('充值', () => topup(), 's'), h('a', { class: 'btn s', href: '#/points' }, '积分记录'))))
+  const account = sect('账号', G.me.admin ? '管理员：能管用户、积分、词库和模型服务。' : '积分不够了，点“充值”用微信付款。', null, line('用户名', h('b', {}, G.me.name), btn('修改用户名', () => renameUser(G.me), 's')), line('密码', h('span', { class: 'dim' }, '改完后，其他设备要重新登录'), btn('修改密码', () => password(G.me), 's')), line('身份', G.me.post_name || '普通用户'), line('可用积分', h('span', { 'data-points': '' }, `${G.me.points.toLocaleString()} 积分`), h('span', { class: 'flex' }, btn('充值', () => topup(), 's'), h('a', { class: 'btn s', href: '#/points' }, '积分记录'))))
   const head = h('h1', { class: 'sr' }, '设置')
   if (!G.me.admin) return shell('设置', h('div', { class: 'sets' }, head, account, sect('模型服务', r.on ? '由管理员维护，不用自己设置。' : '剧本、分镜、分镜预演、剪辑和导出可以照常使用；想生成视频请联系客服。', lamp(r.on, r.on ? '已经接通' : '还没有接通'), line('能做的', (r.on ? ['视频', '生图', '配音'] : ['剧本', '分镜', '剪辑', '导出']).map((n) => h('span', { class: 'name' }, n))))))
   const pays = await payset(sect, lamp, () => settings(typed2())); if (at !== token) return
@@ -476,10 +476,11 @@ async function points() {
   const now = new Date().getFullYear(), day = (t) => { const d = new Date(t); return d.toLocaleDateString('zh-CN', { ...(d.getFullYear() === now ? {} : { year: 'numeric' }), month: 'long', day: 'numeric', weekday: 'short' }) }, box = h('div')
   const draw = () => box.replaceChildren(...[...new Set(v.items.map((x) => day(x.at)))].map((d) => h('section', { class: 'ledger' }, h('h2', {}, d), v.items.filter((x) => day(x.at) === d).map((x) => h('div', {}, ...(x.cover ? [h('img', { class: 'lc', src: thumb(x.cover, 320), alt: '', loading: 'lazy' }), h('span', { class: 'lt' }, h('b', {}, x.reason.split(' · ')[0]), h('small', {}, x.reason.split(' · ').slice(1).join(' · ')))] : [ktag(...coin(x.reason, x.delta), x.reason)]), h('time', {}, new Date(x.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })), h('b', { class: x.delta > 0 ? 'in' : '' }, `${x.delta > 0 ? '+' : '−'}${Math.abs(x.delta).toLocaleString()}`))))), v.more ? h('p', { style: 'margin-top:26px;text-align:center' }, btn('更早的记录', async () => { const m = await get(`/ledger?before=${v.items.at(-1).id}`); v.items.push(...m.items); v.more = m.more; draw() })) : '')
   draw()
-  shell('积分', [h('div', { class: 'purse gel', style: `--gel:${GEL.amber};--pic:url(${prop('tokens')})` }, h('div', {}, h('h1', {}, '可用积分'), h('strong', { 'data-purse': '' }, v.points.toLocaleString()), btn('充值', () => topup(), 'p')), h('dl', {}, [['累计获得', v.got], ['累计使用', v.used]].map(([k, n]) => h('div', {}, h('dt', {}, k), h('dd', {}, n.toLocaleString())))), h('div', { class: 'meter', role: 'img', 'aria-label': `还剩 ${v.points} 积分，一共得到过 ${v.got} 积分` }, h('i', { style: `width:${v.got > 0 ? Math.max(0, Math.min(100, (v.points / v.got) * 100)) : 0}%` }))), box, h('p', { class: 'dim small', style: 'margin-top:26px' }, '没有做成的会自动退回积分。', G.me.admin ? '工作室里的生成不扣这里的积分，直接用模型服务的余额，在设置里看。' : '')])
+  shell('积分', [h('div', { class: 'purse gel', style: `--gel:${GEL.amber};--pic:url(${prop('tokens')})` }, h('div', {}, h('h1', {}, '可用积分'), h('strong', { 'data-purse': '' }, v.points.toLocaleString()), btn('充值', () => topup(), 'p')), h('dl', {}, [['累计获得', v.got], ['累计使用', v.used], ...(v.taken > 0 ? [['管理员扣回', v.taken]] : [])].map(([k, n]) => h('div', {}, h('dt', {}, k), h('dd', {}, n.toLocaleString())))), h('div', { class: 'meter', role: 'img', 'aria-label': `还剩 ${v.points} 积分，一共得到过 ${v.got} 积分` }, h('i', { style: `width:${v.got > 0 ? Math.max(0, Math.min(100, (v.points / v.got) * 100)) : 0}%` }))), box, h('p', { class: 'dim small', style: 'margin-top:26px' }, '没有做成的会自动退回积分。', G.me.admin ? '工作室里的生成不扣这里的积分，直接用模型服务的余额，在设置里看。' : '')])
 }
 /** 画风管理：改名称、画面描述、适用形式和封面，或新增自己的画风 */
 async function looks(sel) {
+  if (!admin.can('lexicon')) return shell('词库', admin.barred('lexicon'))
   const at = token, c = (G.cat = await get('/catalog')).catalog; if (at !== token) return
   const l = c.styles, base = sel === 'new' ? { id: '', name: '', words: '', mediums: [], img: '', custom: true } : find(l, sel) || l[0], t = clone(base)
   const was = JSON.stringify(t), to = async (x) => { if (JSON.stringify(t) !== was && !(await confirm('不保存刚才的修改？', `“${t.name || '新画风'}”改过的内容还没有保存。`, '不保存', '继续编辑'))) return; looks(x) }
@@ -489,6 +490,7 @@ async function looks(sel) {
 }
 const lexHead = (at) => admin.cover('lexicon', chips([['terms', '动作和运镜'], ['looks', '画风']], at, (v) => { G.ui.lexTab = v; v === 'looks' ? looks() : lexicon() }))
 async function lexicon(sel) {
+  if (!admin.can('lexicon')) return shell('词库', admin.barred('lexicon'))
   if (G.ui.lexTab === 'looks') return looks()
   const at = token, { terms, drafts } = await get('/terms'); if (at !== token) return; const cat = G.cat.groups.flatMap((g) => g.cats.map((c) => [`${g.id}.${c.id}`, `${g.name} › ${c.name}`]))
   // 刚存的、刚发布的那一条，改过分类或名字以后不在现在这张单子里了：单子跟着它走，不能换成别的词条
@@ -512,7 +514,7 @@ function nowhere(title, text, retry) {
 let spot = ''
 const toHome = (at) => { spot = at; if (location.hash.length > 2) location.hash = '#/'; else land() }
 const land = () => { const at = spot; spot = ''; if (at === 'say') { scrollTo({ top: 0, behavior: 'smooth' }); $('.say textarea')?.focus({ preventScroll: true }) } else if (at === 'films') $('.below')?.scrollIntoView({ behavior: 'smooth' }) }
-const PAGE = { points, settings, bin, lexicon }, ADMIN = ['studio', 'admin', 'members', 'lexicon']
+const PAGE = { points, settings, bin, lexicon }
 setupAll({ steps: (lv) => (lv ? tabsOf(lv) : tabs()).map((t) => [t[0], t[1]()]), versions, materials, copyFilm, logout, start: () => toHome('say'), films: () => toHome('films'), load: async (id) => { if (G.p?.id !== id) { location.hash = `#/p/${id}`; for (let i = 0; i < 80 && G.p?.id !== id; i++) await new Promise((r) => setTimeout(r, 100)); if (G.p?.id !== id) throw new Error('这部影片没有打开，请再试一次。') } }, password: () => password(G.me), rename: () => renameUser(G.me), incognito: () => studio.incognito(), raise, ask: (t) => mate.ask(t), mate: () => (G.me.admin ? (location.hash = '#/studio/chat') : mate.toggle(true)) })
 addEventListener('keydown', (e) => { if (studio.allKey(e) && G.me) { e.preventDefault(); all() } }); addEventListener('yy:all', () => all())
 admin.setup({ shell, menu, password, rename: renameUser, again: () => route() })
@@ -531,8 +533,10 @@ async function route(beat) {
     }
     if (p[0] === 'p' && p[1]) return await project(p[1], p[2])
     await leave(); G.p = null
-    if (ADMIN.includes(p[0]) && !G.me.admin) return nowhere('这里只有管理员能用', '需要的话，请让管理员在管理后台里给你开通。')
+    // 工作室只有管理员能进；管理后台看岗位，一项都没有的进不去
+    if ((p[0] === 'studio' && !G.me.admin) || (['admin', 'members', 'lexicon'].includes(p[0]) && !admin.pages().length)) return nowhere('这里只有管理员能用', '需要的话，请让管理员在管理后台里给你开通。')
     if (p[0] === 'members') return void location.replace('#/admin/users') // 旧地址
+    if (p[0] === 'admin' && !p[1]) return void location.replace(admin.pages()[0][2])
     if (p.length && !(p[0] === 'admin' ? admin.knows(p) : p[0] === 'studio' ? studio.knows(p[1] || 'projects') : PAGE[p[0]] && p.length === 1)) return nowhere('没有这个页面', '地址可能写错了，或者内容已经移走。')
     app.className = ''; delete app.dataset.step
     if (p[0] === 'studio') { let id = p[2]; try { id = id && decodeURIComponent(id) } catch { /* 地址里的编号写坏了，照原样去找 */ } if (!p[1]) history.replaceState(null, '', '#/studio/projects'); return await studio.open(frame, p[1] || 'projects', id) }

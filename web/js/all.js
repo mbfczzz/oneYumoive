@@ -1,6 +1,7 @@
 // “全部功能”：把这个网站能做的事列在一处，能搜，点了就到。每一页的右上角都有入口，也可以按 Ctrl+K
 import { G, h, $, get, toast, modal, act, icon, btn } from './core.js'
 import { GEL, SET, prop } from './art.js'
+import { can } from './admin.js'
 /** main.js 给的：影片的步骤、版本、素材这些动作 */
 let M = {}
 export const setup = (m) => (M = m)
@@ -10,19 +11,19 @@ const HOME = [['拍一部影片', '从一句话开始', () => M.start(), '新建
 const MAKE = [['项目', '按步骤拍一部短片或广告', '#/studio/projects', '短片 广告 剧组 导演 分镜'], ['新建镜头', '一句话、图片或视频，拍一个镜头', '#/studio/create', '图生视频 文生视频 续拍 摄影风格'], ['全部镜头', '拍过的镜头、备选和成片', '#/studio/library', '对比 放大 尾帧'], ['剪辑', '多轨时间线，导出成片', '#/studio/edits', '封面 转场 音量 调色 剪辑台 字幕 标题 导出 Premiere 剪映'], ['AI 改片段', '改画面、重拍、续拍、补空隙、配声音、剪停顿：打开一个剪辑，点“AI 处理”', '#/studio/edits', '修帧 去掉东西 换人'], ['角色', '角色库：长相、声音、服装', '#/studio/characters', '人物 演员'], ['素材库', '做过的图片、视频和声音', '#/studio/media', '文件 下载']]
 const TOOL = [['改视频', '换人、换场景、放大、换声音', 'videofix', '换脸 换背景 高清 超分'], ['修帧', '修好手或脸画崩的几帧', 'framerepair', ''], ['重制', '把一段视频拆开再重做', 'rebuild', ''], ['智能剪辑', '交素材，助手帮你剪', 'shinobi', '自动剪辑'], ['关键帧', '几张图连成一段', 'keyframes', '首尾帧'], ['连续镜头', '一个接一个拍下去', 'sequences', ''], ['动物镜头', '像野外纪录片那样拍动物', 'animalcam', '宠物'], ['网站宣传片', '给一个网址，做宣传片', 'sizzle', '广告'], ['卡点短片', '照片跟着音乐切', 'reel', '踩点'], ['音乐视频', '给一首歌拍 MV', 'musicvideo', 'MV'], ['动漫', '动漫风格的短片', 'anime', '动画']].map(([a, b, c, d]) => [a, b, `#/studio/${c}`, d])
 const SOUND = [['音色', '挑声音、克隆声音', 'voices', '配音 克隆'], ['台词', '把字念出来', 'lines', '配音 朗读'], ['音乐', '写一首配乐', 'music', '歌 配乐 BGM'], ['音效', '环境声、动作声', 'sounds', '特效音']].map(([a, b, c, d]) => [a, b, `#/studio/${c}`, d])
-const RUN = [['概览', '用量、成功率、系统状态', 'overview', '统计'], ['用户', '添加、停用、改积分、重设密码', 'users', '成员 权限 充值'], ['生成记录', '谁在什么时候生成了什么', 'records', '失败'], ['模型统计', '每个模型用了几次、成功率、积分', 'models', '调用 用量 模型管理'], ['积分流水', '每一笔增减', 'points', ''], ['充值订单', '谁付了多少、到账没有', 'pays', '微信支付 收款 对账'], ['日志', '登录和操作记录', 'logs', '审计']].map(([a, b, c, d]) => [a, b, `#/admin/${c}`, d])
+const RUN = [['概览', '用量、成功率、系统状态', 'overview', '统计'], ['普通用户', '来拍片的人：积分、生成记录、停用、重设密码', 'users', '用户管理 成员 会员 充值'], ['平台用户', '帮着管平台的人：岗位和权限', 'staff', '用户管理 管理员 角色 客服 运营 财务 权限'], ['生成记录', '谁在什么时候生成了什么', 'records', '失败'], ['模型统计', '每个模型用了几次、成功率、积分', 'models', '调用 用量 模型管理'], ['积分流水', '每一笔增减', 'points', ''], ['充值订单', '谁付了多少、到账没有', 'pays', '微信支付 收款 对账'], ['日志', '登录和操作记录', 'logs', '审计'], ['词库', '动作、运镜词条和画风', 'lexicon', '画风管理']]
 /** 每一条的样子：[色纸, 图标, 道具照片]。影片的步骤用 art.js 里那一套 */
 const LOOKS = { 拍一部影片: ['amber', 'slate', 'camera'], 我的影片: ['blue', 'film', 'reels'], 积分记录: ['amber', 'coins', 'tokens'], 回收站: ['sand', 'trash', 'waste'], 设置: ['blue', 'gear', 'patch'], 助手: ['green', 'chat'], 升一档: ['orange', 'up'], 保存与恢复版本: ['violet', 'layers', 'reels'], 本片素材: ['teal', 'folder', 'shelf'], 另存一份: ['blue', 'copy'],
   项目: ['amber', 'slate', 'slate'], 新建镜头: ['blue', 'camera', 'camera'], 全部镜头: ['teal', 'frames', 'wall'], 剪辑: ['violet', 'scissors', 'splice'], 'AI 改片段': ['rose', 'wand'], 角色: ['red', 'users', 'rack'], 素材库: ['teal', 'folder', 'shelf'],
   改视频: ['blue', 'again'], 修帧: ['rose', 'hand'], 重制: ['violet', 'layers'], 智能剪辑: ['violet', 'scissors'], 关键帧: ['teal', 'frames'], 连续镜头: ['blue', 'chain'], 动物镜头: ['green', 'eye'], 网站宣传片: ['blue', 'globe'], 卡点短片: ['rose', 'bars'], 音乐视频: ['rose', 'music'], 动漫: ['amber', 'star'],
   音色: ['green', 'mic', 'mic'], 台词: ['green', 'quote'], 音乐: ['rose', 'music', 'mixer'], 音效: ['teal', 'ear'],
-  概览: ['blue', 'chart'], 用户: ['red', 'users'], 生成记录: ['teal', 'list', 'cabinet'], 模型统计: ['blue', 'lens'], 积分流水: ['amber', 'coins', 'tokens'], 充值订单: ['green', 'ticket', 'tokens'], 日志: ['sand', 'page'], 词库: ['violet', 'marks', 'marks'],
+  概览: ['blue', 'chart'], 普通用户: ['red', 'users', 'seats'], 平台用户: ['rose', 'shield', 'chair'], 生成记录: ['teal', 'list', 'cabinet'], 模型统计: ['blue', 'lens'], 积分流水: ['amber', 'coins', 'tokens'], 充值订单: ['green', 'ticket', 'ticket'], 日志: ['sand', 'page'], 词库: ['violet', 'marks', 'marks'],
   模型服务: ['blue', 'link', 'patch'], 活的画面: ['orange', 'screen'], 工作室设置: ['blue', 'gear'], 存储空间: ['teal', 'folder', 'shelf'], 无痕模式: ['violet', 'moon'], 修改用户名: ['sand', 'edit'], 修改密码: ['amber', 'key'], 退出登录: ['sand', 'door'] }
 /** 每一组的图标和颜色 */
 const BAND = { 升档以后才有: ['orange', 'up'], 开始: ['amber', 'flag'], 创作: ['amber', 'pen'], 分镜: ['teal', 'frames'], 生成: ['red', 'lens'], 剪辑: ['violet', 'scissors'], 成片: ['amber', 'screen'], 影片管理: ['sand', 'folder'], 工作室: ['blue', 'camera'], 工具: ['orange', 'wand'], 声音: ['green', 'faders'], 管理后台: ['red', 'chart'], 系统: ['blue', 'gear'], 账号: ['sand', 'user'] }
 /** 全部条目，按组。没有影片可做时，那一组变灰并说原因 */
 async function groups() {
-  const boss = G.me.admin, last = G.p ? { id: G.p.id, title: G.p.doc.title, level: G.p.doc.level || 'master' } : /* 步骤按最近那部片的档位列：入门级只有三步 */ (await get('/projects?last').catch(() => []))[0], here = !!G.p, no = !last && '先拍一部影片，再来用这些。', at = (f) => async () => { if (!here) await M.load(last.id); return f() }
+  const boss = G.me.admin, run = RUN.filter((x) => can(x[2])).map(([a, b, c, d]) => [a, b, c === 'lexicon' ? '#/lexicon' : `#/admin/${c}`, d]), last = G.p ? { id: G.p.id, title: G.p.doc.title, level: G.p.doc.level || 'master' } : /* 步骤按最近那部片的档位列：入门级只有三步 */ (await get('/projects?last').catch(() => []))[0], here = !!G.p, no = !last && '先拍一部影片，再来用这些。', at = (f) => async () => { if (!here) await M.load(last.id); return f() }
   const lv = last?.level || 'master', film = M.steps(lv).map(([stage, l]) => [stage, l.map(([k, n]) => [n, ABOUT[k] || '', last ? `#/p/${last.id}/${k}` : '', `${stage} ${ALSO[k] || ''}`, no, SET[k]])])
   // 这一档没有的步骤，平时不列，搜到了才出来：写明要升到哪一档，点了去升，升好就到那一步
   const have = new Set(M.steps(lv).flatMap(([, l]) => l.map((x) => x[0]))), plus = new Set(M.steps('plus').flatMap(([, l]) => l.map((x) => x[0])))
@@ -30,7 +31,7 @@ async function groups() {
   const kit = ['影片管理', [...(lv === 'master' ? [] : [['升一档', lv === 'entry' ? '加上故事、台词、分镜、剪辑、字幕这些步骤' : '加上性格、表演、动作运镜这些步骤', at(() => M.raise()), '精品级 大师级 升级 档位', no]]), ['保存与恢复版本', '回到以前的样子', at(M.versions), '历史 撤销', no], ['本片素材', '这部片用到的图、视频和声音', at(M.materials), '文件 上传', no], ['另存一份', '复制一份再改，比如做竖屏版', at(M.copyFilm), '复制', no]]]
   return [['开始', [...HOME, ['助手', '用说的，让助手替你做', M.mate, '聊天 对话 帮忙']]],
     ...film.map(([t, l]) => [`影片：${t}`, l]), kit, ['影片：升档以后才有', above],
-    ...(boss ? [['工作室', MAKE], ['工具', TOOL], ['声音', SOUND], ['管理后台', [...RUN, ['词库', '动作、运镜词条和画风', '#/lexicon', '画风管理']]], ['系统', [['模型服务', '接入、用哪些模型、看余额', '#/settings', '密钥 模型 API 选模型'], ['活的画面', '首页背景换成会动的短片', '#/settings', '背景 动图'], ['工作室设置', '生成偏好、语言模型', '#/studio/settings', ''], ['存储空间', '占了多少、清理', '#/studio/space', '磁盘 清理'], ['无痕模式', '这段时间的作品不留在列表里', M.incognito, '隐私']]]] : []),
+    ...(boss ? [['工作室', MAKE], ['工具', TOOL], ['声音', SOUND]] : []), ...(run.length ? [['管理后台', run]] : []), ...(boss ? [['系统', [['模型服务', '接入、用哪些模型、看余额', '#/settings', '密钥 模型 API 选模型'], ['活的画面', '首页背景换成会动的短片', '#/settings', '背景 动图'], ['工作室设置', '生成偏好、语言模型', '#/studio/settings', ''], ['存储空间', '占了多少、清理', '#/studio/space', '磁盘 清理'], ['无痕模式', '这段时间的作品不留在列表里', M.incognito, '隐私']]]] : []),
     ['账号', [['修改用户名', '', M.rename, '改名'], ['修改密码', '', M.password, ''], ['退出登录', '', M.logout, '注销 切换账号']]]].map(([t, l]) => ({ t, later: l === above, l: l.map(([n, d, to, more, why, set]) => ({ n, d, to, why, look: set || LOOKS[n] || ['sand', 'spark'], key: `${t} ${n} ${d} ${more || ''}`.toLowerCase() })) })).concat({ last })
 }
 let opened = false

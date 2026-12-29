@@ -10,7 +10,7 @@ const SUB = {
 }
 const UP = { shot: 'create', library: 'create', project: 'projects', edit: 'edits', character: 'characters', voices: 'audio', lines: 'audio', music: 'audio', sounds: 'audio', space: 'settings' }
 /** 每一页的图标和颜色，和 engine/embed/look.css 里写的是同一套 */
-const LOOK = { '': ['compass', 'sand'], projects: ['film', 'orange'], create: ['lens', 'blue'], library: ['frames', 'teal'], edits: ['scissors', 'violet'], characters: ['user', 'red'], audio: ['faders', 'green'], voices: ['mic', 'amber'], lines: ['quote', 'rose'], music: ['music', 'violet'], sounds: ['wave', 'teal'], workflows: ['wand', 'amber'], media: ['folder', 'sand'], settings: ['gear', 'blue'], space: ['layers', 'teal'], '#/settings': ['lens', 'blue'], points: ['coins', 'amber'], bin: ['trash', 'sand'] }
+const LOOK = { '': ['compass', 'sand'], projects: ['film', 'orange'], create: ['lens', 'blue'], library: ['frames', 'teal'], edits: ['scissors', 'violet'], characters: ['user', 'red'], audio: ['faders', 'green'], voices: ['mic', 'amber'], lines: ['quote', 'rose'], music: ['music', 'violet'], sounds: ['wave', 'teal'], workflows: ['wand', 'amber'], media: ['folder', 'sand'], settings: ['gear', 'blue'], space: ['layers', 'teal'], '#/settings': ['lens', 'blue'], points: ['coins', 'amber'], bin: ['trash', 'sand'], desk: ['chart', 'red'] }
 export const tint = (k) => ({ style: `--c:${GEL[(LOOK[k] || LOOK[''])[1]]}` }), mark = (k, s = 16) => icon((LOOK[k] || LOOK[''])[0], s)
 const PAGES = new Set([...NAV.map((x) => x[0]), ...Object.values(SUB).flat().map((x) => x[0]), 'home', 'space'])
 const TOOLS = ['videofix', 'keyframes', 'sequences', 'sequence', 'animalcam', 'rebuild', 'sizzle', 'framerepair', 'anime', 'shinobi', 'shinobi-film', 'reel', 'musicvideo']

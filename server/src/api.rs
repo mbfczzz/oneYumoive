@@ -1,5 +1,6 @@
 //! 业务接口（PPT 62–63 页的路径，加上项目、素材、词库和导出）。
 use crate::app::*;
+use crate::staff::Desk;
 use crate::doc::*;
 use crate::{brief, engine, extra, jobs, lexicon, media, plan, samples, speech, story};
 use axum::body::Body;
@@ -339,11 +340,11 @@ async fn make_export(a: &App, id: &str, spec: &str) -> anyhow::Result<Vec<Value>
 }
 
 // ---------------------------------------------------------------- 词库管理
-pub async fn terms(Admin(_): Admin, State(a): State<S>) -> R { let db = a.db(); let mut q = db.prepare("SELECT id,draft FROM terms WHERE draft IS NOT NULL")?; let d: HashMap<String, Value> = q.query_map([], |r| Ok((r.get::<_, String>(0)?, serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default())))?.collect::<Result<_, _>>()?; let all = lexicon::all();
+pub async fn terms(Desk(_): Desk<{ crate::staff::LEXICON }>, State(a): State<S>) -> R { let db = a.db(); let mut q = db.prepare("SELECT id,draft FROM terms WHERE draft IS NOT NULL")?; let d: HashMap<String, Value> = q.query_map([], |r| Ok((r.get::<_, String>(0)?, serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default())))?.collect::<Result<_, _>>()?; let all = lexicon::all();
     // 分类已经去掉的那几组，留着的草稿也不列：改不了，也发不出去
     let d: HashMap<String, Value> = d.into_iter().filter(|(_, t)| all.iter().any(|x| t["group"] == x.group.as_str() && t["cat"] == x.cat.as_str())).collect(); Ok(Json(json!({"terms": all, "drafts": d}))) }
 /// 保存草稿；发布前不影响任何人
-pub async fn draft(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) -> R {
+pub async fn draft(Desk(_): Desk<{ crate::staff::LEXICON }>, State(a): State<S>, Json(b): Json<Value>) -> R {
     let mut t: lexicon::Term = serde_json::from_value(b).map_err(|_| bad("词条内容不完整。"))?; let all = lexicon::all();
     if t.name.trim().is_empty() || t.text.trim().is_empty() { return Err(bad("名称和写入镜头的描述都要填。")) } if t.name.chars().count() > 20 || t.text.chars().count() > 200 { return Err(bad("名称最多 20 字，描述最多 200 字。")) }
     let Some(cat) = all.iter().find(|x| x.group == t.group && x.cat == t.cat) else { return Err(bad("请选择分类。")) }; t.cat_name = cat.cat_name.clone();
@@ -353,11 +354,11 @@ pub async fn draft(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) ->
     a.db().execute("INSERT INTO terms(id,draft) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET draft=excluded.draft", params![t.id, serde_json::to_string(&t)?])?; Ok(Json(serde_json::to_value(t)?))
 }
 /// 不要这份草稿了：发布过的回到现在用的样子，没发布过的整条删掉
-pub async fn undraft(Admin(_): Admin, State(a): State<S>, P(id): P<String>) -> R {
+pub async fn undraft(Desk(_): Desk<{ crate::staff::LEXICON }>, State(a): State<S>, P(id): P<String>) -> R {
     let db = a.db(); let n = db.execute("DELETE FROM terms WHERE id=? AND published IS NULL", [&id])? + db.execute("UPDATE terms SET draft=NULL WHERE id=? AND draft IS NOT NULL", [&id])?; if n == 0 { return Err(gone()) } Ok(Json(json!({"ok": true})))
 }
 /// 发布：编号不变、版本加一。旧项目保存的是选词当时的描述，不会被改写
-pub async fn publish(Admin(_): Admin, State(a): State<S>, P(id): P<String>) -> R {
+pub async fn publish(Desk(_): Desk<{ crate::staff::LEXICON }>, State(a): State<S>, P(id): P<String>) -> R {
     let db = a.db(); let d: String = db.query_row("SELECT draft FROM terms WHERE id=? AND draft IS NOT NULL", [&id], |r| r.get(0)).optional()?.ok_or_else(gone)?; let mut t: lexicon::Term = serde_json::from_str(&d)?; t.v += 1; if t.status != "off" { t.status = "on".into() }
     db.execute("UPDATE terms SET published=?,draft=NULL WHERE id=?", params![serde_json::to_string(&t)?, id])?; lexicon::OVERRIDES.write().unwrap().insert(id, t.clone()); Ok(Json(serde_json::to_value(t)?))
 }
@@ -407,11 +408,11 @@ mod tests {
     /// 还没发布的新词条：存几次都是同一条；不要了整条删掉。发布过的，不要草稿只是回到现在用的样子
     #[tokio::test] async fn an_unpublished_term_stays_one_draft() {
         let (a, dir) = app(); let u = boss(&a); let me = || Admin(u.clone()); let count = || a.db().query_row("SELECT count(*) FROM terms", [], |r| r.get::<_, i64>(0)).unwrap();
-        let save = async |id: &str, text: &str| draft(me(), State(a.clone()), Json(json!({"id": id, "group": "env", "cat": "weather", "name": "测试沙尘", "text": text}))).await.map_err(|e| format!("{:?}", e.1)).unwrap().0["id"].as_str().unwrap().to_string();
-        let id = save("", "黄沙漫天").await; assert_eq!((save(&id, "黄沙漫天，看不清路").await, count()), (id.clone(), 1)); let _ = undraft(me(), State(a.clone()), P(id.clone())).await.unwrap(); assert_eq!(count(), 0); assert!(undraft(me(), State(a.clone()), P(id)).await.is_err());
-        let id = save("", "黄沙漫天").await; let _ = publish(me(), State(a.clone()), P(id.clone())).await.unwrap(); save(&id, "改坏了").await; let _ = undraft(me(), State(a.clone()), P(id.clone())).await.unwrap(); assert_eq!(count(), 1); let v = terms(me(), State(a.clone())).await.unwrap().0; assert!(v["drafts"].as_object().unwrap().is_empty() && v["terms"].as_array().unwrap().iter().any(|t| t["id"] == id.as_str() && t["text"] == "黄沙漫天"));
+        let save = async |id: &str, text: &str| draft(Desk(me().0), State(a.clone()), Json(json!({"id": id, "group": "env", "cat": "weather", "name": "测试沙尘", "text": text}))).await.map_err(|e| format!("{:?}", e.1)).unwrap().0["id"].as_str().unwrap().to_string();
+        let id = save("", "黄沙漫天").await; assert_eq!((save(&id, "黄沙漫天，看不清路").await, count()), (id.clone(), 1)); let _ = undraft(Desk(me().0), State(a.clone()), P(id.clone())).await.unwrap(); assert_eq!(count(), 0); assert!(undraft(Desk(me().0), State(a.clone()), P(id)).await.is_err());
+        let id = save("", "黄沙漫天").await; let _ = publish(Desk(me().0), State(a.clone()), P(id.clone())).await.unwrap(); save(&id, "改坏了").await; let _ = undraft(Desk(me().0), State(a.clone()), P(id.clone())).await.unwrap(); assert_eq!(count(), 1); let v = terms(Desk(me().0), State(a.clone())).await.unwrap().0; assert!(v["drafts"].as_object().unwrap().is_empty() && v["terms"].as_array().unwrap().iter().any(|t| t["id"] == id.as_str() && t["text"] == "黄沙漫天"));
         // 整组已经去掉的，留着的草稿不列
-        a.db().execute("INSERT INTO terms(id,draft) VALUES('tail.pace.x',?)", [json!({"id": "tail.pace.x", "group": "tail", "cat": "pace", "name": "正常速度", "text": "x"}).to_string()]).unwrap(); assert!(terms(me(), State(a.clone())).await.unwrap().0["drafts"].as_object().unwrap().is_empty());
+        a.db().execute("INSERT INTO terms(id,draft) VALUES('tail.pace.x',?)", [json!({"id": "tail.pace.x", "group": "tail", "cat": "pace", "name": "正常速度", "text": "x"}).to_string()]).unwrap(); assert!(terms(Desk(me().0), State(a.clone())).await.unwrap().0["drafts"].as_object().unwrap().is_empty());
         lexicon::OVERRIDES.write().unwrap().remove(&id); let _ = std::fs::remove_dir_all(dir);
     }
     /// 入门级挑了哪一次当成片，存得下、读得回；报价不受它影响

@@ -12,6 +12,7 @@ const doc = { title: '雨夜', video_type: 'film', duration_ms: 9000, aspect: '1
 const answers = (method, path) => {
   if (path === '/me') return { user: users[0] }
   if (path === '/users') return method === 'GET' ? users : { id: 'u3' }
+  if (path === '/admin/staff' && method === 'GET') return { items: [], posts: [{ id: 'care', name: '客服', can: ['users', 'records', 'points', 'manage'] }, { id: 'money', name: '财务', can: ['users', 'points', 'pays', 'grant'] }] }
   if (path === '/relay') return { on: true, url: 'https://r', has_key: true, public: '', videos: ['v1'], images: [], text: 't1', tts: '', voices: [], models: [{ id: 'v1', name: 'V1', kind: 'video' }, { id: 'v2', name: 'V2', kind: 'video' }, { id: 't1', name: 'T1', kind: 'text' }], studio: [] }
   if (path.startsWith('/live')) return { items: [{ name: 'cover', v: 1 }], todo: { wall: 2, all: 5 }, failed: [], tiers: [], each: 2, model: 'V1' }
   if (path === '/terms') return method === 'GET' ? { terms: [{ id: 'a.b.c', group: 'a', cat: 'b', cat_name: '走路', name: '快走', text: '快步', aliases: [], conflicts: [] }], drafts: { 'a.b.c': { id: 'a.b.c', name: '快走', text: '快步' } } } : { id: 'a.b.c' }
@@ -33,7 +34,7 @@ const site = ({ allow = true, values = {} } = {}) => {
 const changes = (log) => log.filter(([m, p]) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(m) && p !== '/quotes' && !(m === 'DELETE' && /^\/assets\/[^?]*$/.test(p)))
 // good arguments for each action that asks first
 const ARGS = {
-  stop_record: { record: 's1' }, sign_out_member: { member: '小林' }, rename_me: { name: '新名' }, change_my_password: {}, add_member: { name: '阿禾' }, rename_member: { member: '小林', name: '林' }, reset_member_password: { member: '小林' }, set_member_role: { member: '小林', admin: true }, switch_member: { member: '小林', on: false }, change_member_points: { member: '小林', points: 5 }, delete_member: { member: '小林' },
+  stop_record: { record: 's1' }, sign_out_member: { member: '小林' }, rename_me: { name: '新名' }, change_my_password: {}, add_member: { name: '阿禾' }, rename_member: { member: '小林', name: '林' }, reset_member_password: { member: '小林' }, set_member_role: { member: '小林', post: 'care' }, note_member: { member: '小林', note: '老客户' }, switch_member: { member: '小林', on: false }, change_member_points: { member: '小林', points: 5 }, delete_member: { member: '小林' },
   connect_relay: {}, pick_models: { video: ['v2'] }, disconnect_relay: {}, make_live_pictures: { which: 'wall' }, remove_live_pictures: {}, save_word: { id: 'a.b.c', text: '更快' }, publish_word: { id: 'a.b.c' }, discard_word: { id: 'a.b.c' }, save_look: { id: 's1', name: '暖' }, log_out: {},
   delete_movie: { movie: 'p1' }, purge_movie: { movie: 'p9' }, empty_movie_bin: {}, restore_movie_version: { movie: 'p1', version: 1 }, delete_movie_file: { asset: 'ast_1' }, cancel_movie_job: { job: 'j1' }, draw_movie_pictures: { movie: 'p1', all: true }, make_movie_video: { movie: 'p1', model: 'v1' }, dub_movie_lines: { movie: 'p1' }, make_movie_sound: { movie: 'p1', kind: 'music', text: '安静' }, movie_rough_cut: { movie: 'p1', job: 'j1' }, share_movie: { export: 'e1' }
 }
@@ -43,6 +44,21 @@ await ok('every action is described, named once, and named in Chinese for the pe
   assert.equal(new Set(allActions().map((x) => x.id)).size, Object.values(AREAS).reduce((k, a) => k + a.actions.length, 0))
   for (const x of allActions()) assert.ok(/^[a-z_0-9]+$/.test(x.id) && /[\u4e00-\u9fff]/.test(x.label) && x.does && typeof x.run === 'function' && !(x.asks && x.reads), x.id)
   for (const k of Object.keys(AREAS)) assert.ok(listArea(k).length < 15500, `${k}: ${listArea(k).length}`)
+})
+await ok('posts: a new colleague, other rights than usual, back to an ordinary user; the card says what they will be able to do', async () => {
+  const run = async (id, a, who = users) => { const s = site({ values: { password: '12345678' } }), was = s.api; s.api = async (m, p, b) => (p === '/users' && m === 'GET' ? who : was(m, p, b)); const r = await actionOf(id).run(a, s); return [changes(s.log), s.log.find(([m]) => m === 'OK' || m === 'SECRET')?.[1] || '', r] }
+  let [l, card] = await run('add_member', { name: '阿禾', post: 'care' })
+  assert.deepEqual(l, [['POST', '/admin/staff', { name: '阿禾', password: '12345678', post: 'care' }]]); assert.match(card, /平台用户“阿禾”，岗位是客服。能用的是：普通用户、生成记录、积分流水、管账号。/)
+  ;[l, card] = await run('add_member', { name: '阿禾' }); assert.deepEqual(l, [['POST', '/users', { name: '阿禾', password: '12345678' }]]); assert.match(card, /普通用户“阿禾”/)
+  ;[l, card] = await run('set_member_role', { member: '小林', post: 'money', can: ['users', 'pays'] }); assert.deepEqual(l, [['POST', '/admin/staff', { user: 'u2', post: 'money', can: ['users', 'pays'] }]]); assert.match(card, /设为财务。能用的是：普通用户、充值订单。/)
+  const lin = [users[0], { ...users[1], post: 'care' }]
+  ;[l, card] = await run('set_member_role', { member: '小林', post: 'none' }, lin); assert.deepEqual(l, [['PATCH', '/admin/staff/u2', { post: '' }]]); assert.match(card, /改为普通用户/)
+  ;[l, card] = await run('set_member_role', { member: '小林', post: 'admin' }, lin); assert.deepEqual(l, [['PATCH', '/admin/staff/u2', { post: 'admin' }]]); assert.match(card, /什么都能做/)
+  for (const [a, who] of [[{ post: 'care' }, lin], [{ post: 'none' }, users]]) { const [x, , r] = await run('set_member_role', { member: '小林', ...a }, who); assert.deepEqual([x, r.nothingToDo], [[], true]) }
+  await assert.rejects(run('set_member_role', { member: '小林', post: 'king' }), /post must be one of/); await assert.rejects(run('set_member_role', { member: '小林', post: 'care', can: ['fly'] }), /can has no fly/)
+  // a long list of names is never handed to the model
+  const many = Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, name: `用户${i}` })); await assert.rejects(run('note_member', { member: '不在', note: 'x' }, many), (e) => e.message.length < 200 && /list_members/.test(e.message))
+  const s = site(); await actionOf('list_members').run({ search: '小', is: 'idle' }, s); assert.equal(s.log[0][1], `/admin/people?q=${encodeURIComponent('小')}&is=idle`)
 })
 await ok('an entry film: its first and last frame can be set though the document leaves them out while empty; their own picture is asked about, its length is not', async () => {
   const entry = { title: '海边', level: 'entry', ask: '海边日出', duration_ms: 10000, aspect: '16:9', form: {}, chat: [], actors: [], scenes: [{ id: 'S01', title: '画面', place: {} }], shots: [{ id: 'H1', start_ms: 0, end_ms: 10000, actors: [] }], lines: [], timeline: [] }
@@ -125,7 +141,7 @@ await ok('a wrong name or wrong arguments: nothing is done, and it says how', as
   await assert.rejects(doAction('member_delete', {}, c), /no action called.*delete_member/s)
   await assert.rejects(doAction('delete_member', {}, c), /Missing: member/)
   await assert.rejects(doAction('delete_member', { member: '小林', force: true }, c), /Not an argument here: force/)
-  await assert.rejects(doAction('delete_member', { member: '没有' }, c), /Members: admin, 小林/)
+  await assert.rejects(doAction('delete_member', { member: '没有' }, c), /The people here: admin, 小林/)
   assert.deepEqual(changes(c.log), [])
   assert.equal(actionOf('constructor'), null)
   assert.throws(() => listArea('constructor'), /no area/)

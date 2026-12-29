@@ -1,5 +1,6 @@
 //! 做片子时的帮手：试听音色、生成音效和配乐、认人脸、找重复动作、分享成片、管理画风。
 use crate::app::*;
+use crate::staff::Desk;
 use crate::doc::*;
 use crate::{bridge, lexicon, media, relay, speech};
 use anyhow::{Context, Result};
@@ -193,7 +194,7 @@ pub async fn watch(State(a): State<S>, P(t): P<String>) -> Response {
 pub async fn watch_file(State(a): State<S>, P(t): P<String>, r: Request) -> R<Response> { let f = shared(&a, &t).ok_or_else(gone)?; Ok(tower_http::services::ServeFile::new(f.0).oneshot(r).await.into_response()) }
 
 // ---------------------------------------------------------------- 画风管理
-pub async fn set_style(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) -> R {
+pub async fn set_style(Desk(_): Desk<{ crate::staff::LEXICON }>, State(a): State<S>, Json(b): Json<Value>) -> R {
     let (name, words) = (st(&b, "name"), st(&b, "words")); if name.is_empty() || words.is_empty() { return Err(bad("名称和画面描述都要填。")) } if name.chars().count() > 12 || words.chars().count() > 120 { return Err(bad("名称最多 12 字，描述最多 120 字。")) }
     let ms: Vec<&str> = b["mediums"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).filter(|x| !lexicon::item("mediums", x).is_null()).collect(); if ms.is_empty() { return Err(bad("至少选一种适用的呈现方式。")) }
     let old = lexicon::item("styles", st(&b, "id")); let id = if old.is_null() { format!("u{}", token(4)) } else { st(&b, "id").to_string() }; if lexicon::styles().iter().any(|x| x["id"] != id.as_str() && x["name"] == name) { return Err(bad("已经有同名的画风。")) }
@@ -201,7 +202,7 @@ pub async fn set_style(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>
     if let Some(i) = b["img"].as_str().filter(|i| i.starts_with("/api/styles/") || (!i.is_empty() && i.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))) { v["img"] = json!(i) }
     lexicon::put_style(v.clone()); a.set_kv("styles", &json!(lexicon::changed_styles()))?; Ok(Json(v))
 }
-pub async fn style_image(Admin(_): Admin, State(a): State<S>, P(id): P<String>, body: Body) -> R {
+pub async fn style_image(Desk(_): Desk<{ crate::staff::LEXICON }>, State(a): State<S>, P(id): P<String>, body: Body) -> R {
     if lexicon::item("styles", &id).is_null() { return Err(gone()) } let dir = a.dir.join("styles"); std::fs::create_dir_all(&dir)?; let tmp = dir.join(format!("{}.up", token(6))); crate::engine::save_body(body, &tmp, 30 << 20).await?; let out = dir.join(format!("{id}.jpg"));
     let r = match media::probe(&tmp).await { Ok(m) if m["video"] == true && m["ms"] == 0 => media::ffmpeg(vec!["-i".into(), tmp.to_string_lossy().into(), "-vf".into(), "scale='min(1600,iw)':-2".into(), "-frames:v".into(), "1".into(), "-q:v".into(), "3".into(), out.to_string_lossy().into()], 60).await, _ => Err(anyhow::anyhow!("请上传一张图片。")) }; let _ = std::fs::remove_file(&tmp); r.map_err(|e| bad(e.to_string()))?;
     let mut v = lexicon::item("styles", &id).clone(); v["img"] = json!(format!("/api/styles/{id}/image?v={}", now())); lexicon::put_style(v.clone()); a.set_kv("styles", &json!(lexicon::changed_styles()))?; Ok(Json(v))

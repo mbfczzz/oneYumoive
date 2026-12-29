@@ -69,6 +69,8 @@ pub async fn calm(State(a): State<S>, r: Request, next: Next) -> Response {
     if !(bad || tells) || !o.headers().get(header::CONTENT_TYPE).and_then(|x| x.to_str().ok()).is_some_and(|x| x.starts_with("application/json")) { return o }
     let (mut h, b) = o.into_parts(); let Ok(b) = axum::body::to_bytes(b, 64 << 20).await else { return E(axum::http::StatusCode::INTERNAL_SERVER_ERROR, json!({"error": ODD})).into_response() };
     let Ok(mut v) = serde_json::from_slice::<Value>(&b) else { return Response::from_parts(h, b.into()) };
+    // 岗位没开通这一项、平台用户的账号动不了：是说给管后台的人听的，照原话
+    if ["post", "staff"].iter().any(|k| v["code"] == *k) { return Response::from_parts(h, b.into()) }
     walk(&mut v, admin, !bad || st.is_server_error());
     // 上次说不准的，这次没有做：给用户补上这一句，不然他不知道扣没扣积分
     if !admin && st.as_u16() == 409 && v["code"] == "unsure" { v["error"] = json!(format!("{ODD}上一次说不准做没做成，这次先没有做，也没有扣积分。核对之前先别重做。")) } h.headers.remove(header::CONTENT_LENGTH); Response::from_parts(h, v.to_string().into())
