@@ -50,8 +50,28 @@ await ok('an entry film: its first and last frame can be set though the document
   assert.deepEqual(await put([{ path: 'frames/first', value: 'lib:scene-dock' }, { path: 'duration_ms', value: 5000 }]), [{ frames: { first: 'lib:scene-dock', last: '' }, duration_ms: 5000 }, undefined])
   const [patch, card] = await put([{ path: 'frames/last', value: 'ast_9' }], { ...entry, frames: { first: 'ast_1', last: '' } })
   assert.deepEqual(patch, { frames: { first: 'ast_1', last: 'ast_9' } })
+  assert.deepEqual((await put([{ path: 'frames/last', remove: true }], { ...entry, frames: { first: 'ast_1', last: 'ast_9' } }))[0], { frames: { first: 'ast_1', last: '' } })
   assert.match(card, /当作片子的结尾.*使用许可/)
+  // only a picture or a sound can be taken off this way: a film without a shape or a level is broken
+  for (const k of ['title', 'aspect', 'level', 'ask', 'scenes/S01/title']) await assert.rejects(put([{ path: k, remove: true }]), /can't be empty/, k)
+  assert.deepEqual((await put([{ path: 'frames/first', remove: true }]))[0], { frames: { first: '', last: '' } })
   await assert.rejects(put([{ path: 'frames/first', value: 'lib:a' }], { ...entry, level: '' }), /There's no "frames\/first"/)
+})
+await ok('an entry film takes the shape of their own first picture, as on the page; a shape they asked for stays, and the card says what is cut', async () => {
+  const entry = { title: '海边', level: 'entry', ask: '海边日出', duration_ms: 10000, aspect: '16:9', form: {}, chat: [], actors: [], scenes: [{ id: 'S01', title: '画面', place: {} }], shots: [{ id: 'H1', start_ms: 0, end_ms: 10000, actors: [] }], lines: [], timeline: [] }
+  const put = async (w, h, changes, d = entry) => {
+    const s = site()
+    s.api = async (m, p, b) => (s.log.push([m, p, b]), p === '/catalog' ? { catalog: { aspects: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].map((id) => ({ id })) } } : p.includes('/assets') ? [{ id: 'ast_0', meta: {} }, ...(p.endsWith('/projects/p1/assets?with=ast_1') ? [{ id: 'ast_1', meta: { w, h } }] : [])] : { id: 'p1', seq: 4, version: 1, doc: d }) // it may be a picture of another film of theirs
+    const r = await actionOf('change_movie').run({ movie: 'p1', changes: [{ path: 'frames/first', value: 'ast_1' }, ...changes] }, s)
+    return [s.log.find(([m]) => m === 'PATCH')[2].patch.aspect, s.log.find(([m]) => m === 'OK')[1], r.shape]
+  }
+  const tall = await put(1080, 1920, [])
+  assert.deepEqual([tall[0], tall[2]], ['9:16', '画幅会跟着开头这张图改成 9:16。'])
+  assert.match(tall[1], /当作片子的开头.*使用许可.*改成 9:16。$/)
+  const kept = await put(1080, 1920, [{ path: 'aspect', value: '1:1' }])
+  assert.deepEqual([kept[0], kept[2]], ['1:1', '片子的画幅是 1:1，开头这张图更接近 9:16，生成时会从中间裁成 1:1。'])
+  const same = await put(1920, 1080, [])
+  assert.deepEqual([same[0], same[2]], [undefined, undefined])
 })
 await ok('which models people can use: only what changes is sent, so nobody else’s change is undone', async () => {
   const relay = { on: true, url: 'https://r', has_key: true, public: 'https://me', videos: ['v1', 'v2', 'v3'], images: ['p1'], off: ['v4', 'p2'], text: 't1', tts: '', voices: [], models: [...['v1', 'v2', 'v3', 'v4', 'v5'].map((id) => ({ id, name: id.toUpperCase(), kind: 'video', cost: '5 秒 8 积分' })), { id: 'p1', name: 'P1', kind: 'image' }, { id: 'p2', name: 'P2', kind: 'image' }, { id: 't1', name: 'T1', kind: 'text' }] }
@@ -86,6 +106,11 @@ await ok('the card says what it takes: one number, with what they have', async (
   await doAction('make_movie_video', ARGS.make_movie_video, c)
   const said = c.log.find(([m]) => m === 'OK')[1]
   assert.ok(said.endsWith('消耗 7 积分（还有 100 积分）。没做成的会退回。'), said)
+  // the resolution they chose is gone: the card says which one the price is for
+  const d = site(), was = d.api
+  d.api = async (m, p, b) => ({ ...(await was(m, p, b)), ...(p === '/quotes' ? { moved: 'V1 现在没有 480p，这是按 1080p 报的价。' } : {}) })
+  await doAction('make_movie_video', ARGS.make_movie_video, d)
+  assert.match(d.log.find(([m]) => m === 'OK')[1], /^V1 现在没有 480p，这是按 1080p 报的价。.*消耗 7 积分/)
 })
 await ok('the ones that only look change nothing', async () => {
   const look = { get_movie: { movie: 'p1' }, movie_exports: { movie: 'p1' }, find_words: { find: '走' }, read_record: { record: 's1' }, read_member: { member: '小林' }, list_records: { user: '小林', search: '雨' } }

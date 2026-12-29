@@ -52,6 +52,8 @@ async fn main() -> Result<()> {
         let p = app::token(6); if let Err(e) = app::set_password(&a, name, &p) { anyhow::bail!("{}", e.1["error"].as_str().unwrap_or("没有成功")) } a.log("warn", "admin", ("", name), "在服务器上重设密码", ""); admin::flush(&a); println!("{name} 的新密码：{p}\n登录后请在“设置”里改掉。"); return Ok(()) }
     // 随附图装进 data/lib：页面上的大图、发给模型当参考的，都是这一份
     for f in Web::iter().filter(|f| f.starts_with("img/hd/")) { std::fs::write(a.dir.join("lib").join(&f[7..]), Web::get(&f).unwrap().data)?; }
+    // 这里只放随附图：以前的版本带过、这一版不带的，清掉，不然“活的画面”里还列着它们
+    for x in std::fs::read_dir(a.dir.join("lib"))?.flatten() { if x.file_name().to_str().is_some_and(|n| Web::get(&format!("img/hd/{n}")).is_none()) { let _ = std::fs::remove_file(x.path()); } }
     // 先占住端口再干活：同一份数据不小心又开了一个服务时，后开的这个马上退出，不会去动前一个正在做的单子
     let l = tokio::net::TcpListener::bind(&addr).await.with_context(|| format!("端口 {addr} 打不开，可能已被占用"))?;
     { let a = a.clone(); let s = a.secret.iter().map(|b| format!("{b:02x}")).collect::<String>(); tokio::spawn(async move { a.engine.supervise(app::hash(&format!("engine-{s}"))).await }); } relay::stale(&a); relay::resume(&a); tokio::spawn(jobs::worker(a.clone())); tokio::spawn(live::worker(a.clone())); tokio::spawn(admin::worker(a.clone())); tokio::spawn(pay::worker(a.clone()));

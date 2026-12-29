@@ -101,13 +101,16 @@ pub async fn save_version(u: User, State(a): State<S>, P(id): P<String>, Json(b)
 pub async fn restore(u: User, State(a): State<S>, P((id, v)): P<(String, i64)>) -> R {
     let mut db = a.db(); let tx = db.transaction()?; let mut p = project_in(&tx, &u.id, &id)?.ok_or_else(gone)?;
     let d: String = tx.query_row("SELECT doc FROM versions WHERE project=? AND version=?", params![id, v], |r| r.get(0)).optional()?.ok_or_else(gone)?;
-    keep(&tx, &mut p, &format!("恢复第 {v} 版之前"))?; p.doc = Doc::read(&d)?; save_in(&tx, &mut p)?; tx.commit()?; Ok(Json(p.view()))
+    // 那一版里用着的图、录音，后来有删掉了的：和当时删它一样，用到的地方空出来，不留一格打不开的图
+    static R: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"ast_[0-9a-z]+").unwrap()); let ids: BTreeSet<&str> = R.find_iter(&d).map(|m| m.as_str()).collect(); let mut doc = Doc::read(&d)?; let mut lost = vec![]; for id in ids { if tx.query_row("SELECT 1 FROM assets WHERE id=?", [id], |_| Ok(())).optional()?.is_none() { lost.push(id) } }
+    if !lost.is_empty() { let mut v = serde_json::to_value(&doc)?; for id in lost { clear(&mut v, id) } doc = Doc::from_value(v)?; }
+    keep(&tx, &mut p, &format!("恢复第 {v} 版之前"))?; p.doc = doc; save_in(&tx, &mut p)?; tx.commit()?; Ok(Json(p.view()))
 }
 /// 界面要用的计算结果：检查项、台词估时、创作要求、镜头稿、字幕
 pub async fn derived(u: User, State(a): State<S>, P(id): P<String>) -> R {
     let p = a.project(&u, &id)?; let d = &p.doc; let (list, full) = plan::prompts(d); let h = plan::content(d); let (at, total) = media::layout(d); let doubt = relay::doubts(&a, &p.id); let voice = relay::model_of(&a, &relay::voices(&a).await.0).await;
     Ok(Json(json!({"seq": p.seq, "issues": plan::check(d), "brief": if d.brief.edited { d.brief.text.clone() } else { plan::brief(d) }, "brief_auto": plan::brief(d), "brief_key": plan::brief_key(d), "brief_old": plan::old_brief(d), "prompts": list, "full": full, "full_auto": if d.prompts.edited.is_empty() { None } else { Some(plan::prompts(&Doc { prompts: Prompts::default(), ..d.clone() }).1) }, "hash": h, "prompts_stale": !d.prompts.hash.is_empty() && d.prompts.hash != h, "brief_stale": d.brief.confirmed_version > 0 && d.brief.hash != h,
-        "lines": d.lines.iter().map(|l| json!({"id": l.id, "est": speech::estimate(d, l), "points": relay::sound_price(&voice, extra::spoken_ms(&l.text)), "lang_name": plan::lang_name(&d.lang_of(l)), "key": speech::audio_key(d, l), "doubt": doubt.get(&said(&p.id, d, l)).map(|e| crate::calm::say(e, u.admin, true))})).collect::<Vec<_>>(), "subs": media::subs(d), "sheet": d.sheets.get(&d.video_type).filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| story::sheet(d)), "sheet_auto": story::sheet(d), "sub_issues": media::sub_issues(d), "clips_at": at, "clips_ms": d.timeline.iter().map(|c| if c.asset.is_empty() { 0 } else { crate::jobs::meta(&a, &c.asset)["ms"].as_i64().unwrap_or(0) }).collect::<Vec<_>>(), "cut_ms": total, "question": brief::next_question(d)})))
+        "lines": d.lines.iter().map(|l| json!({"id": l.id, "est": speech::estimate(d, l), "points": relay::sound_price(&voice, extra::spoken_ms(&l.text)), "lang_name": plan::lang_name(&d.lang_of(l)), "key": speech::audio_key(d, l), "doubt": doubt.get(&said(&p.id, d, l)).map(|e| crate::calm::say(e, u.admin, true))})).collect::<Vec<_>>(), "subs": media::subs(d), "sheet": d.sheets.get(&d.video_type).filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| story::sheet(d)), "sheet_auto": story::sheet(d), "sub_issues": media::sub_issues(d), "clips_at": at, "clips_ms": d.timeline.iter().map(|c| if c.asset.is_empty() { 0 } else { crate::jobs::meta(&a, &c.asset)["ms"].as_i64().unwrap_or(0) }).collect::<Vec<_>>(), "cut_ms": total, "question": if d.level == "entry" { None /* 入门级不聊故事，要说的都写在提示词里 */ } else { brief::next_question(d) }})))
 }
 
 // ---------------------------------------------------------------- 分镜
@@ -244,14 +247,17 @@ pub async fn upload(u: User, State(a): State<S>, P(id): P<String>, Query(q): Q, 
     a.project(&u, &id)?; let kind = q.get("kind").map(String::as_str).unwrap_or("image"); let name: String = q.get("name").map(String::as_str).unwrap_or("素材").chars().filter(|c| !c.is_control()).take(120).collect(); let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
     let ok = KINDS.iter().find(|k| k.0 == kind).ok_or_else(|| bad("素材类型不对。"))?.1; if !ok.contains(&ext.as_str()) { return Err(bad(format!("支持的格式：{}。", ok.join("、")))) }
     let aid = format!("ast_{}", token(10)); let f = a.dir.join("assets").join(format!("{aid}.{ext}")); let n = engine::save_body(body, &f, if kind == "clip" { 2 << 30 } else { 100 << 20 }).await?;
+    // 图片先只看文件头：几百 KB 的一张能有一亿多像素，直接去解会把内存吃光
+    if kind == "image" { let g = f.clone(); let b = tokio::task::spawn_blocking(move || { use std::io::Read; let mut b = vec![]; std::fs::File::open(g).and_then(|x| x.take(8 << 20).read_to_end(&mut b)).map(|_| b) }).await??; if let Err(e) = media::sane(&b) { let _ = std::fs::remove_file(&f); return Err(bad(e)) } }
     let m = match media::probe(&f).await { Ok(m) if (kind == "audio" && m["audio"] == true) || (kind != "audio" && m["video"] == true) => m, r => { let _ = std::fs::remove_file(&f); return Err(bad(r.err().map(|e| e.to_string()).unwrap_or("文件内容和类型不符。".into()))) } };
     let mut m = m; if kind == "image" { let (w, h) = (m["w"].as_i64().unwrap_or(0), m["h"].as_i64().unwrap_or(0)); if w.min(h) < 512 { m["warn"] = json!("图片较小，人脸细节可能不够，建议换一张短边 512 像素以上的。") } if q.contains_key("face") && let Some(n) = extra::face_note(&f, &m).await { m["warn"] = json!(n) } }
     media::add_asset(&a, &u.id, &id, kind, &name, &ext, n, &m, &aid)?; Ok(Json(json!({"id": aid, "kind": kind, "name": name, "meta": m})))
 }
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> { Ok(json!({"id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?, "size": r.get::<_, i64>(3)?, "meta": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or_default(), "at": r.get::<_, i64>(5)?})) }
 /// 另存出来的影片，还用着原片的素材，也列出来
-pub async fn assets(u: User, State(a): State<S>, P(id): P<String>) -> R {
-    static R: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"ast_[0-9a-z]+").unwrap()); let d = a.project(&u, &id)?.doc; let mut on: HashSet<String> = HashSet::new(); if !d.parent.is_empty() { let t = serde_json::to_string(&d)?; on.extend(R.find_iter(&t).map(|m| m.as_str().to_string())) }
+/// 一部影片的素材。with：再带上自己别的影片里的这一张（助手拿它当首帧，要看宽高）
+pub async fn assets(u: User, State(a): State<S>, P(id): P<String>, Query(ask): Q) -> R {
+    static R: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"ast_[0-9a-z]+").unwrap()); let d = a.project(&u, &id)?.doc; let mut on: HashSet<String> = ask.get("with").cloned().into_iter().collect(); if !d.parent.is_empty() { let t = serde_json::to_string(&d)?; on.extend(R.find_iter(&t).map(|m| m.as_str().to_string())) }
     let db = a.db(); let mut q = db.prepare("SELECT id,kind,name,size,meta,created FROM assets WHERE owner=?1 AND (project=?2 OR id IN (SELECT value FROM json_each(?3))) ORDER BY created DESC")?; Ok(Json(json!(q.query_map([&u.id, &id, &json!(on).to_string()], row)?.collect::<Result<Vec<_>, _>>()?)))
 }
 fn mine(a: &App, u: &User, id: &str) -> R<(String, String)> { a.db().query_row("SELECT name,ext FROM assets WHERE id=? AND owner=?", [id, &u.id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or_else(gone) }
@@ -260,12 +266,13 @@ pub async fn asset(u: User, State(a): State<S>, P(id): P<String>, Query(q): Q, r
     // ?w=640 这样的地址要缩略图：列表、卡片和胶片条用它，不用把原图整张拉下来
     let f = match q.get("w").and_then(|w| w.parse::<u32>().ok()).filter(|w| media::THUMBS.contains(w)) { Some(w) => media::thumb(&a, &id, &f, w).await.unwrap_or(f), None if q.contains_key("peek") => media::peek(&a, &id, &f).await.unwrap_or(f), None => f };
     let o = send(f, r).await; Ok(if q.contains_key("download") { engine::attach(o, &if n.ends_with(&format!(".{e}")) { n } else { format!("{n}.{e}") }) } else { o }) }
+/// 一样素材不在了：用到它的地方空出来
+fn clear(v: &mut Value, id: &str) { match v { Value::String(s) if s == id => *s = String::new(), Value::Array(l) => { l.retain(|x| x != id); l.iter_mut().for_each(|x| clear(x, id)) } Value::Object(m) => m.values_mut().for_each(|x| clear(x, id)), _ => {} } }
 /// 删除前先列出用到它的项目和镜头；确认后才清掉引用和文件
 pub async fn del_asset(u: User, State(a): State<S>, P(id): P<String>, Query(q): Q) -> R {
     let (_, ext) = mine(&a, &u, &id)?; let list: Vec<(String, String)> = { let db = a.db(); let mut s = db.prepare("SELECT id,doc FROM projects WHERE owner=?")?; s.query_map([&u.id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()? }; let mut used = vec![];
     for (p, d) in list.iter().filter(|(_, d)| d.contains(&id)) { let d: Doc = serde_json::from_str(d)?; let mut w = vec![]; for (i, s) in d.shots.iter().enumerate() { if s.still == id { w.push(format!("镜头 {:02} 的分镜图", i + 1)) } } for x in &d.actors { if x.photo == id { w.push(format!("{}的参考照片", x.name)) } for l in &x.looks { if l.asset == id { let n: Vec<String> = d.shots.iter().enumerate().filter(|(_, s)| s.actors.contains(&x.id)).map(|(i, _)| format!("{:02}", i + 1)).collect(); w.push(format!("{}的“{}”造型（镜头 {}）", x.name, l.name, n.join("、"))) } } } for s in &d.scenes { if s.place.asset == id { w.push(format!("“{}”的场景图", s.title)) } } for l in &d.lines { if l.audio == id { w.push(format!("台词“{}”的录音", l.text)) } } for c in &d.timeline { if c.asset == id { w.push(format!("时间轴上的“{}”", c.title)) } } if d.audio.music == id { w.push("配乐".into()) } if d.goods == id { w.push("产品图".into()) } if d.frames.first == id { w.push("首帧".into()) } if d.frames.last == id { w.push("尾帧".into()) } for x in &d.audio.fx { if x.asset == id { w.push(format!("音效“{}”", x.text)) } } for s in &d.scenes { if s.place.more.iter().any(|m| m.asset == id) { w.push(format!("“{}”的局部图", s.title)) } } if w.is_empty() { w.push("历史画面".into()) } used.push(json!({"project_id": p, "title": d.title, "where": w})) }
     if !q.contains_key("confirm") { return Ok(Json(json!({"used": used, "deleted": false}))) }
-    fn clear(v: &mut Value, id: &str) { match v { Value::String(s) if s == id => *s = String::new(), Value::Array(l) => { l.retain(|x| x != id); l.iter_mut().for_each(|x| clear(x, id)) } Value::Object(m) => m.values_mut().for_each(|x| clear(x, id)), _ => {} } }
     for u2 in &used { let r = a.edit(&u.id, st(u2, "project_id"), |d| { if let Ok(mut v) = serde_json::to_value(&*d) { clear(&mut v, &id); if let Ok(n) = Doc::from_value(v) { *d = n } } }); if let Err(e) = r && e.0 != axum::http::StatusCode::NOT_FOUND { return Err(e) } }
     { let db = a.db(); db.execute("DELETE FROM assets WHERE id=?", [&id])?; db.execute("UPDATE segments SET asset='' WHERE asset=?", [&id])?; db.execute("UPDATE segments SET candidate='' WHERE candidate=?", [&id])?; for x in [format!("\"{id}\","), format!(",\"{id}\""), format!("\"{id}\"")] { db.execute("UPDATE segments SET takes=REPLACE(takes,?,'') WHERE instr(takes,?)", [&x, &x])?; } } let _ = std::fs::remove_file(a.dir.join("assets").join(format!("{id}.{ext}"))); media::drop_thumbs(&a, &id); Ok(Json(json!({"used": used, "deleted": true})))
 }
@@ -332,7 +339,9 @@ async fn make_export(a: &App, id: &str, spec: &str) -> anyhow::Result<Vec<Value>
 }
 
 // ---------------------------------------------------------------- 词库管理
-pub async fn terms(Admin(_): Admin, State(a): State<S>) -> R { let db = a.db(); let mut q = db.prepare("SELECT id,draft FROM terms WHERE draft IS NOT NULL")?; let d: HashMap<String, Value> = q.query_map([], |r| Ok((r.get::<_, String>(0)?, serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default())))?.collect::<Result<_, _>>()?; Ok(Json(json!({"terms": lexicon::all(), "drafts": d}))) }
+pub async fn terms(Admin(_): Admin, State(a): State<S>) -> R { let db = a.db(); let mut q = db.prepare("SELECT id,draft FROM terms WHERE draft IS NOT NULL")?; let d: HashMap<String, Value> = q.query_map([], |r| Ok((r.get::<_, String>(0)?, serde_json::from_str(&r.get::<_, String>(1)?).unwrap_or_default())))?.collect::<Result<_, _>>()?; let all = lexicon::all();
+    // 分类已经去掉的那几组，留着的草稿也不列：改不了，也发不出去
+    let d: HashMap<String, Value> = d.into_iter().filter(|(_, t)| all.iter().any(|x| t["group"] == x.group.as_str() && t["cat"] == x.cat.as_str())).collect(); Ok(Json(json!({"terms": all, "drafts": d}))) }
 /// 保存草稿；发布前不影响任何人
 pub async fn draft(Admin(_): Admin, State(a): State<S>, Json(b): Json<Value>) -> R {
     let mut t: lexicon::Term = serde_json::from_value(b).map_err(|_| bad("词条内容不完整。"))?; let all = lexicon::all();
@@ -401,6 +410,8 @@ mod tests {
         let save = async |id: &str, text: &str| draft(me(), State(a.clone()), Json(json!({"id": id, "group": "env", "cat": "weather", "name": "测试沙尘", "text": text}))).await.map_err(|e| format!("{:?}", e.1)).unwrap().0["id"].as_str().unwrap().to_string();
         let id = save("", "黄沙漫天").await; assert_eq!((save(&id, "黄沙漫天，看不清路").await, count()), (id.clone(), 1)); let _ = undraft(me(), State(a.clone()), P(id.clone())).await.unwrap(); assert_eq!(count(), 0); assert!(undraft(me(), State(a.clone()), P(id)).await.is_err());
         let id = save("", "黄沙漫天").await; let _ = publish(me(), State(a.clone()), P(id.clone())).await.unwrap(); save(&id, "改坏了").await; let _ = undraft(me(), State(a.clone()), P(id.clone())).await.unwrap(); assert_eq!(count(), 1); let v = terms(me(), State(a.clone())).await.unwrap().0; assert!(v["drafts"].as_object().unwrap().is_empty() && v["terms"].as_array().unwrap().iter().any(|t| t["id"] == id.as_str() && t["text"] == "黄沙漫天"));
+        // 整组已经去掉的，留着的草稿不列
+        a.db().execute("INSERT INTO terms(id,draft) VALUES('tail.pace.x',?)", [json!({"id": "tail.pace.x", "group": "tail", "cat": "pace", "name": "正常速度", "text": "x"}).to_string()]).unwrap(); assert!(terms(me(), State(a.clone())).await.unwrap().0["drafts"].as_object().unwrap().is_empty());
         lexicon::OVERRIDES.write().unwrap().remove(&id); let _ = std::fs::remove_dir_all(dir);
     }
     /// 入门级挑了哪一次当成片，存得下、读得回；报价不受它影响
@@ -497,6 +508,13 @@ mod tests {
         arrange(&a, &u, &id).await; let d = doc(&a, &u, &id); let on: Vec<&Shot> = d.shots.iter().filter(|s| s.action.contains("女孩")).collect(); assert!(!on.is_empty() && on.iter().all(|s| s.actors.contains(&who)), "{:?}", d.shots.iter().map(|s| (&s.action, &s.actors)).collect::<Vec<_>>()); assert_eq!(d.actors.len(), 2); assert!(d.lines.iter().any(|l| l.actor_id == who));
         let mut l = d.actors.clone(); l.push(Actor { id: "C09".into(), name: "女孩".into(), ..Default::default() }); put(&a, &u, &id, json!({"actors": l})).await; assert!(doc(&a, &u, &id).actors[k].alias.is_empty()); let _ = std::fs::remove_dir_all(dir);
     }
+    /// 恢复旧版本：那一版用着的图后来删掉了，恢复出来就空着，不留一格打不开的图；还在的照旧
+    #[tokio::test] async fn an_old_version_comes_back_without_deleted_pictures() {
+        let (a, dir) = app(); let u = boss(&a); let id = film(&a, &u, SHOP).await; for x in ["ast_a1", "ast_b2"] { media::add_asset(&a, &u.id, &id, "image", x, "jpg", 1, &json!({}), x).unwrap(); std::fs::write(a.dir.join("assets").join(format!("{x}.jpg")), "x").unwrap() }
+        let mut sh = doc(&a, &u, &id).shots; sh[0].still = "ast_a1".into(); sh[1].still = "ast_b2".into(); put(&a, &u, &id, json!({"shots": sh, "goods": "ast_a1"})).await; let v = save_version(u.clone(), State(a.clone()), P(id.clone()), Json(json!({"note": "有图"}))).await.map_err(|e| format!("{:?}", e.1)).unwrap().0["saved"].as_i64().unwrap();
+        let _ = del_asset(u.clone(), State(a.clone()), P("ast_a1".into()), Query(HashMap::from([("confirm".to_string(), String::new())]))).await.map_err(|e| format!("{:?}", e.1)).unwrap(); let _ = restore(u.clone(), State(a.clone()), P((id.clone(), v))).await.map_err(|e| format!("{:?}", e.1)).unwrap();
+        let d = doc(&a, &u, &id); assert_eq!((&d.shots[0].still[..], &d.shots[1].still[..], &d.goods[..]), ("", "ast_b2", "")); let _ = std::fs::remove_dir_all(dir);
+    }
     /// 另存一份：花过钱的片段、提示词都带着；换画幅的铺满画面；换片长的重新排，台词还在自己那一镜。原片彻底删掉，副本里的片段还在
     #[tokio::test] async fn a_copy_keeps_what_was_paid_for() {
         let (a, dir) = app(); let u = boss(&a); let id = film(&a, &u, SHOP).await; for x in ["ast_c1", "ast_s1", "ast_spare"] { media::add_asset(&a, &u.id, &id, "clip", x, "mp4", 3, &json!({}), x).unwrap(); std::fs::write(a.dir.join("assets").join(format!("{x}.mp4")), "x").unwrap() }
@@ -506,8 +524,10 @@ mod tests {
         let (c, _) = copy(json!({"aspect": "9:16"})).await; assert_eq!((&c.timeline[0].asset[..], c.timeline[0].fill, &c.prompts.edited[..], c.prompts.confirmed, c.shots[0].still_ok, &c.brief.text[..]), ("ast_c1", true, "我改过的提示词，竖屏 9:16", false, false, "竖屏 9:16，30 秒"));
         let (c, _) = copy(json!({"duration_ms": 60000})).await; assert_eq!((c.timeline.len(), c.shots.last().unwrap().end_ms, c.lines.len()), (0, 60000, 2)); for l in &c.lines { let s = c.shots.iter().find(|s| s.action.contains(&l.text)).unwrap(); assert!(s.start_ms <= l.start_ms && l.end_ms <= s.end_ms, "{}–{} 不在 {}–{}", l.start_ms, l.end_ms, s.start_ms, s.end_ms) } assert_eq!(c.shots.iter().filter(|s| !s.still.is_empty()).count(), 1);
         // 副本的素材里看得到它用着的，原片别的素材不混进来
-        let have = |v: Value| { let mut l: Vec<String> = v.as_array().unwrap().iter().map(|x| st(x, "id").to_string()).collect(); l.sort(); l }; assert_eq!(have(assets(u.clone(), State(a.clone()), P(cid.clone())).await.unwrap().0), ["ast_c1", "ast_s1"]);
-        crate::app::purge(&a, &u.id, &id).unwrap(); assert!(a.dir.join("assets/ast_c1.mp4").is_file() && !a.dir.join("assets/ast_spare.mp4").is_file()); assert_eq!(have(assets(u.clone(), State(a.clone()), P(cid)).await.unwrap().0), ["ast_c1", "ast_s1"]); let _ = std::fs::remove_dir_all(dir);
+        let have = |v: Value| { let mut l: Vec<String> = v.as_array().unwrap().iter().map(|x| st(x, "id").to_string()).collect(); l.sort(); l }; assert_eq!(have(assets(u.clone(), State(a.clone()), P(cid.clone()), Query(HashMap::new())).await.unwrap().0), ["ast_c1", "ast_s1"]);
+        // 点名要的那一张，是自己别的影片里的也给；别人的不给
+        let named = async |who: &User, x: &str| have(assets(who.clone(), State(a.clone()), P(cid.clone()), Query(HashMap::from([("with".to_string(), x.to_string())]))).await.unwrap().0); assert_eq!(named(&u, "ast_spare").await, ["ast_c1", "ast_s1", "ast_spare"]); a.db().execute("INSERT INTO assets SELECT 'ast_else','someone',project,kind,name,ext,size,meta,created FROM assets WHERE id='ast_spare'", []).unwrap(); assert_eq!(named(&u, "ast_else").await, ["ast_c1", "ast_s1"]);
+        crate::app::purge(&a, &u.id, &id).unwrap(); assert!(a.dir.join("assets/ast_c1.mp4").is_file() && !a.dir.join("assets/ast_spare.mp4").is_file()); assert_eq!(have(assets(u.clone(), State(a.clone()), P(cid), Query(HashMap::new())).await.unwrap().0), ["ast_c1", "ast_s1"]); let _ = std::fs::remove_dir_all(dir);
     }
     /// 自己写好镜号的脚本：照着排，一次文本模型也不调；别的故事该问还问
     #[tokio::test] async fn a_numbered_script_needs_no_model() {

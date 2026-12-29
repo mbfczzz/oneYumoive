@@ -666,8 +666,8 @@ export async function resolve(x) {
   let y = await issueNow(x.id), k = y?.ask ? -1 : 0, again = false // 得他自己来答的，不替他先选好
   for (;;) {
     if (y === undefined) return; if (!y?.options.length) { toast('这一条现在不用处理了。'); return render() }
-    const l = y.options, box = h('div', {}), draw = () => box.replaceChildren(...(again ? [banner('刚才内容又变过，下面是按现在的内容重新算的，请再看一遍。')] : []), banner(y.detail, true), ...l.map((o, i) => opt(o.label, o.hint, i === k, () => { k = i; draw() })), l[k] ? h('div', { class: 'kv' }, h('span', {}, '变更预览'), h('span', { class: 'gold' }, l[k].preview)) : h('p', { class: 'dim small' }, '选一个，下面会写出改完是什么样。')); draw()
-    if (!(await modal(y.title, box, [['暂不修改', false], ['确认替换', () => (l[k] ? true : (toast('先选一个。', true), false)), 'p']]))) return
+    const l = y.options, box = h('div', {}), draw = () => box.replaceChildren(...(again ? [banner('刚才内容又变过，下面是按现在的内容重新算的，请再看一遍。')] : []), banner(y.detail, true), ...l.map((o, i) => opt(o.label, o.hint, i === k, () => { k = i; draw() })), l[k] ? l[k].preview && h('div', { class: 'kv' }, h('span', {}, '变更预览'), h('span', { class: 'gold' }, l[k].preview)) : h('p', { class: 'dim small' }, '选一个，下面会写出改完是什么样。')); draw()
+    if (!(await modal(y.title, box, [['暂不修改', false], [l.length === 1 && !l[0].preview ? l[0].label : '确认替换', () => (l[k] ? true : (toast('先选一个。', true), false)), 'p']]))) return
     const o = l[k], z = await issueNow(x.id), n = z?.options.find((v) => v.label === o.label && v.preview === o.preview)
     if (n) { save(n.patch, 500, true); render(); await flush(); if (y.kind === 'over') await replan({ ask: false }); return toast('已按选择修改。') }
     y = z; k = Math.max(z?.ask ? -1 : 0, z?.options.findIndex((v) => v.label === o.label) ?? 0); again = true

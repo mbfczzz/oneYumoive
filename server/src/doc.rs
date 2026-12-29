@@ -112,10 +112,10 @@ impl Frames { fn unset(&self) -> bool { self.first.is_empty() && self.last.is_em
 impl Place { /// 这一处的图：主图在前，后面是补充的
     pub fn pics(&self) -> impl Iterator<Item = &String> { std::iter::once(&self.asset).chain(self.more.iter().map(|m| &m.asset)).filter(|x| !x.is_empty()) } }
 impl Doc {
-    /// 拿哪张图当这部片的封面：头一张分镜图、场景图、粗剪里的头一段、人物图，有哪样用哪样。入门级没有分镜图，拍好了就用片子自己的画面，还没拍的用首帧
+    /// 拿哪张图当这部片的封面：头一张分镜图、场景图、粗剪里的头一段、人物图，有哪样用哪样。入门级只用片子自己的画面，还没拍的用首帧：以前放过的人物图、场景图不再用了
     pub fn cover(&self) -> String {
-        let cut = || self.timeline.iter().map(|c| &c.asset); let own = cut().take(if self.level == "entry" { usize::MAX } else { 0 });
-        own.chain([&self.frames.first]).chain(self.shots.iter().map(|s| &s.still)).chain(self.scenes.iter().map(|s| &s.place.asset)).chain(cut()).chain(self.actors.iter().flat_map(|a| a.looks.iter().map(|l| &l.asset).chain([&a.photo]))).find(|x| !x.is_empty()).cloned().unwrap_or_default()
+        let cut = || self.timeline.iter().map(|c| &c.asset); if self.level == "entry" { return cut().chain([&self.frames.first]).find(|x| !x.is_empty()).cloned().unwrap_or_default() }
+        self.shots.iter().map(|s| &s.still).chain(self.scenes.iter().map(|s| &s.place.asset)).chain(cut()).chain(self.actors.iter().flat_map(|a| a.looks.iter().map(|l| &l.asset).chain([&a.photo]))).find(|x| !x.is_empty()).cloned().unwrap_or_default()
     }
     pub fn blank() -> Self {
         Doc {

@@ -265,7 +265,7 @@ const wordlists = {
     },
     { id: 'publish_word', label: '发布词条', does: 'Publish an entry’s draft for everyone.', args: { id: 'entry id' }, asks: 'change', run: async (a, c) => { const d = (await c.api('GET', '/terms')).drafts[a.id]; if (!d) throw new Error('That entry has no draft.'); await c.ok(`发布词条“${d.name}”，所有人新做影片时都用这个描述。`, { 写入镜头: d.text }); return c.api('POST', `/terms/${q(a.id)}/publish`) } },
     { id: 'discard_word', label: '不要词条的草稿', does: 'Throw an entry’s draft away: a published one goes back to what everyone uses now, one never published is gone.', args: { id: 'entry id' }, asks: 'change', run: async (a, c) => { const { terms, drafts } = await c.api('GET', '/terms'), d = drafts[a.id]; if (!d) throw new Error('That entry has no draft.'); await c.ok(terms.some((t) => t.id === a.id) ? `不要“${d.name}”的草稿，回到现在正在用的样子。` : `删掉“${d.name}”，它还没有发布过。`, { 草稿里写的: d.text }); return c.api('DELETE', `/terms/${q(a.id)}/draft`) } },
-    { id: 'list_looks', label: '看了画风', does: 'The looks a film can have, and the ways of showing (mediums).', args: {}, reads: true, run: async (_a, c) => { const k = (await c.api('GET', '/catalog')).catalog; return { looks: k.styles.map((s) => ({ id: s.id, name: s.name, words: s.words, mediums: s.mediums, off: !!s.off, own: !!s.custom })), mediums: k.mediums.map((m) => ({ id: m.id, name: m.name })) } } },
+    { id: 'list_looks', label: '看了画风', does: 'The looks a film can have, the ways of showing (mediums), and the site’s own pictures (people and places).', args: {}, reads: true, run: async (_a, c) => { const k = (await c.api('GET', '/catalog')).catalog; return { looks: k.styles.map((s) => ({ id: s.id, name: s.name, words: s.words, mediums: s.mediums, off: !!s.off, own: !!s.custom })), mediums: k.mediums.map((m) => ({ id: m.id, name: m.name })), pictures: [...(k.places || []), { img: 'actor-ahe', name: '短发姑娘' }, { img: 'actor-linchuan', name: '蓝雨衣青年' }, ...(k.looks || [])].map((x) => ({ id: `lib:${x.img}`, name: x.name })) } } },
     {
       id: 'save_look', label: '保存画风', does: 'Add a look, or change one (id): name, the words that go into every shot, which mediums it suits, whether it can be picked.', args: { 'id?': 'to change one', 'name?': 'up to 12 characters', 'words?': 'up to 120', 'mediums?': 'list of medium ids', 'shown?': 'true or false' }, asks: 'change',
       run: async (a, c) => {
@@ -306,6 +306,14 @@ export function applyChanges(doc, changes) {
     }
     const last = path.at(-1)
     if (ch.remove === true) {
+      // a picture or a sound taken off (frames/first): the place stays, empty. Anything else that is one value (the
+      // title, the shape, the level) has to have one
+      if (!Array.isArray(at) && typeof at[last] === 'string') {
+        if (at[last] && !/^(ast_|lib:)/.test(at[last])) throw new Error(`"${ch.path}" can't be empty: give it a new value instead. remove: true takes off a picture, a sound or an item of a list.`)
+        at[last] = ''
+        tops.add(top)
+        continue
+      }
       const i = Array.isArray(at) ? at.findIndex((x) => x?.id === last) : -1
       if (i < 0) throw new Error(`Nothing with the id "${last}" to remove in "${ch.path}".${Array.isArray(at) ? ` Ids: ${at.map((x) => x?.id).join(', ')}.` : ''}`)
       const gone = at.splice(i, 1)[0]
@@ -457,14 +465,33 @@ export function mustAgree(doc, patch) {
 const film = (c, id) => c.api('GET', `/projects/${q(id)}`)
 // what the site leaves out of the document while it is empty: put back, so it can be set
 const filled = (d) => ({ goods: '', mute: [], ...(d.level === 'entry' ? { ask: '', frames: { first: '', last: '' } } : {}), ...d })
+// Their own picture put first: the film takes the shape nearest to it, as the page does, or most of a tall photo would
+// be cut away. What is said about it goes on the card they agree to.
+async function shapeOf(c, id, doc, patch) {
+  const v = patch.frames?.first
+  if (!String(v || '').startsWith('ast_') || v === doc.frames?.first) return ''
+  const m = [].concat(await c.api('GET', `/projects/${q(id)}/assets?with=${q(v)}`)).find((x) => x?.id === v)?.meta
+  const all = ((await c.api('GET', '/catalog')).catalog?.aspects || []).map((x) => x.id)
+  if (!m?.w || !m?.h || !all.length) return ''
+  const far = (x) => ((w, h) => Math.abs(Math.log((m.w / m.h) * (h / w))) * (x === '1:1' ? 1.05 : 1))(...x.split(':').map(Number))
+  const to = all.sort((a, b) => far(a) - far(b))[0]
+  if (patch.aspect === undefined && to !== doc.aspect) return (patch.aspect = to), `画幅会跟着开头这张图改成 ${to}。`
+  const is = patch.aspect || doc.aspect
+  return to === is ? '' : `片子的画幅是 ${is}，开头这张图更接近 ${to}，生成时会从中间裁成 ${is}。`
+}
+async function tierOf(c, id, model) {
+  const [p, l] = [await film(c, id), await c.api('GET', `/projects/${q(id)}/models`)]
+  return [].concat(l?.models || []).find((m) => m.id === model)?.tiers?.includes(p?.doc?.resolution) ? p.doc.resolution : ''
+}
 const change = async (c, id, changes) => {
   if (!Array.isArray(changes) || !changes.length) throw new Error('changes must be a list of { path, value } (or add, or remove: true).')
   const p = await film(c, id)
   const patch = applyChanges(filled(p.doc), changes)
+  const shape = await shapeOf(c, id, p.doc, patch)
   const ask = mustAgree(p.doc, patch)
-  if (ask) await c.ok(ask.why, { 影片: p.doc.title, ...ask.show })
+  if (ask) await c.ok(ask.why + shape, { 影片: p.doc.title, ...ask.show })
   const r = await c.api('PATCH', `/projects/${q(id)}`, { base: p.seq, patch })
-  return { ok: true, changed: Object.keys(patch), seq: r.seq }
+  return { ok: true, changed: Object.keys(patch), seq: r.seq, ...(shape && { shape }) }
 }
 const brief = (p) => {
   const d = p.doc
@@ -477,7 +504,7 @@ const brief = (p) => {
     lastQuestion: d.chat.filter((m) => m.role === 'ai').at(-1)?.text
   }
 }
-const jobView = (j) => ({ jobId: j.id, kind: j.kind, model: j.model, status: j.status, done: j.done, failed: j.failed, running: j.active, segments: j.segments.map((s) => ({ n: s.idx, title: s.title, status: s.status, error: s.error || undefined, ...(s.unsure ? { mayHaveBeenCharged: true } : {}), asset: s.asset, newVersion: s.candidate || undefined, older: s.takes })) })
+const jobView = (j) => ({ jobId: j.id, kind: j.kind, model: j.model, resolution: j.spec?.tier || undefined, status: j.status, done: j.done, failed: j.failed, running: j.active, segments: j.segments.map((s) => ({ n: s.idx, title: s.title, status: s.status, error: s.error || undefined, ...(s.unsure ? { mayHaveBeenCharged: true } : {}), asset: s.asset, newVersion: s.candidate || undefined, older: s.takes })) })
 // price first (free), then the card, then the job: what runs is exactly what was priced. When the last order for a picture
 // may have been charged, the site leaves it out of a batch (held). again: they looked at the relay and want it anyway;
 // the card says so in either case, so it is theirs to allow. When nothing else was asked for, it is asked at once.
@@ -502,6 +529,8 @@ async function order(c, body, words, again = false) {
     held = []
   }
   told += quotes.filter((x) => x.unsure).map((x) => `上一次：${x.unsure}${checked(c)}`).join('')
+  // a resolution the model turned out not to have: which one the price is for
+  told += quotes.filter((x) => x.moved).map((x) => x.moved).join('')
   if (quotes.some((x) => x.segments && !x.segments.length)) throw new Error('There is nothing to make with that, so nothing was ordered. Check the shot or the part.')
   const sum = quotes.reduce((n, x) => n + x.points, 0)
   await c.ok(`${told}${words(quotes)}消耗 ${num(sum)} 积分（还有 ${num(quotes[0].balance)} 积分）。没做成的会退回。`, { 模型: [...new Set(quotes.map((x) => `${x.model}${x.tier ? ` ${x.tier}` : ''}`))].join('、') })
@@ -520,7 +549,7 @@ const movies = {
   note: 'The usual way: start_movie, answer_movie_question until it has what it needs, plan_movie_shots, draw_movie_pictures, make_movie_video, movie_rough_cut, export_movie. movie_issues says what is missing. change_movie edits anything in it.',
   actions: [
     { id: 'list_movies', label: '看了你的影片', does: 'Their films, or with bin true those in the recycle bin.', args: { 'bin?': 'true for the recycle bin' }, reads: true, run: async (a, c) => (await c.api('GET', `/projects${a.bin === true ? '?deleted' : ''}`)).map((p) => ({ movieId: p.id, title: p.title, type: p.type, seconds: p.duration_ms / 1000, shots: p.shots, pictures: p.stills, cut: p.cut, step: p.last_step, making: p.active, updated: new Date(p.updated).toISOString() })) },
-    { id: 'start_movie', label: '新建了一部影片', does: 'A new film from what they want to make, in their words; it picks type, length and shape and asks the first question. Without idea: an empty one. level (ask which one when they did not say): entry 入门级 is two steps and one generation of up to 45 s, where the idea becomes its prompt (path ask: what happens, and camera and light in the same words), with medium and style_id to set with change_movie, and, only if they want, a picture it starts from (首帧, frames/first) and one it ends on (尾帧, frames/last, needs a first one too): an asset id. It has no people, places, shots or other pictures; plus 精品级 is the guided flow up to 2 minutes, without drama and action films; master 大师级 (the default) has every step. A level only goes up afterwards (change_movie with level); the film as it was is kept as a version.', args: { 'idea?': 'their words', 'level?': 'entry | plus | master' }, run: async (a, c) => brief(a.level === 'entry' ? await c.api('POST', '/projects', { level: 'entry', text: a.idea || '' }) : a.idea ? await c.api('POST', '/start', { text: a.idea, ...(a.level ? { level: a.level } : {}) }) : await c.api('POST', '/projects', a.level ? { level: a.level } : {})) },
+    { id: 'start_movie', label: '新建了一部影片', does: 'A new film from what they want to make, in their words; it picks type, length and shape and asks the first question. Without idea: an empty one. level (ask which one when they did not say): entry 入门级 is two steps and one generation of up to 45 s, where the idea becomes its prompt (path ask: what happens, and camera and light in the same words), with medium and style_id to set with change_movie, and, only if they want, a picture it starts from (首帧, frames/first) and one it ends on (尾帧, frames/last, needs a first one too): an asset id, or one of the site’s own pictures (list_looks names them, lib:…); remove: true takes one off. It has no people, places, shots or other pictures; plus 精品级 is the guided flow up to 2 minutes, without drama and action films; master 大师级 (the default) has every step. A level only goes up afterwards (change_movie with level); the film as it was is kept as a version.', args: { 'idea?': 'their words', 'level?': 'entry | plus | master' }, run: async (a, c) => brief(a.level === 'entry' ? await c.api('POST', '/projects', { level: 'entry', text: a.idea || '' }) : a.idea ? await c.api('POST', '/start', { text: a.idea, ...(a.level ? { level: a.level } : {}) }) : await c.api('POST', '/projects', a.level ? { level: a.level } : {})) },
     { id: 'get_movie', label: '看了一部影片', does: 'A film in short; or one part of it in full (part: a path such as actors, shots/SH03, scenes, lines, story, form, audio, timeline, language), for its fields before change_movie.', args: { ...M, 'part?': 'path' }, reads: true, run: async (a, c) => { const p = await film(c, a.movie); if (!a.part) return brief(p); let at = p.doc; for (const k of String(a.part).split('/').filter(Boolean)) at = step(at, k); if (at === undefined) throw new Error(`There's no "${a.part}". Parts: ${Object.keys(p.doc).join(', ')}.`); return { [a.part]: at } } },
     { id: 'change_movie', label: '改了影片内容', does: 'Change anything in a film: changes is a list of { path, value }, { path, add } (to a list) or { path, remove: true }. Paths: title, aspect (16:9, 9:16, 1:1), duration_ms, medium, style_id, one_take, form/<type>/<key>, story/ending, actors/<id>/name, shots/<id>/action, lines/<id>/text, audio/music_volume ... Look with get_movie part first. To make a shot or a scene longer or shorter set its end_ms: the later ones move and every line stays with its own shot. Taking a person, scene or shot out also tidies what belongs to it, and asks them first. The film’s versions (save_movie_version) are the way back.', args: { ...M, changes: 'list' }, run: (a, c) => change(c, a.movie, a.changes) },
     { id: 'delete_movie', label: '把影片移到回收站', does: 'Move a film to the recycle bin; restore_movie brings it back.', args: M, asks: 'delete', run: async (a, c) => { const p = await film(c, a.movie); await c.ok(`把影片“${p.doc.title}”移到回收站，随时可以恢复。`); return c.api('DELETE', `/projects/${q(a.movie)}`) } },
@@ -549,7 +578,7 @@ const movies = {
       member: { args: { ...M, file: 'the file’s name as the message gives it', kind: 'image | audio | clip' } }
     },
     { id: 'delete_movie_file', label: '删除影片素材', does: 'Delete a picture, sound or clip for good; wherever it is used it is taken out.', args: { asset: 'asset id' }, asks: 'delete', run: async (a, c) => { const u = await c.api('DELETE', `/assets/${q(a.asset)}`); await c.ok(`删除这个素材，不能恢复。${u.used.length ? `用到它的地方会空出来：${u.used.map((x) => `《${x.title}》${x.where.join('、')}`).join('；')}。` : '没有地方在用它。'}`); return c.api('DELETE', `/assets/${q(a.asset)}?confirm`) } },
-    { id: 'list_movie_models', label: '看了能用的模型', does: 'The video models for a film: which fit it, how long and how sharp each can go, how many pictures it takes, and the points (积分) this film would take with each; and the picture models and voices.', args: M, reads: true, run: async (a, c) => { const [v, i, s] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/models`), c.api('GET', '/image-models'), c.api('GET', '/voices')]); return { video: v.models.map((m) => ({ id: m.id, name: m.name, usable: m.usable, limit: m.limit || undefined, tiers: m.tiers, ...(m.mode === 'stills' ? { free: 'the pictures as a slideshow' } : { seconds: `${m.min_ms / 1000}-${m.max_ms / 1000}`, pictures: m.refs, firstFrame: m.must ? 'needed' : m.first, lastFrame: m.last }), points: m.cost?.all ?? undefined, recommended: m.recommended || undefined })), why: v.reason, picture: i, voices: s.voices.map((x) => x.id), speechReady: s.ready } } },
+    { id: 'list_movie_models', label: '看了能用的模型', does: 'The video models for a film: which fit it, how long and how sharp each can go, how many pictures it takes (an entry film: only whether it takes a first and a last frame), and the points (积分) this film would take with each; and the picture models and voices.', args: M, reads: true, run: async (a, c) => { const [v, i, s, p] = await Promise.all([c.api('GET', `/projects/${q(a.movie)}/models`), c.api('GET', '/image-models'), c.api('GET', '/voices'), film(c, a.movie)]); const entry = p.doc?.level === 'entry'; return { video: v.models.map((m) => ({ id: m.id, name: m.name, usable: m.usable, limit: m.limit || undefined, tiers: m.tiers, ...(m.mode === 'stills' ? { free: 'the pictures as a slideshow' } : { seconds: `${m.min_ms / 1000}-${m.max_ms / 1000}`, pictures: entry ? undefined : m.refs, firstFrame: m.must ? 'needed' : m.first, lastFrame: m.last }), points: m.cost?.all ?? undefined, recommended: m.recommended || undefined })), why: v.reason, picture: i, voices: s.voices.map((x) => x.id), speechReady: s.ready } } },
     {
       id: 'draw_movie_pictures', label: '画影片的图', does: 'Draw pictures for a film. targets: list of { type: still, shot_id } | { type: look, actor_id } | { type: scene, scene_id, part? } | { type: style, style_id }; or all true for every shot without a picture. What is drawn for a shot is put there by itself. Not for entry films.', args: { ...M, 'targets?': 'list', 'all?': 'true', 'wish?': 'what every picture should mind', 'model?': 'picture model id', 'words_only?': 'true to send no reference pictures', 'again?': 'true: they checked the relay, draw the doubtful ones too' }, asks: 'paid',
       run: async (a, c) => {
@@ -560,7 +589,9 @@ const movies = {
     },
     {
       id: 'make_movie_video', label: '生成影片视频', does: 'Make the film’s video with a model from list_movie_models (id preview is free: the pictures as a slideshow). shot: only try one shot; redo { job, part }: only remake one part of a job (jobId and its n, from movie_jobs).', args: { ...M, model: 'model id', 'tier?': 'resolution', 'shot?': 'shot id', 'redo?': '{ job, part }', 'words_only?': 'true to send no pictures' }, asks: 'paid',
-      run: async (a, c) => { const redo = a.redo ? { job_id: String(a.redo.job || a.redo.job_id || ''), idx: whole(a.redo.part ?? a.redo.idx, 'redo.part') } : null; if (redo && !redo.job_id) throw new Error('redo needs job and part, from movie_jobs.'); return order(c, { project_id: a.movie, model: a.model, ...(a.tier ? { tier: a.tier } : {}), ...(a.shot ? { only: a.shot } : {}), ...(redo ? { redo } : {}), ...(a.words_only === true ? { no_refs: true } : {}) }, (x) => `${a.shot ? '试拍一个镜头' : a.redo ? '重做一段' : '生成全片视频'}，${sec(x[0].ms)}${x[0].segments.length > 1 ? `，分 ${x[0].segments.length} 段` : ''}，`) }
+      run: async (a, c) => { const redo = a.redo ? { job_id: String(a.redo.job || a.redo.job_id || ''), idx: whole(a.redo.part ?? a.redo.idx, 'redo.part') } : null; if (redo && !redo.job_id) throw new Error('redo needs job and part, from movie_jobs.')
+        // no resolution named: the film's own, as on the page, when this model has it
+        const own = a.tier || redo ? a.tier : await tierOf(c, a.movie, a.model); return order(c, { project_id: a.movie, model: a.model, ...(own ? { tier: own } : {}), ...(a.shot ? { only: a.shot } : {}), ...(redo ? { redo } : {}), ...(a.words_only === true ? { no_refs: true } : {}) }, (x) => `${a.shot ? '试拍一个镜头' : a.redo ? '重做一段' : '生成全片视频'}，${sec(x[0].ms)}${x[0].segments.length > 1 ? `，分 ${x[0].segments.length} 段` : ''}，`) }
     },
     { id: 'movie_jobs', label: '看了影片的生成进度', does: 'What is being or was made for a film, with each part; without movie, everything being made now.', args: { 'movie?': 'movie id' }, reads: true, run: async (a, c) => (await c.api('GET', a.movie ? `/projects/${q(a.movie)}/jobs` : '/jobs')).slice(0, 8).map(jobView) },
     { id: 'cancel_movie_job', label: '取消生成', does: 'Cancel the parts of a job that haven’t started (their points come back); those with the relay go on.', args: { job: 'job id' }, asks: 'change', run: async (a, c) => { await c.ok('取消还没开始的片段，并退回积分。已经交给模型服务的不能取消，会继续做完并照常扣费。'); return c.api('POST', `/jobs/${q(a.job)}/cancel`) } },

@@ -44,7 +44,7 @@ const ver = (m) => parseFloat(`${m.name}`.match(/\d+(\.\d+)?/)?.[0] || 0), fresh
 /** 按系列分好层，层的先后照它们在单子里头一次出现的次序。推荐的、能用的排在各层最前 */
 const layers = (l) => { const m = new Map(); for (const x of l) { const f = famOf(x); if (!m.has(f.name)) m.set(f.name, { ...f, l: [] }); m.get(f.name).l.push(x) } for (const f of m.values()) f.l.sort((a, b) => !!b.recommended - !!a.recommended || (b.usable !== false) - (a.usable !== false) || fresh(a, b)); return [...m.values()] }
 const shelf = (f, ...x) => h('section', { class: 'cabi-s', style: `--c:${GEL[f.c]};--n:${f.l.length}` }, h('h3', {}, h('span', {}, f.name), h('small', {}, `${f.l.length} 个`), x), h('div', { class: 'cabi-r' }, f.show || f.l))
-const match = (m, q) => { const t = `${m.name} ${m.id} ${famOf(m).name} ${facts(m).map((x) => x[1]).join(' ')} ${(m.tiers || []).join(' ')}`.toLowerCase(); return q.toLowerCase().split(/\s+/).every((w) => t.includes(w)) }
+const match = (m, q, entry) => { const t = `${m.name} ${m.id} ${famOf(m).name} ${facts(m, entry).map((x) => x[1]).join(' ') /* 只认小格里写的：停在上面看的那句里有“不收首帧”这样的反话 */} ${(m.tiers || []).join(' ')}`.toLowerCase(); return q.toLowerCase().split(/\s+/).every((w) => t.includes(w)) }
 const seek = (l, f) => h('input', { type: 'search', class: 'cabi-q', placeholder: l.some((m) => m.max_ms != null) ? '找模型，比如 2.5、1080p' : '找模型，比如 Pro、低价', 'aria-label': '找模型', autocomplete: 'off', oninput: (e) => f(e.target.value.trim()), onkeydown: (e) => { const c = e.key === 'ArrowDown' && e.target.closest('dialog').querySelector('.cabi [data-m]:not(:disabled)'); if (c) { e.preventDefault(); c.focus() } } })
 /** 方向键在卡片之间走，点不了的跳过：左右是前一个、后一个，上下是隔壁那一排里离得最近的。标题上整系列的开关不算，用 Tab 去 */
 const steps = (box) => box.addEventListener('keydown', (e) => {
@@ -66,7 +66,7 @@ export function cabinet(title, l, { cur = '', max = 1, entry, shut = 0, ms = 0, 
     const take = (m) => { if (!many) return close(m.id); if (!on.includes(m.id) && on.length >= max) return toast(`一次最多 ${max} 个。先去掉一个。`); on = on.includes(m.id) ? on.filter((x) => x !== m.id) : [...on, m.id]; draw(m.id) }
     const one = (m) => { const is = on.includes(m.id), off = m.usable === false; return h('button', { type: 'button', class: `lensc in${is ? ' on' : ''}`, 'data-m': m.id, disabled: off, autofocus: m.id === at0, role: many ? 'checkbox' : 'radio', 'aria-checked': String(is), onclick: () => take(m) }, mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name), m.recommended && h('em', {}, '推荐')), m.id === 'preview' && h('span', { class: 'fit' }, m.fit), off ? h('span', { class: 'gold small', title: m.limit }, m.limit.split(/[，。]/)[0]) : spec(m, entry), !off && price(m, ms, ask), many && h('i', { class: 'tick', 'aria-hidden': 'true' }, icon('check', 13))) }
     const draw = (at) => {
-      const s = l.filter((m) => !q || match(m, q)), flat = by && [...s].sort((a, b) => (b.usable !== false) - (a.usable !== false) || (by === 'fee' ? cost(a) - cost(b) : b.max_ms - a.max_ms) || fresh(a, b))
+      const s = l.filter((m) => !q || match(m, q, entry)), flat = by && [...s].sort((a, b) => (b.usable !== false) - (a.usable !== false) || (by === 'fee' ? cost(a) - cost(b) : b.max_ms - a.max_ms) || fresh(a, b))
       box.replaceChildren(...(!s.length ? [nothing(q)] : flat ? [h('div', { class: 'cabi-r all3' }, flat.map(one))] : layers(s).map((f) => shelf({ ...f, show: f.l.map(one) })))); if (at) box.querySelector(`[data-m="${CSS.escape(at)}"]`)?.focus({ preventScroll: true })
     }
     const sorts = [['', '按系列'], paid && ['fee', '便宜在前'], video && ['len', '最长在前']].filter(Boolean), seg = h('div', { class: 'chips seg', role: 'radiogroup', 'aria-label': '怎么排' }, sorts.map(([k, t]) => h('button', { type: 'button', class: `chip${k === by ? ' on' : ''}`, role: 'radio', 'aria-checked': String(k === by), onclick: (e) => { by = k; for (const b of seg.children) { const y = b === e.currentTarget; b.classList.toggle('on', y); b.setAttribute('aria-checked', String(y)) } draw() } }, t)))
@@ -81,20 +81,20 @@ const others = (m, l) => l.filter((x) => x.id !== m?.id && x.id !== 'preview')
 const stack = (l, me, n = 4) => h('span', { class: 'stackl', 'aria-hidden': 'true' }, layers(l).filter((f, _, all) => all.length < 2 || !me || f.name !== famOf(me).name).slice(0, n).map((f) => mlogo(f.l[0])))
 /** 他选过的那个现在拍不了、关掉了，先换成了别的：说清楚为什么。影片里记着的还是他选的，改回去就又用上了 */
 export const swapped = (ex, want, cur) => { const m = find(ex?.models || [], want); return !want || !cur || want === cur.id ? '' : m ? `你选的${apart(m.name)}${m.limit.split(/[，。]/)[0]}，先换成${apart(cur.name, true)}。` : ex?.gone ? `你选的${apart(ex.gone.name)}${ex.gone.why}，先换成${apart(cur.name, true)}。` : '' }
-/** 英文名字夹在中文里，两边各空一格；中文名字不空，后面是句号的（end）也不空 */
-export const apart = (n, end) => `${/^[!-~]/.test(n) ? ' ' : ''}${n}${!end && /[!-~]$/.test(n) ? ' ' : ''}`
+/** 英文名字夹在中文里，两边各空一格，后面是句号的（end）不空。名字拿汉字收尾的加引号：“Kling 4.5 按次”后面跟着“要”，不加会念成“次要” */
+export const apart = (n, end) => (/[^!-~]$/.test(n) ? `“${n}”` : `${/^[!-~]/.test(n) ? ' ' : ''}${n}${end ? '' : ' '}`)
 /** say 是名字底下那句话；note 是上面那样的一句提醒；pick(编号) 是换了以后做什么 */
 export function lensNow(m, l, { say, entry, shut, ask, note, pick }) {
-  const low = m && other(m, ask), much = low && fee(m, 0), rest = others(m, l), open = act(async () => { const id = await cabinet('换一个模型', l.filter((x) => x.id !== 'preview'), { cur: m?.id, entry, shut, ask }); if (id && id !== m?.id) pick(id) })
+  const low = m && other(m, ask), much = low && fee(m, 0), rest = others(m, l), n = rest.filter((x) => x.usable !== false).length, open = act(async () => { const id = await cabinet('换一个模型', l.filter((x) => x.id !== 'preview'), { cur: m?.id, entry, shut, ask }); if (id && id !== m?.id) pick(id) })
   return h('div', { class: 'lensnow' }, m && h('div', { class: 'lensc', onclick: rest.length ? open : null }, mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name), m.recommended && h('em', {}, '推荐')), h('span', { class: 'fit' }, say || m.fit), spec(m, entry), note && h('span', { class: 'gold small' }, note), m.limit && h('span', { class: 'gold small' }, m.limit), low ? h('span', { class: 'fit', title: much?.[2] }, `没有 ${big(ask)}，按 ${big(m.tier)} 拍${much?.[1] ? `，大约扣减 ${much[1]} 积分` : ''}。`) : price(m, 0, ask)),
-    rest.length > 0 && h('button', { type: 'button', class: 'lensgo', 'data-key': 'lensgo', onclick: open }, stack(rest, m), h('span', {}, h('b', {}, m ? '换一个模型' : '看看有哪些模型'), h('small', {}, `${m ? '还有' : '一共'} ${rest.length} 个可选`)), icon('right', 16)))
+    rest.length > 0 && h('button', { type: 'button', class: 'lensgo', 'data-key': 'lensgo', onclick: open }, stack(rest, m), h('span', {}, h('b', {}, m ? '换一个模型' : '看看有哪些模型'), h('small', {}, n ? `${m ? '还有' : '一共'} ${n} 个可选` : '别的现在都拍不了，点开看原因')), icon('right', 16)))
 }
 /** 表单里的一格：现在用哪个，点开换。f(编号) 是换了以后做什么；ms 是只拍这么长的一段，ask 是按哪一档清晰度。
  *  报价的时候才知道他选的那个刚被关掉：交给它的 lost(怎么重新取单子)，单子换成新的，先换成头一个能用的，话也说清楚 */
 export function lensField(l, val, f, { title = '换一个模型', ms = 0, ask = '' } = {}) {
   const box = h('div', { class: 'lensf' }), draw = (back) => {
-    const m = find(l, val) || l[0], n = l.length - 1, c = fee(m, ms), txt = [...facts(m).map((x) => x[3] || x[1]), c && (ms && c[1] ? `按 ${big(m.tier)} 约 ${c[1]} 积分` : typeof m.cost === 'string' ? m.cost : '')].filter(Boolean).map((x) => h('span', {}, x))
-    const b = h('button', { type: 'button', disabled: n < 1, 'aria-label': `模型：${m.name}${n > 0 ? '，点开换一个' : ''}`, onclick: act(async () => { const id = await cabinet(title, l, { cur: m.id, ms, ask }); if (id) { val = id; f(id) } if (box.isConnected) draw(true) }) }, mlogo(m), h('span', {}, h('b', {}, m.name), h('small', {}, txt)), n > 0 && h('em', {}, `换一个（${n}）`), n > 0 && icon('right', 15)); box.replaceChildren(b); if (back) b.focus()
+    const m = find(l, val) || l[0], n = l.length - 1, can = l.filter((x) => x !== m && x.usable !== false).length, c = fee(m, ms), txt = [...facts(m).map((x) => x[3] || x[1]), c && (ms && c[1] ? `按 ${big(m.tier)} 约 ${c[1]} 积分` : typeof m.cost === 'string' ? m.cost : '')].filter(Boolean).map((x) => h('span', {}, x))
+    const b = h('button', { type: 'button', disabled: n < 1, 'aria-label': `模型：${m.name}${n > 0 ? '，点开换一个' : ''}`, onclick: act(async () => { const id = await cabinet(title, l, { cur: m.id, ms, ask }); if (id) { val = id; f(id) } if (box.isConnected) draw(true) }) }, mlogo(m), h('span', {}, h('b', {}, m.name), h('small', {}, txt)), n > 0 && h('em', {}, can ? `换一个（${can}）` : '看看别的'), n > 0 && icon('right', 15)); box.replaceChildren(b); if (back) b.focus()
   }
   box.lost = (again) => async (e) => { if (e.code !== 'model_gone') throw e; const n = await again().catch(() => []), to = n.find((m) => m.usable !== false); if (to) { l = n; val = to.id; f(val); draw(); e.message = `${apart(e.who).trimStart()}${e.why}，先换成${apart(to.name, true)}。` } throw e }
   draw(); return box

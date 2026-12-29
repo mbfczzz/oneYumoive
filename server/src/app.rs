@@ -136,7 +136,8 @@ pub fn patch(db: &mut Connection, owner: &str, id: &str, base: i64, fields: &Val
     let tx = db.transaction()?;
     let mut p = project_in(&tx, owner, id)?.ok_or_else(gone)?;
     let cur = serde_json::to_value(&p.doc)?;
-    let f = fields.as_object().ok_or_else(|| bad("patch 应当是对象"))?;
+    // 升级那一刻还开着的旧页面会带着“拍法”（tails）来存：这一项已经没有了，不理它，别的照存
+    let mut fields = fields.clone(); if let Some(o) = fields.as_object_mut() { o.remove("tails"); } let f = fields.as_object().ok_or_else(|| bad("patch 应当是对象"))?;
     for k in f.keys() { if cur.get(k).is_none() && !doc::LATER.contains(&k.as_str()) { return Err(bad(format!("未知字段 {k}"))) } }
     let mut merged = false;
     let next = if base == p.seq { let mut n = cur.clone(); for (k, v) in f { n[k] = v.clone() } n } else {
@@ -222,16 +223,19 @@ pub fn create_user(a: &App, name: &str, pass: &str, admin: bool, first: bool) ->
 pub async fn login(State(a): State<S>, h: HeaderMap, Json(b): Json<Value>) -> R<Response> {
     need_header(&h)?;
     let (name, pass) = (text(&b, "name").to_string(), text(&b, "password").to_string());
-    { let f = a.fails.lock().unwrap(); if f.get(&name).is_some_and(|(n, t)| *n >= 8 && now() - t < 600_000) { drop(f); return Err(err(429, "slow", "试错次数太多，请 10 分钟后再来。", json!({}))) } }
+    // 先记上这一次再去核对：一下子来几十个，第九个起就不核对了，不能趁都还没核对完全放进去试
+    { let mut f = a.fails.lock().unwrap(); if f.len() > 10_000 { f.clear() } let e = f.entry(name.clone()).or_insert((0, 0)); if now() - e.1 > 600_000 { e.0 = 0 } if e.0 >= 8 { return Err(err(429, "slow", "试错次数太多，请 10 分钟后再来。", json!({}))) } *e = (e.0 + 1, now()); }
+    // 核对一次要 20 MB 内存：同时最多三个，后来的等一等，等太久就请他过会儿再来
+    static DESK: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3); let Ok(Ok(_turn)) = tokio::time::timeout(std::time::Duration::from_secs(8), DESK.acquire()).await else { if let Some(e) = a.fails.lock().unwrap().get_mut(&name) { e.0 -= 1 } return Err(err(503, "busy", "现在登录的人太多，过几秒再试。", json!({}))) };
     let row: Option<(String, String, bool)> = a.db().query_row("SELECT id,pass,off FROM users WHERE name=?", [&name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?; let off = row.as_ref().is_some_and(|r| r.2);
     let ok = tokio::task::spawn_blocking(move || row.filter(|(_, p, _)| PasswordHash::new(p).is_ok_and(|p| argon2::Argon2::default().verify_password(pass.as_bytes(), &p).is_ok())).map(|r| r.0)).await?;
     match ok {
-        Some(id) if off => { a.log("warn", "login", (&id, &name), "停用的账号想登录", ""); Err(err(403, "off", "这个账号已经停用，请联系客服。", json!({}))) }
+        Some(id) if off => { a.fails.lock().unwrap().remove(&name); a.log("warn", "login", (&id, &name), "停用的账号想登录", ""); Err(err(403, "off", "这个账号已经停用，请联系客服。", json!({}))) }
         Some(id) => { a.fails.lock().unwrap().remove(&name); a.log("info", "login", (&id, &name), "登录", device(&h)); session(&a, &h, &id) }
         None => {
             // 不存在的名字不照抄：有人会把密码错填在用户名里
             let id: Option<String> = a.db().query_row("SELECT id FROM users WHERE name=?", [&name], |r| r.get(0)).optional()?; a.log("warn", "login", (id.as_deref().unwrap_or(""), if id.is_some() { &name } else { "" }), "登录失败", if id.is_some() { "密码不对" } else { "没有这个用户名" });
-            let mut f = a.fails.lock().unwrap(); if f.len() > 10_000 { f.clear() } let e = f.entry(name).or_insert((0, 0)); if now() - e.1 > 600_000 { e.0 = 0 } *e = (e.0 + 1, now()); Err(err(401, "login", "用户名或密码不对。", json!({}))) }
+            Err(err(401, "login", "用户名或密码不对。", json!({}))) }
     }
 }
 pub async fn logout(State(a): State<S>, h: HeaderMap) -> R<Response> { need_header(&h)?; if let Some(u) = who(&a, &h) { a.did(&u, "login", "退出登录", "") } if let Some(t) = cookie(&h) { a.db().execute("DELETE FROM sessions WHERE token=?", [hash(&t)])?; } Ok(([(header::SET_COOKIE, "yy_session=; Path=/; Max-Age=0")], Json(json!({"ok": true}))).into_response()) }
@@ -308,6 +312,8 @@ pub async fn ledger(u: User, State(a): State<S>, axum::extract::Query(q): axum::
     let mut v: Vec<Value> = s.query_map(params![u.id, before], |r| Ok(json!({"id": r.get::<_, i64>(0)?, "delta": r.get::<_, i64>(1)?, "reason": r.get::<_, String>(2)?, "ref": r.get::<_, String>(3)?, "at": r.get::<_, i64>(4)?})))?.collect::<std::result::Result<_, _>>()?;
     // 用掉的 = 扣的减去退回的；拿到的 = 管理员加的（以前开户还送过）。退回的那一笔两边都不算，和后台一个口径
     let more = v.len() > 40; v.truncate(40); let (got, used): (i64, i64) = db.query_row(&format!("SELECT coalesce(sum(CASE WHEN {0} THEN 0 ELSE delta END),0),coalesce(-sum(CASE WHEN {0} THEN delta ELSE 0 END),0) FROM ledger WHERE user=?", crate::admin::SPENT), [&u.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    // 成员看到的不写是哪位管理员调的：登录名不该让人人都知道
+    if !u.admin { for x in v.iter_mut().filter(|x| x["ref"].as_str().is_some_and(|r| r.starts_with("grant-"))) { let t = x["reason"].as_str().unwrap_or(""); if let Some(i) = t.find(" 调整") { x["reason"] = json!(format!("管理员{}", t[i..].trim_start())) } } }
     // 花在哪部片子上的，带上那部片的封面。先把要的取齐、放开数据库，再逐部拆
     let job = |x: &Value| x["ref"].as_str().and_then(|r| r.find("job_").map(|i| r[i..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect::<String>())); let (mut of, mut docs) = (std::collections::HashMap::new(), std::collections::HashMap::new());
     for id in v.iter().filter_map(job) { if of.contains_key(&id) { continue } let Some(p) = db.query_row("SELECT project FROM jobs WHERE id=?", [&id], |r| r.get::<_, String>(0)).optional()? else { continue }; if !docs.contains_key(&p) { if let Some(d) = db.query_row("SELECT doc FROM projects WHERE id=? AND owner=?", [&p, &u.id], |r| r.get::<_, String>(0)).optional()? { docs.insert(p.clone(), d); } } of.insert(id, p); }
@@ -354,6 +360,20 @@ pub(crate) mod tests {
     pub(crate) async fn relay(a: &App, list: Value, say: Say) -> Got { let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap(); relay_set(a, l.local_addr().unwrap(), list); relay_up(l, say) }
     /// 等到 ok 为止，最多 secs 秒
     pub(crate) async fn until(secs: u64, ok: impl Fn() -> bool) { for _ in 0..secs * 20 { if ok() { return } tokio::time::sleep(std::time::Duration::from_millis(50)).await } panic!("等了 {secs} 秒还没有等到") }
+    /// 一下子来二十四个密码：只核对头八个，对的那个夹在里面也进不来。过十分钟再来就好；密码对的平常照样进，不占次数
+    #[tokio::test] async fn guesses_sent_together_are_counted() {
+        let (a, dir) = app(); create_user(&a, "mei", "right-one", false, false).unwrap(); let mut h = HeaderMap::new(); h.insert("x-yy", "1".parse().unwrap());
+        let go = |p: String| { let (a, h) = (a.clone(), h.clone()); tokio::spawn(async move { login(State(a), h, Json(json!({"name": "mei", "password": p}))).await.map(|_| ()).map_err(|e| e.0.as_u16()) }) };
+        let l: Vec<_> = (0..24).map(|i| go(if i == 23 { "right-one".into() } else { format!("wrong-{i}") })).collect(); let mut r = vec![]; for x in l { r.push(x.await.unwrap()) }
+        assert_eq!((r.iter().filter(|x| **x == Err(401)).count(), r.iter().filter(|x| **x == Err(429)).count()), (8, 16), "{r:?}");
+        a.fails.lock().unwrap().get_mut("mei").unwrap().1 = now() - 700_000; for _ in 0..10 { assert_eq!(go("right-one".into()).await.unwrap(), Ok(())) } assert!(a.fails.lock().unwrap().is_empty()); let _ = std::fs::remove_dir_all(dir);
+    }
+    /// 成员的积分记录里不写是哪位管理员调的：登录名不该让人人都知道。管理员自己看得到
+    #[tokio::test] async fn an_admins_name_stays_out_of_the_history() {
+        let (a, dir) = app(); let boss = create_user(&a, "老板 甲", "12345678", true, true).unwrap(); let mei = create_user(&a, "mei", "12345678", false, false).unwrap(); let who = |id: &str, admin: bool| User { id: id.into(), name: "老板 甲".into(), admin, points: 0 };
+        for (id, note) in [(&mei, "试用"), (&mei, ""), (&boss, "")] { let _ = grant(Admin(who(&boss, true)), State(a.clone()), axum::extract::Path(id.clone()), Json(json!({"points": 5, "note": note}))).await.unwrap(); }
+        let say = async |u: User| ledger(u, State(a.clone()), axum::extract::Query(Default::default())).await.unwrap().0["items"].as_array().unwrap().iter().filter(|x| x["delta"] == 5).map(|x| x["reason"].as_str().unwrap().to_string()).collect::<Vec<_>>(); assert_eq!(say(who(&mei, false)).await, ["管理员调整", "管理员调整：试用"]); assert_eq!(say(who(&boss, true)).await, ["管理员 老板 甲 调整"]); let _ = std::fs::remove_dir_all(dir);
+    }
     /// 积分记录：花在哪部片子上，就带上那部片的封面；没有画面的、别人的片子不带
     #[tokio::test] async fn points_show_the_films_cover() {
         let (a, d) = app(); let mk = |n: &str| create_user(&a, n, "12345678", false, false).unwrap(); let (me, other) = (mk("a"), mk("b")); let film = |who: &str, still: &str| { let mut doc = Doc::blank(); if !still.is_empty() { doc.shots.push(serde_json::from_value(json!({"id": "K1", "still": still})).unwrap()) } new_project(&a.db(), who, &doc).unwrap().id };

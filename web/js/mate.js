@@ -81,7 +81,7 @@ function listen() {
 // ---------- 旁边的页面 ----------
 const typing = () => { const a = document.activeElement; return !!$('dialog[open]') || (!!a && !a.closest('.mate') && /INPUT|TEXTAREA|SELECT|YY-POP/.test(a.tagName) && !['checkbox', 'radio', 'button'].includes(a.type)) }
 const STEP = { answer_movie_question: 'story', start_movie: 'story', read_script_into_movie: 'paste', decide_movie_items: 'paste', plan_movie_shots: 'shots', split_movie_shots: 'shots', draw_movie_pictures: 'shots', write_movie_prompts: 'prompts', set_movie_actor: 'people', make_movie_video: 'progress', cancel_movie_job: 'progress', choose_movie_take: 'progress', dub_movie_lines: 'lines', make_movie_sound: 'sound', movie_rough_cut: 'cut', export_movie: 'export', retry_movie_export: 'export', share_movie: 'export', unshare_movie: 'export' }
-const PART = { video_type: 'type', medium: 'medium', style_id: 'style', aspect: 'length', duration_ms: 'length', form: 'story', story: 'ending', actors: 'people', scenes: 'scenes', shots: 'shots', lines: 'lines', timeline: 'cut', audio: 'sound', prompts: 'prompts' }
+const PART = { video_type: 'type', medium: 'medium', style_id: 'style', aspect: 'length', duration_ms: 'length', form: 'story', story: 'ending', actors: 'people', scenes: 'scenes', shots: 'shots', lines: 'lines', timeline: 'cut', audio: 'sound', prompts: 'prompts', ask: 'say', frames: 'say' }
 const SPOT = { delete_movie: '#/', restore_movie: '#/bin', purge_movie: '#/bin', empty_movie_bin: '#/bin', rename_me: '#/settings', change_my_password: '#/settings', my_points_history: '#/points' }
 const film = () => /^#\/p\/([^/?]+)(?:\/([^/?]+))?/.exec(location.hash)
 function go(to) { if (location.hash === to || typing() || dirty()) return; going = to; to_(to) }

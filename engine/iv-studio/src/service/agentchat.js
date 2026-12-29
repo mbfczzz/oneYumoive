@@ -322,7 +322,8 @@ export function applyChatEvent(chat, e) {
     if (!(last?.kind === 'agent' && last.text === e.text)) chat.entries.push({ kind: 'agent', text: e.text, at: new Date().toISOString() })
   } else if (e.type === 'end') {
     if (!e.ok && e.text) chat.entries.push({ kind: 'problem', text: e.text.slice(0, 600) })
-    else if (e.text && !chat.entries.some((x, i) => x.kind === 'agent' && x.text === e.text && i >= chat.entries.length - 6)) chat.entries.push({ kind: 'agent', text: e.text, at: new Date().toISOString() })
+    // only what was said since their last message: the same words answering another message are an answer, not a repeat
+    else if (e.text && !chat.entries.slice(chat.entries.map((x) => x.kind).lastIndexOf('you') + 1).slice(-6).some((x) => x.kind === 'agent' && x.text === e.text)) chat.entries.push({ kind: 'agent', text: e.text, at: new Date().toISOString() })
   } else if (e.type === 'step') {
     if (last?.kind === 'step' && last.tool === e.tool && e.tool === 'get_job') last.count = (last.count || 1) + 1
     else chat.entries.push({ kind: 'step', tool: e.tool, label: e.label, id: e.id, error: null })

@@ -150,35 +150,71 @@ fn unquality(a: &App, mut l: Vec<Value>) -> Vec<Value> {
     let p = list(&a.kv("relay_plain")); if p.is_empty() { return l }
     for m in &mut l { let id = mid(m); let k: Vec<&str> = p.iter().filter_map(|x| if *x == id { Some("*") } else { x.strip_prefix(&id)?.strip_prefix('|') }).collect(); if !k.is_empty() { m["plain"] = json!(k) } } l
 }
-// 目录写着能做、真去拍才说不收的：只开了哪几档清晰度、必须有首帧、暂时停用。记下来，挑模型时就照这个来，不让人再撞一次。
-// 记一天（停用的记十分钟）；模型服务那边改过这个模型、设置重新存过，就不算数了
+// 目录写着能做、真去拍才说不收的：只开了哪几档清晰度、必须有首帧、收不了首帧和尾帧、暂时停用。记下来，挑模型时就照这个来，不让人再撞一次。
+// 每一条各记一天（停用的记十分钟）；模型服务那边改过这个模型、设置重新存过，或者后来真的拍成了，就不算数了
 const NAP: i64 = 600_000;
-fn lesson(e: &str) -> Option<Value> {
-    static TIER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)未开放\s*([0-9]+[pk])\s*分辨率[，,]\s*可选[：:]\s*([0-9pk、,，/\s]+)").unwrap()); static FIRST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"必须(?:提供|有|上传|填写)\s*首帧").unwrap()); static SHUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)temporarily disabled|暂时停用").unwrap());
-    if let Some(c) = TIER.captures(e) { let l: Vec<String> = c[2].split(['、', ',', '，', '/', ' ']).map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()).collect(); if !l.is_empty() { return Some(json!({"tiers": l, "not": c[1].to_lowercase()})) } }
-    if FIRST.is_match(e) { Some(json!({"first": true})) } else { SHUT.is_match(e).then(|| json!({"nap": true})) }
+/// 这一单带着什么去的：只有文字；首帧、尾帧；别的参考图
+#[derive(Clone, Copy, Default, PartialEq)] pub enum With { #[default] Words, Ends, Refs }
+/// 同一句退回的话，要看带没带图、是不是入门级，才知道说的是什么。plain：画好了分镜图，他选了只用文字
+#[derive(Clone, Copy, Default)] pub struct Sent { pub with: With, pub entry: bool, pub plain: bool }
+enum Lesson { Tiers(Vec<String>, String), First, NoEnds, NoRefs, Nap }
+fn lesson(e: &str, with: With) -> Option<Lesson> {
+    static TIER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)未开放\s*([0-9]+[pk])\s*分辨率[，,]\s*可选[：:]\s*([0-9pk、,，/\s]+)").unwrap()); static FIRST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"必须(?:提供|有|上传|填写)\s*首帧").unwrap());
+    static SHUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bmodel\b(?:[^。.]|\.[^\s。.]){0,60}temporarily disabled|模型(?:已|已经)?(?:被)?暂时停用").unwrap()); // 名字里带点的（kling-4.5）也认；隔着句号的是另一句话
+    static REFS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"独立首尾帧，不支持普通参考素材").unwrap());
+    if let Some(c) = TIER.captures(e) { let l: Vec<String> = c[2].split(['、', ',', '，', '/', ' ']).map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()).collect(); if !l.is_empty() { return Some(Lesson::Tiers(l, c[1].to_lowercase())) } }
+    // 带着首帧去的，还说没有首帧、或者说成是普通参考图：不是人没放，是图没有当首帧送到。带着别的参考图去的，只说明它不收参考图，不说明只有文字行不行
+    if FIRST.is_match(e) { return Some(match with { With::Words => Lesson::First, With::Ends => Lesson::NoEnds, With::Refs => Lesson::NoRefs }) } if with != With::Words && REFS.is_match(e) { return Some(if with == With::Ends { Lesson::NoEnds } else { Lesson::NoRefs }) } SHUT.is_match(e).then_some(Lesson::Nap)
 }
+/// 过了一天的那几条去掉。每一条看自己是什么时候记的：不然新记一条，旧的几条也跟着又活过来
+fn fade(x: &mut Value) { let old = x["at"].as_i64().unwrap_or(0); for k in ["tiers", "first", "noends"] { if !x[k].is_null() && now() - x[format!("{k}_at")].as_i64().unwrap_or(old) > DAY { x[k] = Value::Null } } }
+/// 目录里写着它会这几种拍法里的一种。一种都没写的，当它都会
+fn takes(m: &Value, k: &[&str]) -> bool { let l = list(&m["params_schema"]["modes"]); l.is_empty() || l.iter().any(|x| k.contains(&x.as_str())) }
+/// 几单同时有结果：一个个记，不能互相盖掉
+static LESSONS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// 目录里写着的几档清晰度
+fn tiers_of(m: &Value) -> Vec<String> { let l = list(&m["params_schema"]["resolution"]); if l.is_empty() { list(&m["resolution_options"]) } else { l } }
+fn both(have: Vec<String>, on: &[String]) -> Vec<String> { have.into_iter().filter(|t| on.iter().any(|y| y.eq_ignore_ascii_case(t))).collect() }
 /// 记的时候，目录里写着它有哪几种拍法、哪几档清晰度。只看这两样：改价钱、改说明的不算改过
-fn stamp(m: &Value) -> String { hash(&json!([m["params_schema"]["modes"], m["params_schema"]["resolution"]]).to_string()) }
+fn stamp(m: &Value) -> String { hash(&json!([m["params_schema"]["modes"], tiers_of(m)]).to_string()) }
 /// 没拍成的原因里要是说了它收什么，就记住，换成用户看得懂、照着能改的话；别的原样还回去
-pub fn learn(a: &App, model: &str, e: String) -> String {
-    let Some(x) = lesson(&e) else { return e }; let k = a.kv("relay_models"); let Some(m) = k["list"].as_array().and_then(|l| l.iter().find(|m| mid(m) == model)) else { return e };
-    let (mut all, of) = (a.kv("relay_lessons"), stamp(m)); if !all.is_object() { all = json!({}) } let mut was = all[model].clone(); if was["of"] != of.as_str() || !was.is_object() { was = json!({"of": of}) }
-    let say = if let Some(l) = x["tiers"].as_array() {
-        was["tiers"] = json!(l); was["at"] = json!(now()); let both: Vec<String> = list(&m["params_schema"]["resolution"]).into_iter().filter(|t| l.iter().any(|y| y.as_str().is_some_and(|y| y.eq_ignore_ascii_case(t)))).collect();
-        // 目录里写的几档它一档都不收：这个模型今天用不了
-        if both.is_empty() { was["nap"] = json!(now() + DAY); format!("{PASS}这个模型现在拍不了 {}。换一个模型再拍。", s(&x, "not")) } else { format!("{PASS}这个模型现在拍不了 {}，只能拍 {}。换一档清晰度再拍。", s(&x, "not"), both.join("、")) }
-    } else if x["first"] == true { was["first"] = json!(true); was["at"] = json!(now()); format!("{PASS}这个模型要有首帧图才能拍。放好首帧再拍，或者换一个模型。") } else { was["nap"] = json!(now() + NAP); e };
-    all[model] = was; if let Err(x) = a.set_kv("relay_lessons", &all) { tracing::warn!("没有记下这个模型的要求：{x}") } say
+pub fn learn(a: &App, model: &str, e: String, sent: Sent) -> String {
+    let Some(x) = lesson(&e, sent.with) else { return e }; let k = a.kv("relay_models"); let Some(m) = k["list"].as_array().and_then(|l| l.iter().find(|m| mid(m) == model)) else { return e };
+    // 说不准扣没扣积分的，那句“先别重做”不能丢
+    let told = |e: String, say: &str| if in_doubt(&e) { e } else { format!("{PASS}{say}") }; if let Lesson::NoRefs = x { return told(e, "这个模型现在收不了参考图。换一个模型再拍。") }
+    let _one = LESSONS.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut all, of) = (a.kv("relay_lessons"), stamp(m)); if !all.is_object() { all = json!({}) } let mut was = all[model].clone(); if was["of"] != of.as_str() || !was.is_object() { was = json!({"of": of}) } fade(&mut was);
+    let note = |was: &mut Value, k: &str, v: Value| { was[k] = v; was[format!("{k}_at")] = json!(now()) }; const NONE: &str = "这个模型现在用不了。换一个模型再拍。"; let ends = ["i2v", "keyframe"];
+    let say = match x {
+        Lesson::Tiers(l, not) => { note(&mut was, "tiers", json!(l)); let b = both(tiers_of(m), &l); if b.is_empty() { format!("这个模型现在拍不了 {not}。换一个模型再拍。") } else { format!("这个模型现在拍不了 {not}，只能拍 {}。换一档清晰度再拍。", b.join("、")) } }
+        // 叫他放图，得先看它收不收图；图画好了、是他自己关掉的，叫他打开
+        Lesson::First => { note(&mut was, "first", json!(true)); if sent.entry { if was["noends"] == true || !takes(m, &ends) { NONE } else { "这个模型要有首帧图才能拍。放好首帧再拍，或者换一个模型。" } } else if sent.plain { "这个模型不能只用文字拍。关掉“只用文字”，或者换一个模型。" } else if takes(m, &ends) { "这个模型要有开头画面才能拍。先给这一段的头一镜画好分镜图，或者换一个模型。" } else if takes(m, &["omni_ref"]) { "这个模型不能只用文字拍。先画好分镜图，或者换一个模型。" } else { NONE }.into() }
+        Lesson::NoEnds => { note(&mut was, "noends", json!(true)); if !sent.entry { "这个模型现在收不了分镜图。换一个模型再拍。" } else if was["first"] == true || !takes(m, &["t2v"]) { NONE } else { "这个模型现在收不了首帧和尾帧。把图去掉，或者换一个模型。" }.into() }
+        Lesson::NoRefs => return e, Lesson::Nap => { was["nap"] = json!(now() + NAP); "这个模型暂时停用了。换一个模型再拍。".into() }
+    };
+    all[model] = was; if let Err(x) = a.set_kv("relay_lessons", &all) { tracing::warn!("没有记下这个模型的要求：{x}") }
+    told(e, &say)
+}
+/// 真的拍成了：记着的几条里和它对不上的，不算数了
+pub fn fine(a: &App, model: &str, tier: &str, sent: Sent) {
+    if a.kv("relay_lessons")[model].is_null() { return } let _one = LESSONS.lock().unwrap_or_else(|e| e.into_inner()); let mut all = a.kv("relay_lessons"); let x = &mut all[model]; let on = list(&x["tiers"]);
+    let gone: Vec<&str> = [("first", sent.with == With::Words), ("noends", sent.with == With::Ends), ("tiers", !on.is_empty() && !tier.is_empty() && !on.iter().any(|t| t.eq_ignore_ascii_case(tier)))].into_iter().filter(|(k, no)| *no && !x[*k].is_null()).map(|x| x.0).collect();
+    if gone.is_empty() { return } for k in gone { x[k] = Value::Null } if let Err(x) = a.set_kv("relay_lessons", &all) { tracing::warn!("没有划掉这个模型的旧要求：{x}") }
 }
 /// 把记住的几条并进目录
 fn schooled(a: &App, mut l: Vec<Value>) -> Vec<Value> {
     let k = a.kv("relay_lessons"); if !k.is_object() { return l }
     for m in &mut l {
-        let x = &k[mid(m).as_str()]; if x["of"] != stamp(m).as_str() { continue } if x["nap"].as_i64().is_some_and(|t| t > now()) { m["napping"] = json!(true) } if now() - x["at"].as_i64().unwrap_or(0) > DAY { continue }
-        let on = list(&x["tiers"]); let both: Vec<String> = list(&m["params_schema"]["resolution"]).into_iter().filter(|t| on.iter().any(|y| y.eq_ignore_ascii_case(t))).collect(); if !both.is_empty() { m["params_schema"]["resolution"] = json!(both) } if x["first"] == true { m["must_first"] = json!(true) }
+        let mut x = k[mid(m).as_str()].clone(); if x["of"] != stamp(m).as_str() { continue }
+        // 刚说停用了：先前记的几条这会儿不相干，说给管理员听的也只说这一条
+        if x["nap"].as_i64().is_some_and(|t| t > now()) { m["napping"] = json!(true); m["odd"] = json!("刚才说暂时停用了"); continue }
+        fade(&mut x); let (on, first, none) = (list(&x["tiers"]), x["first"] == true, x["noends"] == true); let b = both(tiers_of(m), &on);
         // 说给管理员听：模型服务后台那张卡片写得和实际不一样，改过来就好
-        m["odd"] = json!([(!on.is_empty()).then(|| format!("只收 {}", on.join("、"))), (x["first"] == true).then(|| "要有首帧图才收".to_string())].into_iter().flatten().collect::<Vec<_>>().join("，"))
+        m["odd"] = json!([(!on.is_empty()).then(|| format!("只收 {}", on.join("、"))), first.then(|| "要有首帧图才收".to_string()), none.then(|| if first { "放了首帧又不认，入门级先用不了它" } else { "收不了首帧和尾帧，入门级不给它放图" }.to_string())].into_iter().flatten().collect::<Vec<_>>().join("，"));
+        // 写着的几档它一档都不收，或者又不能只用文字、又什么图都不收：今天用不了
+        if !on.is_empty() && b.is_empty() || first && !takes(m, &["i2v", "keyframe", "omni_ref"]) { m["napping"] = json!(true); continue }
+        // 收不了首帧、尾帧是从入门级的单子里知道的，只管入门级（见 jobs::ends）：别的档位、工作室照旧，不能悄悄把人家画好的分镜图丢在外面
+        if !b.is_empty() { m["params_schema"]["resolution"] = json!(b) } if first { m["must_first"] = json!(true) } if none { m["no_ends"] = json!(true) }
     } l
 }
 /// 带几张参考图的提示词，发出去的时候是什么样
@@ -350,7 +386,7 @@ pub async fn fetch(a: &App, url: &str, dir: &Path, name: &str, kind: &str) -> Re
 }
 
 // ---------------------------------------------------------------- 参考图临时链接
-pub const NEED_PUBLIC: &str = "参考图发不出去：模型服务要从公网下载参考图，但还没有填本站的公网地址。请管理员在“设置 → 模型服务”里填写，或勾选“只用文字生成”。";
+pub const NEED_PUBLIC: &str = "参考图发不出去：模型服务要从公网下载参考图，但还没有填本站的公网地址。请管理员在“设置 → 模型服务”里填写，或勾选“只用文字”。";
 pub fn public(a: &App) -> Option<String> { let c = conf(a); Some(s(&c, "public").to_string()).filter(|p| !p.is_empty()) }
 pub fn ref_name(ext: &str) -> String { format!("{}.{ext}", token(24)) }
 /// 把参考图缩到长边 2048 以内，放到猜不到名字的临时地址，三天后删除。shape：首帧、尾帧要和成片一样宽窄，从中间裁，不然有的上游会拉变形
@@ -369,10 +405,10 @@ pub async fn serve_ref(State(a): State<S>, P(n): P<String>, r: Request) -> Respo
 
 // ---------------------------------------------------------------- 模型目录
 #[derive(Clone)]
-pub struct Model { pub id: String, pub name: String, /* 眼下这一档清晰度能拍的秒数 */ pub secs: Vec<i64>, /* 不分清晰度的全部 */ all: Vec<i64>, pub min_ms: i64, pub max_ms: i64, pub tiers: Vec<String>, pub tier: String, pub refs: usize, pub mode: &'static str, pub modes: Vec<String>, pub aspects: Vec<String>, /* 必须有首帧 */ pub first: bool, caps: Value, raw: Value }
+pub struct Model { pub id: String, pub name: String, /* 眼下这一档清晰度能拍的秒数 */ pub secs: Vec<i64>, /* 不分清晰度的全部 */ all: Vec<i64>, pub min_ms: i64, pub max_ms: i64, pub tiers: Vec<String>, pub tier: String, pub refs: usize, pub mode: &'static str, pub modes: Vec<String>, pub aspects: Vec<String>, /* 必须有首帧 */ pub first: bool, /* 入门级的首帧、尾帧它收不了 */ pub no_ends: bool, caps: Value, raw: Value }
 fn num(v: &Value) -> Option<i64> { v.as_i64().or_else(|| v.as_str()?.trim().trim_end_matches(['s', 'S']).parse().ok()) }
 impl Model {
-    pub fn preview() -> Self { Model { id: "preview".into(), name: "分镜预演".into(), secs: vec![], all: vec![], min_ms: 500, max_ms: 180_000, tiers: ["480p", "720p", "1080p"].map(String::from).into(), tier: "720p".into(), refs: 999, mode: "stills", modes: vec![], aspects: vec![], first: false, caps: Value::Null, raw: Value::Null } }
+    pub fn preview() -> Self { Model { id: "preview".into(), name: "分镜预演".into(), secs: vec![], all: vec![], min_ms: 500, max_ms: 180_000, tiers: ["480p", "720p", "1080p"].map(String::from).into(), tier: "720p".into(), refs: 999, mode: "stills", modes: vec![], aspects: vec![], first: false, no_ends: false, caps: Value::Null, raw: Value::Null } }
     fn new(m: &Value) -> Self {
         let p = &m["params_schema"]; let mut d: Vec<i64> = p["duration"].as_array().into_iter().flatten().filter_map(num).filter(|n| *n > 0).collect(); d.sort(); d.dedup();
         // 严格模式是逐个允许值，否则列表只表示最短和最长
@@ -381,7 +417,7 @@ impl Model {
         let mode = if has("omni_ref") && cap > 2 { "multi" } else if has("keyframe") || has("i2v") { "frames" } else { "text" };
         let mut tiers = list(&p["resolution"]); if tiers.is_empty() { tiers = list(&m["resolution_options"]) }
         let tier = tiers.iter().find(|t| *t == "720p").or(tiers.first()).cloned().unwrap_or_default(); tiers.sort_by_key(|t| lines(t));
-        Model { id: mid(m), name: Some(s(m, "name").to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| mid(m)), min_ms: 0, max_ms: 0, secs: vec![], all: d, tiers, tier: String::new(), refs: match mode { "multi" => cap, "frames" => 2, _ => 0 }, mode, modes, aspects: list(&p["aspect"]), first: m["must_first"] == true, caps: p["duration_max_by_resolution"].clone(), raw: m.clone() }.at(&tier)
+        Model { id: mid(m), name: Some(s(m, "name").to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| mid(m)), min_ms: 0, max_ms: 0, secs: vec![], all: d, tiers, tier: String::new(), refs: match mode { "multi" => cap, "frames" => 2, _ => 0 }, mode, modes, aspects: list(&p["aspect"]), first: m["must_first"] == true, no_ends: m["no_ends"] == true, caps: p["duration_max_by_resolution"].clone(), raw: m.clone() }.at(&tier)
     }
     /// 选定清晰度；有的模型清晰度越高，能做的时长越短
     pub fn at(mut self, t: &str) -> Self {
@@ -533,8 +569,10 @@ pub async fn catalog(a: &App) -> Vec<Value> {
 }
 /// 拍片的（videos）要能从头生成，只能改现成视频的不算；画图的（images）就是图片
 fn fits(k: &str, m: &Value) -> bool { if k == "videos" { is_video(m) } else { m["modality"] == "image" } }
-/// 模型服务标着维护中的、刚说过暂时停用的，它不收单
-fn down_for_care(m: &Value) -> bool { m["napping"] == true || s(&m["managed_config"], "availabilityStatus") == "maintenance" }
+/// 模型服务标着维护中的，它不收单
+fn cared(m: &Value) -> bool { s(&m["managed_config"], "availabilityStatus") == "maintenance" }
+/// 连同刚说过现在用不了的
+fn down_for_care(m: &Value) -> bool { m["napping"] == true || cared(m) }
 /// 新版本读目录的办法可能和旧版本不一样：每次启动以后，头一次用到时重新取一遍，取不到再用存着的
 pub fn stale(a: &App) { let mut k = a.kv("relay_models"); if k["list"].is_array() { k["at"] = json!(0); if let Err(e) = a.set_kv("relay_models", &k) { tracing::warn!("模型目录没有标成要重取：{e}") } } }
 /// 本站用哪些：模型服务里有的都用，管理员关掉的（off）除外。videos、images 里点过名的排前面，头一个就是默认先用的，其余照模型服务的顺序
@@ -590,7 +628,7 @@ fn local(u: &str) -> bool {
 }
 async fn show(a: &App) -> Value {
     let (l, c) = shelf(a).await; let on_ids = |k: &str| -> Vec<String> { used(&l, &c, k).into_iter().map(mid).collect() };
-    let m: Vec<Value> = l.iter().filter(|m| m["modality"] != "video" || is_video(m)).map(|m| { let mut o = json!({"id": m["id"], "name": m["name"], "kind": m["modality"], "cost": tag(m).or(m["credit_cost"].as_f64().filter(|c| *c > 0.0).map(|c| format!("基础价 {c} 积分"))), "voice": if seed_audio(&mid(m)) { json!(VOICES.map(|x| x.0)) } else { m["params_schema"]["voice"].clone() }}); if is_video(m) { let v = Model::new(m); o["note"] = json!(format!("{}–{} 秒　{}　{}", v.min_ms / 1000, v.max_ms / 1000, v.tiers.join(" / "), match v.mode { "multi" => format!("最多 {} 张参考图", v.refs), "frames" => "首尾帧".into(), _ => "只用文字".into() })); for (k, x) in [("mode", json!(v.mode)), ("max_ms", json!(v.max_ms)), ("tiers", json!(v.tiers)), ("refs", json!(v.refs)), ("gap", json!([gap(m), Some(s(m, "odd")).filter(|x| !x.is_empty()).map(|x| format!("实际{x}，和模型服务里写的不一样"))].into_iter().flatten().reduce(|a, b| format!("{a}；{b}"))))] { o[k] = x } } else if m["modality"] == "image" { let t = size_of(m); let one = drawn(m, t.unwrap_or(""), 0).1; if let Some(c) = one { o["cost"] = json!(format!("每张 {c} 积分")) } for (k, x) in [("tiers", json!(t.into_iter().collect::<Vec<_>>())), ("refs", json!(pics(m))), ("gap", json!(gap(m)))] { o[k] = x } } if down_for_care(m) { o["gap"] = json!(if m["napping"] == true { "刚才去拍，它说现在用不了，过一阵自己再试" } else { "模型服务标着维护中，恢复以后才能用" }) } o }).collect();
+    let m: Vec<Value> = l.iter().filter(|m| m["modality"] != "video" || is_video(m)).map(|m| { let mut o = json!({"id": m["id"], "name": m["name"], "kind": m["modality"], "cost": tag(m).or(m["credit_cost"].as_f64().filter(|c| *c > 0.0).map(|c| format!("基础价 {c} 积分"))), "voice": if seed_audio(&mid(m)) { json!(VOICES.map(|x| x.0)) } else { m["params_schema"]["voice"].clone() }}); if is_video(m) { let v = Model::new(m); o["note"] = json!(format!("{}–{} 秒　{}　{}", v.min_ms / 1000, v.max_ms / 1000, v.tiers.join(" / "), match v.mode { "multi" => format!("最多 {} 张参考图", v.refs), "frames" => "首尾帧".into(), _ => "只用文字".into() })); for (k, x) in [("mode", json!(v.mode)), ("max_ms", json!(v.max_ms)), ("tiers", json!(v.tiers)), ("refs", json!(v.refs)), ("gap", json!([gap(m), Some(s(m, "odd")).filter(|x| !x.is_empty()).map(|x| format!("实际{x}，和模型服务里写的不一样"))].into_iter().flatten().reduce(|a, b| format!("{a}；{b}"))))] { o[k] = x } } else if m["modality"] == "image" { let t = size_of(m); let one = drawn(m, t.unwrap_or(""), 0).1; if let Some(c) = one { o["cost"] = json!(format!("每张 {c} 积分")) } for (k, x) in [("tiers", json!(t.into_iter().collect::<Vec<_>>())), ("refs", json!(pics(m))), ("gap", json!(gap(m)))] { o[k] = x } } if down_for_care(m) { o["gap"] = json!(if cared(m) { "模型服务标着维护中，恢复以后才能用".into() } else { let x = s(m, "odd"); if x.starts_with("刚才") { format!("{x}，先不列出来，过十分钟自己再试") } else { format!("先不列出来：实际{x}，和模型服务里写的对不上。改对以后点“保存并刷新模型”，不改的话一天以后自己再试") } }) } o }).collect();
     let gone = list(&c["off"]); let mut studio: Vec<Value> = STUDIO.iter().map(|(_, n, w)| { let m = pick(&l, &c, w); json!([n, m.as_ref().map(|m| m["name"].clone()), m.is_some_and(|m| gone.contains(&mid(&m)))]) }).collect();
     let sound = studio_audio(a).await.and_then(|id| l.iter().find(|m| mid(m) == id).map(|m| m["name"].clone())); studio.push(json!(["配音、音乐、音效", sound])); studio.push(json!(["改视频（换人、换背景、重拍一段）", editor(&l).map(|m| m["name"].clone())])); studio.push(json!(["放大视频", upscaler(&l).map(|m| m["name"].clone())]));
     // 封装层才有余额接口
@@ -706,7 +744,7 @@ pub const STUDIO: &[(&str, &str, &[&str])] = &[
 fn pick(l: &[Value], c: &Value, want: &[&str]) -> Option<Value> {
     // 同一款有好几条线路时：在维护的不用，开着的先用，名字正好一样的先用，再看谁排在前面。都关掉了也还给它用：工作室里只有这几款，也只有管理员进得去，设置里写着
     let (off, first) = (list(&c["off"]), [list(&c["videos"]), list(&c["images"])].concat()); let ok = |m: &&Value, w: &str| { let i = mid(m).to_lowercase(); (is_video(m) || m["modality"] == "image") && i.contains(w) && (w.contains("flash") || !i.contains("flash")) };
-    let best = |care: bool, shut: bool| want.iter().find_map(|w| l.iter().filter(|m| ok(m, w) && down_for_care(m) == care && off.contains(&mid(m)) == shut).min_by_key(|m| { let i = mid(m); (i != *w, first.iter().position(|x| *x == i).unwrap_or(usize::MAX)) })).cloned(); [(false, false), (false, true), (true, false), (true, true)].into_iter().find_map(|(c, s)| best(c, s))
+    let best = |care: bool, shut: bool| want.iter().find_map(|w| l.iter().filter(|m| ok(m, w) && cared(m) == care && off.contains(&mid(m)) == shut).min_by_key(|m| { let i = mid(m); (i != *w, first.iter().position(|x| *x == i).unwrap_or(usize::MAX)) })).cloned(); [(false, false), (false, true), (true, false), (true, true)].into_iter().find_map(|(c, s)| best(c, s))
 }
 /// 这个模型能出的画幅里，最接近 w 比 h 的那个；目录没写能出哪些时返回空
 pub fn shape(m: &Value, w: f64, h: f64) -> Option<String> {

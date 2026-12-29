@@ -554,6 +554,8 @@ mod tests {
         let put = |seq: i64, patch: Value| crate::app::patch(&mut a.db(), &u, &id, seq, &patch, &json!({}));
         let (q, _, more) = put(p.seq, json!({"duration_ms": 20_000, "ask": "海边日出，海鸥飞过", "frames": {"first": "lib:a", "last": "lib:b"}})).unwrap(); assert!(more && q.doc.shots[0].end_ms == 20_000 && q.doc.ask == "海边日出，海鸥飞过" && q.doc.frames.last == "lib:b" && q.doc.cover() == "lib:a");
         assert!(put(q.seq, json!({"level": "gold"})).is_err()); assert!(put(q.seq, json!({"ask": "字".repeat(4001)})).is_err());
+        // 升级网站那一刻还开着的旧页面，连着写好的提示词一起带来一栏早就没有了的“拍法”：提示词照存，那一栏不理
+        let (q, _, _) = put(q.seq, json!({"ask": "海边日出，海鸥飞过来", "tails": {"shot": "tail.shot.wide"}})).unwrap(); assert_eq!(q.doc.ask, "海边日出，海鸥飞过来"); assert!(put(q.seq, json!({"tail": 1})).is_err()); let (q, _, _) = put(q.seq, json!({"ask": "海边日出，海鸥飞过"})).unwrap();
         let (r, _, _) = put(q.seq, json!({"level": "plus"})).unwrap(); assert_eq!((r.doc.level.as_str(), r.doc.shots.len(), r.doc.video_type.as_str(), r.doc.ask.as_str(), r.doc.last_step.as_str(), r.doc.duration_ms), ("plus", 0, "", "海边日出，海鸥飞过", "type", 20_000));
         assert!(format!("{:?}", put(r.seq, json!({"level": "entry"})).err().unwrap()).contains("只能往上升"));
         let (s, _, _) = put(r.seq, json!({"level": "master"})).unwrap(); assert_eq!(s.doc.level, ""); assert!(put(s.seq, json!({"level": "plus"})).is_err());

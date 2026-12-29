@@ -35,6 +35,19 @@ pub fn broken(e: &anyhow::Error) -> bool { e.downcast_ref::<Broken>().is_some() 
 const UNCHECKED: &str = "服务器这会儿太忙，文件没有检查完，请再试一次。";
 /// 程序自己说完了话才算数。被系统停掉的没有退出码；内存不够时它也会说打不开
 fn spoke(o: &std::process::Output) -> Result<()> { if o.status.code().is_none() || !o.status.success() && String::from_utf8_lossy(&o.stderr).contains("Cannot allocate memory") { bail!(UNCHECKED) } Ok(()) }
+/// 图片的宽、高、格式，只看文件头，不解开：几百 KB 的图能写着一亿多像素，真去解开要吃掉 1 GB 内存
+pub fn head(b: &[u8]) -> Option<(u32, u32, &'static str)> {
+    let n = |i: usize, k: usize, big: bool| -> Option<u32> { let s = b.get(i..i + k)?; Some(if big { s.iter().fold(0, |v, x| v << 8 | *x as u32) } else { s.iter().rev().fold(0, |v, x| v << 8 | *x as u32) }) };
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") { return Some((n(16, 4, true)?, n(20, 4, true)?, "png")) } if b.starts_with(b"GIF8") { return Some((n(6, 2, false)?, n(8, 2, false)?, "gif")) }
+    if b.starts_with(b"BM") { return Some((n(18, 4, false)?, (n(22, 4, false)? as i32).unsigned_abs(), "bmp")) }
+    if b.starts_with(b"RIFF") && b.get(8..12)? == b"WEBP" { return match b.get(12..16)? { b"VP8 " => Some((n(26, 2, false)? & 0x3fff, n(28, 2, false)? & 0x3fff, "webp")), b"VP8L" => { let x = n(21, 4, false)?; Some(((x & 0x3fff) + 1, (x >> 14 & 0x3fff) + 1, "webp")) } b"VP8X" => Some((n(24, 3, false)? + 1, n(27, 3, false)? + 1, "webp")), _ => None } }
+    if !b.starts_with(b"\xff\xd8") { return None } let mut i = 2;
+    loop { if *b.get(i)? != 0xff { return None } let m = *b.get(i + 1)?; match m { 0xff => i += 1, 0xc0..=0xcf if ![0xc4, 0xc8, 0xcc].contains(&m) => return Some((n(i + 7, 2, true)?, n(i + 5, 2, true)?, "jpeg")), 0x01 | 0xd0..=0xd8 => i += 2, _ => i += 2 + (n(i + 2, 2, true)? as usize).max(2) } }
+}
+/// 图片最多这么多像素。手机拍的最大也就两亿，平常一两千万
+pub const PIXELS: u64 = 60_000_000;
+/// 收下以前先看一眼：打不开的、大得离谱的不收
+pub fn sane(b: &[u8]) -> Result<&'static str, String> { let (w, h, k) = head(b).ok_or("这张图片打不开，可能已经损坏，或者格式用不了。换一张试试。")?; if w == 0 || h == 0 { return Err("这张图片打不开，可能已经损坏。换一张试试。".into()) } if w as u64 * h as u64 > PIXELS { return Err(format!("这张图片太大了（{w}×{h}），请缩小一些再传。")) } Ok(k) }
 pub async fn probe(f: &Path) -> Result<Value> {
     let o = Command::new("ffprobe").args(["-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration,format_name:stream=codec_type,codec_name,width,height,duration:stream_side_data=rotation", "-of", "json"]).arg(f).output().await.context(UNCHECKED)?;
     spoke(&o)?; if !o.status.success() { bail!(Broken("这个文件打不开，可能已损坏或格式不支持。")) }
@@ -294,6 +307,15 @@ pub fn prompt_file(d: &Doc) -> String { plan::prompts(d).1 }
 
 #[cfg(test)]
 mod tests {
+    /// 图片收下以前只看文件头：几种格式的宽高都读得出；大得离谱的、不是图的不收
+    #[test] fn a_picture_is_measured_before_it_is_opened() {
+        let png = |w: u32, h: u32| [b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".as_slice(), &w.to_be_bytes(), &h.to_be_bytes(), &[8, 2, 0, 0, 0]].concat(); let webp = |k: &[u8], rest: &[u8]| [b"RIFF\0\0\0\0WEBP".as_slice(), k, &[9, 0, 0, 0], rest].concat();
+        assert_eq!(head(&png(1920, 1080)), Some((1920, 1080, "png"))); assert_eq!(head(b"GIF89a\x40\x01\xf0\0\0"), Some((320, 240, "gif"))); let mut bmp = vec![0u8; 30]; bmp[..2].copy_from_slice(b"BM"); bmp[18..22].copy_from_slice(&64i32.to_le_bytes()); bmp[22..26].copy_from_slice(&(-48i32).to_le_bytes()); assert_eq!(head(&bmp), Some((64, 48, "bmp")));
+        assert_eq!(head(&webp(b"VP8 ", &[0, 0, 0, 0x9d, 1, 0x2a, 0x80, 2, 0xe0, 1])), Some((640, 480, "webp"))); assert_eq!(head(&webp(b"VP8X", &[0, 0, 0, 0, 0x7f, 2, 0, 0xdf, 1, 0])), Some((640, 480, "webp"))); let l = (640u32 - 1) | (480 - 1) << 14; assert_eq!(head(&webp(b"VP8L", &[&[0x2f], l.to_le_bytes().as_slice()].concat())), Some((640, 480, "webp")));
+        // 前面夹着一段拍摄信息的照片
+        let jpg = [b"\xff\xd8\xff\xe1\0\x06abcd\xff\xff\xc2\0\x11\x08".as_slice(), &480u16.to_be_bytes(), &640u16.to_be_bytes(), &[3]].concat(); assert_eq!(head(&jpg), Some((640, 480, "jpeg"))); for b in [&b""[..], b"\xff\xd8", b"\xff\xd8\xff\xe1\0\x06ab", b"RIFF\0\0\0\0WEBPxxxx", b"<svg/>", b"#EXTM3U"] { assert!(head(b).is_none() && sane(b).is_err()) }
+        assert_eq!(sane(&png(6000, 8000)), Ok("png")); assert!(sane(&png(16000, 16000)).unwrap_err().contains("16000×16000")); assert!(sane(&png(0, 9)).is_err());
+    }
     use super::*;
     /// 检查的程序半路被停掉，说明不了文件坏了：要再查，不能把花了钱的成品删掉
     #[test] fn a_stopped_check_says_nothing_about_the_file() {

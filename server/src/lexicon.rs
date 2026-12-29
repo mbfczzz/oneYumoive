@@ -31,7 +31,8 @@ pub static OVERRIDES: LazyLock<RwLock<HashMap<String, Term>>> = LazyLock::new(De
 pub fn all() -> Vec<Term> {
     let o = OVERRIDES.read().unwrap();
     let mut v: Vec<Term> = BUILTIN.iter().map(|t| o.get(&t.id).cloned().unwrap_or_else(|| t.clone())).collect();
-    let mut extra: Vec<Term> = o.values().filter(|t| !BUILTIN.iter().any(|b| b.id == t.id)).cloned().collect();
+    // 自己加的词条。整组都去掉了的（以前的“拍法”），改过、加过的也跟着不要，不然没有分类、还占着名字
+    let mut extra: Vec<Term> = o.values().filter(|t| !BUILTIN.iter().any(|b| b.id == t.id) && BUILTIN.iter().any(|b| b.group == t.group)).cloned().collect();
     extra.sort_by(|a, b| a.id.cmp(&b.id));
     v.extend(extra);
     v
@@ -94,6 +95,11 @@ pub fn style_fits(style: &str, medium: &str) -> bool { item("styles", style)["me
 mod tests {
     use super::*;
     /// 每种呈现方式至少有两个画风可选，配图三处都在
+    /// 改过、加过的词条照样在；整组去掉了的跟着不要
+    #[test] fn words_of_a_group_that_is_gone_are_not_listed() {
+        let t = |id: &str, group: &str, name: &str| Term { id: id.into(), v: 2, group: group.into(), cat: "x".into(), name: name.into(), status: "published".into(), ..Default::default() }; { let mut o = OVERRIDES.write().unwrap(); for x in [t("tail.shot.1", "tail", "特写旧"), t("cam.u12345678", "cam", "自己加的一条")] { o.insert(x.id.clone(), x); } }
+        let l = all(); let has = |n: &str| l.iter().any(|t| t.name == n); let r = (has("特写旧"), has("自己加的一条")); { let mut o = OVERRIDES.write().unwrap(); for k in ["tail.shot.1", "cam.u12345678"] { o.remove(k); } } assert_eq!(r, (false, true));
+    }
     #[test] fn every_medium_has_a_choice_of_styles() { for m in CATALOG["mediums"].as_array().unwrap() { let id = m["id"].as_str().unwrap(); assert!(styles().iter().filter(|s| style_fits(s["id"].as_str().unwrap(), id)).count() >= 2, "{id}") } for s in CATALOG["styles"].as_array().unwrap() { let n = s["img"].as_str().unwrap(); for f in [format!("../web/img/hd/{n}.jpg"), format!("../web/img/md/{n}.webp")] { assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&f).exists(), "{f}") } } }
     #[test]
     fn lexicon_is_complete() {
