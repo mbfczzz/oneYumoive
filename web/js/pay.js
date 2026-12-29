@@ -9,7 +9,7 @@ const have = (n) => { if (G.me) G.me.points = n; for (const e of document.queryS
 
 /** 充值。need：还差多少积分，先替他挑好够用的那一档。到账返回 true */
 export async function topup(need = 0) {
-  const c = await get('/pay'); if (!c.on) return void modal('还不能在线充值', h('p', {}, G.me.admin ? ['微信支付还没有开通。到 ', h('a', { href: '#/settings' }, '设置'), ' 里填好商户号就能用；现在可以在“用户”里直接加积分。'] : '请联系客服充值。'), [['知道了', null, 'p']])
+  const c = await get('/pay'); if (!c.on) return void modal('还不能在线充值', h('p', {}, G.me.admin ? ['微信支付还没有开通。到 ', h('a', { href: '#/settings' }, '设置'), ' 里填好商户号就能用；现在可以在“管理后台”里点开一个人，用“调整积分”直接加。'] : '请联系客服充值。'), [['知道了', null, 'p']])
   let n = c.packs.find((x) => x * c.rate >= need) || Math.min(c.max, Math.max(c.min, Math.ceil(need / c.rate))), own = !c.packs.includes(n)
   for (;;) {
     const total = h('p', { class: 'pay-sum', role: 'status' }), box = h('div', { class: 'packs', role: 'radiogroup', 'aria-label': '充多少' })
