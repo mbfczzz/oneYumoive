@@ -420,6 +420,8 @@ export function modal(title, body, acts, wide, calm, unsaved) {
     document.body.append(d); d.showModal()
   })
 }
+// 双击了对话框里的按钮：第一下已经把它关掉，第二下会落在底下的东西上，等于替人点了它。这一下不算
+addEventListener('click', (e) => { if (e.detail > 1 && performance.now() - (G.shut || -999) < 700) { e.stopPropagation(); e.preventDefault() } }, true)
 // 回车还按着的时候弹出来的对话框：同一下回车接着落在刚拿到焦点的按钮上，等于替人点了它（在数字框里按回车改片长，框一闪就被“取消”了）。keyNo 记是第几下，同一下里的不算
 let keyNo = 0, keyDown = false
 addEventListener('keydown', (e) => { if (e.key === 'Enter') { if (!e.repeat) keyNo++; keyDown = true } }, true); addEventListener('keyup', (e) => { if (e.key === 'Enter') keyDown = false }, true); addEventListener('blur', () => (keyDown = false))
