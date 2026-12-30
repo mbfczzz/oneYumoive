@@ -113,7 +113,7 @@ pub fn pay(a: &App, u: &User, n: i64, why: &str, key: &str) -> R<()> {
 /// 这一笔在流水里的编号，从生成记录的编号就能推出来：服务重启后才找得到该退哪一笔
 pub fn bill(kind: &str, id: &str) -> String { format!("{}-{id}", if kind == "voice" { "dub" } else { "snd" }) }
 /// 没做成，扣了多少退回多少。确实扣过才退，同一笔只退一次；返回这次退了没有
-pub fn give_back(a: &App, user: &str, key: &str) -> R<bool> { let mut db = a.db(); let tx = db.transaction()?; let new = tx.execute("INSERT OR IGNORE INTO ledger(user,delta,reason,ref,at) SELECT user,-delta,'没有做成退回',?,? FROM ledger WHERE ref=? AND user=?", params![format!("refund-{key}"), now(), key, user])? == 1; if new { tx.execute("UPDATE users SET points=points+(SELECT delta FROM ledger WHERE ref=?) WHERE id=?", params![format!("refund-{key}"), user])?; } tx.commit()?; Ok(new) }
+pub fn give_back(a: &App, user: &str, key: &str) -> R<bool> { let mut db = a.db(); let tx = db.transaction()?; let new = tx.execute("INSERT OR IGNORE INTO ledger(user,delta,reason,ref,at,born) SELECT user,-delta,'没做成退回：'||reason,?,?,at FROM ledger WHERE ref=? AND user=?", params![format!("refund-{key}"), now(), key, user])? == 1; if new { tx.execute("UPDATE users SET points=points+(SELECT delta FROM ledger WHERE ref=?) WHERE id=?", params![format!("refund-{key}"), user])?; } tx.commit()?; Ok(new) }
 /// 生成一段音效或配乐；没做成就退回。again：上次说不准扣没扣积分，人核对过了还是要做
 pub async fn sound(u: User, a: State<S>, id: P<String>, b: Json<Value>) -> R { through(sound_all(u, a, id, b)).await }
 async fn sound_all(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json<Value>) -> R {
@@ -207,7 +207,8 @@ pub async fn style_image(Desk(_): Desk<{ crate::staff::LEXICON }>, State(a): Sta
     let r = match media::probe(&tmp).await { Ok(m) if m["video"] == true && m["ms"] == 0 => media::ffmpeg(vec!["-i".into(), tmp.to_string_lossy().into(), "-vf".into(), "scale='min(1600,iw)':-2".into(), "-frames:v".into(), "1".into(), "-q:v".into(), "3".into(), out.to_string_lossy().into()], 60).await, _ => Err(anyhow::anyhow!("请上传一张图片。")) }; let _ = std::fs::remove_file(&tmp); r.map_err(|e| bad(e.to_string()))?;
     let mut v = lexicon::item("styles", &id).clone(); v["img"] = json!(format!("/api/styles/{id}/image?v={}", now())); lexicon::put_style(v.clone()); a.set_kv("styles", &json!(lexicon::changed_styles()))?; Ok(Json(v))
 }
-pub async fn style_file(_: User, State(a): State<S>, P(id): P<String>, r: Request) -> R<Response> { if lexicon::item("styles", &id).is_null() { return Err(gone()) } let f = a.dir.join("styles").join(format!("{id}.jpg")); if !f.is_file() { return Err(gone()) } let mut o = tower_http::services::ServeFile::new(f).oneshot(r).await.into_response(); o.headers_mut().insert("cache-control", "private, max-age=86400".parse().unwrap()); Ok(o) }
+/// 换过的画风封面，谁都能看：小程序的图片标签带不了登录信息
+pub async fn style_file(State(a): State<S>, P(id): P<String>, r: Request) -> R<Response> { if lexicon::item("styles", &id).is_null() { return Err(gone()) } let f = a.dir.join("styles").join(format!("{id}.jpg")); if !f.is_file() { return Err(gone()) } let mut o = tower_http::services::ServeFile::new(f).oneshot(r).await.into_response(); o.headers_mut().insert("cache-control", "private, max-age=86400".parse().unwrap()); Ok(o) }
 
 /// 配音时的表演提示：这一刻这个人物被安排了什么情绪和嗓音
 pub fn acting(d: &Doc, l: &Line) -> String {

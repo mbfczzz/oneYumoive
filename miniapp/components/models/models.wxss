@@ -1,0 +1,5 @@
+@import "../../shared.wxss";
+.sc { max-height: 70vh } .in { padding: 0 0 env(safe-area-inset-bottom) }
+.md { display: flex; align-items: center; min-height: 124rpx; padding: 0 32rpx 0 0; border-bottom: 2rpx solid #101010; background: #1b1b1b } .lg { flex: none; display: flex; align-items: center; justify-content: center; width: 132rpx; align-self: stretch; margin-right: 30rpx; background: #0d0d0d; color: #fff; font-size: 38rpx } .li { width: 56rpx; height: 56rpx } .mn { font-size: 31rpx; font-weight: 500; line-height: 1.4 } .ms { color: #a6a6a6; font-size: 26rpx } .ok { font-size: 40rpx }
+/* 往下是现在用不了的 */ .cutl { padding: 26rpx 32rpx 14rpx; background: #101010; color: #a6a6a6; font-size: 26rpx }
+.md.on { background: #79b8ed; color: #0b0b0b } .md.on .ms { color: rgba(11, 11, 11, .78) } .md.off { opacity: .5 }

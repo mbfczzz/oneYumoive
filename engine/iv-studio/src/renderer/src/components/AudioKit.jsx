@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { fileUrl } from './edit/model'
 
 // The audio side's shared pieces (Voices, Lines, Music): a track row with a play button and a real waveform you
@@ -192,58 +192,13 @@ export function Track({ file, duration, title, titleClass = '', sub, meta, actio
 }
 
 // "⋯": the less common actions. items: [{ label, onClick, danger, disabled, divider }]
+// The list itself is the site's own menu (web/js/pop.js, through dress.js), so it looks the same everywhere.
 export function MoreMenu({ items, label = 'More' }) {
-  const [open, setOpen] = useState(false)
-  const box = useRef(null)
-  const list = useRef(null)
-  // near the bottom of the window the menu opens upwards, and it never grows past the room there is
-  const [up, setUp] = useState(false)
-  useLayoutEffect(() => {
-    if (!open || !list.current || !box.current) return void setUp(false)
-    const b = box.current.getBoundingClientRect()
-    const below = window.innerHeight - b.bottom - 14
-    const above = b.top - 14
-    const flip = list.current.scrollHeight > below && above > below
-    setUp(flip)
-    list.current.style.maxHeight = `${Math.max(120, Math.min(flip ? above : below, 420))}px`
-  }, [open])
-  useEffect(() => {
-    if (!open) return
-    const close = (e) => !box.current?.contains(e.target) && setOpen(false)
-    const esc = (e) => e.key === 'Escape' && setOpen(false)
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('keydown', esc)
-    return () => (window.removeEventListener('pointerdown', close), window.removeEventListener('keydown', esc))
-  }, [open])
   return (
-    <div className="more-menu" ref={box}>
-      <button className="more-btn" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label}>
+    <div className="more-menu">
+      <button className="more-btn" onClick={(e) => window.yyPop?.menu(e.currentTarget, items, label)} aria-haspopup="menu" aria-expanded="false" aria-label={label} title={label}>
         ⋯
       </button>
-      {open && (
-        <div className={`more-list${up ? ' up' : ''}`} role="menu" ref={list}>
-          {items.filter(Boolean).map((it, i) =>
-            it.divider ? (
-              <div key={i} className="more-divider">
-                {it.label}
-              </div>
-            ) : (
-              <button
-                key={i}
-                role="menuitem"
-                className={it.danger ? 'danger' : ''}
-                disabled={it.disabled}
-                onClick={() => {
-                  setOpen(false)
-                  it.onClick()
-                }}
-              >
-                {it.label}
-              </button>
-            )
-          )}
-        </div>
-      )}
     </div>
   )
 }

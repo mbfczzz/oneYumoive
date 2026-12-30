@@ -27,6 +27,8 @@ static INSIDE: LazyLock<Regex> = LazyLock::new(|| re(r"模型服务|参数不合
 /// 本机做预演、导出时，用户自己能改的几句
 static MINE: LazyLock<Regex> = LazyLock::new(|| re(r"取消|停下|换一段|已经损坏|剪得太短|时间轴是空的|没有镜头|已经删|删掉|换一张|重新上传"));
 
+/// 是不是没有通过审核
+pub fn banned(e: &str) -> bool { BANNED.is_match(e) }
 fn trimmed(e: &str) -> String { ASIDE.replace_all(e, |c: &regex::Captures| if HAN.is_match(&c[0]) { c[0].to_string() } else { String::new() }).replace("模型服务：", "").replace(relay::PASS, "").replace(relay::FIT, "") }
 /// 用户自己能改的，说清楚改什么；不是这一类就是 None
 fn theirs(e: &str) -> Option<String> {
@@ -69,8 +71,8 @@ pub async fn calm(State(a): State<S>, r: Request, next: Next) -> Response {
     if !(bad || tells) || !o.headers().get(header::CONTENT_TYPE).and_then(|x| x.to_str().ok()).is_some_and(|x| x.starts_with("application/json")) { return o }
     let (mut h, b) = o.into_parts(); let Ok(b) = axum::body::to_bytes(b, 64 << 20).await else { return E(axum::http::StatusCode::INTERNAL_SERVER_ERROR, json!({"error": ODD})).into_response() };
     let Ok(mut v) = serde_json::from_slice::<Value>(&b) else { return Response::from_parts(h, b.into()) };
-    // 岗位没开通这一项、平台用户的账号动不了：是说给管后台的人听的，照原话
-    if ["post", "staff"].iter().any(|k| v["code"] == *k) { return Response::from_parts(h, b.into()) }
+    // 岗位没开通这一项、平台用户的账号动不了、改别人账号时的提示（里头会带上用户名、同事写的备注，碰巧有“工作室”“管理员”这样的字）：都是自己写好的话，照原样
+    if ["post", "staff"].iter().any(|k| v["code"] == *k) || at(0) == "users" && st.is_client_error() { return Response::from_parts(h, b.into()) }
     walk(&mut v, admin, !bad || st.is_server_error());
     // 上次说不准的，这次没有做：给用户补上这一句，不然他不知道扣没扣积分
     if !admin && st.as_u16() == 409 && v["code"] == "unsure" { v["error"] = json!(format!("{ODD}上一次说不准做没做成，这次先没有做，也没有扣积分。核对之前先别重做。")) } h.headers.remove(header::CONTENT_LENGTH); Response::from_parts(h, v.to_string().into())

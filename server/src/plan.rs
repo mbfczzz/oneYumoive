@@ -587,43 +587,75 @@ pub fn resized(d: &Doc, ms: i64) -> Doc {
 }
 fn sized(d: &Doc, ms: i64, hint: &str) -> Opt { let n = resized(d, ms); Opt { label: format!("片长改成 {} 秒", sec(ms)), hint: hint.into(), preview: format!("{} 镜，合计 {} 秒", n.shots.len(), sec(ms)), patch: patch_of(d, &n) } }
 
-/// 每一档最长能拍多久：入门级一次生成整段，45 秒以内；精品级 2 分钟以内；大师级不另设限
+/// 每一档最长能拍多久：新手版一次生成整段，45 秒以内；进阶版 2 分钟以内；大师版不另设限
 pub fn cap_ms(level: &str) -> i64 { match level { "entry" => 45_000, "plus" => 120_000, _ => 3_600_000 } }
-pub fn level_name(level: &str) -> &'static str { match level { "entry" => "入门级", "plus" => "精品级", _ => "大师级" } }
+pub fn level_name(level: &str) -> &'static str { match level { "entry" => "新手版", "plus" => "进阶版", _ => "大师版" } }
 /// 片长超过这一档的上限：改短，或者升一档
 fn over(d: &Doc, v: &mut Vec<Issue>) {
     let cap = cap_ms(&d.level); if d.duration_ms <= cap { return } let entry = d.level == "entry";
-    let mut i = issue("level-long".into(), "block", "time", if entry { "say" } else { "length" }, format!("{}最长 {} 秒，现在是 {} 秒", level_name(&d.level), sec(cap), sec(d.duration_ms)), if entry { "入门级一次生成整段，不拆段。更长的片子要用精品级或大师级。" } else { "精品级做 2 分钟以内的片子，更长的要用大师级。" });
+    let mut i = issue("level-long".into(), "block", "time", if entry { "say" } else { "length" }, format!("{}最长 {} 秒，现在是 {} 秒", level_name(&d.level), sec(cap), sec(d.duration_ms)), if entry { "新手版一次生成整段，不拆段。更长的片子要用进阶版或大师版。" } else { "进阶版做 2 分钟以内的片子，更长的要用大师版。" });
     i.options.push(if entry || d.shots.is_empty() { Opt { label: format!("片长改成 {} 秒", sec(cap)), hint: "别的都不动".into(), preview: String::new(), patch: json!({"duration_ms": cap}) } } else { sized(d, cap, "分镜跟着缩短") });
     let up = if entry { "plus" } else { "master" }; i.options.push(Opt { label: format!("升到{}", level_name(up)), hint: "片长不动".into(), preview: if entry { "多出类型、故事、角色、场景、台词和分镜这些步骤".into() } else { "多出性格、人物变化、表演、动作运镜这些步骤".into() }, patch: json!({"level": up}) });
     v.push(i)
 }
-/// 入门级的片子只有一场、一镜，从头拍到尾：片长、人物变了，这副架子跟着变。提示词不写进镜头里，下单时现拼（entry_text）
+/// 新手版升上来的，成片先用片子自己的声音（story::grade）。头一次给台词配上音、录上音，成片就跟着改用配音，不然白配了
+pub fn voiced(old: &Doc, d: &mut Doc) { let any = |d: &Doc| d.lines.iter().any(|l| !l.audio.is_empty()); if d.audio.source == "orig" && old.audio.source == "orig" && any(d) && !any(old) { d.audio.source = "dub".into() } }
+/// 新手版的片子只有一场、一镜，从头拍到尾：片长、人物变了，这副架子跟着变。故事不写进镜头里，下单时现拼（entry_text）
 pub fn easy(d: &mut Doc) {
     if d.level != "entry" || d.shots.len() > 1 || d.scenes.len() > 1 { return }
     if d.scenes.is_empty() { d.scenes.push(Scene { id: "S01".into(), title: "画面".into(), ..Default::default() }) }
     let (sid, ms) = (d.scenes[0].id.clone(), d.duration_ms); d.scenes[0].start_ms = 0; d.scenes[0].end_ms = ms;
     if d.shots.is_empty() { d.shots.push(Shot { id: format!("{sid}-H01"), title: "全片".into(), ..Default::default() }) }
-    let all: Vec<String> = d.actors.iter().map(|a| a.id.clone()).collect(); let s = &mut d.shots[0]; s.scene_id = sid; s.start_ms = 0; s.end_ms = ms; s.actors = all;
+    let all: Vec<String> = d.actors.iter().filter(|a| !a.aside).take(easy_most(d)).map(|a| a.id.clone()).collect(); let s = &mut d.shots[0]; s.scene_id = sid; s.start_ms = 0; s.end_ms = ms; s.actors = all;
 }
-/// 入门级发给模型的文字：开头一句交代片长、质感、风格和画幅，然后是用户写的提示词原文
-pub fn entry_text(d: &Doc) -> String { [head(d, d.duration_ms), d.ask.trim().to_string()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n") }
-/// 入门级只查它用得到的几样：质感、风格、提示词、首尾帧、时长
+/// 新手版的人物图最多用几张：带货的还有一张商品图，少一张；口播只有一个人说话。超出来的先收着（aside），换回来还在
+pub fn easy_most(d: &Doc) -> usize { match d.video_type.as_str() { "commerce" => 2, "talk" => 1, _ => 3 } }
+/// 换了一种视频，重新看人物图露几张：露着的排前面，收着的排后面，放得下的都露出来
+pub fn easy_seats(d: &mut Doc) { let most = easy_most(d); d.actors.sort_by_key(|a| a.aside); for (i, a) in d.actors.iter_mut().filter(|a| a.looks.iter().any(|l| !l.asset.is_empty())).enumerate() { a.aside = i >= most } }
+/// 新手版放的图：[素材, 给人看的说明, 跟模型怎么说它]。带货的先是商品，然后是人物、环境
+pub fn easy_pics(d: &Doc) -> Vec<(String, String, String)> {
+    let mut o: Vec<(String, String, String)> = vec![]; if d.video_type == "commerce" && !d.goods.is_empty() { o.push((d.goods.clone(), "商品".into(), "这条片子要卖的商品，外形、颜色、包装和标志都照它来".into())) }
+    o.extend(d.actors.iter().filter(|a| !a.aside).filter_map(|a| { let x = d.look_for(a, "").map(|l| l.asset).filter(|x| !x.is_empty())?; let n = d.name_of(&a.id); Some((x, n.clone(), format!("{n}，全片保持这个长相和服装"))) }).take(easy_most(d)));
+    if let Some(x) = d.scenes.first().map(|s| s.place.asset.clone()).filter(|x| !x.is_empty()) { o.push((x, "环境".into(), "故事发生的地方，布置和光线照它来".into())) } o
+}
+/// 勾了的画面提示，一条一句。目录里去掉了的不算；换过视频种类、现在页面上看不到的那一组也不算，换回来还在
+pub fn easy_words(d: &Doc) -> Vec<(&'static str, &'static str)> { let k = lexicon::easy_kind(&d.video_type)["words"].as_array(); d.words.iter().filter(|w| k.is_none_or(|k| k.iter().any(|g| g == lexicon::easy_group(w)))).map(|w| lexicon::easy_word(w)).filter_map(|w| Some((w["name"].as_str()?, w["text"].as_str()?))).collect() }
+/// 是不是口播：不说话就不成片，没写台词的，照他写的故事讲
+fn speaks(d: &Doc) -> bool { d.video_type == "talk" }
+/// 新手版拼成的一段话：开头一句交代片长、哪种视频、风格和画幅，然后是用户写的故事、勾的画面提示、台词，都是原样。交给视频模型之前还要请文本模型改写一遍（polish.rs），没改成就发这一份
+pub fn entry_text(d: &Doc) -> String {
+    let (w, l) = (easy_words(d), d.talk.lines()); let mut o = vec![head(d, d.duration_ms), d.ask.trim().to_string()];
+    if !w.is_empty() { o.push(format!("画面里要有：{}。", w.iter().map(|w| w.1.trim_end_matches('。')).collect::<Vec<_>>().join("；"))) }
+    o.push(if !l.is_empty() { format!("台词照原样说，一个字不改：\n{}", l.join("\n")) } else if speaks(d) { "人物看着镜头，把上面的内容讲出来。".into() } else if !crate::polish::quoted(&d.ask).is_empty() { "人物只说故事里引号里的话，照原样说。".into() } else { "没有台词，人物不开口说话。".into() });
+    o.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n")
+}
+/// 请文本模型改写时给它看的：用户选的、写的，一样一行摆出来
+pub fn easy_brief(d: &Doc, model: &str, pics: &[(String, String, String)], most: usize) -> String {
+    let (w, l) = (easy_words(d), d.talk.lines()); let mut o = vec![format!("视频类型：{}", or(lexicon::easy_kind(&d.video_type)["name"].as_str().unwrap_or(""), "短片")), format!("画面风格：{}", look_words(d)), format!("片长：{} 秒", sec(d.duration_ms)), format!("画幅：{}", shape(d)), format!("视频模型：{model}")];
+    if !pics.is_empty() { o.push(format!("参考图：{}", pics.iter().enumerate().map(|(i, p)| format!("@图{} 是{}", i + 1, p.1)).collect::<Vec<_>>().join("；"))) }
+    o.push(format!("最多写：{most} 字")); o.push(format!("用户写的故事：\n{}", d.ask.trim()));
+    if !w.is_empty() { o.push(format!("用户勾选的画面提示：\n{}", w.iter().map(|(n, t)| format!("- {n}：{t}")).collect::<Vec<_>>().join("\n"))) }
+    o.push(if l.is_empty() { if speaks(d) { "台词：用户没有写，照他的故事替他写".into() } else { "台词：没有".into() } } else { format!("台词（一字不改）：\n{}", l.join("\n")) }); o.join("\n")
+}
+/// 新手版的画面风格怎么写：用目录里专门给新手版写的那句，是真人、二维还是三维都写在里面了；老片子选的别的风格，照原来的呈现方式加风格
+fn look_words(d: &Doc) -> String { lexicon::easy_style(&d.style_id)["words"].as_str().map_or_else(|| [lexicon::words_of("mediums", &d.medium), lexicon::words_of("styles", &d.style_id)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("，"), String::from) }
+/// 新手版只查它用得到的几样：哪种视频、风格、故事、台词、时长
 fn easy_check(d: &Doc) -> Vec<Issue> {
     let mut v = vec![];
-    if d.medium.is_empty() { v.push(issue("need-medium".into(), "block", "missing", "look", "还没有选质感", "真人实拍、3D、2D 选一种。")) }
-    if d.style_id.is_empty() { v.push(issue("need-style".into(), "block", "missing", "look", "还没有选视频风格", "选一种风格，全片统一。")) }
-    else if !d.medium.is_empty() && !lexicon::style_fits(&d.style_id, &d.medium) { v.push(issue("style-medium".into(), "block", "style", "look", format!("“{}”不适用于{}", lexicon::name_of("styles", &d.style_id), lexicon::name_of("mediums", &d.medium)), "换一种风格，或者换一种质感。")) }
-    // 只有尾帧的，哪个模型都不收
-    if d.frames.first.is_empty() && !d.frames.last.is_empty() { let mut i = issue("need-first".into(), "block", "missing", "say", "只放了尾帧，还差首帧", "再放一张首帧，或者把尾帧去掉。"); i.options.push(Opt { label: "去掉尾帧".into(), hint: "只照提示词拍".into(), preview: String::new(), patch: json!({"frames": {"first": "", "last": ""}}) }); v.push(i) }
-    if d.ask.trim().is_empty() { v.push(issue("need-ask".into(), "block", "missing", "say", "还没有写提示词", "写一句想拍的画面。")) }
+    if lexicon::easy_kind(&d.video_type).is_null() { v.push(issue("need-kind".into(), "block", "missing", "kind", "还没有选做什么视频", "五种里选一种。")) }
+    if d.style_id.is_empty() || d.medium.is_empty() { v.push(issue("need-style".into(), "block", "missing", "look", "还没有选风格", "选一种，全片统一。")) }
+    else if !lexicon::style_fits(&d.style_id, &d.medium) { v.push(issue("style-medium".into(), "block", "style", "look", format!("“{}”不适用于{}", lexicon::name_of("styles", &d.style_id), lexicon::name_of("mediums", &d.medium)), "换一种风格。")) }
+    if d.ask.trim().is_empty() { v.push(issue("need-ask".into(), "block", "missing", "say", "还没有写故事", "写一句你想拍什么。")) }
+    if d.talk.on && d.talk.lines().is_empty() { v.push(issue("need-talk".into(), "block", "missing", "say", "还没有写说什么", if speaks(d) { "写上要说的话，或者改选“照故事替我说”。" } else { "写上要说的话，或者改选“没有台词”。" })) }
+    // 台词念不完的不拦，提醒他改长：念得赶，或者说到一半就没了
+    let ms: i64 = d.talk.lines().iter().map(|l| speech::estimate(d, &new_line(d, "", &crate::polish::speaker(l, d).words, 0, 0)).ms).sum(); if ms > d.duration_ms { let to = [5_000, 10_000, 15_000, 30_000, 45_000].into_iter().find(|x| *x >= ms); let mut i = issue("talk-long".into(), "warn", "time", "say", format!("这些话大约要说 {} 秒，视频只有 {} 秒", sec((ms + 999) / 1000 * 1000), sec(d.duration_ms)), if to.is_some() { "把时长改长一点，或者把话删短一点。" } else { "把话删短一点。新手版最长 45 秒。" }); if let Some(to) = to { i.options.push(Opt { label: format!("改成 {} 秒", sec(to)), hint: "台词不动".into(), preview: String::new(), patch: json!({"duration_ms": to}) }) } v.push(i) }
     over(d, &mut v); v
 }
 pub fn check(d: &Doc) -> Vec<Issue> {
     if d.level == "entry" { return easy_check(d) }
     let mut v = vec![]; over(d, &mut v);
-    // 短剧要定人物立场、接着上一集拍，动作短片要排招式和运镜：精品级里没有这些步骤
-    if d.level == "plus" && ["drama", "action"].contains(&d.video_type.as_str()) { let mut i = issue("level-type".into(), "block", "missing", "type", format!("{}要用大师级", lexicon::name_of("types", &d.video_type)), "短剧要定人物立场、接着上一集拍，动作短片要排招式和运镜，这些步骤在大师级里。"); i.options.push(Opt { label: "升到大师级".into(), hint: "已经填的都留着".into(), preview: "多出性格、人物变化、表演、动作运镜这些步骤".into(), patch: json!({"level": "master"}) }); v.push(i) }
+    // 短剧要定人物立场、接着上一集拍，动作短片要排招式和运镜：进阶版里没有这些步骤
+    if d.level == "plus" && ["drama", "action"].contains(&d.video_type.as_str()) { let mut i = issue("level-type".into(), "block", "missing", "type", format!("{}要用大师版", lexicon::name_of("types", &d.video_type)), "短剧要定人物立场、接着上一集拍，动作短片要排招式和运镜，这些步骤在大师版里。"); i.options.push(Opt { label: "升到大师版".into(), hint: "已经填的都留着".into(), preview: "多出性格、人物变化、表演、动作运镜这些步骤".into(), patch: json!({"level": "master"}) }); v.push(i) }
     if d.video_type.is_empty() { v.push(issue("need-type".into(), "block", "missing", "type", "还没有选影片类型", "先选要拍哪一类视频。")) }
     if d.medium.is_empty() { v.push(issue("need-medium".into(), "block", "missing", "medium", "还没有选呈现方式", "2D、3D 或真人版选一种。")) }
     if d.style_id.is_empty() { v.push(issue("need-style".into(), "block", "missing", "style", "还没有选主风格", "选一种画风，全片统一。")) }
@@ -821,7 +853,7 @@ pub fn hear(d: &mut Doc, text: &str) {
     for x in talk(d, text, &mut Trail::default()) { d.mute.retain(|m| bare(m) != bare(&x.text)); let Some(who) = x.who else { continue }; if d.lines.iter().any(|l| bare(&l.text) == bare(&x.text)) { continue } let l = Line { off: x.off, ..new_line(d, &who, &x.text, 0, 2000) }; d.lines.push(l) }
     crate::story::voice_over(d)
 }
-fn new_line(d: &Doc, who: &str, text: &str, a: i64, z: i64) -> Line { Line { id: crate::brief::next_id(d.lines.iter().map(|l| l.id.as_str()), "D"), actor_id: who.into(), text: text.into(), quote: text.into(), tone: "自然".into(), speed: "natural".into(), locked: true, start_ms: a, end_ms: z, from: "story".into(), ..Default::default() } }
+pub(crate) fn new_line(d: &Doc, who: &str, text: &str, a: i64, z: i64) -> Line { Line { id: crate::brief::next_id(d.lines.iter().map(|l| l.id.as_str()), "D"), actor_id: who.into(), text: text.into(), quote: text.into(), tone: "自然".into(), speed: "natural".into(), locked: true, start_ms: a, end_ms: z, from: "story".into(), ..Default::default() } }
 /// 画面里写着的这一句拿掉：“女孩问：‘还能修好吗？’”剩下“女孩问”
 pub fn unquote(t: &str, q: &str) -> String { let mut o = t.to_string(); for (a, z) in [("“", "”"), ("「", "」"), ("『", "』"), ("\"", "\"")] { let x = format!("{a}{q}{z}"); while let Some(p) = o.find(&x) { let head = o[..p].trim_end().trim_end_matches(['：', ':', '，', ',']).to_string(); let tail = o[p + x.len()..].to_string(); o = if tail.is_empty() || tail.starts_with(['。', '，', '！', '？', '；']) || head.is_empty() { format!("{head}{}", if head.is_empty() { tail.trim_start_matches(['。', '，']) } else { &tail }) } else { format!("{head}。{tail}") } } }
     // 只剩一个“旁白”的，也去掉
@@ -1097,7 +1129,8 @@ pub fn shape(d: &Doc) -> &'static str { match d.aspect.as_str() { "9:16" => "竖
 fn mixed(d: &Doc) -> String { if d.medium == "mix" { format!("人物用{}，场景用{}，特效用{}。", or(&d.mix.people, "真人"), or(&d.mix.scene, "手绘"), or(&d.mix.fx, "手绘")) } else { String::new() } }
 fn head(d: &Doc, ms: i64) -> String {
     let (a, mix) = (shape(d), mixed(d));
-    let ty = if d.level == "entry" { "短片".into() } else if d.video_type == "custom" { or(&d.custom_type, "短片") } else { lexicon::name_of("types", &d.video_type) };
+    if d.level == "entry" { return [format!("拍一部 {} 秒的{}", sec(ms), or(lexicon::easy_kind(&d.video_type)["name"].as_str().unwrap_or(""), "短片")), look_words(d), a.into(), "可切镜".into()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("，") + "。" }
+    let ty = if d.video_type == "custom" { or(&d.custom_type, "短片") } else { lexicon::name_of("types", &d.video_type) };
     let parts = [format!("拍一部 {} 秒的{}", sec(ms), or(&ty, "影片")), lexicon::words_of("mediums", &d.medium), lexicon::words_of("styles", &d.style_id), a.into(), if d.one_take { "一镜到底，全程不出现切点" } else { "可切镜" }.into()];
     format!("{}。{mix}", parts.into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("，"))
 }
@@ -1286,8 +1319,8 @@ fn compose(d: &Doc, on: &[usize], start: i64, end: i64, tool: &str) -> (Vec<Stri
 pub fn part(d: &Doc, ids: &[String], start: i64, end: i64) -> String { let d = &settle(d); let on: Vec<usize> = (0..d.shots.len()).filter(|&i| ids.contains(&d.shots[i].id)).collect(); compose(d, &on, start, end, "").1 }
 /// 镜头稿：每一镜的文字（single 是单独拍这一镜时发给模型的），和全文
 pub fn prompts(d: &Doc) -> (Vec<ShotPrompt>, String) {
-    // 入门级没有一镜一镜的稿子，发出去的就是那一段
-    if d.level == "entry" { let t = entry_text(d); return (d.shots.iter().enumerate().map(|(i, s)| ShotPrompt { id: s.id.clone(), n: i + 1, title: s.title.clone(), start_ms: s.start_ms, end_ms: s.end_ms, text: t.clone(), single: t.clone() }).collect(), t) }
+    // 新手版没有一镜一镜的稿子，只有他写的那一段故事
+    if d.level == "entry" { let t = d.ask.trim().to_string(); return (d.shots.iter().enumerate().map(|(i, s)| ShotPrompt { id: s.id.clone(), n: i + 1, title: s.title.clone(), start_ms: s.start_ms, end_ms: s.end_ms, text: t.clone(), single: t.clone() }).collect(), t) }
     let d = &settle(d); let (list, full) = compose(d, &(0..d.shots.len()).collect::<Vec<_>>(), 0, d.duration_ms, &d.platform);
     let list = d.shots.iter().zip(list).enumerate().map(|(i, (s, text))| ShotPrompt { id: s.id.clone(), n: i + 1, title: s.title.clone(), start_ms: s.start_ms, end_ms: s.end_ms, text, single: compose(d, &[i], s.start_ms, s.end_ms, "").1 }).collect();
     (list, if d.prompts.edited.trim().is_empty() { full } else { d.prompts.edited.clone() })
@@ -1322,28 +1355,29 @@ mod tests {
         let mut d = Doc::blank(); d.video_type = "docu".into(); d.form.entry("docu".into()).or_default().insert("idea".into(), "记录一条河从雪山到入海，一路上遇见了谁".into()); assert!(nobody(&d)); assert!(cover(&d, 0, "").text.contains("全景") && !(0..5).any(|k| cover(&d, k, "").text.contains("画面里的人")));
         d.form.get_mut("docu").unwrap().insert("idea".into(), "记录一条河，河边住着一位老人".into()); assert!(!nobody(&d));
     }
-    /// 三档：入门级只有一场一镜，跟着片长和人物走；发出去的是提示词原文；只查它用得到的几样；超过这一档的上限给两条路
+    /// 三档：新手版只有一场一镜，跟着片长和人物走；拼出来的话里有他选的每一样；只查它用得到的几样；超过这一档的上限给两条路
     #[test] fn the_three_levels() {
         let mut d = Doc::blank(); crate::story::graded(&mut d, "entry", "  小周把最后一个饭团递给阿宁  ").unwrap();
-        assert_eq!((d.level.as_str(), d.duration_ms, d.scenes.len(), d.shots.len(), d.shots[0].end_ms, d.ask.as_str(), d.last_step.as_str()), ("entry", 10_000, 1, 1, 10_000, "小周把最后一个饭团递给阿宁", "look"));
+        assert_eq!((d.level.as_str(), d.duration_ms, d.scenes.len(), d.shots.len(), d.shots[0].end_ms, d.ask.as_str(), d.last_step.as_str()), ("entry", 10_000, 1, 1, 10_000, "小周把最后一个饭团递给阿宁", "kind"));
         d.actors.push(Actor { id: "C01".into(), name: "小周".into(), ..Default::default() }); d.duration_ms = 30_000; easy(&mut d); assert_eq!((d.shots[0].end_ms, d.scenes[0].end_ms, d.shots[0].actors.clone(), d.shots[0].scene_id.as_str()), (30_000, 30_000, vec!["C01".to_string()], "S01"));
-        let ids = |d: &Doc| check(d).iter().map(|i| i.id.clone()).collect::<Vec<_>>(); assert_eq!(ids(&d), ["need-medium", "need-style"]);
+        let ids = |d: &Doc| check(d).iter().map(|i| i.id.clone()).collect::<Vec<_>>(); assert_eq!(ids(&d), ["need-kind", "need-style"]); d.video_type = "drama".into(); assert_eq!(ids(&d)[0], "need-kind"); d.video_type = "film".into();
         d.medium = "live".into(); d.style_id = "hollywood".into(); assert!(ids(&d).is_empty(), "{:?}", ids(&d)); d.ask = "  ".into(); assert_eq!(ids(&d), ["need-ask"]); d.ask = "海边日出".into();
         d.style_id = "cel".into(); assert_eq!(ids(&d), ["style-medium"]); d.style_id = "hollywood".into();
-        let t = entry_text(&d); assert!(t.starts_with("拍一部 30 秒的短片，真人实拍质感") && t.ends_with("\n\n海边日出"), "{t}"); { let mut o = d.clone(); o.custom_type = "短视频".into(); assert!(entry_text(&o).starts_with("拍一部 30 秒的短片，")); }
-        // 首帧、尾帧都可以不放；只有尾帧的不行，能一下去掉
-        d.frames.last = "lib:b".into(); let i = check(&d); assert_eq!((ids(&d), i[0].step, i[0].options[0].patch.clone()), (vec!["need-first".to_string()], "say", json!({"frames": {"first": "", "last": ""}}))); d.frames.first = "lib:a".into(); assert!(ids(&d).is_empty()); d.frames.last.clear(); assert!(ids(&d).is_empty()); d.frames.first.clear();
+        let t = entry_text(&d); assert!(t.starts_with("拍一部 30 秒的电影片段，真人实拍的电影画面，") && t.contains("，横屏 16:9，可切镜。\n\n海边日出\n\n") && t.ends_with("没有台词，人物不开口说话。"), "{t}"); { let mut o = d.clone(); o.video_type = "talk".into(); assert!(entry_text(&o).ends_with("人物看着镜头，把上面的内容讲出来。")); (o.video_type, o.custom_type) = ("custom".into(), "短视频".into()); assert!(entry_text(&o).starts_with("拍一部 30 秒的短片，")); }
+        // 选了有台词就得写。念不完的提醒他改长，给一个放得下的时长；最长也放不下的，只说删短
+        d.talk = Talk { on: true, text: " \n".into() }; assert_eq!(ids(&d), ["need-talk"]); d.video_type = "talk".into(); assert_eq!(ids(&d), ["need-talk"]); d.talk.on = false; assert!(ids(&d).is_empty() && easy_brief(&d, "V", &[], 900).ends_with("台词：用户没有写，照他的故事替他写")); d.talk.on = true; d.video_type = "film".into(); d.words = vec!["sell.1".into(), "impact.force.2".into()]; assert_eq!(easy_words(&d).len(), 1, "带货那一组在电影片段里不算"); d.video_type = "commerce".into(); assert_eq!(easy_words(&d).iter().map(|w| w.0).collect::<Vec<_>>(), ["商品亮相"], "打斗那一组在带货里不算"); d.video_type = "film".into(); d.words.clear(); d.talk.text = "人物 1：你来了。".into(); assert!(ids(&d).is_empty()); assert!(entry_text(&d).ends_with("台词照原样说，一个字不改：\n人物 1：你来了。"));
+        d.duration_ms = 5_000; easy(&mut d); d.talk.text = "话".repeat(60); let i = check(&d); assert_eq!((i[0].id.as_str(), i[0].level, i[0].options.len()), ("talk-long", "warn", 1)); let ms = i[0].options[0].patch["duration_ms"].as_i64().unwrap(); assert!([15_000, 30_000].contains(&ms), "{ms}"); d.duration_ms = ms; assert!(ids(&d).is_empty()); d.talk.text = "话".repeat(900); assert_eq!((ids(&d), check(&d)[0].options.len()), (vec!["talk-long".to_string()], 0)); d.talk.on = false; assert!(ids(&d).is_empty() && entry_text(&d).ends_with("不开口说话。")); d.talk = Default::default();
         d.duration_ms = 60_000; easy(&mut d); let i = check(&d); assert_eq!((i.len(), i[0].id.as_str(), i[0].level, i[0].step, i[0].options[0].patch.clone(), i[0].options[1].patch.clone()), (1, "level-long", "block", "say", json!({"duration_ms": 45_000}), json!({"level": "plus"})));
-        // 精品级不拍短剧和动作短片，要升上去；别的类型不拦
+        // 进阶版不拍短剧和动作短片，要升上去；别的类型不拦
         let mut p = Doc::blank(); p.level = "plus".into(); p.video_type = "action".into(); assert!(check(&p).iter().any(|i| i.id == "level-type" && i.level == "block" && i.options[0].patch == json!({"level": "master"}))); p.video_type = "film".into(); assert!(!check(&p).iter().any(|i| i.id == "level-type")); p.level.clear(); p.video_type = "action".into(); assert!(!check(&p).iter().any(|i| i.id == "level-type"));
-        // 入门级的稿子就是发出去的那一段
-        let mut e = Doc::blank(); crate::story::graded(&mut e, "entry", "海边日出").unwrap(); let (l, full) = prompts(&e); assert!(l.len() == 1 && l[0].text == full && full == entry_text(&e) && full.ends_with("海边日出"), "{full}");
-        // 精品级 2 分钟以内；大师级和以前的片子没有这一条
+        // 新手版的稿子就是他写的那一段，拼上去的话不给他看
+        let mut e = Doc::blank(); crate::story::graded(&mut e, "entry", "海边日出").unwrap(); let (l, full) = prompts(&e); assert!(l.len() == 1 && l[0].text == full && full == "海边日出", "{full}");
+        // 进阶版 2 分钟以内；大师版和以前的片子没有这一条
         let mut p = Doc::blank(); p.level = "plus".into(); p.duration_ms = 180_000; assert!(check(&p).iter().any(|i| i.id == "level-long" && i.step == "length" && i.options[1].patch == json!({"level": "master"}))); p.duration_ms = 120_000; assert!(!check(&p).iter().any(|i| i.id == "level-long"));
         p.level.clear(); p.duration_ms = 180_000; assert!(!check(&p).iter().any(|i| i.id == "level-long"));
-        // 以前的片子存出来没有多出这几项，读回来还是大师级
-        let v = serde_json::to_value(Doc::blank()).unwrap(); assert!(v.get("level").is_none() && v.get("ask").is_none() && v.get("frames").is_none()); assert_eq!(cap_ms(&Doc::from_value(v).unwrap().level), 3_600_000);
-        // 不是入门级的，那副架子不动它
+        // 以前的片子存出来没有多出这几项，读回来还是大师版
+        let v = serde_json::to_value(Doc::blank()).unwrap(); assert!(v.get("level").is_none() && v.get("ask").is_none() && v.get("words").is_none() && v.get("talk").is_none()); assert_eq!(cap_ms(&Doc::from_value(v).unwrap().level), 3_600_000);
+        // 不是新手版的，那副架子不动它
         let mut m = Doc::blank(); let was = m.clone(); easy(&mut m); assert!(m == was);
     }
     /// 从一句话排到分镜。“贴：”开头的走粘贴长文；“||”后面接着做的事：答 哪一问=答什么、聊 说什么、改名 旧=新、片长 几秒、锁 第几镜、排（重新排一次）、全文（把交给视频模型的字也列出来）

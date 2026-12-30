@@ -108,7 +108,20 @@ pub async fn peek(a: &App, id: &str, src: &Path) -> Option<PathBuf> {
     Some(out)
 }
 /// 素材删掉时，它的缩略图和小样一起清掉
-pub fn drop_thumbs(a: &App, id: &str) { for w in THUMBS { let _ = std::fs::remove_file(a.dir.join("thumbs").join(format!("{id}_{w}.jpg"))); } let _ = std::fs::remove_file(a.dir.join("thumbs").join(format!("{id}_peek.mp4"))); }
+pub fn drop_thumbs(a: &App, id: &str) { for w in THUMBS { let _ = std::fs::remove_file(a.dir.join("thumbs").join(format!("{id}_{w}.jpg"))); } for k in ["peek", "ai"] { let _ = std::fs::remove_file(a.dir.join("thumbs").join(format!("{id}_{k}.mp4"))); } }
+/// 小程序里放的、能存到手机里的成片：开头三秒右上角写着“AI生成”（字高占短边的二十分之一以上；右下角会被微信的播放条盖住），文件信息里也按国标写上是谁、哪一段。
+/// 做过的留在 thumbs/ 里；同时只做一段，做不出来返回 None
+pub async fn marked(a: &App, id: &str, src: &Path, who: &str) -> Option<PathBuf> {
+    static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1); let dir = a.dir.join("thumbs"); let out = dir.join(format!("{id}_ai.mp4")); if out.is_file() { return Some(out) } let _turn = GATE.acquire().await.ok()?; if out.is_file() { return Some(out) }
+    std::fs::create_dir_all(&dir).ok()?; let key = crate::app::token(4); let (tmp, say) = (dir.join(format!(".{id}_ai_{key}.mp4")), dir.join(format!(".{id}_ai_{key}.txt"))); std::fs::write(&say, "AI生成").ok()?;
+    let note = json!({"Label": "1", "ContentProducer": who, "ProduceID": id, "ReservedCode1": "", "ContentPropagator": who, "PropagateID": id, "ReservedCode2": ""}).to_string();
+    let vf = format!("drawtext=fontfile='{}':textfile='{}':expansion=none:fontcolor=white:fontsize=0.062*min(w\\,h):borderw=2:bordercolor=black@0.55:x=w-tw-0.035*w:y=0.03*h:enable='lt(t,3)'", *FONT, say.to_string_lossy());
+    let args: Vec<String> = ["-i", &src.to_string_lossy(), "-map", "0:v:0", "-map", "0:a:0?", "-vf", &vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart+use_metadata_tags", "-metadata", &format!("AIGC={note}"), &tmp.to_string_lossy()].map(String::from).into();
+    let ok = ffmpeg(args, 240).await.is_ok() && std::fs::rename(&tmp, &out).is_ok(); for f in [&tmp, &say] { let _ = std::fs::remove_file(f); }
+    // 做的这会儿他把片子删了：这一份也不留
+    if ok && file_of(a, id).is_none() { let _ = std::fs::remove_file(&out); return None } ok.then_some(out)
+}
+pub fn marked_ready(a: &App, id: &str) -> bool { a.dir.join("thumbs").join(format!("{id}_ai.mp4")).is_file() }
 pub const THUMBS: [u32; 3] = [320, 640, 1280];
 pub fn add_asset(a: &App, owner: &str, project: &str, kind: &str, name: &str, ext: &str, size: u64, meta: &Value, id: &str) -> Result<()> { a.db().execute("INSERT INTO assets VALUES(?,?,?,?,?,?,?,?,?)", rusqlite::params![id, owner, project, kind, name, ext, size as i64, meta.to_string(), crate::app::now()])?; Ok(()) }
 /// 模型做好、已经查过的一个文件：放在 assets/ 里，还没有入库

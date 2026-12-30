@@ -120,7 +120,7 @@ async fn begin(a: &App, n: &str, j: &Value) -> Result<Option<(String, Option<f64
     let (m, secs, mode) = agreed(a, j).await?; let src = media::file_of(a, &format!("lib:{n}")).ok_or("原图找不到了。")?; let of = print(a, n);
     let dir = a.dir.join("tmp"); std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?; let first = dir.join(format!("live-{n}-{}.jpg", token(4)));
     let cut = media::ffmpeg(["-i", &src.to_string_lossy(), "-vf", "scale=1280:720:force_original_aspect_ratio=increase:flags=lanczos,crop=1280:720", "-frames:v", "1", "-q:v", "2", &first.to_string_lossy()].map(String::from).into(), 60).await.map_err(|e| e.to_string());
-    let url = match cut { Ok(()) => relay::share(a, &first, None).await, Err(e) => Err(e) }; let _ = std::fs::remove_file(&first); let url = url?;
+    let url = match cut { Ok(()) => relay::share(a, &first).await, Err(e) => Err(e) }; let _ = std::fs::remove_file(&first); let url = url?;
     let ratio = if m.ratio("16:9") { "16:9".to_string() } else { m.aspects.first().cloned().unwrap_or_else(|| "16:9".into()) };
     // 只会“首尾帧”的模型：首尾都给这一张，动一圈回到原处
     let mut b = json!({"model": m.id, "prompt": prompt(n), "ratio": ratio, "duration": secs}); if mode == "i2v" { b["mode"] = json!("image_to_video"); b["image_url"] = json!(url) } else { b["mode"] = json!("first_last_frame"); b["image_urls"] = json!([url, url]) }

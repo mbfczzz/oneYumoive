@@ -25,7 +25,7 @@ export default function Findings({ findings, onFix, compact = false }) {
       {info.length > 0 && (
         <>
           <button className="link-btn mono small" onClick={() => setNotes(!notes)}>
-            {notes ? '− Hide' : '+'} {info.length} note{info.length > 1 ? 's' : ''}
+            {notes ? `收起这 ${info.length} 条提醒` : `另外还有 ${info.length} 条提醒`}
           </button>
           {notes && <ul>{info.map(row)}</ul>}
         </>

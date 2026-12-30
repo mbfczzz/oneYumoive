@@ -11,7 +11,7 @@ macro_rules! model { ($($(#[$m:meta])* $name:ident { $($(#[$fm:meta])* $f:ident 
 // 后来加的内容，没用到就不写出去：老影片的指纹不变，不会一升级就说“要求改过了”
 fn zero(n: &i64) -> bool { *n == 0 }
 /// 没用到就不写出去的几栏：存的时候认得它们
-pub const LATER: [&str; 7] = ["fit_ms", "goods", "mute", "level", "ask", "frames", "film"];
+pub const LATER: [&str; 8] = ["fit_ms", "goods", "mute", "level", "ask", "words", "talk", "film"];
 fn not(b: &bool) -> bool { !*b }
 model! {
     Doc {
@@ -32,20 +32,22 @@ model! {
         #[serde(skip_serializing_if = "String::is_empty")] goods: String,
         /// 故事里写着、但已经从台词里删掉的话：故事原文不动，重排分镜时不再写进画面
         #[serde(skip_serializing_if = "Vec::is_empty")] mute: Vec<String>,
-        /// 档位：entry 入门级（两步出片，45 秒以内）、plus 精品级（2 分钟以内）；空着或 master 是大师级（全部步骤）。以前的片子都是空的
+        /// 哪一版：entry 新手版（选几样、写一句故事，一次出片，45 秒以内）、plus 进阶版（2 分钟以内）；空着或 master 是大师版（全部步骤）。以前的片子都是空的
         #[serde(skip_serializing_if = "String::is_empty")] level: String,
-        /// 入门级：用户写的提示词原文。下单时现拼成发给模型的文字
+        /// 新手版：用户写的故事，原样。下单时和下面几样一起拼成发给模型的文字
         #[serde(skip_serializing_if = "String::is_empty")] ask: String,
-        /// 入门级：片子从哪张图开始、停在哪张图，都可以不放
-        #[serde(skip_serializing_if = "Frames::unset")] frames: Frames,
-        /// 入门级：把哪一次拍的当成片。没挑过就用最新拍好的
+        /// 新手版：勾了哪几个画面提示，编号见 catalog.json 的 easy.words
+        #[serde(skip_serializing_if = "Vec::is_empty")] words: Vec<String>,
+        /// 新手版：有没有台词、说什么
+        #[serde(skip_serializing_if = "Talk::unset")] talk: Talk,
+        /// 新手版：把哪一次拍的当成片。没挑过就用最新拍好的
         #[serde(skip_serializing_if = "Film::unset")] film: Film,
     }
     Mix { people: String, scene: String, fx: String }
     /// job：挑的那一次；last：挑的时候最新的是哪一次，后来又拍好了新的就用新的。came：另存来的片子，从原片带过来的那一段，在这一份里没有生成记录
     Film { job: String, last: String, #[serde(skip_serializing_if = "String::is_empty")] came: String }
-    /// 素材编号，或者图库里的 lib:名字
-    Frames { first: String, last: String }
+    /// 一行一句，照原样说。选了“没有台词”，写过的先留着，改回来还在
+    Talk { on: bool, text: String }
     Msg { id: String, role: String, text: String, options: Vec<String>, picked: String, key: String }
     /// source: user（原话）| pick（勾选）| ai（建议）；status: confirmed | suggested | rejected
     Fact { id: String, label: String, value: String, source: String, status: String, quote: String }
@@ -55,6 +57,8 @@ model! {
     Wear { look_id: String, scope: String, scene_id: String }
     Actor {
         id: String, name: String, relation: String, features: String, locked: bool, origin: String, photo: String, consent: bool,
+        /// 新手版：这种视频放不下、先收着的人物图，换一种视频还会露出来
+        #[serde(skip_serializing_if = "not")] aside: bool,
         /// 以前叫过的名字：改名以后，故事和镜头里写着旧名字的地方还认得出是谁
         #[serde(skip_serializing_if = "Vec::is_empty")] alias: Vec<String>,
         role: String, stance: String, traits: Vec<Pick>, behavior: String, goal: String, worry: String, history: String, bottom_line: String,
@@ -108,13 +112,15 @@ impl Actor {
     pub fn worn(&self) -> Vec<Wear> { if !self.wear.is_empty() { return self.wear.clone() } self.looks.iter().find(|l| l.trial.is_empty()).map(|l| Wear { look_id: l.id.clone(), scope: "all".into(), scene_id: String::new() }).into_iter().collect() }
 }
 impl Film { fn unset(&self) -> bool { self.job.is_empty() && self.came.is_empty() } }
-impl Frames { fn unset(&self) -> bool { self.first.is_empty() && self.last.is_empty() } }
+impl Talk { fn unset(&self) -> bool { !self.on && self.text.is_empty() }
+    /// 要说的话，一行一句；选了没有台词的是空的
+    pub fn lines(&self) -> Vec<&str> { if self.on { self.text.lines().map(str::trim).filter(|x| !x.is_empty()).collect() } else { vec![] } } }
 impl Place { /// 这一处的图：主图在前，后面是补充的
     pub fn pics(&self) -> impl Iterator<Item = &String> { std::iter::once(&self.asset).chain(self.more.iter().map(|m| &m.asset)).filter(|x| !x.is_empty()) } }
 impl Doc {
-    /// 拿哪张图当这部片的封面：头一张分镜图、场景图、粗剪里的头一段、人物图，有哪样用哪样。入门级只用片子自己的画面，还没拍的用首帧：以前放过的人物图、场景图不再用了
+    /// 拿哪张图当这部片的封面：头一张分镜图、场景图、粗剪里的头一段、人物图，有哪样用哪样。新手版拍好了用片子自己的画面，还没拍的用他放的环境图、人物图
     pub fn cover(&self) -> String {
-        let cut = || self.timeline.iter().map(|c| &c.asset); if self.level == "entry" { return cut().chain([&self.frames.first]).find(|x| !x.is_empty()).cloned().unwrap_or_default() }
+        let cut = || self.timeline.iter().map(|c| &c.asset); if self.level == "entry" { return cut().chain(self.scenes.first().map(|s| &s.place.asset)).chain(self.actors.iter().filter(|a| !a.aside).flat_map(|a| a.looks.iter().map(|l| &l.asset))).find(|x| !x.is_empty()).cloned().unwrap_or_default() }
         self.shots.iter().map(|s| &s.still).chain(self.scenes.iter().map(|s| &s.place.asset)).chain(cut()).chain(self.actors.iter().flat_map(|a| a.looks.iter().map(|l| &l.asset).chain([&a.photo]))).find(|x| !x.is_empty()).cloned().unwrap_or_default()
     }
     pub fn blank() -> Self {
@@ -133,7 +139,10 @@ impl Doc {
     /// 从库里读出来。以前合并两台设备的改动，会留下场次已经删掉的镜头：分场合计永远对不上片长。归到前一镜那一场
     pub fn read(s: &str) -> Result<Self, serde_json::Error> {
         let mut d: Self = serde_json::from_str(s)?; let mut at = d.scenes.first().map(|s| s.id.clone()).unwrap_or_default();
-        for s in &mut d.shots { if at.is_empty() || s.scene_id.is_empty() { continue } if d.scenes.iter().any(|x| x.id == s.scene_id) { at.clone_from(&s.scene_id) } else { s.scene_id.clone_from(&at) } } Ok(d)
+        for s in &mut d.shots { if at.is_empty() || s.scene_id.is_empty() { continue } if d.scenes.iter().any(|x| x.id == s.scene_id) { at.clone_from(&s.scene_id) } else { s.scene_id.clone_from(&at) } }
+        // 新手版以前放的是首帧图、尾帧图，那两格没有了：图挪到环境图那一格，别悄悄丢了
+        if d.level == "entry" && s.contains("\"frames\"") && let Some(p) = d.scenes.first_mut().map(|x| &mut x.place).filter(|p| p.asset.is_empty()) { let f = serde_json::from_str::<Value>(s)?["frames"].take(); if let Some(x) = ["first", "last"].iter().filter_map(|k| f[*k].as_str()).find(|x| !x.is_empty()) { p.asset = x.into() } }
+        Ok(d)
     }
     pub fn actor(&self, id: &str) -> Option<&Actor> { self.actors.iter().find(|a| a.id == id) }
     pub fn shot(&self, id: &str) -> Option<&Shot> { self.shots.iter().find(|s| s.id == id) }

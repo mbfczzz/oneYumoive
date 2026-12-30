@@ -50,16 +50,50 @@ export function itemGone(id, err, notify) {
   window.dispatchEvent(new CustomEvent('iv:item-gone', { detail: id }))
 }
 
+// Pressing a button takes the cursor out of the box being written in, and leaving the box saves it. If that saving greyed
+// the button out before the finger is up, the press would come to nothing: the greying waits until it is let go.
+let pressed = false
+const waiting = []
+window.addEventListener('pointerdown', () => (pressed = true), true)
+for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, () => setTimeout(() => ((pressed = false), waiting.splice(0).forEach((f) => f())), 0), true)
+const released = (f) => (pressed ? waiting.push(f) : f())
+
+// Does one thing at a time: what is asked for meanwhile waits its turn. busy(label) greys the buttons while it goes on.
+export function useTurns(busy) {
+  const last = useRef(Promise.resolve())
+  const going = useRef(0)
+  return async (label, fn) => {
+    let over = false
+    let free = null
+    const before = last.current
+    last.current = new Promise((go) => (free = go))
+    going.current++
+    released(() => !over && busy(label))
+    try {
+      await before
+      return await fn()
+    } finally {
+      over = true
+      if (!--going.current) busy('')
+      free()
+    }
+  }
+}
+
 // One open item. get: reads it; isIt: tells the item from a call's other answers; busyOf(v): something is being made,
-// so read it again every few seconds. run(label, fn) does one thing at a time and says what went wrong.
+// so read it again every few seconds. run(label, fn) does one thing at a time (what is asked for meanwhile waits its
+// turn) and says what went wrong. now(): the item as last read, for a save that builds on the one just before it.
 export function useItem({ get, isIt, busyOf, notify, id, every = 5000 }) {
   const [v, setV] = useState(null)
   const [busy, setBusy] = useState('')
   const had = useRef(false)
-  const load = () => get(id).then((x) => ((had.current = true), setV(x)), (err) => (had.current ? notify(err.message) : itemGone(id, err, notify)))
+  const newest = useRef(null)
+  const turn = useTurns(setBusy)
+  const put = (x) => ((newest.current = x), setV(x))
+  const load = () => get(id).then((x) => ((had.current = true), put(x)), (err) => (had.current ? notify(err.message) : itemGone(id, err, notify)))
   useItemName(document.documentElement.dataset.page, id, v?.name)
   // changed by the assistant, or deleted by it: then the list
-  useAgentDone(() => get(id).then(setV, (err) => /^No |not found|没有/i.test(err.message) && window.dispatchEvent(new CustomEvent('iv:item-gone', { detail: id }))))
+  useAgentDone(() => get(id).then(put, (err) => /^No |not found|没有/i.test(err.message) && window.dispatchEvent(new CustomEvent('iv:item-gone', { detail: id }))))
   useEffect(() => {
     load()
   }, [id])
@@ -69,22 +103,20 @@ export function useItem({ get, isIt, busyOf, notify, id, every = 5000 }) {
     const t = setInterval(load, every)
     return () => clearInterval(t)
   }, [making])
-  async function run(label, fn) {
-    setBusy(label)
-    try {
-      const r = await fn()
-      if (isIt(r)) setV(r)
-      else await load()
-      return r
-    } catch (err) {
-      notify(err.message)
-      // some of it may have gone through (two of five shots, say)
-      if (had.current) load()
-    } finally {
-      setBusy('')
-    }
-  }
-  return { v, busy, run, load }
+  const run = (label, fn) =>
+    turn(label, async () => {
+      try {
+        const r = await fn()
+        if (isIt(r)) put(r)
+        else await load()
+        return r
+      } catch (err) {
+        notify(err.message)
+        // some of it may have gone through (two of five shots, say)
+        if (had.current) load()
+      }
+    })
+  return { v, busy, run, load, now: () => newest.current }
 }
 
 // The relay's picture models that can redraw a picture (edit) or paint one from words.
@@ -125,8 +157,8 @@ export function Segments({ items, value, onPick, disabled, label }) {
 }
 
 // A text field that saves when it's left, only when it changed.
-export function SaveText({ value, onSave, rows, ...props }) {
+export function SaveText({ value, onSave, onDraft, rows, ...props }) {
   const v = String(value ?? '')
   const Tag = rows ? 'textarea' : 'input'
-  return <Tag key={v} rows={rows} defaultValue={v} onBlur={(e) => e.target.value !== v && onSave(e.target.value)} {...props} />
+  return <Tag key={v} rows={rows} defaultValue={v} onInput={onDraft && ((e) => onDraft(e.target.value))} onBlur={(e) => e.target.value !== v && onSave(e.target.value)} {...props} />
 }

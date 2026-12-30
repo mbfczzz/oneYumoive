@@ -1,0 +1,32 @@
+{
+  "description": "一语成影 小程序。用微信开发者工具打开这个目录",
+  "miniprogramRoot": "./",
+  "compileType": "miniprogram",
+  "appid": "wxe453873b511d4c19",
+  "projectname": "yiyuchengying",
+  "libVersion": "3.18.2",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "minifyWXML": true,
+    "minifyWXSS": true,
+    "uploadWithSourceMap": true,
+    "ignoreUploadUnusedFiles": false
+  },
+  "packOptions": {
+    "ignore": [
+      {
+        "type": "suffix",
+        "value": ".md"
+      }
+    ],
+    "include": []
+  },
+  "editorSetting": {
+    "tabIndent": "insertSpaces",
+    "tabSize": 2
+  }
+}

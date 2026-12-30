@@ -1,0 +1,317 @@
+/* 新手版（easy.js）和第一页的三张大卡。
+   一条规矩管所有能选的东西：没选是深灰底灰字；选了是一整块绿、黑字、带勾。绿色只用来说“选了”，别处不用。
+   宽窄按这一页自己有多宽算（container），助手栏开着、收着都对 */
+.nv,.nv-doors{--ac:#3fb872;--ac2:#4bc57e;--on:#06140c;--s0:#121214;--s1:#1a1a1d;--s2:#242428;--s3:#303035;--t1:#f4f4f5;--t2:#b4b4b9;--t3:#8d8d94;--e:cubic-bezier(.2,.7,.2,1)}
+.nv-wrap{container:nv/inline-size;background:#0c0c0d}
+#app .nv{color:var(--t1);font-size:15px;line-height:1.5}
+/* 先把站里带过来的样子清掉。写在 :where 里，后面随便哪一条都盖得过它 */
+#app :where(.nv main){padding:0;max-width:none;margin:0}
+#app :where(.nv) :where(h1,h2,h3,p){margin:0}
+#app :where(.nv) :where(h1,h2,h3,b){font-weight:500;letter-spacing:0}
+#app :where(.nv img){display:block}
+#app :where(.nv button:not(.btn)){font:inherit;color:inherit;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#app :where(.nv) :is(button,textarea,input,a):focus-visible{outline:2px solid #fff;outline-offset:2px}
+.nv [hidden]{display:none!important}
+.nv-ok{display:none;flex:none}.on>.nv-ok,.on>.cap>.nv-ok{display:block}.nv-ok svg{display:block;stroke-width:2.2}
+
+/* ---------- 顶上一条 ---------- */
+.nv-top{display:flex;align-items:center;gap:12px;height:64px;flex:none}
+.nv-top .logo{flex:none}.nv-top .logo span{display:none}
+#app .nv-top .bk{width:36px;height:36px;border-radius:10px;background:var(--s1);display:grid;place-items:center;color:#fff;transition:background .15s}
+@media(hover:hover){#app .nv-top .bk:hover{background:var(--s3)}}
+#app .nv-top h1{font-size:20px;line-height:28px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nv-top .right{margin-left:auto}
+.nv-top .state{font-size:13px;color:var(--t3);white-space:nowrap}.nv-top .state[data-s=ok]{visibility:hidden}
+#app .nv .btn.nv-see{min-height:36px;padding:0 14px;border-radius:10px;background:var(--t1);color:#0c0c0d;font-size:14px;font-weight:500;white-space:nowrap}#app .nv .btn.nv-see.on{background:var(--s2);color:var(--t1)}#app .nv .btn.nv-see.on::before{content:"";flex:none;width:7px;height:7px;margin-right:2px;border-radius:50%;background:currentColor;animation:nv-wait 1s ease-in-out infinite alternate}
+.nv-top .menu>div{z-index:9;width:max-content}.nv-top .menu>div>*{white-space:nowrap}
+
+/* ---------- 状态：名目底下写着选没选 ---------- */
+.nv-st{display:flex;align-items:center;gap:4px;font-size:13px;line-height:18px;color:var(--t3);white-space:nowrap}
+.nv-st svg{flex:none;stroke-width:2.2}.nv-st span{overflow:hidden;text-overflow:ellipsis}
+[data-s=on]>header>.nv-st,.nv-st[data-s=on]{color:var(--ac);font-weight:500}
+[data-s=need]>header>.nv-st,.nv-st[data-s=need]{color:var(--t1)}
+
+/* ---------- 做什么视频 ---------- */
+.nv.one{min-height:100dvh;display:flex;flex-direction:column;padding:0 32px}
+.nv.one .nv-main{flex:1;display:flex;flex-direction:column;justify-content:center}
+.nv-ask{text-align:center;margin-bottom:26px}
+#app .nv-ask h1{font-size:38px;line-height:1.2}
+.nv-ask .nv-st{justify-content:center;font-size:17px;line-height:26px;margin-top:8px;gap:6px}
+.nv-kinds{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;max-width:max(860px,min(2320px,calc((100dvh - 330px)*3.55)));width:100%;margin-inline:auto}
+#app .nv-card{display:flex;flex-direction:column;position:relative;width:100%;padding:0;border-radius:14px;overflow:hidden;background:var(--s1);color:var(--t2);text-align:left;transition:background .15s,color .15s}
+.nv-card .im{display:block;flex:none;overflow:hidden}
+.nv-card img{width:100%;height:100%;object-fit:cover;transition:filter .22s,transform .6s var(--e)}
+.nv-kinds .im{aspect-ratio:2/3}
+.nv-kinds .cap{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:14px 16px 16px}
+.nv-kinds .cap b{font-size:20px;line-height:28px;color:var(--t1)}
+.nv-kinds .cap small{grid-column:1/-1;font-size:13px;line-height:20px}
+.nv-kinds .nv-ok{grid-area:1/2}.nv-kinds .nv-ok svg{width:22px;height:22px}
+@media(hover:hover){#app .nv-card:hover{background:var(--s2);color:#fff}}
+@media(hover:hover){.nv-card:hover img{transform:scale(1.03)}}
+.some .nv-card:not(.on) img{filter:brightness(.45)}@media(hover:hover){.some .nv-card:not(.on):hover img{filter:brightness(.85)}}
+#app .nv-card.on{background:var(--ac);color:var(--on)}.nv-card.on .cap :is(b,small){color:var(--on)}
+.nv-card.on::after,.nv-pic::after{content:"";position:absolute;inset:0;border:3px solid var(--ac);border-radius:inherit;pointer-events:none}
+.nv-foot{display:flex;justify-content:center;padding:34px 0 38px}
+#app .nv .btn.nv-go{min-height:50px;border-radius:12px;font-size:17px;font-weight:500;white-space:nowrap}
+.nv-foot .nv-go{width:320px}
+#app .nv .btn.p.nv-go:disabled{background:var(--s2);color:var(--t3);opacity:1;filter:none}
+
+/* ---------- 一页做完：左边选，右边看这部片子 ---------- */
+.nv.two{--side:328px;--pad:32px;--lab:116px;--gx:16px;--h:40px;--r:10px;--fs:14px;--row:20px;--g:8px;--s:84px;--thumb:52px;display:grid;grid-template-columns:minmax(0,1fr) var(--side);min-height:100dvh}
+.nv.two>.nv-l{display:flex;flex-direction:column;min-height:100dvh;padding:0 var(--pad) 28px;min-width:0}
+.nv.two .nv-main{flex:1;display:flex;flex-direction:column;min-width:0}
+.nv-rows{flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:var(--row);padding-top:4px}
+.nv-r{display:grid;grid-template-columns:var(--lab) minmax(0,1fr);column-gap:var(--gx);position:relative;min-width:0}
+.nv-half{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:calc(var(--gx) + 8px)}
+.nv-half>.nv-r+.nv-r{grid-template-columns:calc(var(--lab) - 14px) minmax(0,1fr)}
+#app .nv-r h2{font-size:15px;line-height:22px}
+/* 三大块之间一条细线：长什么样、讲什么、怎么拍 */
+.nv-rows>.nv-half{padding-bottom:var(--row);border-bottom:1px solid #222226}
+.nv-rows>.nv-half~.nv-half{padding-bottom:0;border-bottom:0;padding-top:var(--row);border-top:1px solid #222226}
+/* 从“还差”点过来，那一栏亮一下 */
+.nv-lit::before{content:"";position:absolute;inset:-10px -12px;border-radius:14px;background:#ffffff14;pointer-events:none;animation:nv-lit 1.8s var(--e) forwards}@keyframes nv-lit{0%,50%{opacity:1}100%{opacity:0}}
+
+/* 能点的小块 */
+#app .nv-opt{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;height:var(--h);padding:0 10px;border-radius:var(--r);background:var(--s1);color:var(--t2);font-size:var(--fs);white-space:nowrap;transition:background .14s,color .14s}
+@media(hover:hover){#app .nv-opt:hover{background:var(--s3);color:#fff}}
+#app .nv-opt.on{background:var(--ac);color:var(--on);font-weight:500}
+.nv-opt small{font-size:inherit;opacity:.8}.nv-opt .nv-ok svg{width:15px;height:15px}[data-id=timer] .nv-opt:is(*,#x){padding:0 4px;gap:4px}
+.nv-opt .ar{flex:none;height:14px;border:1.6px solid currentColor;border-radius:3px}.nv-opt .ar[style*="16/9"]{height:12px}.nv-opt .ar[style*="9/16"]{height:18px}.nv-opt.on .ar{display:none}
+.nv-line{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--g)}
+
+/* 风格 */
+/* 每一组照自己有几张分宽度，九张卡一样大，组和组之间空得开一点 */
+.nv-styles{display:flex;gap:20px}.nv-styles .g{--n:1;flex:var(--n) 1 calc((var(--n) - 1)*var(--g));min-width:0}
+.nv-styles .g>div{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:var(--g)}
+#app .nv-styles h3{font-size:13px;line-height:20px;font-weight:400;color:var(--t3);margin-bottom:6px;white-space:nowrap}
+#app .nv-styles .nv-card{border-radius:var(--r)}
+.nv-styles .im{aspect-ratio:3/4}
+.nv-styles .cap{display:flex;align-items:center;justify-content:center;gap:3px;height:28px;font-size:13px;white-space:nowrap}
+.nv-styles .cap b{font-weight:400}.nv-styles .on .cap b{font-weight:500}
+.nv-styles .nv-ok{order:-1}.nv-styles .nv-ok svg{width:14px;height:14px}
+
+/* 人物、环境：放了的也按“选了”画 */
+.nv-pics{display:flex;gap:var(--g);height:var(--s)}
+.nv-pic{position:relative;flex:0 1 var(--s);min-width:0;height:var(--s);border-radius:var(--r);overflow:hidden;background:var(--s2)}
+[data-id=place] .nv-pic{flex-basis:calc(var(--s)*1.5)}
+#app .nv-pic .im{display:block;width:100%;height:100%;padding:0;background:none}
+.nv-pic .im img{width:100%;height:100%;object-fit:cover;object-position:50% 25%}
+.nv-pic .cap{position:absolute;inset:auto 0 0;height:24px;display:flex;align-items:center;justify-content:center;gap:4px;background:var(--ac);color:var(--on);font-size:12px;pointer-events:none}
+.nv-pic .cap svg{width:13px;height:13px}
+#app .nv-pic .x{position:absolute;top:6px;right:6px;width:24px;height:24px;padding:0;border-radius:8px;background:#000000c4;color:#fff;display:grid;place-items:center;z-index:1}
+@media(hover:hover){#app .nv-pic .x:hover{background:#000}}
+.nv-pic .x::before{content:"";position:absolute;inset:-8px}
+#app .nv-add{flex:0 1 var(--s);min-width:0;height:var(--s);padding:0;border-radius:var(--r);overflow:hidden;background:var(--s1);color:var(--t2);font-size:13px;line-height:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;transition:background .14s,color .14s}
+@media(hover:hover){#app .nv-add:is(:hover,.over){background:var(--s3);color:#fff}}
+#app .nv-add.over{box-shadow:inset 0 0 0 2px #fff}.nv-pic.over::after{border-color:#fff}
+#app .nv-add.lib{justify-content:flex-start;gap:0}
+.nv-add.lib .three{flex:1;min-height:0;width:100%;display:grid;grid-template-columns:repeat(3,1fr);gap:1px}
+.nv-add.lib img{width:100%;height:100%;object-fit:cover;object-position:50% 20%;filter:brightness(.62);transition:filter .2s}@media(hover:hover){.nv-add.lib:hover img{filter:none}}
+.nv-add.lib span:last-child{line-height:26px}
+
+/* 故事、台词 */
+#app .nv .nv-text{display:block;width:100%;resize:none;border:0;border-radius:12px;background:var(--s1);color:#fff;box-shadow:none;font-size:17px;line-height:26px;padding:14px 18px 4px;field-sizing:content;height:auto;min-height:70px;max-height:226px;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#4a4a50 #0000;transition:background .14s,box-shadow .14s}
+#app .nv .nv-text::placeholder{color:#74747b;opacity:1}
+#app .nv .nv-text:focus{outline:0}
+.nv-in,.nv-say .nv-text{transition:background .14s,box-shadow .14s}:is(.nv-in:focus-within,.nv-say .nv-text:focus):is(*,#x#x){box-shadow:inset 0 0 0 2px #fff}
+.nv-in{border-radius:12px;background:var(--s1);cursor:text}#app .nv .nv-in .nv-text{background:none}
+.nv-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-height:28px;padding:2px 10px 8px 12px}
+.nv-who{display:flex;flex-wrap:wrap;gap:6px;min-width:0}#app .nv-tools [data-mic]{margin-left:auto;white-space:nowrap;text-decoration:none}
+#app .nv-who button{display:flex;align-items:center;gap:7px;height:28px;padding:0 11px 0 3px;border-radius:8px;background:var(--s3);color:var(--t1);font-size:13px;white-space:nowrap}@media(hover:hover){#app .nv-who button:hover{background:#3d3d43}}
+.nv-who img{width:22px;height:22px;border-radius:6px;object-fit:cover;object-position:50% 20%}
+[data-id=ask]>header{padding-top:14px}[data-id=lens]>header{padding-top:7px}[data-id=words]>header{padding-top:3px}
+.nv-say{--two:224px;display:grid;grid-template-columns:minmax(0,var(--two)) minmax(0,1fr);gap:var(--g);align-items:start}
+.nv-say.solo{--two:300px}.nv-two{display:grid;grid-template-columns:1fr 1fr;gap:var(--g)}
+#app .nv-say .nv-text{font-size:15px;line-height:24px;padding:8px 14px;min-height:calc(var(--h) + 24px);max-height:208px;border-radius:var(--r)}
+#app .nv .link:not(.pill2 *,.menu *,[data-mic]){color:var(--t1);text-decoration:underline;text-underline-offset:3px}
+#app .nv :is(.nv-warn,.nv-tuck){font-size:13px;line-height:20px;margin-top:8px}#app .nv .nv-warn{color:var(--warn)}#app .nv .nv-tuck{color:var(--t2)}.nv-warn .link{margin-left:4px}
+
+/* 提示词 */
+.nv-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;height:28px;margin-bottom:10px}
+.nv-tabs{display:flex;gap:20px}.nv-all{margin-left:auto}
+#app .nv-tabs button{position:relative;display:flex;align-items:center;gap:6px;height:28px;padding:0;background:none;font-size:15px;color:var(--t3);white-space:nowrap}
+@media(hover:hover){#app .nv-tabs button:hover{color:#fff}}
+#app .nv-tabs [aria-selected=true]{color:#fff;font-weight:500}
+.nv-tabs [aria-selected=true]::after{content:"";position:absolute;inset:auto 0 -2px;height:2px;background:#fff}
+.nv-tabs b{color:var(--ac)}.nv-tabs b:empty{display:none}
+#app .nv-all{display:flex;align-items:center;gap:6px;height:28px;padding:0 12px;border-radius:8px;background:var(--s2);color:var(--t1);font-size:13px;white-space:nowrap}
+@media(hover:hover){#app .nv-all:hover{background:var(--s3)}}
+.nv-words{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:var(--g)}
+#app .nv-word{display:flex;align-items:center;gap:7px;min-width:0;height:var(--h);padding:0 8px 0 0;border-radius:var(--r);overflow:hidden;background:var(--s1);color:var(--t2);font-size:var(--fs);white-space:nowrap;text-align:left;transition:background .14s,color .14s}
+.nv-word img{height:100%;aspect-ratio:4/3;object-fit:cover;flex:none}
+.nv-word .nv-ok{margin-left:auto}.nv-word .nv-ok svg{width:14px;height:14px}
+@media(hover:hover){#app .nv-word:hover{background:var(--s3);color:#fff}}
+#app .nv-word.on{background:var(--ac);color:var(--on);font-weight:500}
+
+/* 模型 */
+.nv-models{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--g)}
+#app .nv-model{position:relative;display:flex;align-items:center;gap:10px;min-width:0;height:56px;padding:0 12px 0 10px;border-radius:var(--r);background:var(--s1);color:var(--t2);text-align:left;transition:background .14s,color .14s}
+.nv-model .mlogo{flex:none;width:34px;height:34px;border-radius:8px}
+.nv-model .t{flex:1;min-width:0}
+.nv-model .nv-ok{position:absolute;top:9px;right:10px}.nv-model .nv-ok svg{width:16px;height:16px}.nv-model.on b{padding-right:14px}
+.nv-model :is(b,small){display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nv-model small i{font-style:normal}.nv-model b{font-size:14px;line-height:20px;color:var(--t1)}.nv-model small{font-size:12px;line-height:17px}
+@media(hover:hover){#app .nv-model:hover{background:var(--s3)}}
+#app .nv-model.on{background:var(--ac);color:var(--on)}.nv-model.on b{color:var(--on)}
+#app .nv-model:disabled{background:#151517;cursor:not-allowed}.nv-model:disabled :is(b,small){color:#74747b}.nv-model:disabled .mlogo{filter:grayscale(1);opacity:.5}
+.nv-model.wait{background:var(--s1);animation:nv-wait 1.2s ease-in-out infinite alternate}@keyframes nv-wait{to{opacity:.45}}
+
+/* ---------- 右边：这部片子 ---------- */
+.nv-side{position:sticky;top:0;height:100dvh;min-width:0;display:flex;flex-direction:column;background:var(--s0);overflow:hidden auto;scrollbar-width:none}
+.nv-face{position:relative;flex:1 1 0;min-height:0;overflow:hidden;background:#000}
+.nv-face>img{width:100%;height:100%;object-fit:cover;object-position:50% 30%}
+.nv-face .pile{position:absolute;inset:auto 20px 18px;display:flex;gap:6px}
+.nv-face .pile img{flex:0 1 var(--thumb);min-width:0;aspect-ratio:1;object-fit:cover;object-position:50% 25%;border-radius:8px;border:2px solid #f4f4f5}
+.nv-end{flex:none;display:flex;flex-direction:column;padding:20px}
+.nv-end>small{font-size:13px;line-height:20px;color:var(--t3)}
+#app .nv-sum{font-size:17px;line-height:28px;color:var(--t3);margin-top:4px}.nv-sum b{color:var(--t1)}
+.nv-miss{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.nv-miss>span{flex:0 0 100%;font-size:13px;line-height:20px}
+#app .nv-miss button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:var(--h);padding:0 12px;border-radius:var(--r);background:var(--s3);color:#fff;font-size:var(--fs);font-weight:500;white-space:nowrap}
+@media(hover:hover){#app .nv-miss button:hover{background:#3d3d43}}
+#app .nv-fee{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:18px 0 12px}.nv-fee b{font-size:17px;line-height:24px}.nv-fee span{font-size:13px;color:var(--t3)}
+.nv-side .nv-go{width:100%}.nv-side .nv-go+.nv-go{margin-top:10px}
+
+/* 成片 */
+.nv.nv-film .nv-main{padding-bottom:0;min-height:0}
+.nv .media .nv-person:is(*,#x){object-position:50% 12%}.nv.nv-film .nv-side>.nv-end{flex:1;padding-top:26px}.nv.nv-film .mon>.glow{display:none}.nv-pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}#app .nv .nv-pair .btn.nv-go{margin:0;font-size:15px;padding:0 8px}
+#app .nv-big{font-size:24px;line-height:32px}.nv-clock{font-variant-numeric:tabular-nums;color:var(--t2)}.nv-clock b{font-size:44px;line-height:52px;color:var(--t1);margin-inline:2px 4px}
+#app .nv .nv-name{display:block;width:calc(100% + 20px);margin:0 -10px;padding:4px 10px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;min-height:0;box-shadow:none;text-overflow:ellipsis}
+@media(hover:hover){#app .nv .nv-name:hover{background:var(--s2)}}
+#app .nv-sub{font-size:14px;line-height:22px;color:var(--t3);margin:4px 0 16px}.nv-end>.nv-big+.kvs{margin-top:14px}
+.nv-end>.grow{flex:1;min-height:20px}.nv-end>.pill2{align-self:flex-start}#app .nv-note{font-size:13px;line-height:20px;color:var(--t3);margin-bottom:14px}
+#app .nv-up{display:flex;align-items:center;gap:12px;padding:14px 16px;margin-bottom:14px;border-radius:12px;background:var(--s2);text-align:left}
+.nv-up>span:first-child{flex:1;min-width:0}.nv-up :is(b,small){display:block}.nv-up b{font-size:15px;line-height:22px}.nv-up small{font-size:13px;line-height:20px;color:var(--t2)}
+@media(hover:hover){#app .nv-up:hover{background:var(--s3)}}
+
+/* ---------- 第一页的三个选择 ---------- */
+.nv-doors{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(14px,1.1vw,28px);width:min(1060px,100%,max(620px,calc((100dvh - 330px)*1.68)));margin-inline:auto;text-align:left}
+.nv-door:is(*,#x){display:flex;flex-direction:column;min-width:0;padding:0;border:0;border-radius:16px;overflow:hidden;background:var(--s1);color:var(--t1);font:inherit;text-align:left;cursor:pointer;transition:background .16s,transform .3s var(--e)}
+.nv-door .im{display:block;aspect-ratio:3/4;overflow:hidden}
+.nv-door img{display:block;width:100%;height:100%;object-fit:cover;object-position:50% 80%;transition:transform .7s var(--e)}
+.nv-door .cap{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:12px;padding:16px 20px 18px}
+.nv-door b{font-size:24px;line-height:32px;font-weight:500;white-space:nowrap}
+.nv-door .arr{width:36px;height:36px;border-radius:10px;background:var(--s3);display:grid;place-items:center;transition:background .16s,color .16s}
+.nv-door .cap span{grid-column:1/-1;font-size:14px;line-height:22px;color:var(--t2);margin-top:6px}
+.nv-door .cap small{grid-column:1/-1;font-size:14px;line-height:22px;color:var(--t3)}
+@media(hover:hover){.nv-door:is(*,#x):not(:disabled):hover{background:var(--s2)}.nv-door:not(:disabled):hover img{transform:scale(1.03)}.nv-door:not(:disabled):hover .arr{background:#fff;color:#000}}
+.nv-door:focus-visible:is(*,#x){outline:2px solid #fff;outline-offset:3px}
+
+/* 中等大的窗口 */
+@media(min-height:980px){@container nv (min-width:1560px){
+  .nv.two{--side:440px;--pad:44px;--lab:136px;--gx:20px;--h:46px;--r:12px;--fs:15px;--row:24px;--g:10px;--s:104px;--thumb:72px}
+  .nv-styles .cap{height:34px;font-size:14px}
+  .nv-say{--two:274px}.nv-say.solo{--two:348px}
+  #app .nv .nv-text{min-height:82px;max-height:260px;padding:16px 22px 4px;font-size:20px;line-height:30px}.nv-tools{padding:2px 14px 10px 16px}#app .nv-say .nv-text{font-size:17px;line-height:26px;padding:10px 16px}
+  #app .nv-add{font-size:14px;gap:8px}.nv-add.lib span:last-child{line-height:32px}
+  #app .nv-model{height:64px;padding:0 14px}.nv-model .mlogo{width:38px;height:38px}.nv-model b{font-size:15px;line-height:22px}.nv-model small{font-size:13px;line-height:18px}
+  .nv-models{grid-template-columns:repeat(5,minmax(0,1fr))}
+  [data-id=ask]>header{padding-top:20px}
+  .nv-end{padding:28px}.nv-face .pile{inset:auto 28px 24px;gap:8px}
+  #app .nv-sum{font-size:20px;line-height:34px}#app .nv .btn.nv-go{min-height:56px}#app .nv-ask h1{font-size:46px}
+}}
+/* 2553×1298 这样的大窗口 */
+@media(min-height:1160px){@container nv (min-width:2000px){
+  .nv.two{--side:clamp(440px,23.5cqw,600px);--pad:64px;--lab:168px;--gx:24px;--h:52px;--fs:17px;--row:28px;--g:12px;--s:116px;--thumb:92px}
+  .nv.two>.nv-l{padding-bottom:44px}.nv-top{height:84px;gap:14px}#app .nv-top h1{font-size:24px;line-height:34px}#app .nv-top .bk{width:40px;height:40px}
+  #app .nv-r h2{font-size:17px;line-height:26px}.nv-r .nv-st{font-size:14px;line-height:22px;gap:5px}
+  .nv-styles{gap:40px}#app .nv-styles h3{font-size:15px;line-height:24px;margin-bottom:8px}.nv-styles .cap{height:42px;font-size:17px;gap:5px}.nv-styles .nv-ok svg{width:18px;height:18px}
+  .nv-card.on::after,.nv-pic::after{border-width:4px}
+  .nv-pic .cap{height:30px;font-size:15px}#app .nv-pic .x{width:28px;height:28px;top:8px;right:8px}#app .nv-add{font-size:15px}.nv-add.lib span:last-child{line-height:34px}
+  .nv-say{--two:324px}.nv-say.solo{--two:388px}
+  #app .nv .nv-text{min-height:90px;max-height:300px;padding:18px 26px 4px;line-height:34px;border-radius:14px}.nv-in{border-radius:14px}.nv-tools{padding:2px 18px 12px 20px}#app .nv-who button{height:34px;font-size:15px;padding-right:14px}.nv-who img{width:28px;height:28px}#app .nv-say .nv-text{line-height:28px;padding:12px 18px;min-height:calc(var(--h) + 28px);max-height:250px}#app .nv :is(.nv-warn,.nv-tuck){font-size:15px;line-height:24px}
+  [data-id=ask]>header{padding-top:24px}[data-id=lens]>header{padding-top:13px}[data-id=words]>header{padding-top:5px}
+  .nv-bar{height:36px;margin-bottom:14px}.nv-tabs{gap:28px}#app .nv-tabs button{height:36px;font-size:17px}#app .nv-all{height:36px;font-size:15px;padding:0 16px;border-radius:10px}
+  #app .nv-word{height:56px;gap:16px;padding-right:18px}.nv-word .nv-ok svg{width:19px;height:19px}
+  .nv-opt{gap:8px}.nv-opt .nv-ok svg{width:18px;height:18px}
+  #app .nv-model{height:76px;padding:0 16px;gap:14px}.nv-model .mlogo{width:44px;height:44px;border-radius:10px}.nv-model b{font-size:17px;line-height:26px}.nv-model small{font-size:14px;line-height:22px}.nv-model .nv-ok{top:15px;right:16px}.nv-model .nv-ok svg{width:19px;height:19px}
+  .nv-end{padding:32px 36px 36px}.nv-face .pile{inset:auto 36px 32px;gap:10px}.nv-face .pile img{border-radius:10px}
+  .nv-end>small{font-size:15px;line-height:22px}#app .nv-sum{font-size:24px;line-height:40px;margin-top:8px}.nv-miss>span{font-size:15px;line-height:22px}
+  #app .nv-fee{margin:24px 0 16px}.nv-fee b{font-size:24px;line-height:32px}.nv-fee span{font-size:15px}
+  #app .nv .btn.nv-go{min-height:64px;font-size:20px}
+  .nv.one{padding:0 72px}#app .nv-ask h1{font-size:56px}.nv-ask{margin-bottom:36px}.nv-ask .nv-st{font-size:20px;line-height:28px;margin-top:12px}
+  .nv-kinds{gap:24px}#app .nv-kinds .nv-card{border-radius:16px}.nv-kinds .cap{padding:20px 24px 24px}.nv-kinds .cap b{font-size:28px;line-height:38px}.nv-kinds .cap small{font-size:17px;line-height:26px}.nv-kinds .nv-ok svg{width:28px;height:28px}
+  .nv-foot{padding:46px 0 40px}.nv-foot .nv-go{width:400px}
+  #app .nv-big{font-size:28px;line-height:38px}#app :is(.nv-sub,.nv-note){font-size:15px;line-height:22px}
+}}
+@media(min-width:2200px) and (min-height:1160px){.nv-doors{width:min(1616px,100%,calc((100dvh - 400px)*1.8))}.nv-door .cap{padding:24px 28px 28px}.nv-door b{font-size:36px;line-height:46px}.nv-door .arr{width:48px;height:48px;border-radius:12px}.nv-door .arr svg{width:24px;height:24px}.nv-door .cap :is(span,small){font-size:19px;line-height:30px}}
+
+/* 再窄（助手栏开着的笔记本、平板）：右边那一栏收成底下一条，见下面那一段 */
+/* 笔记本：模型那一格放不下两样，只写积分 */
+@container nv (max-width:1759.9px){.nv-model small i{display:none}}@container nv (max-width:1279.9px){.nv-model:is(*,#x) small i{display:inline}}
+/* 1280、1366 这样的小笔记本：右边窄一点，提示词的小图变方 */
+@container nv (min-width:1280px) and (max-width:1419.9px){
+  .nv.two{--side:292px;--pad:24px;--lab:100px;--gx:12px}.nv-word img{aspect-ratio:1}#app .nv-word{gap:6px;padding-right:7px}.nv-model .nv-ok{top:auto;bottom:9px}.nv-model.on b{padding-right:0}.nv-styles{gap:16px}.nv-styles .cap{font-size:12px;gap:2px}[data-id=shape] .nv-opt:is(*,#x){padding:0 4px;gap:5px}
+}
+@container nv (max-width:1279.9px){
+  .nv.two:not(.nv-film){display:block;padding-bottom:92px}.nv.two:not(.nv-film)>.nv-l{min-height:0}.nv.nv-film{--side:288px;--pad:24px}
+  .nv.two:not(.nv-film)>.nv-side{position:fixed;inset:auto 0 0;right:var(--mate,0px);height:auto;z-index:15;overflow:visible;border-top:1px solid #222226}
+  .nv.two:not(.nv-film) .nv-face,.nv.two:not(.nv-film) .nv-end>small,.nv.two:not(.nv-film) .nv-sum,.nv.two:not(.nv-film) .nv-fee span{display:none}
+  .nv.two:not(.nv-film) .nv-end{flex-direction:row;align-items:center;gap:14px;padding:12px 32px calc(12px + env(safe-area-inset-bottom))}
+  .nv.two:not(.nv-film) .nv-miss{margin:0;order:2;flex-wrap:nowrap;align-items:center}.nv.two:not(.nv-film) .nv-miss>span{flex:none;white-space:nowrap}.nv.two:not(.nv-film) .nv-miss button{flex:none}
+  #app .nv.two:not(.nv-film) .nv-fee{margin:0 auto 0 0;order:1}.nv.two:not(.nv-film) .nv-go{order:3;width:240px}
+  .nv-models{grid-template-columns:repeat(3,minmax(0,1fr))}.nv-styles .cap{font-size:12px;gap:2px}.nv-word img{aspect-ratio:1}#app .nv-word{gap:6px;padding-right:7px}[data-id=shape] .nv-opt:is(*,#x){padding:0 4px;gap:5px}
+}
+/* 比例那三格窄的时候只写横屏、竖屏，几比几写在名目底下 */
+@container nv (max-width:1179.9px){[data-id=shape] .nv-opt small{display:none}}
+/* 手机：一列到底 */
+@container nv (max-width:1023.9px){
+  .nv.two{--h:48px;--r:10px;--fs:15px;--row:30px;--g:8px;--s:84px}.nv.two:not(.nv-film){padding-bottom:84px}
+  .nv.two>.nv-l{padding:0 max(16px,env(safe-area-inset-right)) 24px max(16px,env(safe-area-inset-left))}.nv-top{height:56px;gap:8px}.nv-top .state{display:none}#app .nv-top h1{font-size:18px}#app .nv .btn.nv-see{padding:0 11px;font-size:13px}
+  .nv-r,.nv-half,.nv-half>.nv-r+.nv-r{display:block}
+  .nv-half>.nv-r+.nv-r{margin-top:var(--row)}
+  .nv-rows>.nv-half:is(*,#x){padding:0;border:0}
+  .nv-r>header:is(*,#x){display:flex;align-items:baseline;gap:10px;padding:0;margin-bottom:12px}
+  #app .nv-r h2{font-size:17px;line-height:26px}.nv-r .nv-st{font-size:14px;line-height:26px}.nv-r .nv-st svg{align-self:center}
+  .nv-styles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.nv-styles .g,.nv-styles .g>div{display:contents}#app .nv-styles h3{display:none}
+  .nv-styles .im{aspect-ratio:1}.nv-styles .cap{height:32px;font-size:14px}
+  #app .nv .nv-text{min-height:96px;max-height:260px;padding:14px 16px 4px}.nv-tools{padding:4px 10px 10px 12px}.nv-say{grid-template-columns:1fr}#app .nv-say .nv-text{min-height:76px;font-size:17px;line-height:26px;padding:11px 16px}
+  .nv-bar{height:36px;margin-bottom:12px}#app .nv-tabs button{height:36px}#app .nv-all{height:36px;font-size:14px}
+  .nv-words{grid-template-columns:repeat(2,minmax(0,1fr))}#app .nv-word{gap:8px;padding-right:9px}
+  [data-id=timer] .nv-opt:is(*,#x){padding:0;gap:3px}
+  [data-id=shape] .nv-opt:is(*,#x){position:relative;flex-direction:column;height:74px;gap:6px}[data-id=shape] .nv-opt .nv-ok{position:absolute;top:8px;right:8px}[data-id=shape] .nv-opt .ar{display:block}[data-id=shape] .nv-opt small{display:none}
+  .nv-models{grid-template-columns:1fr}#app .nv-model{height:64px;padding:0 14px;gap:12px}.nv-model .mlogo{width:40px;height:40px}.nv-model b{font-size:15px;line-height:22px}.nv-model small{font-size:13px;line-height:18px}.nv-model .nv-ok{top:12px;right:14px}.nv-model .nv-ok svg{width:20px;height:20px}
+  .nv.two:not(.nv-film) .nv-end{display:grid;grid-template-columns:minmax(0,1fr) 148px;gap:5px 12px;padding:10px max(16px,env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+  .nv.two:not(.nv-film) .nv-fee{grid-area:1/1}.nv.two:not(.nv-film) .nv-end:has(.nv-miss[hidden]) .nv-fee{grid-area:1/1/3/2;align-self:center}.nv.two:not(.nv-film) .nv-miss{grid-area:2/1;gap:6px;overflow:auto hidden;scrollbar-width:none}.nv.two:not(.nv-film) .nv-miss>span{display:none}
+  #app .nv.two:not(.nv-film) .nv-miss button{height:30px;padding:0 10px;font-size:13px;border-radius:8px}
+  .nv.two:not(.nv-film) .nv-go{grid-area:1/2/3/3;width:100%}
+  .nv.one{padding:0 max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left))}.nv.one .nv-main{justify-content:flex-start}.nv-ask{text-align:left;margin:8px 0 16px}#app .nv-ask h1{font-size:24px}.nv-ask .nv-st{justify-content:flex-start;font-size:15px;margin-top:4px}
+  .nv-kinds{grid-template-columns:1fr;gap:10px;max-width:none}#app .nv-kinds .nv-card{flex-direction:row;height:104px}.nv-kinds .im{flex:none;width:104px;height:104px;aspect-ratio:auto}.nv-kinds img{object-position:50% 28%}.nv-kinds .cap{flex:1;align-content:center;padding:0 16px}.nv-kinds .cap b{font-size:17px;line-height:26px}
+  .nv-foot{position:sticky;bottom:0;margin:12px -16px 0;padding:12px 16px calc(12px + env(safe-area-inset-bottom));background:#0c0c0d}.nv-foot .nv-go{width:100%}
+}
+/* 成片：再窄才片子在上、按钮在下，不然下载要往下翻 */
+@container nv (max-width:859.9px){
+  /* 按钮跟在片名后面，时长、比例这些往下放：片子一拍好，不用翻就看得到“下载视频” */
+  .nv.nv-film .nv-side>.nv-end>:is(.nv-go,.nv-pair){order:1}.nv.nv-film .nv-side>.nv-end>.kvs{order:2;margin-top:18px}.nv.nv-film .nv-side>.nv-end>.nv-up{order:3;margin-top:18px}.nv.nv-film .nv-side>.nv-end>.grow{display:none}
+  .nv.nv-film{display:block;padding-bottom:0}.nv.nv-film>.nv-l{min-height:0}.nv.nv-film>.nv-side{position:static;height:auto;overflow:visible}.nv.nv-film .nv-main{min-height:0}.nv.nv-film .mon-stage{min-height:0;container-type:normal}.nv.nv-film .mon .media{width:min(100%,calc(62vh*var(--ar,1.7778)))}
+}
+/* 弹出键盘以后屏幕只剩一小半：正在打字的时候，底下那条先让开，别盖住正在写的这一行 */
+.typing .nv.two:not(.nv-film) .nv-side{visibility:hidden}.nv.two textarea{scroll-margin:70px 0 16px}
+/* 最窄的手机：提示词的小图变方，四个字才写得下 */
+@container nv (max-width:379.9px){[data-id=timer] .nv-opt:is(*,#x){font-size:14px;gap:1px}[data-id=timer] .nv-opt .nv-ok svg{width:13px;height:13px}}
+@container nv (max-width:349.9px){.nv-word img{aspect-ratio:1}#app .nv-word{gap:6px;padding-right:7px}}
+/* 平板、助手栏开着的小笔记本：一列到底，但一排多摆几个 */
+@container nv (min-width:540px) and (max-width:1023.9px){.nv-styles{grid-template-columns:repeat(5,minmax(0,1fr))}.nv-words{grid-template-columns:repeat(3,minmax(0,1fr))}.nv-models{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:860px){
+  .nv-doors{grid-template-columns:1fr;gap:12px;width:100%}.nv-door:is(*,#x){flex-direction:row;height:clamp(150px,22svh,198px)}.nv-door .im{flex:none;width:34%;max-width:150px;aspect-ratio:auto;height:100%}.nv-door .cap{flex:1;align-content:center;padding:0 16px 0 18px;min-width:0}.nv-door .cap small{margin-top:2px}
+}
+@media(prefers-reduced-motion:reduce){.nv *,.nv-doors *{transition:none!important;animation-duration:.01ms!important}}
+/* 标题别顶到最上面那一条里去；横过来的手机字小一点 */
+.act.first:has(.nv-doors):is(*,#x){padding-block:72px 24px}@media(max-height:480px){.act.first:has(.nv-doors) .title:is(*,#x),.hero:has(.nv-doors) .title:is(*,#x){font-size:30px}}
+/* 三张卡在前面的时候，后面那面画面墙压暗、虚掉，不和卡片抢；没登录的那一页往下翻，它再亮起来 */
+:is(.lp>.sky,.hero>.sky){filter:brightness(calc(1 - .6*var(--near,0))) blur(calc(6px*var(--near,0)))}
+.hero:has(.nv-doors):is(*,#x){height:auto;min-height:calc(100svh - 128px)}.hero:has(.nv-doors) .in{min-height:calc(100svh - 128px);gap:clamp(18px,3.2vh,40px);padding-block:clamp(16px,3vh,40px)}
+.hero:has(.nv-doors) .title:is(*,#x){font-size:clamp(38px,4.6vw,88px)}.act.first:has(.nv-doors) .title:is(*,#x){font-size:clamp(38px,5vw,96px);margin-bottom:0}.act.first:has(.nv-doors){gap:clamp(18px,3.4vh,44px)}
+/* 弹窗里的（换成哪一版）：两张或一张，背景浅一点。手机上照旧一张一行 */
+@media(min-width:860.1px){.nv-doors.n2{grid-template-columns:1fr 1fr;width:min(720px,100%,max(440px,calc((100dvh - 420px)*1.12)))}.nv-doors.n1{grid-template-columns:1fr;width:min(360px,100%,max(220px,calc((100dvh - 420px)*.56)))}}dialog .nv-door:is(*,#x){background:#242428}
+/* 图库里正在用的：右上一个勾。颜色跟着弹窗（popin.css） */
+.pick>.used{position:absolute;top:0;right:0;z-index:2;display:grid;place-items:center;width:34px;height:34px;border-radius:0 12px 0 10px;background:#3fb872;color:#06140c}
+/* 挑人：竖格子，头要在里面 */
+.g4.tall3:is(*,#x){grid-template-columns:repeat(6,minmax(0,1fr))}.g4.tall3>.pick:is(*,#x){aspect-ratio:3/4}.g4.tall3>.pick>img:is(*,#x){height:100%;object-fit:cover;object-position:50% 12%}
+@media(max-width:860px){.g4.tall3:is(*,#x){grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* 确认框里的小图：靠右一排，方的，不叠不压 */
+.kvi>b>.pile:is(*,#x){flex-wrap:wrap;justify-content:flex-end;gap:5px;margin-block:7px;padding:0}.kvi>b>.pile>span:is(*,#x){flex:none;width:32px;height:32px;margin:0;border-radius:7px;box-shadow:none}
+/* 不认 @container 的老浏览器：老老实实一列排下来 */
+@supports not (container-type:inline-size){.nv.two{display:block}.nv.two>.nv-l{min-height:0;padding:0 16px 24px}.nv-r,.nv-half{display:block}.nv-r>header{padding:0;margin-bottom:10px}.nv-half>.nv-r+.nv-r{margin-top:26px}.nv-styles{flex-wrap:wrap}.nv-styles .g{flex:1 1 100%}.nv-styles .g>div{grid-template-columns:repeat(3,minmax(0,1fr))}.nv-words,.nv-models,.nv-kinds{grid-template-columns:repeat(2,minmax(0,1fr))}.nv-say{grid-template-columns:1fr}.nv-side{position:static;height:auto}.nv-face{display:none}.nv.one{padding:0 16px}}
+/* 助手开着时，它那一栏的阴影别压在旁边的白按钮上 */
+@media(min-width:1000px){body:has(.nv) .mate:is(*,#x){box-shadow:inset 1px 0 0 #ffffff12}}

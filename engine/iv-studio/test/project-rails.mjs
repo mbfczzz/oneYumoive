@@ -93,8 +93,8 @@ await ok('the cover choices: a frame from each filmed shot, the sketches and the
   assert.deepEqual(
     c.map((x) => [x.kind, x.label]),
     [
-      ['frame', 'Shot 1: Tess sets the tray of cups on the shelf.'],
-      ['sketch', 'Shot 2 sketch'],
+      ['frame', '第 1 镜：Tess sets the tray of cups on the shelf.'],
+      ['sketch', '第 2 镜的草图'],
       ['place', 'Pottery Yard']
     ]
   )

@@ -1,6 +1,7 @@
 // The website's own pages as actions for the assistant (src/service/siteactions-main.js), against a stand-in website:
 // nothing changes before the person has agreed, a password never comes back to the model, a film is changed by path.
 //   node test/siteactions-main.mjs
+import fs from 'node:fs'
 import assert from 'node:assert/strict'
 import { MAIN_AREAS, applyChanges, mustAgree } from '../src/service/siteactions-main.js'
 import { actionOf, allActions, AREAS, doAction, listArea } from '../src/service/siteactions.js'
@@ -12,11 +13,15 @@ const doc = { title: '雨夜', video_type: 'film', duration_ms: 9000, aspect: '1
 const answers = (method, path) => {
   if (path === '/me') return { user: users[0] }
   if (path === '/users') return method === 'GET' ? users : { id: 'u3' }
-  if (path === '/admin/staff' && method === 'GET') return { items: [], posts: [{ id: 'care', name: '客服', can: ['users', 'records', 'points', 'manage'] }, { id: 'money', name: '财务', can: ['users', 'points', 'pays', 'grant'] }] }
+  if (path === '/admin/records/s1') return { id: 's1', kind: 'video', stage: 'queued', name: '小林', title: '第 1 段' }
+  if (path === '/admin/staff' && method === 'GET') return { items: [{ id: 'u2', mark: 'care:users,records' }], posts: [{ id: 'care', name: '客服', can: ['users', 'records', 'points', 'manage'] }, { id: 'money', name: '财务', can: ['users', 'points', 'pays', 'grant'] }] }
   if (path === '/relay') return { on: true, url: 'https://r', has_key: true, public: '', videos: ['v1'], images: [], text: 't1', tts: '', voices: [], models: [{ id: 'v1', name: 'V1', kind: 'video' }, { id: 'v2', name: 'V2', kind: 'video' }, { id: 't1', name: 'T1', kind: 'text' }], studio: [] }
   if (path.startsWith('/live')) return { items: [{ name: 'cover', v: 1 }], todo: { wall: 2, all: 5 }, failed: [], tiers: [], each: 2, model: 'V1' }
   if (path === '/terms') return method === 'GET' ? { terms: [{ id: 'a.b.c', group: 'a', cat: 'b', cat_name: '走路', name: '快走', text: '快步', aliases: [], conflicts: [] }], drafts: { 'a.b.c': { id: 'a.b.c', name: '快走', text: '快步' } } } : { id: 'a.b.c' }
   if (path === '/catalog') return { catalog: { styles: [{ id: 's1', name: '冷', words: 'x', mediums: ['live'] }], mediums: [{ id: 'live', name: '真人' }] } }
+  if (path === '/mini/boot') return { kinds: [{ id: 'film', name: '电影片段', aspect: '16:9', most: 3, words: [] }], styles: [{ name: '真人', list: [{ id: 's1', name: '冷' }] }], words: [], faces: [], places: [] }
+  if (path === '/mini/price') return { film: 'p2', title: '小猫', quote: 'q2', points: 8, balance: 100, secs: 10, tier_name: '标清', aspect: '9:16', kind_name: '电影片段', style_name: '冷', model_name: 'V1', pics: [] }
+  if (path === '/mini/shoot') return { film: 'p2', job: 'j2' }
   if (path === '/quotes') return { id: 'q1', points: 7, balance: 100, model: 'V1', count: 1, ms: 9000, segments: [{}] }
   if (path === '/jobs' && method === 'POST') return { id: 'j1' }
   if (path.startsWith('/projects?deleted')) return [{ id: 'p9', title: '旧片' }]
@@ -31,9 +36,10 @@ const site = ({ allow = true, values = {} } = {}) => {
   }
   return { log, api: async (m, p, b) => (log.push([m, p, b]), answers(m, p)), ipc: async (...a) => (log.push(['IPC', ...a]), null), show: (to) => log.push(['SHOW', to]), mayRead: () => false, ok: async (why, show) => (log.push(['OK', why, show]), allow || no()), secret: async (why, fields) => (log.push(['SECRET', why, fields]), allow ? values : no()) }
 }
-const changes = (log) => log.filter(([m, p]) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(m) && p !== '/quotes' && !(m === 'DELETE' && /^\/assets\/[^?]*$/.test(p)))
+const changes = (log) => log.filter(([m, p]) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(m) && !['/quotes', '/mini/price'].includes(p) && !(m === 'DELETE' && /^\/assets\/[^?]*$/.test(p)))
 // good arguments for each action that asks first
 const ARGS = {
+  make_clip: { kind: '电影片段', story: '小猫追蝴蝶', style: '冷' },
   stop_record: { record: 's1' }, sign_out_member: { member: '小林' }, rename_me: { name: '新名' }, change_my_password: {}, add_member: { name: '阿禾' }, rename_member: { member: '小林', name: '林' }, reset_member_password: { member: '小林' }, set_member_role: { member: '小林', post: 'care' }, note_member: { member: '小林', note: '老客户' }, switch_member: { member: '小林', on: false }, change_member_points: { member: '小林', points: 5 }, delete_member: { member: '小林' },
   connect_relay: {}, pick_models: { video: ['v2'] }, disconnect_relay: {}, make_live_pictures: { which: 'wall' }, remove_live_pictures: {}, save_word: { id: 'a.b.c', text: '更快' }, publish_word: { id: 'a.b.c' }, discard_word: { id: 'a.b.c' }, save_look: { id: 's1', name: '暖' }, log_out: {},
   delete_movie: { movie: 'p1' }, purge_movie: { movie: 'p9' }, empty_movie_bin: {}, restore_movie_version: { movie: 'p1', version: 1 }, delete_movie_file: { asset: 'ast_1' }, cancel_movie_job: { job: 'j1' }, draw_movie_pictures: { movie: 'p1', all: true }, make_movie_video: { movie: 'p1', model: 'v1' }, dub_movie_lines: { movie: 'p1' }, make_movie_sound: { movie: 'p1', kind: 'music', text: '安静' }, movie_rough_cut: { movie: 'p1', job: 'j1' }, share_movie: { export: 'e1' }
@@ -53,41 +59,123 @@ await ok('posts: a new colleague, other rights than usual, back to an ordinary u
   ;[l, card] = await run('set_member_role', { member: '小林', post: 'money', can: ['users', 'pays'] }); assert.deepEqual(l, [['POST', '/admin/staff', { user: 'u2', post: 'money', can: ['users', 'pays'] }]]); assert.match(card, /设为财务。能用的是：普通用户、充值订单。/)
   const lin = [users[0], { ...users[1], post: 'care' }]
   ;[l, card] = await run('set_member_role', { member: '小林', post: 'none' }, lin); assert.deepEqual(l, [['PATCH', '/admin/staff/u2', { post: '' }]]); assert.match(card, /改为普通用户/)
-  ;[l, card] = await run('set_member_role', { member: '小林', post: 'admin' }, lin); assert.deepEqual(l, [['PATCH', '/admin/staff/u2', { post: 'admin' }]]); assert.match(card, /什么都能做/)
+  ;[l, card] = await run('set_member_role', { member: '小林', post: 'admin' }, lin); assert.deepEqual(l, [['PATCH', '/admin/staff/u2', { post: 'admin', was: 'care:users,records' }]]); assert.match(card, /什么都能做/) // was: refused by the site if somebody changed it while the card was open
   for (const [a, who] of [[{ post: 'care' }, lin], [{ post: 'none' }, users]]) { const [x, , r] = await run('set_member_role', { member: '小林', ...a }, who); assert.deepEqual([x, r.nothingToDo], [[], true]) }
   await assert.rejects(run('set_member_role', { member: '小林', post: 'king' }), /post must be one of/); await assert.rejects(run('set_member_role', { member: '小林', post: 'care', can: ['fly'] }), /can has no fly/)
+  // what can't be done is said before the card, not after they agreed
+  const off = [users[0], { ...users[1], off: true }], none = async (id, a, who, re) => { const s = site(), was = s.api; s.api = async (m, p, b) => (p === '/users' && m === 'GET' ? who : was(m, p, b)); await assert.rejects(actionOf(id).run(a, s), re); assert.ok(!s.log.some(([m]) => m === 'OK') && !changes(s.log).length, id) }
+  for (const [id, a, re] of [['delete_member', {}, /delete themselves/], ['switch_member', { on: false }, /switch themselves off/], ['sign_out_member', {}, /退出登录/], ['reset_member_password', {}, /change_my_password/]]) await none(id, { member: 'admin', ...a }, users, re)
+  await none('set_member_role', { member: '小林', post: 'care' }, [users[0], { ...users[1], nopass: true }], /came from WeChat/); await none('stop_record', { record: 's2' }, users, /can't be stopped any more/)
+  for (const [id, a, re] of [['add_member', { name: '小林' }, /already called/], ['add_member', { name: '  ' }, /1 to 40/], ['add_member', { name: '长'.repeat(41), post: 'care' }, /1 to 40/], ['rename_member', { member: '小林', name: 'admin' }, /already called/], ['change_member_points', { member: '小林', points: 1000001 }, /1,000,000/], ['change_member_points', { member: '小林', points: 5, note: '长'.repeat(61) }, /at most 60/], ['note_member', { member: '小林', note: '长'.repeat(501) }, /at most 500/]]) await none(id, a, users, re)
+  { const s = site(), was = s.api; s.api = async (m, p, b) => { const v = await was(m, p, b); return m === 'GET' && p === '/admin/users/u2' ? { id: 'u2', note: '老客户' } : v }; await doAction('note_member', { member: '小林' }, s); assert.deepEqual(changes(s.log), [['PATCH', '/users/u2', { note: '', was: '老客户' }]]); assert.match(s.log.find(([m]) => m === 'OK')[1], /清空.*老客户/) }
+  { const s = site(), was = s.api; s.api = async (m, p, b) => { const v = await was(m, p, b); return m === 'GET' && p === '/admin/users/u2' ? { id: 'u2', note: '老客户' } : v }; await actionOf('note_member').run({ member: '小林', note: '大客户' }, s); assert.match(s.log.find(([m]) => m === 'OK')[1], /原来的“老客户”会被换掉/); assert.deepEqual(changes(s.log), [['PATCH', '/users/u2', { note: '大客户', was: '老客户' }]]) }
+  { const [x, , r] = await run('rename_member', { member: '小林', name: ' 小林 ' }); assert.deepEqual([x, r.nothingToDo], [[], true]) }
+  await none('set_member_role', { member: 'admin', post: 'care' }, users, /their own post/); await none('set_member_role', { member: '小林', post: 'care' }, off, /switched off/); await none('set_member_role', { member: '小林', post: 'care', can: [] }, users, /can is empty/); await none('change_member_points', { member: '小林', points: -1001 }, users, /only has 1,000 points/)
+  ;[l, card] = await run('set_member_role', { member: '小林', post: 'care', can: 'manage, records' }); assert.deepEqual(l, [['POST', '/admin/staff', { user: 'u2', post: 'care', can: ['users', 'records', 'manage'] }]]); assert.match(card, /能用的是：普通用户、生成记录、管账号。/)
   // a long list of names is never handed to the model
   const many = Array.from({ length: 200 }, (_, i) => ({ id: `m${i}`, name: `用户${i}` })); await assert.rejects(run('note_member', { member: '不在', note: 'x' }, many), (e) => e.message.length < 200 && /list_members/.test(e.message))
   const s = site(); await actionOf('list_members').run({ search: '小', is: 'idle' }, s); assert.equal(s.log[0][1], `/admin/people?q=${encodeURIComponent('小')}&is=idle`)
 })
-await ok('an entry film: its first and last frame can be set though the document leaves them out while empty; their own picture is asked about, its length is not', async () => {
-  const entry = { title: '海边', level: 'entry', ask: '海边日出', duration_ms: 10000, aspect: '16:9', form: {}, chat: [], actors: [], scenes: [{ id: 'S01', title: '画面', place: {} }], shots: [{ id: 'H1', start_ms: 0, end_ms: 10000, actors: [] }], lines: [], timeline: [] }
-  const put = async (changes, d = entry) => { const s = site(); s.api = async (m, p, b) => (s.log.push([m, p, b]), { id: 'p1', seq: 4, version: 1, doc: d }); await actionOf('change_movie').run({ movie: 'p1', changes }, s); return [s.log.find(([m]) => m === 'PATCH')[2].patch, s.log.find(([m]) => m === 'OK')?.[1]] }
-  assert.deepEqual(await put([{ path: 'frames/first', value: 'lib:scene-dock' }, { path: 'duration_ms', value: 5000 }]), [{ frames: { first: 'lib:scene-dock', last: '' }, duration_ms: 5000 }, undefined])
-  const [patch, card] = await put([{ path: 'frames/last', value: 'ast_9' }], { ...entry, frames: { first: 'ast_1', last: '' } })
-  assert.deepEqual(patch, { frames: { first: 'ast_1', last: 'ast_9' } })
-  assert.deepEqual((await put([{ path: 'frames/last', remove: true }], { ...entry, frames: { first: 'ast_1', last: 'ast_9' } }))[0], { frames: { first: 'ast_1', last: '' } })
-  assert.match(card, /当作片子的结尾.*使用许可/)
-  // only a picture or a sound can be taken off this way: a film without a shape or a level is broken
+await ok('a novice film: words and talk can be set though the document leaves them out while empty; its length needs no asking', async () => {
+  const novice = { title: '海边', level: 'entry', ask: '海边日出', video_type: '', medium: '', style_id: '', model: '', duration_ms: 10000, aspect: '16:9', form: {}, chat: [], actors: [], scenes: [{ id: 'S01', title: '画面', place: { name: '', asset: '' } }], shots: [{ id: 'H1', start_ms: 0, end_ms: 10000, actors: [] }], lines: [], timeline: [] }
+  const catalog = JSON.parse(fs.readFileSync(new URL('../../../server/data/catalog.json', import.meta.url), 'utf8'))
+  const act = async (id, args, d = novice, o) => { const s = site(o); s.api = async (m, p, b) => (s.log.push([m, p, b]), p === '/catalog' ? { catalog } : p.endsWith('/models') ? { models: [{ id: 'm1', name: 'M1' }] } : { id: 'p1', seq: 4, version: 1, doc: d }); await actionOf(id).run({ movie: 'p1', ...args }, s); return [s.log.find(([m]) => m === 'PATCH')?.[2].patch, s.log.find(([m]) => m === 'OK')?.[1]] }
+  const put = (changes, d) => act('change_movie', { changes }, d)
+  assert.deepEqual(await put([{ path: 'words', value: ['impact.force.2'] }, { path: 'talk', value: { on: true, text: '走吧' } }, { path: 'duration_ms', value: 5000 }]), [{ words: ['impact.force.2'], talk: { on: true, text: '走吧' }, duration_ms: 5000 }, undefined])
+  // what is not on its lists is said at once, with what there is; the way of showing goes with the look
+  assert.deepEqual((await put([{ path: 'style_id', value: 'cel' }]))[0], { style_id: 'cel', medium: '2d' }); assert.deepEqual((await put([{ path: 'model', value: 'm1' }, { path: 'video_type', value: 'visit' }]))[0], { model: 'm1', video_type: 'visit' })
+  for (const [path, value, why] of [['style_id', 'guoman', /no look "guoman".*guoman3d \(国漫 3D\)/], ['video_type', 'drama', /no kind of film.*film \(电影片段\)/], ['aspect', '4:3', /no shape.*9:16/], ['duration_ms', 90000, /1 to 45 seconds/], ['model', 'nope', /no model "nope".*m1/], ['words', ['nope.1'], /no phrases nope\.1/], ['medium', 'live', /set style_id/]]) await assert.rejects(put([{ path, value }]), why, path)
   for (const k of ['title', 'aspect', 'level', 'ask', 'scenes/S01/title']) await assert.rejects(put([{ path: k, remove: true }]), /can't be empty/, k)
-  assert.deepEqual((await put([{ path: 'frames/first', remove: true }]))[0], { frames: { first: '', last: '' } })
-  await assert.rejects(put([{ path: 'frames/first', value: 'lib:a' }], { ...entry, level: '' }), /There's no "frames\/first"/)
+  await assert.rejects(put([{ path: 'words', value: ['a'] }], { ...novice, level: '' }), /There's no "words"/)
+  // the pictures it goes by: one person each, in order; their own are asked about, the site's are not, and what was there is replaced
+  const pics = (args, d, o) => act('set_novice_pictures', args, d, o)
+  const [own, card] = await pics({ people: ['ast_1', 'lib:actor-ahe'], place: 'lib:scene-dock' })
+  assert.deepEqual([own.actors.map((x) => [x.id, x.name, x.looks[0].asset]), own.scenes[0].place], [[['C01', '人物 1', 'ast_1'], ['C02', '短发姑娘', 'lib:actor-ahe']], { name: '', asset: 'lib:scene-dock' }])
+  assert.match(card, /这 1 张图会当作人物和环境的参考.*使用许可/)
+  const had = { ...novice, actors: own.actors, scenes: own.scenes }
+  assert.equal((await pics({ place: 'lib:scene-neon' }, had))[1], undefined)
+  // one is taken off: the others keep what the story calls them, the card names the one that goes, and a new one takes the free number
+  const three = (await pics({ people: ['ast_1', 'ast_2', 'ast_3'] }))[0].actors; assert.deepEqual(three.map((x) => x.name), ['人物 1', '人物 2', '人物 3'])
+  const [left, said] = await act('set_novice_pictures', { people: ['ast_1', 'ast_3'] }, { ...novice, actors: three }); assert.deepEqual(left.actors.map((x) => [x.id, x.name]), [['C01', '人物 1'], ['C03', '人物 3']]); assert.match(said, /会从影片里删掉/)
+  assert.deepEqual((await pics({ people: ['ast_1', 'ast_3', 'ast_4'] }, { ...novice, actors: left.actors }))[0].actors.map((x) => [x.id, x.name]), [['C01', '人物 1'], ['C03', '人物 3'], ['C02', '人物 2']])
+  // those set aside for want of room stay aside, keep their names and numbers, and come back when one of them is asked for; the assistant is told only of those shown
+  const talk = { ...novice, video_type: 'talk', actors: three.map((x, i) => ({ ...x, aside: i > 0 })) }; assert.deepEqual((await pics({ people: ['ast_9'] }, talk))[0].actors.map((x) => [x.id, x.name, !!x.aside]), [['C01', '人物 1', false], ['C02', '人物 2', true], ['C03', '人物 3', true]]); assert.deepEqual((await pics({ people: ['ast_3'] }, talk))[0].actors.map((x) => [x.name, !!x.aside]), [['人物 3', false], ['人物 2', true]])
+  const [off, gone] = await pics({ people: [], place: '' }, had); assert.deepEqual([off.actors, off.scenes[0].place.asset], [[], '']); assert.match(gone, /会从影片里删掉/)
+  await assert.rejects(pics({ people: ['ast_1'] }, novice, { allow: false })); await assert.rejects(pics({ people: ['x.png'] }), /asset id/); await assert.rejects(pics({ people: ['lib:a', 'lib:b', 'lib:c', 'lib:d'] }), /At most 3/); await assert.rejects(pics({ people: ['lib:a', 'lib:b', 'lib:c'] }, { ...novice, video_type: 'commerce' }), /At most 2/); await assert.rejects(pics({ people: ['lib:a', 'lib:b'] }, { ...novice, video_type: 'talk' }), /At most 1/); await assert.rejects(pics({ people: ['lib:actor-nobody'] }), /no picture lib:actor-nobody/); assert.equal((await pics({ people: ['lib:actor-suit'], place: 'lib:scene-dock' }))[1], undefined, 'the site’s own pictures need no asking'); await assert.rejects(pics({}), /Give people/); await assert.rejects(pics({ place: 'lib:a' }, { ...novice, level: 'plus' }), /not a 新手版 film/)
 })
-await ok('an entry film takes the shape of their own first picture, as on the page; a shape they asked for stays, and the card says what is cut', async () => {
-  const entry = { title: '海边', level: 'entry', ask: '海边日出', duration_ms: 10000, aspect: '16:9', form: {}, chat: [], actors: [], scenes: [{ id: 'S01', title: '画面', place: {} }], shots: [{ id: 'H1', start_ms: 0, end_ms: 10000, actors: [] }], lines: [], timeline: [] }
-  const put = async (w, h, changes, d = entry) => {
-    const s = site()
-    s.api = async (m, p, b) => (s.log.push([m, p, b]), p === '/catalog' ? { catalog: { aspects: ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].map((id) => ({ id })) } } : p.includes('/assets') ? [{ id: 'ast_0', meta: {} }, ...(p.endsWith('/projects/p1/assets?with=ast_1') ? [{ id: 'ast_1', meta: { w, h } }] : [])] : { id: 'p1', seq: 4, version: 1, doc: d }) // it may be a picture of another film of theirs
-    const r = await actionOf('change_movie').run({ movie: 'p1', changes: [{ path: 'frames/first', value: 'ast_1' }, ...changes] }, s)
-    return [s.log.find(([m]) => m === 'PATCH')[2].patch.aspect, s.log.find(([m]) => m === 'OK')[1], r.shape]
+await ok('what a novice film chooses from is listed on its own', async () => {
+  const s = site(), was = s.api; s.api = async (m, p, b) => (p === '/catalog' ? { catalog: { styles: [], mediums: [], easy: { faces: [{ img: 'actor-suit', name: '西装男士' }], places: [{ img: 'scene-dock', name: '雨夜码头' }], kinds: [{ id: 'film', name: '电影片段', aspect: '16:9' }], styles: [{ name: '2D 动画', medium: '2d', list: [{ id: 'cel', name: '赛璐璐', words: '线稿' }] }], words: [{ id: 'fight', name: '打斗', list: [{ id: 'fight.fist.1', name: '拳拳到肉', text: '打实' }] }] } } } : was(m, p, b))
+  assert.deepEqual(await actionOf('list_looks').run({ part: 'novice' }, s), { kinds: [{ video_type: 'film', name: '电影片段', aspect: '16:9' }], looks: [{ style_id: 'cel', medium: '2d', name: '赛璐璐' }], words: [{ group: '打斗', list: [{ id: 'fight.fist.1', name: '拳拳到肉' }] }], people: [{ id: 'lib:actor-suit', name: '西装男士' }], places: [{ id: 'lib:scene-dock', name: '雨夜码头' }] })
+})
+await ok('the mini-program: one clip, one card with what it takes, filled in, priced and started the way its own page does; changing one keeps what was not named', async () => {
+  const boot = {
+    kinds: [{ id: 'film', name: '电影片段', sub: '一段戏', aspect: '16:9', most: 3, words: ['feel'] }, { id: 'commerce', name: '带货短片', sub: '卖东西', aspect: '9:16', most: 2, words: ['sell'] }, { id: 'talk', name: '口播视频', sub: '说话', aspect: '9:16', most: 1, words: ['feel'] }],
+    styles: [{ name: '真人', list: [{ id: 'hollywood', name: '超写实真人' }] }, { name: '2D 动画', list: [{ id: 'cel', name: '赛璐璐' }] }],
+    words: [{ id: 'feel', name: '感情戏', list: [{ id: 'f1', name: '目光停留' }, { id: 'f2', name: '释然' }] }, { id: 'sell', name: '带货', list: [{ id: 's1', name: '商品亮相' }] }],
+    faces: [{ id: 'lib:actor-chef', name: '老板娘' }, { id: 'lib:actor-uncle', name: '和气大叔' }], places: [{ id: 'lib:scene-kitchen', name: '厨房台面' }]
   }
-  const tall = await put(1080, 1920, [])
-  assert.deepEqual([tall[0], tall[2]], ['9:16', '画幅会跟着开头这张图改成 9:16。'])
-  assert.match(tall[1], /当作片子的开头.*使用许可.*改成 9:16。$/)
-  const kept = await put(1080, 1920, [{ path: 'aspect', value: '1:1' }])
-  assert.deepEqual([kept[0], kept[2]], ['1:1', '片子的画幅是 1:1，开头这张图更接近 9:16，生成时会从中间裁成 1:1。'])
-  const same = await put(1920, 1080, [])
-  assert.deepEqual([same[0], same[2]], [undefined, undefined])
+  const sheet = { title: '狐狸', kind: 'film', kind_name: '电影片段', style: 'cel', style_name: '赛璐璐', text: '一只狐狸', words: ['f1'], word_names: ['目光停留'], talk: { on: true, text: '狐狸：走吧。' }, lines: ['狐狸：走吧。'], goods: null, people: [{ id: 'ast_9', name: '人物 1' }], place: { id: 'lib:scene-kitchen', name: '厨房台面' }, aspect: '1:1', secs: 20 }
+  const film = { id: 'prj_1', title: '小狐狸', sheet, take: { job: 'job_9', state: 'fail', error: '内容没有通过审核，改一改再试。', model: 'm1', model_name: 'V1', sheet }, takes: [{ state: 'fail' }] }
+  const run = async (id, args, { allow = true, over = {}, cost = {} } = {}) => {
+    const s = site({ allow })
+    let nth = 0
+    s.fileAt = () => new URL(import.meta.url).pathname
+    s.mayRead = (f) => f.startsWith('0123456789abcdef/')
+    s.api = async (m, p, b) => {
+      s.log.push([m, p, b])
+      if (p === '/mini/boot') return boot
+      if (p === '/mini/films') return { list: [{ id: 'prj_1', title: '狐狸', kind_name: '电影片段', secs: 15, state: 'fail' }] }
+      if (p === '/mini/films/prj_1') return { ...film, ...over }
+      if (p.startsWith('/mini/pic?')) return b.destroy(), { id: `ast_${++nth}`, film: 'prj_7', state: 'ok' }
+      if (p === '/mini/cost') return { models: [{ id: 'm1', name: 'V1', why: '' }, { id: 'm2', name: 'V2', why: '带不了图' }, { id: 'm3', name: 'V3', why: '' }] }
+      if (p === '/mini/price') return { film: b.film || 'prj_2', title: b.title || '小猫', quote: 'quo_1', points: 8, balance: 492, secs: b.secs, tier: '480p', tier_name: '标清', aspect: b.aspect, kind_name: '电影片段', style_name: '赛璐璐', model: 'm1', model_name: 'V1', pics: [...(b.goods ? [{ name: '商品' }] : []), ...b.people, ...(b.place ? [{ name: '环境' }] : [])], unsure: null, ...cost }
+      if (p === '/mini/shoot') return { film: 'prj_2', job: 'job_1' }
+      throw new Error(p)
+    }
+    const v = await doAction(id, args, s, { member: true, mini: true }).catch((e) => ({ error: e.message }))
+    return [v, s.log.find(([m, p]) => m === 'POST' && p === '/mini/price')?.[2], s.log.find(([m]) => m === 'OK')?.[1], s.log.some(([, p]) => p === '/mini/shoot')]
+  }
+  const cat = { kind: '电影片段', story: '小猫追蝴蝶', style: '赛璐璐' }
+  assert.deepEqual((await run('clip_choices', {}))[0], { kinds: [{ kind: '电影片段', for: '一段戏', shape: '16:9', people: 3, phrases: '感情戏' }, { kind: '带货短片', for: '卖东西', shape: '9:16', people: 2, phrases: '带货' }, { kind: '口播视频', for: '说话', shape: '9:16', people: 1, phrases: '感情戏' }], styles: '超写实真人、赛璐璐', phrases: { 感情戏: '目光停留、释然', 带货: '商品亮相' }, people: '老板娘、和气大叔', places: '厨房台面' })
+  const [v, b, card] = await run('make_clip', { ...cat, seconds: 12, phrases: ['释然'], lines: ['小猫：喵。', '蝴蝶：再见。'] })
+  assert.deepEqual([v.handOver, b], [[{ url: '/api/jobs/job_1', name: '小猫', kind: 'job' }], { film: '', from: '', kind: 'film', style: 'cel', text: '小猫追蝴蝶', title: '', words: ['f2'], talk: { on: true, text: '小猫：喵。\n蝴蝶：再见。' }, secs: 15, aspect: '16:9', model: '', tier: '', goods: '', people: [], place: '' }])
+  assert.equal(card, '《小猫》，电影片段，赛璐璐，15 秒，横屏，标清，用 V1 拍。\n画面：小猫追蝴蝶（2 句台词）\n消耗 8 积分（还有 492 积分）。没拍成会退回。')
+  assert.equal((await run('make_clip', cat, { allow: false }))[3], false)
+  // pictures: the library's by name, theirs as attached; each kind of clip takes only so many people, and only one of them sells something
+  const [, sell, said] = await run('make_clip', { ...cat, kind: '带货短片', goods: '0123456789abcdef/杯子.jpg', people: ['老板娘', '0123456789abcdef/我.jpg'], place: '厨房台面' })
+  assert.deepEqual([sell.goods, sell.people, sell.place, sell.film, sell.aspect], ['ast_2', [{ id: 'lib:actor-chef', name: '老板娘' }, { id: 'ast_1', name: '人物 1' }], 'lib:scene-kitchen', 'prj_7', '9:16'])
+  assert.match(said, /（照着商品、老板娘、人物 1（你的图）、厨房台面的图拍）\n你给的图里有真人的话，点“确认开拍”表示/)
+  assert.equal((await run('make_clip', { ...cat, goods: '0123456789abcdef/杯子.jpg' }))[1].goods, '')
+  assert.match((await run('make_clip', { ...cat, kind: '口播视频', people: ['老板娘', '和气大叔'] }))[0].error, /At most 1 people in 口播视频/)
+  // too few points: the card says what would fit, that one can be asked for, and a no is told apart from a change of mind
+  const poor = { points: 34, balance: 20, secs: 10, tier: '720p', tier_name: '高清', fit: { secs: 5, model: 'm3', model_name: 'V3', tier: '480p', tier_name: '标清', points: 8 } }
+  const [no, , short] = await run('make_clip', cat, { allow: false, cost: poor })
+  assert.match(short, /消耗 34 积分（还有 20 积分）。改成 V3、5 秒、标清，只要 8 积分。/)
+  assert.match(no.error, /^The person chose Don't allow: this clip costs 34 积分 and they have 20\. V3、5 秒、标清 would cost 8\.$/)
+  // no button to press yet: the sentence about whose picture it is waits for the ticket that has one
+  assert.ok(!(await run('make_clip', { ...cat, people: ['0123456789abcdef/猫.jpg'] }, { cost: poor }))[2].includes('图里有真人'))
+  assert.deepEqual((await run('make_clip', { ...cat, seconds: 5, quality: '标清', shape: '1:1', model: 'V3' }))[1].model, 'm3'); assert.match((await run('make_clip', { ...cat, model: 'V2' }))[0].error, /V2 can't make this one: 带不了图/)
+  assert.match((await run('make_clip', { ...cat, people: ['/etc/passwd'] }))[0].error, /Only a picture they attached/)
+  for (const [x, why] of [[{ style: '没有的' }, /There's no style called/], [{ kind: '短剧' }, /There's no kind called/], [{ phrases: ['商品亮相'] }, /There's no phrase called/]]) assert.match((await run('make_clip', { ...cat, ...x }))[0].error, why); assert.match((await run('make_clip', { story: '小猫' }))[0].error, /needs kind, style and story/)
+  // again: everything as it was filled in that time, but for what is named
+  const [, again] = await run('make_clip', { movie: 'prj_1', style: '超写实真人' })
+  assert.deepEqual(again, { film: 'prj_1', from: 'prj_1', kind: 'film', style: 'hollywood', text: '一只狐狸', title: '小狐狸', words: ['f1'], talk: sheet.talk, secs: 20, aspect: '1:1', model: 'm1', tier: '', goods: '', people: [{ id: 'ast_9', name: '人物 1' }], place: 'lib:scene-kitchen' })
+  const [, bare] = await run('make_clip', { movie: 'prj_1', story: '一碗牛肉面', people: [], place: 'none', lines: [], phrases: [] }); assert.deepEqual([bare.title, bare.people, bare.place, bare.talk, bare.words], ['', [], '', { on: false, text: '' }, []])
+  assert.equal((await run('make_clip', { movie: 'prj_1', kind: '口播视频' }))[1].aspect, '9:16'); assert.equal((await run('make_clip', { movie: 'prj_1', kind: '电影片段', story: '一只猫' }))[1].aspect, '1:1', 'the same kind said again changes nothing')
+  // who is in it already is known by name: one can stay, go, or be joined by another; a new picture keeps the name its file came with
+  const two = { ...sheet, people: [{ id: 'ast_8', name: '人物 1' }, { id: 'ast_9', name: '人物 2' }], place: { id: 'ast_7', name: '环境' } }, over = { sheet: two, take: { ...film.take, sheet: two } }, cast = async (people, more = {}) => (await run('make_clip', { movie: 'prj_1', people, ...more }, { over }))[1].people.map((x) => `${x.id} ${x.name}`)
+  assert.deepEqual(await cast(['人物 2']), ['ast_9 人物 2']); assert.deepEqual(await cast(['人物 1', '人物 2', '老板娘']), ['ast_8 人物 1', 'ast_9 人物 2', 'lib:actor-chef 老板娘']); assert.deepEqual(await cast(['人物 2', '0123456789abcdef/a1b2.jpg']), ['ast_9 人物 2', 'ast_1 人物 1']); assert.deepEqual(await cast(['0123456789abcdef/人物 3.jpg', '人物 1']), ['ast_1 人物 3', 'ast_8 人物 1'])
+  assert.equal((await run('make_clip', { movie: 'prj_1', place: '环境' }, { over }))[1].place, 'ast_7')
+  // a picture handed over from the create page keeps the name it had there, even when the library has someone of that name; the card says it is theirs
+  const [, own2, told2] = await run('make_clip', { ...cat, story: '老板娘推开门', people: ['0123456789abcdef/老板娘.jpg', '0123456789abcdef/IMG_2024.jpg'] }); assert.deepEqual(own2.people, [{ id: 'ast_1', name: '老板娘' }, { id: 'ast_2', name: '人物 1' }]); assert.match(told2, /照着老板娘（你的图）、人物 1（你的图）的图拍/)
+  // what was swapped, and lines that will not fit, are on the card here as on the page's ticket; the assistant hears of them too
+  const [heard, , card2] = await run('make_clip', { ...cat, lines: ['小猫：喵喵喵。'] }, { cost: { note: 'V2 最长 30 秒，这次用 V1 拍。', long: '这些话大约要说 20 秒，视频只有 5 秒' } }); assert.match(card2, /用 V1 拍。V2 最长 30 秒，这次用 V1 拍。\n画面：小猫追蝴蝶（1 句台词，这些话大约要说 20 秒，视频只有 5 秒，说不完）/); assert.match(heard.told_them, /V2 最长 30 秒.*20 秒/)
+  // made again without a word about quality or name: the quality of last time, the name in full
+  const long = { title: '一只海鸥飞过礁石的那个很长很长的清晨日出', sheet, take: { ...film.take, tier: '1080p' } }; assert.deepEqual((await run('make_clip', { movie: 'prj_1', seconds: 5 }, { over: long })).slice(1, 2).map((x) => [x.tier, x.title]), [['1080p', long.title]]); assert.equal((await run('make_clip', { movie: 'prj_1', quality: '标清' }, { over: long }))[1].tier, '480p')
+  const [shown] = await run('show_clip', {}); assert.match(shown.state, /not made: 内容没有通过审核，改一改再试。/); assert.deepEqual([shown.style, shown.lines, shown.people, shown.model], ['赛璐璐', ['狐狸：走吧。'], '人物 1', 'V1'])
+  assert.equal((await run('show_clip', { movie: 'prj_1' }, { over: { take: { ...film.take, state: 'done' } } }))[0].handOver[0].url, '/api/jobs/job_9')
+  // nothing of the website's own can be reached from here
+  for (const x of ['plan_movie_shots', 'open_page', 'draw_movie_pictures', 'make_movie_video']) assert.match((await run(x, {}))[0].error, /There's no action called/)
 })
 await ok('which models people can use: only what changes is sent, so nobody else’s change is undone', async () => {
   const relay = { on: true, url: 'https://r', has_key: true, public: 'https://me', videos: ['v1', 'v2', 'v3'], images: ['p1'], off: ['v4', 'p2'], text: 't1', tts: '', voices: [], models: [...['v1', 'v2', 'v3', 'v4', 'v5'].map((id) => ({ id, name: id.toUpperCase(), kind: 'video', cost: '5 秒 8 积分' })), { id: 'p1', name: 'P1', kind: 'image' }, { id: 'p2', name: 'P2', kind: 'image' }, { id: 't1', name: 'T1', kind: 'text' }] }

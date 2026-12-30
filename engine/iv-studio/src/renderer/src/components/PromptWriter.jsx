@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ask } from './Confirm'
-import { cameraWords, defaultStage, previsWords, stagingWords } from '../../../service/staging'
+import { cameraWords, cameraZh, defaultStage, previsWords, stagingWords, stagingZh } from '../../../service/staging'
 import { ideaFromCards } from '../../../service/refcards'
 import StageBoard from './StageBoard'
 
@@ -179,7 +179,7 @@ export default function PromptWriter({ context, current, onWritten, notify, go, 
           {board && stage?.people?.length ? (
             <>
               <span className="small">
-                <span className="mono pink">Staged:</span> <span className="dim">{stagingWords(stage)} {cameraWords(stage)}.</span>
+                <span className="mono pink">Staged:</span> <span className="dim">{stagingZh(stage).join('')}{cameraZh(stage)}</span>
                 {previsN ? <span className="dim"> Previs clip added.</span> : null}
               </span>
               <button className="btn btn-small" onClick={() => ((snapshot.current = { stage, board }), setBoardOpen(true))}>
@@ -242,6 +242,7 @@ export default function PromptWriter({ context, current, onWritten, notify, go, 
 // The staging board in its own pop-up: the floor seen from above, big enough to place people and the camera, with
 // the words it becomes, the previs clip, and Use / Cancel. Esc or the backdrop cancels.
 function StagePop({ stage, names, setStage, staged, previsN, drawing, canPrevis, makePrevis, onUse, onRemove, onCancel }) {
+  const opened = useRef(JSON.stringify(stage)) // moved since it was opened: closing asks first (dress.js)
   useEffect(() => {
     const esc = (e) => e.key === 'Escape' && onCancel()
     window.addEventListener('keydown', esc)
@@ -249,7 +250,7 @@ function StagePop({ stage, names, setStage, staged, previsN, drawing, canPrevis,
   }, [])
   return createPortal(
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
-      <div className="modal stage-pop" role="dialog" aria-label="Stage it on a board">
+      <div className="modal stage-pop" data-unsaved={JSON.stringify(stage) !== opened.current ? '' : undefined} role="dialog" aria-label="Stage it on a board">
         <div className="source-head">
           <h2>Stage it on a board</h2>
           <button className="link-btn mono" onClick={onCancel} aria-label="Close">
@@ -262,13 +263,13 @@ function StagePop({ stage, names, setStage, staged, previsN, drawing, canPrevis,
           <p className="small stage-pop-previs">
             <button className="btn btn-small" disabled={drawing || !stage?.people?.length} onClick={makePrevis}>
               {drawing ? 'Drawing…' : previsN ? 'Draw the previs again' : 'Make a previs clip'}
-            </button>{' '}
+            </button>
             <span className="dim">{previsN ? `The previs is <Video ${previsN}> in your references; H3 is told to follow its camera move.` : 'A grey clip of the camera move, added as a reference. Worth it for an arc round people; a push, track or walk works as well from the words.'}</span>
           </p>
         )}
         <div className="modal-foot">
           {staged && (
-            <button className="link-btn mono small" onClick={onRemove}>
+            <button className="btn" onClick={onRemove}>
               Leave the staging to the writer
             </button>
           )}

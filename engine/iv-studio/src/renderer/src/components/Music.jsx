@@ -195,7 +195,7 @@ function SongRow({ song, edits, notify, sendToCreate, openEdit, reuse, remixThis
   const menu = [
     done && { divider: true, label: 'Add to an edit' },
     done && { label: 'A new edit', onClick: () => toEdit(null) },
-    ...(done ? edits.slice(0, 6).map((e) => ({ label: e.name, onClick: () => toEdit(e.id) })) : []),
+    ...(done ? edits.slice(0, 40).map((e) => ({ raw: true, label: e.name, onClick: () => toEdit(e.id) })) : []),
     done && { divider: true, label: '' },
     { label: song.remix ? 'Remix again' : 'Make another like this', onClick: () => reuse(song) },
     done && { label: 'Remix this song', onClick: () => remixThis(song) },

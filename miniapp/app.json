@@ -1,0 +1,65 @@
+{
+  "pages": [
+    "pages/home/home",
+    "pages/create/create",
+    "pages/agent/agent",
+    "pages/mine/mine",
+    "pages/film/film",
+    "pages/points/points",
+    "pages/doc/doc",
+    "pages/report/report",
+    "pages/about/about"
+  ],
+  "usingComponents": {
+    "pop": "/components/pop/pop"
+  },
+  "window": {
+    "navigationBarTitleText": "一语成影",
+    "navigationBarBackgroundColor": "#0a0a0a",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#0a0a0a",
+    "backgroundColorTop": "#0a0a0a",
+    "backgroundColorBottom": "#0a0a0a",
+    "backgroundTextStyle": "light"
+  },
+  "tabBar": {
+    "color": "#8f8f8f",
+    "selectedColor": "#ffffff",
+    "backgroundColor": "#0a0a0a",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/home/home",
+        "text": "首页",
+        "iconPath": "images/tab/home.png",
+        "selectedIconPath": "images/tab/home-on.png"
+      },
+      {
+        "pagePath": "pages/create/create",
+        "text": "创作",
+        "iconPath": "images/tab/create.png",
+        "selectedIconPath": "images/tab/create-on.png"
+      },
+      {
+        "pagePath": "pages/agent/agent",
+        "text": "Agent",
+        "iconPath": "images/tab/agent.png",
+        "selectedIconPath": "images/tab/agent-on.png"
+      },
+      {
+        "pagePath": "pages/mine/mine",
+        "text": "我的",
+        "iconPath": "images/tab/me.png",
+        "selectedIconPath": "images/tab/me-on.png"
+      }
+    ]
+  },
+  "networkTimeout": {
+    "request": 30000,
+    "uploadFile": 120000,
+    "downloadFile": 300000
+  },
+  "lazyCodeLoading": "requiredComponents",
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

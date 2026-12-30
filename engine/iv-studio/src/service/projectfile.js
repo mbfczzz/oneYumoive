@@ -16,7 +16,7 @@
 // Opening treats the file as untrusted: a strict zip reader (no zip64, no encryption, no names outside files/, no
 // "..", no absolute paths or drive letters, sizes capped, each entry's CRC checked), JSON of the expected shape only,
 // and every path in the records either one of the file's own copies or removed. Opening never overwrites anything:
-// the film, its shots, jobs, edit, characters and voices all get new ids (a name already in use gets "(copy)"), new
+// the film, its shots, jobs, edit, characters and voices all get new ids (a name already in use gets "副本"), new
 // files go in new folders only, and if anything fails part way, what was written is taken out again.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -123,12 +123,12 @@ export function planPack(filmId, { dataDir, films, edits }, { previews = false, 
     } catch {}
     if (!st?.isFile()) {
       byPath.set(key, null)
-      notes.push(`${what} (${path.basename(abs)}) isn’t on this PC any more, so it was left out.`)
+      notes.push(`${what}（${path.basename(abs)}）已经不在了，没有放进来。`)
       return null
     }
     if (st.size > LIMITS.entryBytes) {
       byPath.set(key, null)
-      notes.push(`${what} (${path.basename(abs)}) is too big for a project file, so it was left out.`)
+      notes.push(`${what}（${path.basename(abs)}）太大，放不进项目文件。`)
       return null
     }
     const ext = path.extname(abs).toLowerCase()
@@ -225,12 +225,12 @@ export function planPack(filmId, { dataDir, films, edits }, { previews = false, 
           const wanted = o.path && (keep.has(norm(o.path)) || (previews && isPreview && job.id === st.previewsJob))
           const kind = wanted && kindOf(o.path)
           if (!kind) continue
-          const ref = add(o.path, isPreview ? `Take ${o.candidate || ''} of shot ${n}`.replace('  ', ' ') : `Final of shot ${n}`, kind)
+          const ref = add(o.path, isPreview ? `第 ${n} 镜的备选${o.candidate ? ` ${o.candidate}` : ''}` : `第 ${n} 镜的成片`, kind)
           if (!ref) continue
           isPreview ? previewFiles++ : renders++
           outs.push({ ...o, path: ref, url: REF_URL + ref.slice(REF.length), filename: path.basename(o.path) })
         }
-        if (job.kind === 'finish' && job.id === st.finishJob && st.final && !outs.length) notes.push(`The final of shot ${n} isn’t on this PC (it may be on a cloud ComfyUI), so it was left out.`)
+        if (job.kind === 'finish' && job.id === st.finishJob && st.final && !outs.length) notes.push(`第 ${n} 镜的成片不在这里，没有放进来。`)
         job.outputs = outs
         // a render still going can't go on elsewhere: it arrives stopped
         if (!DONE.includes(job.status)) Object.assign(job, { status: 'cancelled', error: 'It was still running when this project was saved, so it came without its videos.' })
@@ -254,7 +254,7 @@ export function planPack(filmId, { dataDir, films, edits }, { previews = false, 
       e.exports = []
       edit = walk(e, visitor('edit'))
     } catch {
-      notes.push('Its edit couldn’t be read, so it was left out.')
+      notes.push('它的剪辑读不出来，没有放进来。')
     }
   }
 
@@ -607,11 +607,11 @@ export function readProjectFile(file, { limits = LIMITS } = {}) {
   }
 }
 
-// A name not in `taken` (lower case): the name, else "name (copy)", "name (copy 2)" ...
+// A name not in `taken` (lower case): the name, else "name 副本", "name 副本 2" ...
 function freeName(name, taken) {
-  const base = String(name || '').trim() || 'Untitled'
+  const base = String(name || '').trim() || '未命名'
   let out = base
-  for (let i = 1; taken.has(out.toLowerCase()); i++) out = `${base} (copy${i > 1 ? ` ${i}` : ''})`
+  for (let i = 1; taken.has(out.toLowerCase()); i++) out = `${base} 副本${i > 1 ? ` ${i}` : ''}`
   taken.add(out.toLowerCase())
   return out
 }
@@ -719,8 +719,8 @@ export function openProjectFile(file, { dataDir, films, edits }, { limits = LIMI
     out.id = charMap.get(c.id)
     out.name = name
     if (name !== c.name) {
-      out.note = `Opened with the project “${fileFrom}” on ${at.slice(0, 10)}. You already had a character called ${c.name}, so this one came in as a copy.`
-      notes.push(`You already had a character called ${c.name}, so the one in the file came in as ${name}.`)
+      out.note = `${at.slice(0, 10)} 跟着项目文件“${fileFrom}”放进来的。已经有一个叫“${c.name}”的角色，所以这一个是副本。`
+      notes.push(`已经有一个叫“${c.name}”的角色，文件里的这个改名叫“${name}”。`)
     }
     return out
   })
@@ -728,13 +728,13 @@ export function openProjectFile(file, { dataDir, films, edits }, { limits = LIMI
   const voicesOut = project.voices.map((v) => {
     const out = fix(v)
     const name = freeName(v.name, voiceNames)
-    if (name !== v.name) notes.push(`You already had a voice called ${v.name}, so the one in the file came in as ${name}.`)
+    if (name !== v.name) notes.push(`已经有一个叫“${v.name}”的音色，文件里的这个改名叫“${name}”。`)
     return Object.assign(out, { id: voiceMap.get(v.id), name, createdAt: typeof out.createdAt === 'string' ? out.createdAt : at })
   })
   const filmOut = fix(project.film)
   const filmNames = new Set(namesIn(films.dir, (f) => path.join(films.dir, f)))
   const filmName = freeName(project.film.name, filmNames)
-  if (filmName !== project.film.name) notes.push(`You already had a film called ${project.film.name}, so this one opened as ${filmName}.`)
+  if (filmName !== project.film.name) notes.push(`已经有一部叫“${project.film.name}”的影片，这一部改名叫“${filmName}”。`)
   Object.assign(filmOut, { id: filmId, name: filmName, editId: editOut ? editId : null, createdAt: typeof filmOut.createdAt === 'string' ? filmOut.createdAt : at, updatedAt: at })
   if (filmOut.director) filmOut.director = { ...filmOut.director, on: false, stage: 'stopped', waiting: null }
   delete filmOut.editor
@@ -813,7 +813,7 @@ export function openProjectFile(file, { dataDir, films, edits }, { limits = LIMI
   }
 }
 
-// The lower-case names in each record of a folder (films, voices), for "(copy)" names.
+// The lower-case names in each record of a folder (films, voices), for "副本" names.
 function namesIn(dir, fileOf) {
   let list = []
   try {

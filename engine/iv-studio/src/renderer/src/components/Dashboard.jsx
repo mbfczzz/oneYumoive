@@ -57,7 +57,7 @@ export function Recipes({ notify }) {
   }, [])
   if (!list.length) return null
   async function remove(r) {
-    if (!(await ask({ title: `Remove “${r.name}”?`, message: 'The button goes from the Dashboard. You can ask the chat to save it again.', confirm: 'Remove it' }))) return
+    if (!(await ask({ title: `Remove “${r.name}”?`, message: 'The button goes from the Dashboard. You can ask the chat to save it again.', confirm: 'Remove it', danger: true }))) return
     try {
       setList(await window.ivstudio.recipes.remove(r.id))
     } catch (err) {

@@ -27,7 +27,7 @@ import { applyOps, titleLines, tracksOf } from './timeline.js'
 import { applyTrim, blackStretches, captionCues, colorGrades, EDITOR_ROUNDS, fitMusic, snapToBeats, tidyWatch, trimOf, watchBrief, watchFrames, WATCH_SCHEMA, WATCH_SYSTEM } from './editor.js'
 import { barEnergy, barsOf, sectionsOf } from './musicvideo.js'
 import { findBeats } from './reel.js'
-import { FORMATS } from './edits.js'
+import { FORMATS, titleFont } from './edits.js'
 import { spawn } from 'node:child_process'
 import { canUse, LENGTH, NAMES, promptTarget, shotVideo } from './filmmodels.js'
 import { referenceLabels, writeVideoPrompt } from './seedwriter.js'
@@ -2492,12 +2492,12 @@ export class Productions {
           const len = (await this.mediaSeconds(file)) || 4
           await this.edits.run(['-v', 'error', '-y', '-ss', String(+(len / 2).toFixed(2)), '-i', file, '-frames:v', '1', '-vf', 'scale=1280:-2', '-q:v', '3', out1])
         }
-        add(out1, `Shot ${i + 1}: ${sh.action.slice(0, 50)}`, 'frame')
+        add(out1, `第 ${i + 1} 镜：${sh.action.slice(0, 50)}`, 'frame')
       } catch {
         // a take that can't be read gives no frame
       }
     }
-    shots.forEach((sh, i) => add(sh.sketch, `Shot ${i + 1} sketch`, 'sketch'))
+    shots.forEach((sh, i) => add(sh.sketch, `第 ${i + 1} 镜的草图`, 'sketch'))
     for (const l of v.locations || []) for (const f of l.pictures || []) add(f, l.name, 'place')
     for (const x of v.props || []) for (const f of x.pictures || []) add(f, x.name, 'prop')
     return out
@@ -2979,7 +2979,8 @@ export class Productions {
       fs.writeFileSync(words, wrap(s.line || (s.sketch ? '' : s.action), Math.round(w / 26)))
       const label = path.join(dir, `${k}l.txt`)
       fs.writeFileSync(label, `${s.n}`)
-      const text = (file, size, y, box) => `drawtext=fontfile='${font}':textfile='${file.replace(/\\/g, '/').replace(/:/g, '\\:')}':fontsize=${size}:fontcolor=white:x=(w-text_w)/2:y=${y}:line_spacing=6${box ? ':box=1:boxcolor=black@0.55:boxborderw=14' : ''}`
+      const face = String(titleFont(`${s.line || ''}${s.action || ''}`, this.edits.fontFile) || '').replace(/\\/g, '/').replace(/:/g, '\\:') || font // Chinese needs a Chinese font, or every character is a box
+      const text = (file, size, y, box) => `drawtext=fontfile='${face}':textfile='${file.replace(/\\/g, '/').replace(/:/g, '\\:')}':fontsize=${size}:fontcolor=white:x=(w-text_w)/2:y=${y}:line_spacing=6${box ? ':box=1:boxcolor=black@0.55:boxborderw=14' : ''}`
       const picture = s.sketch && fs.existsSync(s.sketch) ? ['-loop', '1', '-i', s.sketch] : ['-f', 'lavfi', '-i', `color=c=0x15171c:s=${w}x${h}:r=24`]
       const sound = s.voice && fs.existsSync(s.voice) ? ['-i', s.voice] : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo']
       const push = s.sketch ? `scale=${w * 2}:${h * 2}:force_original_aspect_ratio=increase,crop=${w * 2}:${h * 2},zoompan=z='min(1+0.06*on/${frames},1.06)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${frames}:s=${w}x${h}:fps=24,` : ''

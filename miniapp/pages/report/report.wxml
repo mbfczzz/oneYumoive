@@ -1,0 +1,9 @@
+<view class="blue page">
+  <view class="top1"><image class="mic" src="{{mic}}" mode="aspectFill" webp aria-label="一支话筒"></image><view class="fade1"></view><view class="big1">说给我们听</view></view>
+  <view class="dim">{{film ? '说说这条片子哪里不对。' : '用得不顺手、内容有问题、想投诉，都写在这里。'}}我们会在 3 个工作日内看完处理。</view>
+  <textarea class="tx" placeholder="写下发生了什么" placeholder-class="ph" maxlength="1000" value="{{text}}" bindinput="onText" show-confirm-bar="{{false}}" cursor-spacing="160" disable-default-padding></textarea>
+  <input class="f" placeholder="怎么联系你（可以不填）" placeholder-class="ph" maxlength="60" value="{{contact}}" bindinput="onContact" cursor-spacing="140" />
+  <button class="btn p {{busy ? 'off' : ''}}" bindtap="go" hover-class="press">{{busy ? '正在送出' : '送出'}}</button>
+  <login id="login" />
+</view>
+<pop id="pop" />

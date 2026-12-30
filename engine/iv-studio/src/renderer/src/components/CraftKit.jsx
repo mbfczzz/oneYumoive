@@ -2,6 +2,7 @@
 // Enrich, Distill, Stronger shot, New angle, Variants) and the Lookbook.
 import { cinemaName } from './cinemaNames'
 import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 // Each setup's example picture (assets/cinema/<id>.webp): the same woman at the same café window, rendered with the
 // setup's own phrase (docs/art/cinema-examples.mjs), so two tiles differ only by the setup.
@@ -45,7 +46,8 @@ export function CinemaPicker({ value = [], onChange, onClose, zh = true }) {
   const toggle = (i) => onChange(chosen.has(i.id) ? value.filter((s) => s.id !== i.id) : [...value, { id: i.id, label: i.label, snippet: phrase(i) }])
   // the setup under the pointer (or keyboard): its full phrase shows at the foot
   const [hover, setHover] = useState(null)
-  return (
+  // on the page itself, never inside the dialog it was opened from: that one steps back, blurred and smaller
+  return createPortal(
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal craft-picker" role="dialog" aria-label="Cinematography">
         <div className="craft-picker-head">
@@ -122,7 +124,8 @@ export function CinemaPicker({ value = [], onChange, onClose, zh = true }) {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }
 
@@ -175,9 +178,12 @@ export const TOOLS = [
 
 // The prompt tools under a prompt. run({ tool, note }) -> { prompt, reply, missing } rewrites it (the caller saves it);
 // variants() -> [{ label, prompt, missing }]; onUse(prompt, why) puts a variant in. history: [{ prompt, why, at }]
-// with onRestore(index), or null to keep an in-memory one here (Create).
-export function PromptTools({ prompt, run, variants, onUse, writer, history = null, onRestore = null, disabled = false }) {
-  const [note, setNote] = useState('')
+// with onRestore(index), or null to keep an in-memory one here (Create). keep: whose note this is; one written and not
+// applied yet is still there when the dialog is opened again.
+const notes = new Map()
+export function PromptTools({ prompt, run, variants, onUse, writer, history = null, onRestore = null, disabled = false, keep = null }) {
+  const [note, write] = useState(() => (keep && notes.get(keep)) || '')
+  const setNote = (text) => (write(text), keep && (text.trim() ? notes.set(keep, text) : notes.delete(keep)))
   const [busy, setBusy] = useState('')
   const [reply, setReply] = useState(null) // { text, missing }
   const [vars, setVars] = useState(null)

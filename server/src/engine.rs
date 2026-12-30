@@ -57,6 +57,10 @@ impl Engine {
     }
 }
 
+/// 在一条自己的线程上看护引擎。系统是按“生它的那条线程没了”来收引擎的（PR_SET_PDEATHSIG），而网站干活的线程会换人：
+/// 查后台这样的活占住一条线程，那条线程换下来以后过一会儿就没了，引擎会跟着被收掉，助手正说着的话就断了。让一条一直在的线程去生它
+pub fn watch(a: S, secret: String) -> std::io::Result<()> { std::thread::Builder::new().name("engine".into()).spawn(move || match tokio::runtime::Builder::new_current_thread().enable_all().build() { Ok(rt) => rt.block_on(a.engine.supervise(secret)), Err(e) => tracing::error!("看护引擎的线程起不来：{e}") }).map(|_| ()) }
+
 pub async fn status(_: User, State(a): State<S>) -> R {
     Ok(axum::Json(json!({"up": a.engine.up.load(Ordering::Relaxed)})))
 }
@@ -162,5 +166,14 @@ mod tests {
         let (a, d) = crate::app::tests::app(); let id = create_user(&a, "boss", "12345678", true, true).unwrap(); let u = user_of(&a, &id).unwrap();
         let ends = async |boss: bool| { let b = Body::from_stream(futures_util::stream::pending::<Result<axum::body::Bytes, std::io::Error>>()); tokio::time::timeout(Duration::from_millis(300), axum::body::to_bytes(while_in(&a, &u, Response::new(b), boss).into_body(), 10)).await.is_ok() };
         assert!(!ends(true).await && !ends(false).await); a.db().execute("UPDATE users SET admin=0 WHERE id=?", [&id]).unwrap(); assert!(ends(true).await && !ends(false).await); a.db().execute("UPDATE users SET off=1 WHERE id=?", [&id]).unwrap(); assert!(ends(false).await); std::fs::remove_dir_all(d).unwrap();
+    }
+    /// 查后台的时候网站的线程会换人，换下来的过一会儿就没了：引擎不跟着它走
+    #[test] fn the_engine_outlives_a_busy_thread() {
+        use std::os::unix::fs::PermissionsExt; let d = std::env::temp_dir().join(format!("yy-{}", token(6))); let bin = d.join("node_modules/node/bin"); for x in [&bin, &d.join("iv-studio/out/main")] { std::fs::create_dir_all(x).unwrap() } std::fs::write(d.join("iv-studio/out/main/index.js"), "").unwrap();
+        std::fs::write(bin.join("node"), "#!/bin/sh\necho $$ >> pids\nexec sleep 20\n").unwrap(); std::fs::set_permissions(bin.join("node"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).thread_keep_alive(Duration::from_millis(20)).enable_all().build().unwrap(); rt.block_on(async {
+            let a = App::open(d.clone(), Engine::new(d.clone(), d.join("engine"), false).unwrap()).unwrap(); let _ = tokio::spawn({ let a = a.clone(); async move { watch(a, "x".into()).unwrap() } }).await; let pid = || std::fs::read_to_string(d.join("pids")).ok().and_then(|t| t.lines().next().map(String::from)); crate::app::tests::until(10, || pid().is_some()).await; let p = PathBuf::from(format!("/proc/{}", pid().unwrap()));
+            for _ in 0..3 { tokio::spawn(async { tokio::task::block_in_place(|| std::thread::sleep(Duration::from_millis(5))) }).await.unwrap(); tokio::time::sleep(Duration::from_millis(120)).await } assert!(p.exists(), "引擎跟着那条线程没了");
+        }); let _ = std::fs::remove_dir_all(d);
     }
 }

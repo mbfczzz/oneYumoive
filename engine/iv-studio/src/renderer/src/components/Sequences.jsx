@@ -1,5 +1,6 @@
 import { useAgentDone } from '../agentFollow'
 import { useEffect, useState } from 'react'
+import { useFaceUrls } from '../faces'
 import { fileUrl } from './edit/model'
 import Stage from './Stage'
 import { ToolShelf, ShelfTile, Step, Summary, SummaryDock, SummaryFrame, ToolFlow } from './FlowKit'
@@ -7,6 +8,7 @@ import TileDelete from './TileDelete'
 import { track } from '../renders'
 import { askFilm } from '../relayRun'
 import { Cover, pick, SaveText, Segments, useItem, useOpenItem, when } from './ToolItem'
+import { ask } from './Confirm'
 
 // Sequences (src/service/sequence.js): a scene as several shots that play as one unbroken video. A shot that carries on
 // opens on the last frame of the one before, so shots are filmed one after another.
@@ -62,10 +64,11 @@ function List({ openOne, notify, go }) {
 
 const slim = (s) => ({ id: s.id, prompt: s.prompt, seconds: s.seconds, link: s.link, picture: s.picture })
 function Editor({ id, back, notify, openEdit, characters = [] }) {
-  const { v, busy, run } = useItem({ id, notify, get: api().get, isIt: (r) => Array.isArray(r?.shots), busyOf: (x) => x.shots.some((s) => s.busy) })
+  const face1 = useFaceUrls()
+  const { v, busy, run, now } = useItem({ id, notify, get: api().get, isIt: (r) => Array.isArray(r?.shots), busyOf: (x) => x.shots.some((s) => s.busy) })
   if (!v) return <div className="sequences create-v2 flow-page"><p className="dim">正在打开…</p></div>
   const save = (patch) => run('save', () => api().save(id, patch))
-  const shots = (fn) => save({ shots: fn(v.shots.map(slim)) })
+  const shots = (fn) => run('save', () => api().save(id, { shots: fn(now().shots.map(slim)) }))
   const setShot = (i, patch) => shots((l) => l.map((s, k) => (k === i ? { ...s, ...patch } : s)))
   const swap = (i, j) => shots((l) => ([l[i], l[j]] = [l[j], l[i]], l))
   const film = (i) =>
@@ -109,7 +112,7 @@ function Editor({ id, back, notify, openEdit, characters = [] }) {
               <select value={v.character} aria-label="角色" disabled={!!busy} onChange={(e) => save({ character: e.target.value })}>
                 <option value="none">不指定</option>
                 {characters.filter((c) => c.picture).map((c) => (
-                  <option key={c.id} value={c.id}>
+                  <option key={c.id} value={c.id} data-img={face1(c)}>
                     {c.name}
                   </option>
                 ))}
@@ -145,7 +148,8 @@ function Editor({ id, back, notify, openEdit, characters = [] }) {
 
 function SeqShot({ s, i, n, aspect, busy, making, set, film, up, down, remove }) {
   const state = s.busy ? ['busy', '正在拍'] : s.error ? ['error', '没有拍成'] : s.fresh ? ['done', '拍好了'] : s.clip ? ['changed', '建议重拍'] : s.ready ? ['ready', '可以拍'] : ['empty', `等镜头 ${i}`]
-  const why = making ? null : !s.prompt.trim() ? '先写这个镜头里发生什么。' : !s.ready ? `先拍好镜头 ${i}。` : null
+  const [draft, setDraft] = useState('') // written, not saved yet: the button is already there to press
+  const why = making ? null : !(s.prompt.trim() || draft.trim()) ? '先写这个镜头里发生什么。' : !s.ready ? `先拍好镜头 ${i}。` : null
   return (
     <li className={`sq-shot t-${state[0]}`}>
       {i > 0 && (
@@ -168,12 +172,12 @@ function SeqShot({ s, i, n, aspect, busy, making, set, film, up, down, remove })
               <button className="mv-nav" disabled={!!busy || i === n - 1} onClick={down} aria-label="往后移">
                 ↓
               </button>
-              <button className="mv-nav" disabled={!!busy || n < 2 || s.busy} onClick={remove} aria-label="删掉这个镜头">
+              <button className="mv-nav" disabled={!!busy || n < 2 || s.busy} onClick={async () => (!(s.prompt.trim() || s.clip || s.picture) || (await ask({ title: `删掉镜头 ${i + 1}？`, message: s.clip ? '写的内容会没有。拍好的那段还在“镜头”和素材库里。' : '写的内容会没有，找不回来。', confirm: '删掉', danger: true }))) && remove()} aria-label="删掉这个镜头">
                 ×
               </button>
             </span>
           </header>
-          <SaveText className="prompt" rows={3} value={s.prompt} aria-label={`镜头 ${i + 1} 发生什么`} placeholder={i ? '接下来发生什么：他推开门，镜头跟着他走进去。' : '发生什么，镜头怎么动：他撑着伞快步走过街角，镜头从背后跟拍。'} onSave={(prompt) => set({ prompt })} />
+          <SaveText className="prompt" rows={3} value={s.prompt} aria-label={`镜头 ${i + 1} 发生什么`} placeholder={i ? '接下来发生什么：他推开门，镜头跟着他走进去。' : '发生什么，镜头怎么动：他撑着伞快步走过街角，镜头从背后跟拍。'} onDraft={setDraft} onSave={(prompt) => set({ prompt })} />
           <div className="tool-inline">
             <select value={s.seconds} aria-label="时长" disabled={!!busy} onChange={(e) => set({ seconds: Number(e.target.value) })}>
               {[...new Set([...LENGTHS, s.seconds])].sort((a, b) => a - b).map((x) => (

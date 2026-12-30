@@ -1,0 +1,5 @@
+{
+  "component": true,
+  "styleIsolation": "isolated",
+  "usingComponents": { "dhead": "/components/head/head" }
+}

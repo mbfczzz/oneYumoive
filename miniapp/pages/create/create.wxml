@@ -1,0 +1,77 @@
+<page-meta page-style="{{locked ? 'overflow: hidden' : ''}}" />
+<!-- 一栏的名目，旁边写着选没选 -->
+<template name="hd"><view class="hd"><text class="ht">{{t}}</text><view wx:if="{{s.t}}" class="st {{s.s}}"><view wx:if="{{s.s === 'on'}}" class="i i-check"></view><text>{{s.t}}</text></view></view></template>
+<!-- 放好的一张图：点图换一张，点叉去掉 -->
+<template name="pic"><view class="tile pc {{x.busy ? '' : 'on'}} {{k === 'place' ? 'wide' : ''}}"><view class="im {{x.busy ? 'wait' : ''}}" bindtap="swap" data-k="{{k}}" data-key="{{x.key}}" aria-role="button" aria-label="{{x.name}}，点一下换一张"><image class="{{k === 'people' && x.m1 === 'widthFix' ? 'who' : ''}}" src="{{x.url}}" mode="{{k === 'people' ? x.m1 : 'aspectFill'}}" webp></image></view><view class="cap"><view class="one">{{x.busy || x.name}}</view><view wx:if="{{!x.busy}}" class="i i-check"></view></view><view class="del" catchtap="drop" data-k="{{k}}" data-key="{{x.key}}" aria-role="button" aria-label="去掉{{x.name}}"><view class="xb"><view class="i i-x"></view></view></view></view></template>
+<template name="back"><view wx:if="{{b && b.k === k}}" class="back"><text>{{b.t}}</text><view class="link" bindtap="undo" hover-class="press">放回去</view></view></template>
+
+<view class="page {{still ? 'still' : ''}}">
+  <!-- 先选做什么 -->
+  <block wx:if="{{choosing}}">
+    <view style="height:{{top.bar}}px"></view>
+    <view class="nav" style="height:{{top.h}}px"><view wx:if="{{d.kind}}" class="bk" bindtap="keep" hover-class="press" aria-role="button" aria-label="不换了"><view class="i i-left"></view></view>创作</view>
+    <view class="in"><view class="h1">做什么视频？</view><view class="st big {{d.kind ? 'on' : 'need'}}"><view wx:if="{{d.kind}}" class="i i-check"></view><text>{{d.kind ? head.name : '五种里选一种'}}</text></view></view>
+    <view wx:if="{{bad && !ready}}" class="empty"><view class="t">没有连上</view><view>{{bad}}</view><button class="btn re" bindtap="again" hover-class="press">再试一次</button></view>
+    <view class="in kinds"><view wx:for="{{kinds}}" wx:key="id" class="kd {{item.on ? 'on' : ''}}" bindtap="pickKind" data-id="{{item.id}}" hover-class="press" aria-role="radio" aria-checked="{{item.on}}"><image src="{{item.url}}" mode="aspectFill" webp></image><view class="grow kt"><view class="kn">{{item.name}}</view><view class="ks">{{item.sub}}</view></view><view class="i {{item.on ? 'i-check' : 'i-right'}}"></view></view></view>
+    <view class="ai foot">图片由 AI 生成</view>
+  </block>
+
+  <!-- 再填一条 -->
+  <block wx:else>
+    <view class="head" style="padding-top:{{top.bar}}px"><view class="hp"><image src="{{head.url}}" mode="aspectFill" webp></image></view><view class="hs"></view><view class="nav" style="height:{{top.h}}px">创作</view><view class="hl"><view class="h1">{{head.name}}</view><view class="link" bindtap="swapKind" hover-class="press">换一种视频<view class="i i-right"></view></view></view></view>
+
+    <view id="s-style" class="r {{lit === 'style' ? 'lit' : ''}}"><template is="hd" data="{{t: '风格', s: st.style}}" />
+      <view class="g3 {{some ? 'some' : ''}}" aria-role="radiogroup"><view wx:for="{{styles}}" wx:key="id" class="tile sy {{item.on ? 'on' : ''}}" bindtap="pickStyle" data-id="{{item.id}}" aria-role="radio" aria-checked="{{item.on}}"><view class="im"><image src="{{item.url}}" mode="aspectFill" webp></image></view><view class="cap"><view wx:if="{{item.on}}" class="i i-check"></view><view class="one">{{item.name}}</view></view></view></view>
+    </view>
+
+    <view id="s-people" class="r {{lit === 'people' ? 'lit' : ''}}"><template is="hd" data="{{t: sells ? '商品和人物' : '人物图片', s: st.people}}" />
+      <view class="g4">
+        <block wx:if="{{sells}}"><template wx:if="{{goods}}" is="pic" data="{{x: goods, k: 'goods'}}" /><view wx:else class="add" bindtap="add" data-k="goods" hover-class="press" aria-role="button"><view class="i i-bag"></view><view>传商品图</view></view></block>
+        <template wx:for="{{people}}" wx:key="key" is="pic" data="{{x: item, k: 'people'}}" />
+        <block wx:if="{{room > 0}}"><view class="add" bindtap="add" data-k="people" hover-class="press" aria-role="button" aria-label="从手机里放一张人物图"><view class="i i-upload"></view><view>{{sells ? '传人物图' : '上传'}}</view></view><view class="add lib" bindtap="lib" data-k="people" hover-class="press" aria-role="button" aria-label="从图库里挑一个人"><view class="three"><image wx:for="{{faces}}" wx:key="*this" src="{{item}}" mode="aspectFill" webp></image></view><view class="lt">图库</view></view></block>
+      </view>
+      <view wx:if="{{tuck}}" class="tuck">{{tuck}}<view wx:if="{{more1}}" class="link" bindtap="bring" hover-class="press">放上来</view></view><template is="back" data="{{b: back, k: 'people'}}" /><template is="back" data="{{b: back, k: 'goods'}}" />
+    </view>
+
+    <view id="s-place" class="r {{lit === 'place' ? 'lit' : ''}}"><template is="hd" data="{{t: '环境图片', s: st.place}}" />
+      <view class="g4"><template wx:if="{{place}}" is="pic" data="{{x: place, k: 'place'}}" /><block wx:else><view class="add" bindtap="add" data-k="place" hover-class="press" aria-role="button" aria-label="从手机里放一张环境图"><view class="i i-upload"></view><view>上传</view></view><view class="add lib" bindtap="lib" data-k="place" hover-class="press" aria-role="button" aria-label="从图库里挑一个地方"><view class="three"><image wx:for="{{places}}" wx:key="*this" src="{{item}}" mode="aspectFill" webp></image></view><view class="lt">图库</view></view></block></view>
+      <template is="back" data="{{b: back, k: 'place'}}" />
+    </view>
+
+    <view id="s-text" class="r {{lit === 'text' ? 'lit' : ''}}"><template is="hd" data="{{t: '故事', s: st.text}}" />
+      <view class="paper">
+        <textarea class="tx" value="{{text}}" placeholder="{{ph}}" placeholder-class="ph" maxlength="4000" auto-height focus="{{focus === 'text'}}" cursor="{{cursor}}" cursor-spacing="140" show-confirm-bar="{{false}}" disable-default-padding data-k="text" bindinput="onText" bindfocus="onFocus" bindblur="onBlur"></textarea>
+        <view wx:if="{{people.length}}" class="names"><view wx:for="{{people}}" wx:key="key" class="nm" bindtap="say" data-n="{{item.name}}" hover-class="press" aria-role="button" aria-label="把{{item.name}}写进故事"><view class="ni"><image class="{{item.m2 === 'widthFix' ? 'who' : ''}}" src="{{item.url}}" mode="{{item.m2}}" webp></image></view><text>{{item.name}}</text><view class="i {{item.told ? 'i-check' : 'i-plus'}} {{item.told ? 'yes' : ''}}"></view></view></view>
+        <view class="flex between"><view class="link" bindtap="help" hover-class="press"><view class="i i-chat"></view>交给 Agent</view><view wx:if="{{st.text.s === 'on'}}" class="link dim" bindtap="wipe" hover-class="press">清空</view></view>
+      </view>
+    </view>
+
+    <view id="s-words" class="r"><template is="hd" data="{{t: '提示词', s: st.words}}" />
+      <view class="flex between tb"><view class="flex tabs" aria-role="tablist"><view wx:for="{{tabs}}" wx:key="id" class="tab {{item.on ? 'on' : ''}}" bindtap="turnTab" data-id="{{item.id}}" aria-role="tab" aria-selected="{{item.on}}">{{item.name}}<text wx:if="{{item.n}}" class="tn num">{{item.n}}</text></view></view><view class="all" bindtap="allWords" hover-class="press" aria-role="button"><view wx:if="{{full}}" class="i i-x"></view>{{full ? '全部去掉' : '一键全选'}}</view></view>
+      <view class="g2"><view wx:for="{{tiles}}" wx:key="id" class="wd {{item.on ? 'on' : ''}}" bindtap="pickWord" data-id="{{item.id}}" aria-role="checkbox" aria-checked="{{item.on}}"><image src="{{item.url}}" mode="aspectFill" webp></image><view class="grow one">{{item.name}}</view><view wx:if="{{item.on}}" class="i i-check"></view></view></view>
+    </view>
+
+    <view id="s-talk" class="r {{lit === 'talk' ? 'lit' : ''}}"><template is="hd" data="{{t: '台词', s: st.talk}}" />
+      <view class="g2"><view class="opt {{d.talk.on ? '' : 'on'}}" bindtap="pickTalk" data-v="0" aria-role="radio" aria-checked="{{!d.talk.on}}"><view wx:if="{{!d.talk.on}}" class="i i-check"></view>{{solo ? '照故事替我说' : '没有台词'}}</view><view class="opt {{d.talk.on ? 'on' : ''}}" bindtap="pickTalk" data-v="1" aria-role="radio" aria-checked="{{d.talk.on}}"><view wx:if="{{d.talk.on}}" class="i i-check"></view>{{solo ? '我自己写' : '有台词'}}</view></view>
+      <view wx:if="{{d.talk.on}}" class="paper pl"><textarea class="tx" value="{{say}}" placeholder="{{ph2}}" placeholder-class="ph" maxlength="2000" auto-height focus="{{focus === 'say'}}" cursor-spacing="140" show-confirm-bar="{{false}}" disable-default-padding data-k="say" bindinput="onSay" bindfocus="onFocus" bindblur="onBlur"></textarea></view>
+      <view wx:if="{{long}}" class="warn"><text>{{long.say}}。</text><view wx:if="{{long.secs}}" class="link" bindtap="longer" hover-class="press">改成 {{long.secs}} 秒</view><text wx:else>{{long.tip}}</text></view>
+    </view>
+
+    <view id="s-secs" class="r {{lit === 'secs' ? 'lit' : ''}}"><template is="hd" data="{{t: '时长', s: st.secs}}" /><view class="line"><view wx:for="{{secs}}" wx:key="v" class="opt {{item.on ? 'on' : ''}}" bindtap="pickSecs" data-v="{{item.v}}" aria-role="radio" aria-checked="{{item.on}}">{{item.v}} 秒</view></view></view>
+
+    <view id="s-shape" class="r"><template is="hd" data="{{t: '比例', s: st.shape}}" /><view class="line"><view wx:for="{{shapes}}" wx:key="id" class="opt sh {{item.on ? 'on' : ''}}" bindtap="pickShape" data-id="{{item.id}}" aria-role="radio" aria-checked="{{item.on}}"><view class="fb"><view class="fr" style="width:{{item.w}}rpx;height:{{item.h}}rpx"></view></view><view>{{item.name}}</view><view wx:if="{{item.on}}" class="i i-check ck"></view></view></view></view>
+
+    <view id="s-model" class="r {{lit === 'model' ? 'lit' : ''}}"><template is="hd" data="{{t: '模型', s: st.model}}" />
+      <view wx:for="{{models}}" wx:key="id" class="md {{item.on ? 'on' : ''}} {{item.off ? 'off' : ''}}" bindtap="pickModel" data-id="{{item.id}}" aria-role="radio" aria-checked="{{item.on}}"><view class="lg"><image wx:if="{{item.logo}}" src="{{item.logo}}" mode="aspectFit" webp></image><text wx:else>{{item.one}}</text></view><view class="grow"><view class="mn one">{{item.name}}</view><view class="ms one">{{item.sub}}</view></view><view wx:if="{{item.on}}" class="i i-check"></view></view>
+      <view wx:if="{{more > 0}}" class="md mo" bindtap="allModels" hover-class="press" aria-role="button"><view class="grow"><view class="mn">全部模型</view><view class="ms">还有 {{more}} 个</view></view><view class="i i-right"></view></view>
+      <view wx:if="{{note}}" class="warn">{{note}}</view>
+    </view>
+    <view class="ai foot">示例图由 AI 生成</view><view class="pad"></view>
+
+    <view class="bar {{typing ? 'away' : ''}}"><view class="grow"><view wx:if="{{miss}}" class="mi">{{miss}}</view><view wx:elif="{{fee}}" class="fee">约 <text class="fn num">{{fee}}</text> 积分</view><view wx:else class="mi">{{why || '正在算积分'}}</view><view class="tiny {{poor ? 'gold' : 'hint'}}">{{sub}}</view></view><button class="btn p go {{busy || miss ? 'off' : ''}}" bindtap="shoot" hover-class="press">{{busy || '生成视频'}}</button></view>
+  </block>
+
+  <shelf id="shelf" bind:pick="onShelf" /><models id="models" list="{{all}}" bind:pick="pickModel" /><login id="login" /><ticket id="ticket" />
+  <view class="float {{far ? 'in' : ''}}" style="height:{{top.bar + top.h}}px;padding-top:{{top.bar}}px" aria-hidden="{{!far}}">{{choosing ? '做什么视频？' : head.name}}</view>
+</view>
+<pop id="pop" />

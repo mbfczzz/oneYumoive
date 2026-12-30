@@ -1,4 +1,6 @@
+import { fileUrl } from './edit/model'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useFaceUrls } from '../faces'
 import { useAgentDone } from '../agentFollow'
 import { takeWords } from '../audio'
 import Stage from './Stage'
@@ -72,6 +74,7 @@ function LineTuning({ value, onChange }) {
 
 // Audio > Voices: every voice IV Studio can speak in, which character has it, and two ways to make one.
 export function VoicesPage({ notify, characters, setCharacters, go }) {
+  const face1 = useFaceUrls()
   const [status] = useVoiceEngine()
   const [voices, setVoices] = useState(null)
   const [tab, setTab] = useState('design')
@@ -163,7 +166,7 @@ export function VoicesPage({ notify, characters, setCharacters, go }) {
                   <select value={owners[0]?.id || ''} onChange={(e) => e.target.value && giveTo2(v.id, e.target.value)}>
                     <option value="">{owners.length ? '' : 'Nobody yet'}</option>
                     {characters.map((c) => (
-                      <option key={c.id} value={c.id}>
+                      <option key={c.id} value={c.id} data-img={face1(c)}>
                         {c.name}
                         {c.voiceId && c.voiceId !== v.id ? ' (has a voice)' : ''}
                       </option>
@@ -220,6 +223,7 @@ function useDesignVoice(notify) {
 }
 
 function DesignVoice({ notify, ready, onSaved, d, characters = [], giveTo = '', setGiveTo = () => {}, onGive }) {
+  const face1 = useFaceUrls()
   const { description, setDescription, text, setText, busy, takes, setTakes, design, more } = d
   const [name, setName] = useState('')
   const who = characters.find((c) => c.id === giveTo)
@@ -267,7 +271,7 @@ function DesignVoice({ notify, ready, onSaved, d, characters = [], giveTo = '', 
                 <select value={giveTo} onChange={(e) => setGiveTo(e.target.value)}>
                   <option value="">Nobody yet</option>
                   {characters.map((c) => (
-                    <option key={c.id} value={c.id}>
+                    <option key={c.id} value={c.id} data-img={face1(c)}>
                       {c.name}
                       {c.voiceId ? ' (has a voice)' : ''}
                     </option>

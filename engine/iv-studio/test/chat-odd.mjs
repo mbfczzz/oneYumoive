@@ -112,6 +112,16 @@ await ok('the same failing call again is not run twice, and reads plainly', asyn
   assert.equal(steps[1].error, errs[1].text)
   assert.match(steps[1].detail, /already tried/)
 })
+await ok('a call that failed may be made again once something was changed since: what was missing may be there now', async () => {
+  const calls = []
+  const events = []
+  let missing = true
+  const how = { site_do: ({ action }) => (action === 'change_movie' ? ((missing = false), { content: [{ type: 'text', text: '{"ok":true}' }] }) : missing ? { isError: true, content: [{ type: 'text', text: '还有 1 处需要先处理' }] } : { content: [{ type: 'text', text: '{"id":"j1"}' }] }) }
+  const film = { action: 'make_movie_video', args: { movie: 'p1' } }
+  await turn({ dir: tmp(), calls, events, how, rounds: [call('site_do', film), call('site_do', { action: 'change_movie', args: { movie: 'p1' } }, 'c2'), call('site_do', film, 'c3')] }).done
+  assert.equal(calls.length, 3)
+  assert.equal(events.filter((e) => e.type === 'stepError').length, 1)
+})
 await ok('arguments the tool refuses read plainly, with the detail kept', async () => {
   const events = []
   const how = { edit_timeline: () => { throw new Error('MCP error -32602: Input validation error: Invalid arguments for tool edit_timeline: [{"code":"invalid_type","expected":"array","path":["ops"]}]') } }

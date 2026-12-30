@@ -1,0 +1,42 @@
+<page-meta page-style="{{locked ? 'overflow: hidden' : ''}}" />
+<view class="blue page">
+  <block wx:if="{{f}}">
+    <view class="stage">
+      <view class="screen" style="width:{{box.w}}rpx;height:{{box.h}}rpx">
+        <video wx:if="{{t.state === 'done' && t.url}}" id="v" class="vid" src="{{t.src}}" poster="{{t.cover}}" object-fit="contain" controls show-fullscreen-btn show-center-play-btn="{{false}}" enable-play-gesture show-background-playback-button="{{false}}" title="{{f.title}}" bindplay="onRoll" bindpause="onRest" bindended="onRest" bindfullscreenchange="onFull" binderror="onVideo" aria-label="{{f.title}}"></video>
+        <view wx:else class="poster still {{busy ? 'wait' : 'flat'}}"><image class="{{pm === 'widthFix' ? 'who' : ''}}" src="{{pic}}" mode="{{pm}}" webp></image><view class="dark"></view><view wx:if="{{f.ai}}" class="aitag">AI 生成</view><view wx:if="{{busy}}" class="mid"><view class="ring"></view><view class="big">{{head}}</view><view class="small">{{sub}}</view></view><view wx:else class="mid"><view class="i {{t.state === 'gone' ? 'i-trash' : t.state === 'stop' ? 'i-clock' : 'i-alert'}} odd"></view><view class="big">{{head}}</view><view class="small bodyc">{{sub}}</view></view></view>
+        <view wx:if="{{t.state === 'done' && t.url && !rolling}}" class="play" bindtap="play" hover-class="press" aria-role="button" aria-label="播放"><view class="i i-play"></view></view>
+      </view>
+    </view>
+    <view class="strip" aria-hidden="true"></view>
+    <view wx:if="{{t.state === 'done'}}" class="ai lab">本片由 AI 生成</view><view wx:elif="{{busy}}" class="ai lab">{{before ? '这是上一次拍的，拍好会换成新的' : s.pics.length ? '这是你放的图，拍好会换成片子' : '这是你选的风格，拍好会换成片子'}}</view>
+    <view wx:if="{{busy}}" class="line"><view class="run" style="width:{{pct}}%"></view></view>
+
+    <view class="in">
+      <view class="ttl">《{{f.title}}》</view>
+      <view wx:if="{{busy}}" class="note">关掉小程序也不会停，拍好了在“我的”里等你。</view>
+
+      <view class="acts" wx:if="{{t.state === 'done'}}">
+        <button class="act p" bindtap="save" hover-class="press"><view class="i i-down"></view><view>{{saving && which === 'save' ? saving : '存到手机'}}</view></button>
+        <button class="act" bindtap="send" hover-class="press"><view class="i i-share"></view><view>{{saving && which === 'send' ? saving : '发给朋友'}}</view></button>
+        <button class="act" bindtap="edit" hover-class="press"><view class="i i-edit"></view><view>改一改</view></button>
+        <button class="act" bindtap="more" hover-class="press"><view class="i i-again"></view><view>{{going || '再拍一次'}}</view></button>
+      </view>
+      <view class="two" wx:elif="{{busy}}"><button class="btn half" bindtap="stop" hover-class="press" wx:if="{{t.state === 'wait'}}">不拍了</button><button class="btn half" bindtap="fresh" hover-class="press">再做一条</button></view>
+      <view class="two" wx:elif="{{fix.length}}"><button wx:if="{{fix.length < 2}}" class="btn half {{going ? 'off' : ''}}" bindtap="more" hover-class="press">{{going || '再拍一次'}}</button><button wx:for="{{fix}}" wx:key="k" class="btn half p" bindtap="edit" data-k="{{item.k}}" hover-class="press">{{item.t}}</button></view>
+      <view class="two" wx:else><button class="btn half" bindtap="edit" hover-class="press">改一改</button><button wx:if="{{t.unsure}}" class="btn p half" open-type="contact" hover-class="press">联系客服</button><button wx:else class="btn p half {{going ? 'off' : ''}}" bindtap="more" hover-class="press">{{going || '再拍一次'}}</button></view>
+
+      <view class="facts"><view wx:for="{{facts}}" wx:key="k" class="fc"><view class="tiny hint">{{item.k}}</view><view class="fv one">{{item.v}}</view></view></view>
+      <view class="said"><view class="tiny hint">故事</view><view class="bodyc">{{s.text}}</view>
+        <block wx:if="{{s.lines.length}}"><view class="tiny hint gp">台词</view><view wx:for="{{s.lines}}" wx:key="index" class="bodyc">{{item}}</view></block>
+        <block wx:if="{{s.words}}"><view class="tiny hint gp">提示词</view><view class="bodyc">{{s.words}}</view></block>
+        <view wx:if="{{s.pics.length}}" class="pcs"><view wx:for="{{s.pics}}" wx:key="url" class="pc"><view class="pi"><image class="{{item.m === 'widthFix' ? 'who' : ''}}" src="{{item.url}}" mode="{{item.m}}" webp></image></view><view class="one">{{item.n}}</view></view></view></view>
+      <block wx:if="{{f.takes.length > 1}}"><view class="tiny hint tk">拍过的 {{f.takes.length}} 次</view><scroll-view class="takes" scroll-x enable-flex show-scrollbar="{{false}}"><view wx:for="{{f.takes}}" wx:key="job" class="poster one1 {{item.job === t.job ? 'on' : ''}}" bindtap="look" data-job="{{item.job}}" aria-role="radio" aria-checked="{{item.job === t.job}}"><image wx:if="{{item.cover}}" src="{{item.cover}}" mode="aspectFill" webp></image><view class="veil"></view><view class="cap one">{{item.word}}</view></view><view class="end"></view></scroll-view></block>
+      <view class="flex between tail"><view class="link dim" bindtap="wrong" hover-class="press"><view class="i i-flag"></view>有问题</view><view class="link dim" bindtap="toss" hover-class="press"><view class="i i-trash"></view>删掉</view></view>
+    </view>
+  </block>
+  <view wx:elif="{{bad}}" class="empty top"><image src="{{ghost}}" mode="aspectFit" webp></image><view class="t">{{moved ? '到网页上接着看' : '看不到这条片子'}}</view><view>{{bad}}</view></view>
+  <view wx:else class="empty top dim">正在打开…</view>
+  <ticket id="ticket" /><login id="login" />
+</view>
+<pop id="pop" />

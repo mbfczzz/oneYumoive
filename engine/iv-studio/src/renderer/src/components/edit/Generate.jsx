@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { fileUrl } from './model'
 import ChangeFields, { changeReady } from '../ChangeFields'
 import { askFilm, askTool, useRelayTools, filmModel, NO_FILM } from '../../relayRun'
@@ -8,49 +8,14 @@ import { editPoints, VIDEO_EDITS } from '../../../../service/videoedits'
 // itself happens in the main process (src/service/editgen.js); a placeholder on the timeline shows it until the clip
 // lands.
 
-// A small right-click menu at the pointer. items: [{ label, hint, onClick, disabled }]
-export function ContextMenu({ x, y, above, from, items, onClose }) {
+// The menu at the pointer, or under the button it was opened from: the site's own (web/js/pop.js, through dress.js).
+// items: [{ label, hint, onClick, disabled }], '-' is a line
+export function ContextMenu({ x, y, from, items, onClose }) {
   useEffect(() => {
-    const close = (e) => !from?.contains(e.target) && onClose()
-    const esc = (e) => e.key === 'Escape' && (onClose(), from?.focus())
-    window.addEventListener('pointerdown', close)
-    window.addEventListener('keydown', esc)
-    return () => {
-      window.removeEventListener('pointerdown', close)
-      window.removeEventListener('keydown', esc)
-    }
+    if (!window.yyPop) return onClose()
+    window.yyPop.menu(from || { x, y }, items, '对这一段', onClose)
   }, [])
-  // kept inside the window by its real size (a hint can wrap an item onto two lines)
-  const ref = useRef(null)
-  const [at, setAt] = useState({ left: x, top: y })
-  useLayoutEffect(() => {
-    const r = ref.current.getBoundingClientRect()
-    setAt({ left: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)), top: above != null && y + r.height > window.innerHeight - 8 ? Math.max(8, above - r.height) : Math.max(8, Math.min(y, window.innerHeight - r.height - 8)) })
-    // opened from a button: the keyboard goes on in the menu
-    if (from) ref.current.querySelector('button:not([aria-disabled])')?.focus()
-  }, [x, y])
-  const walk = (e) => {
-    if (!['ArrowDown', 'ArrowUp', ' ', 'Enter'].includes(e.key)) return
-    e.nativeEvent.stopPropagation()
-    if (!e.key.startsWith('Arrow')) return
-    e.preventDefault()
-    const l = [...ref.current.querySelectorAll('button')]
-    l[(l.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1) + l.length) % l.length]?.focus()
-  }
-  return (
-    <div ref={ref} className="tl-menu" role="menu" style={at} onKeyDown={walk} onPointerDown={(e) => e.stopPropagation()}>
-      {items.map((it, i) =>
-        it === '-' ? (
-          <div key={i} className="tl-menu-sep" />
-        ) : (
-          <button key={i} role="menuitem" className={`tl-menu-item${it.disabled ? ' off' : ''}`} aria-disabled={it.disabled || undefined} onClick={() => !it.disabled && (onClose(), it.onClick())}>
-            <span>{it.label}</span>
-            {it.hint && <span className="mono small dim">{it.hint}</span>}
-          </button>
-        )
-      )}
-    </div>
-  )
+  return null
 }
 
 const TITLE = { extend: '接着往下拍', bridge: '接到下一个片段', fill: '补上这段空隙', retake: '重拍这一段', change: '改画面' }
@@ -105,7 +70,7 @@ export function GenDialog({ edit, spec, characters, notify, onStart, onClose }) 
   async function go() {
     try {
       const secs = Math.max(length, 4)
-      const spend = editing ? await askTool({ title: `${kind === 'change' ? VIDEO_EDITS[change].label : '重拍这一段'}？`, model: e.model, detail: `${length.toFixed(1)} 秒`, points: editPoints(tools, '720p', secs) }) : await askFilm({ seconds: [length] })
+      const spend = editing ? await askTool({ title: `${kind === 'change' ? (change === 'free' || VIDEO_EDITS[change].label === '自己描述' ? '按写的改画面' : `改画面：${VIDEO_EDITS[change].label}`) : '重拍这一段'}？`, model: e.model, detail: `${length.toFixed(1)} 秒`, points: editPoints(tools, '720p', secs) }) : await askFilm({ seconds: [length] })
       if (!spend) return
       setBusy('正在提交…')
       await onStart({ ...spec, prompt, idea: kind === 'change' ? VIDEO_EDITS[change].label : prompt.trim(), seconds, change, pictures: editing ? pictures : [], from: Number(from), to: Number(to), aspect: prep?.aspect, spend })
@@ -125,11 +90,11 @@ export function GenDialog({ edit, spec, characters, notify, onStart, onClose }) 
   }[kind]
   return (
     <div className="gen-backdrop" onPointerDown={onClose}>
-      <div className={`gen-dialog ${kind === 'change' ? 'wide' : ''}`} onPointerDown={(ev) => ev.stopPropagation()} role="dialog" aria-label={TITLE[kind]}>
+      <div className={`gen-dialog ${kind === 'change' ? 'wide' : ''}`} data-unsaved={!busy && (prompt.trim() || pictures.length) ? '' : undefined} onPointerDown={(ev) => ev.stopPropagation()} role="dialog" aria-label={TITLE[kind]}>
         <div className="gen-head">
           <h2>{TITLE[kind]}</h2>
-          <button className="link-btn mono" onClick={onClose}>
-            Close ×
+          <button className="lora-chip-x" aria-label="Close" onClick={onClose}>
+            ×
           </button>
         </div>
         <p className="small dim">{what}</p>
@@ -178,7 +143,7 @@ export function GenDialog({ edit, spec, characters, notify, onStart, onClose }) 
           <ChangeFields kind={change} setKind={(k) => (setChange(k), setPictures([]))} words={prompt} setWords={setPrompt} pictures={pictures} setPictures={setPictures} characters={characters} />
         ) : (
           <>
-            <textarea className="prompt" rows={5} value={prompt} placeholder={kind === 'retake' ? '这几秒要改成什么样：比如，他不回头，直接推门出去。' : '这个镜头里发生什么，镜头怎么动。'} onChange={(ev) => setPrompt(ev.target.value)} />
+            <textarea className="prompt" rows={5} autoFocus={!window.matchMedia('(pointer: coarse)').matches} value={prompt} placeholder={kind === 'retake' ? '这几秒要改成什么样：比如，他不回头，直接推门出去。' : '这个镜头里发生什么，镜头怎么动。'} onChange={(ev) => setPrompt(ev.target.value)} />
             {!editing && (
               <div className="media-actions">
                 <button className="btn btn-small" disabled={!!busy || !prep?.first} onClick={write}>

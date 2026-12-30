@@ -1,6 +1,7 @@
 import Gated from './Gated'
 import { useAgentDone } from '../agentFollow'
 import { useEffect, useRef, useState } from 'react'
+import { useFaceUrls } from '../faces'
 import { openItem } from './ToolItem'
 import { media } from '../media'
 import { ask } from './Confirm'
@@ -18,6 +19,7 @@ import { cinemaName } from './cinemaNames'
 import { track } from '../renders'
 import { useReady } from './Providers'
 import WizIcon from './WizIcons'
+import AskRail from './AskRail'
 import posterFilm from '../assets/pages/projects.webp'
 import posterAd from '../assets/pages/effects.webp'
 import posterMv from '../assets/workflows/musicvideo.webp'
@@ -161,7 +163,7 @@ function useEverything() {
 }
 // One question at a time: parts [{ key, node, ready }] (ready false keeps Next off). Back and Next walk them; the last
 // Next is done(). With everything on, all of them at once with the step's usual foot.
-function Asked({ parts, back, done, doneLabel, everything, hint }) {
+function Asked({ parts, back, done, doneLabel, everything, hint, rail }) {
   const [i, setI] = useState(0)
   const [dir, setDir] = useState(1)
   const shown = parts.filter(Boolean)
@@ -187,9 +189,13 @@ function Asked({ parts, back, done, doneLabel, everything, hint }) {
   const goTo = (n) => (setDir(n > at ? 1 : -1), setI(n))
   return (
     <>
-      <div className="wiz-ask-progress" role="progressbar" aria-valuemin={1} aria-valuemax={shown.length} aria-valuenow={at + 1} aria-label="Questions">
-        <span style={{ width: `${((at + 1) / shown.length) * 100}%` }} />
-      </div>
+      {rail ? (
+        <AskRail items={shown.map((x) => ({ key: x.key, icon: x.icon, name: ASK_NAME[x.name || x.key] }))} at={at} go={goTo} off={(k) => k > at && shown.slice(at, k).some((y) => y.ready === false)} />
+      ) : (
+        <div className="wiz-ask-progress" role="progressbar" aria-valuemin={1} aria-valuemax={shown.length} aria-valuenow={at + 1} aria-label="Questions">
+          <span style={{ width: `${((at + 1) / shown.length) * 100}%` }} />
+        </div>
+      )}
       <div key={p.key} className={`wiz-ask ${dir > 0 ? 'fwd' : 'back'}`}>
         {p.icon && (
           <span className="wiz-ask-icon">
@@ -202,11 +208,13 @@ function Asked({ parts, back, done, doneLabel, everything, hint }) {
         <button className="btn" disabled={!at && !back} onClick={() => (at ? goTo(at - 1) : back?.())}>
           ‹ Back
         </button>
-        <span className="shot-dots" role="img" aria-label={`Question ${at + 1} of ${shown.length}`}>
-          {shown.map((x, k) => (
-            <span key={x.key} className={k === at ? 'on' : ''} />
-          ))}
-        </span>
+        {!rail && (
+          <span className="shot-dots" role="img" aria-label={`Question ${at + 1} of ${shown.length}`}>
+            {shown.map((x, k) => (
+              <span key={x.key} className={k === at ? 'on' : ''} />
+            ))}
+          </span>
+        )}
         <button className="btn btn-primary wiz-next" disabled={p.ready === false} onClick={() => (last ? done() : goTo(at + 1))}>
           {last ? doneLabel : 'Next'} ›
         </button>
@@ -214,6 +222,8 @@ function Asked({ parts, back, done, doneLabel, everything, hint }) {
     </>
   )
 }
+// each question in two or four characters, for the row over them in the pop-up
+const ASK_NAME = { about: '故事', screen: '画幅', long: '时长', product: '产品', cta: '看完做什么', where: '投放', who: '出镜', wear: '穿着', place: '地点', look: '风格', props: '道具', brand: '品牌' }
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 // faces for characters: their own picture, or the ready-made catalogue's
 function useFaces() {
@@ -374,7 +384,7 @@ function SaveFileDialog({ film, notify, onClose }) {
           Add voices and spoken lines
         </label>
         {opts.voices && <p className="small proj-file-warn">A voice is someone’s own. Only add it if it’s yours, made up, or they agreed to it.</p>}
-        <p className="small dim">This file can carry real people’s faces{opts.voices ? ' and voices' : ''}. Only give it to people who should have them.</p>
+        <p className="small dim">{opts.voices ? '这个文件可能带着真人的脸和声音，只交给该有它的人。' : '这个文件可能带着真人的脸，只交给该有它的人。'}</p>
         <div className="modal-foot">
           <span className="spacer" />
           <button className="btn btn-small" disabled={busy} onClick={onClose}>
@@ -390,7 +400,7 @@ function SaveFileDialog({ film, notify, onClose }) {
 }
 
 // What opening a project file says: what came in, and anything renamed.
-const openedWords = (r) => [`${plural(r.shots, 'shot')}, ${plural(r.files, 'file')}${r.characters.length ? `, ${plural(r.characters.length, 'character')}` : ''}${r.voices ? `, ${plural(r.voices, 'voice')}` : ''}.`, ...r.notes].join('\n\n')
+const openedWords = (r) => [`一共 ${[`${r.shots} 个镜头`, `${r.files} 个文件`, r.characters.length && `${r.characters.length} 个角色`, r.voices && `${r.voices} 个音色`].filter(Boolean).join('、')}。`, ...r.notes].join('\n\n')
 
 export function ProjectsList({ notify, openProject, go }) {
   const [items, setItems] = useState(null)
@@ -435,13 +445,13 @@ export function ProjectsList({ notify, openProject, go }) {
       const r = await window.ivstudio.projectFile.open()
       if (!r) return
       load()
-      if (await ask({ kicker: 'Project file', title: `Opened “${r.name}”`, message: openedWords(r), confirm: 'Open it', cancel: 'Stay here' })) openProject(r.filmId)
+      if (await ask({ title: `“${r.name}”已经放进来`, message: openedWords(r), confirm: '打开看看', cancel: '先不打开' })) openProject(r.filmId)
     } catch (err) {
       notify(err.message)
     }
   }
   async function remove(p) {
-    if (!(await ask({ title: `Delete "${p.name}"?`, message: p.kind === 'guide' ? '会移到回收站，可以在首页最下面恢复。' : 'The project goes. Its shots stay in Shots and the Library, and its edit stays in Edit.', confirm: 'Delete it' }))) return
+    if (!(await ask({ title: `Delete "${p.name}"?`, message: p.kind === 'guide' ? '会移到回收站，可以在首页最下面恢复。' : 'The project goes. Its shots stay in Shots and the Library, and its edit stays in Edit.', confirm: 'Delete it', danger: true }))) return
     await (p.kind === 'guide' ? removeFilm(p) : p.kind === 'mv' ? window.ivstudio.musicVideos.remove(p.id) : P().delete(p.id)).catch((err) => notify(err.message))
     load()
   }
@@ -818,6 +828,7 @@ function Idea({ v, act, setStep, everything, onDone }) {
     },
     {
       key: 'where',
+      name: 'screen',
       icon: 'screen',
       node: (
         <>
@@ -847,7 +858,7 @@ function Idea({ v, act, setStep, everything, onDone }) {
       node: (
         <>
           <h2 className="wiz-q">How long?</h2>
-          <div className="wiz-pills">
+          <div className="wiz-pills long">
             {LENGTHS.map(([sec, l]) => (
               <button key={sec} className={v.targetSeconds === sec ? 'on' : ''} onClick={() => save({ targetSeconds: sec })}>
                 {l}
@@ -861,7 +872,7 @@ function Idea({ v, act, setStep, everything, onDone }) {
   ]
   return (
     <section className="wiz-page">
-      <Asked parts={parts} done={next} doneLabel={onDone ? 'Done' : 'Next: the story'} everything={everything && !onDone} hint={logline.trim() ? '' : 'Say what it’s about to go on.'} />
+      <Asked parts={parts} done={next} doneLabel={onDone ? 'Done' : 'Next: the story'} everything={everything && !onDone} rail={!!onDone} hint={logline.trim() ? '' : 'Say what it’s about to go on.'} />
     </section>
   )
 }
@@ -910,7 +921,9 @@ function AdIdea({ v, act, setStep, everything, onDone }) {
               {reading ? 'Reading it…' : 'Fill it in from my site'}
             </button>
           </div>
+          <span className="ad-label">叫什么</span>
           <input className="wiz-big-line" value={name} autoFocus={!everything} placeholder="Its name, e.g. Kiln Club" aria-label="Product name" onChange={(e) => setName(e.target.value)} onBlur={keepText} />
+          <span className="ad-label">是什么</span>
           <textarea className="wiz-big" rows={2} value={what} placeholder="What it is, in a line: pottery classes for beginners in Leeds" aria-label="What it is" onChange={(e) => setWhat(e.target.value)} onBlur={keepText} />
           <div className="ad-pictures">
             {a.product.pictures.map((f) => (
@@ -947,8 +960,14 @@ function AdIdea({ v, act, setStep, everything, onDone }) {
             ))}
           </div>
           <div className="ad-cta">
-            <input value={words} placeholder="The words, e.g. Book a class at" aria-label="Call to action words" onChange={(e) => setWords(e.target.value)} onBlur={keepText} />
-            <input value={link} placeholder="kilnclub.co.uk" aria-label="Link" onChange={(e) => setLink(e.target.value)} onBlur={keepText} />
+            <label>
+              <span className="ad-label">说的那句话</span>
+              <input value={words} placeholder="The words, e.g. Book a class at" aria-label="Call to action words" onChange={(e) => setWords(e.target.value)} onBlur={keepText} />
+            </label>
+            <label>
+              <span className="ad-label">去哪里</span>
+              <input value={link} placeholder="kilnclub.co.uk" aria-label="Link" onChange={(e) => setLink(e.target.value)} onBlur={keepText} />
+            </label>
           </div>
           {(words.trim() || link.trim()) && (
             <p className="ad-cta-preview">
@@ -989,7 +1008,7 @@ function AdIdea({ v, act, setStep, everything, onDone }) {
       node: (
         <>
           <h2 className="wiz-q">How long?</h2>
-          <div className="wiz-pills">
+          <div className="wiz-pills long">
             {AD_LENGTHS.map((sec) => (
               <button key={sec} className={v.targetSeconds === sec ? 'on' : ''} onClick={() => act(() => P().update(v.id, { targetSeconds: sec }))}>
                 {sec} seconds
@@ -1003,7 +1022,7 @@ function AdIdea({ v, act, setStep, everything, onDone }) {
   ]
   return (
     <section className="wiz-page">
-      <Asked parts={parts} done={next} doneLabel={onDone ? 'Done' : 'Next: the ad'} everything={everything && !onDone} hint={name.trim() && what.trim() ? '' : 'Say what you’re selling to go on.'} />
+      <Asked parts={parts} done={next} doneLabel={onDone ? 'Done' : 'Next: the ad'} everything={everything && !onDone} rail={!!onDone} hint={name.trim() && what.trim() ? '' : 'Say what you’re selling to go on.'} />
     </section>
   )
 }
@@ -1143,6 +1162,7 @@ function Story({ v, act, notify, setStep }) {
 
 // ---------- 3 · Cast and places ----------
 function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
+  const face1 = useFaceUrls()
   const face = useFaces()
   const [look, setLook] = useState(v.look?.notes || '')
   const [cinema, setCinema] = useState(false)
@@ -1249,7 +1269,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
                 <option value="">{speakers.includes(role) || made ? 'Made up for this film' : 'Not in it'}</option>
                 {made && !speakers.includes(role) && <option value="out">Not in it</option>}
                 {characters.map((x) => (
-                  <option key={x.id} value={x.id}>
+                  <option key={x.id} value={x.id} data-img={face1(x)}>
                     Played by {x.name}
                   </option>
                 ))}
@@ -1319,7 +1339,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
         <span className="small dim">Someone who doesn't speak:</span>
         <input className="wiz-extra-name" value={extra} placeholder="A name, e.g. Bramble the dog" aria-label="Someone who doesn't speak" onChange={(e) => setExtra(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addExtra()} />
         <button className="btn btn-small" disabled={!extra.trim()} onClick={addExtra}>
-          Add
+          加进来
         </button>
       </div>
       {extras.length > 0 && (
@@ -1364,6 +1384,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
       },
     {
       key: 'where',
+      name: 'place',
       icon: 'place',
       node: (
         <>
@@ -1467,7 +1488,7 @@ function Cast({ v, act, characters, notify, go, setStep, everything, onDone }) {
   if (v.kind === 'ad') parts.push({ key: 'brand', icon: 'brand', node: <BrandKit v={v} act={act} /> })
   return (
     <section className="wiz-page">
-      <Asked parts={parts} back={onDone ? undefined : () => setStep('story')} done={onDone || toBoard} doneLabel={onDone ? 'Done' : 'Next: the storyboard'} everything={everything && !onDone} />
+      <Asked parts={parts} back={onDone ? undefined : () => setStep('story')} done={onDone || toBoard} doneLabel={onDone ? 'Done' : 'Next: the storyboard'} everything={everything && !onDone} rail={!!onDone} />
     </section>
   )
 }
@@ -2112,7 +2133,16 @@ function AdLanes({ v, act, characters, face, film, setStep, onOpen, onTakes }) {
       </div>
       {brand && (
         <StepPop title="Your brand" onClose={() => setBrand(false)} onWhole={() => (setBrand(false), setStep('cast'))}>
-          <BrandKit v={v} act={act} />
+          <section className="wiz-page">
+            <div className="wiz-ask">
+              <BrandKit v={v} act={act} />
+            </div>
+            <div className="wiz-foot wiz-ask-foot">
+              <button className="btn btn-primary" onClick={() => setBrand(false)}>
+                Done
+              </button>
+            </div>
+          </section>
         </StepPop>
       )}
     </div>
@@ -2420,7 +2450,25 @@ function Board({ v, act, characters, openShot, setStep, mode, filmShotToCreate, 
   )
 }
 
-// A scene's coverage plan (Slate's twelve, by Sam Wasserman) and its continuity check.
+// A scene's coverage plan (Slate's twelve, by Sam Wasserman) and its continuity check. Their names and what each is
+// for, in Chinese; the English goes to the writer.
+const PLAN_ZH = {
+  'full-coverage': ['标准一套', '全景、两边过肩、单人、特写、反应，剪起来最灵活'],
+  'dialogue-coverage': ['两人对话', '全景、两边过肩、两边近景，再加一个听的人'],
+  'motion-coverage': ['跟着动', '前面带、后面跟、侧面走、主观视角、航拍、细节'],
+  'extreme-action': ['激烈动作', '打中、混乱、急推、碎片、低角度、收尾'],
+  'establishing-sequence': ['交代地点', '从天上落到街面，再走进屋里'],
+  'surveillance-coverage': ['像被监视', '高处的监控、远处的长焦、隔着东西看'],
+  'entrance-coverage': ['人物登场', '门口露面、迎面走来、旁人的反应'],
+  'parallel-action': ['两边同时', '两个地方来回切，最后碰到一起'],
+  'dance-sequence': ['舞蹈表演', '全身、跟着跳、手脚的节奏、收尾全景'],
+  'angle-coverage': ['六个角度', '正面、斜前、侧面、斜后、背面、俯看'],
+  orbit: ['绕着拍', '高高低低绕人一圈'],
+  'story-beats': ['故事六拍', '开头、起因、对上、加码、高潮、收尾']
+}
+// what each shot of a plan is, on its panel
+const SLOT_ZH = { "Master": "全景", "OTS A": "甲过肩", "OTS B": "乙过肩", "Single": "单人", "Insert": "特写", "Reaction": "反应", "CU A": "甲近景", "CU B": "乙近景", "Lead Tracking": "前面带", "Follow": "后面跟", "Side Travel": "侧面走", "POV": "主观视角", "Drone Context": "航拍", "Detail Insert": "细节", "Impact Frame": "打中那一下", "Whip Handheld": "手持甩拍", "Crash Zoom": "急推", "Debris Insert": "碎片特写", "Low Hero": "低角度", "Aftermath Wide": "收尾全景", "Aerial Approach": "空中靠近", "Landmark WS": "地标全景", "Street Level": "街面", "Environment Texture": "环境", "Sign/Detail Insert": "招牌特写", "Interior Arrival": "进屋", "Security-Cam Angle": "监控角度", "Long-Lens Compressed": "长焦远看", "Through-Obstruction": "隔着东西", "Monitor Screen-in-Screen": "屏中屏", "Tail Follow": "尾随", "Still-Frame Grab": "定格", "Door Reveal": "门口露面", "Walk-Toward Hero": "迎面走来", "Reaction Single": "旁人反应", "Environment Reframe": "换个环境", "Detail of Hand/Object": "手和东西", "Power Low-Angle": "仰拍", "A-Master": "甲地全景", "B-Master": "乙地全景", "A-Tension CU": "甲地近景", "B-Tension CU": "乙地近景", "A-Detail Insert": "甲地细节", "B-Detail Insert": "乙地细节", "Sync Cutaway": "同一刻", "Convergence Wide": "碰头全景", "Full-Body Master": "全身", "Moving-With Dancer": "跟着跳", "Rhythm CU (Feet/Hands)": "手脚近景", "Overhead Pattern": "俯拍", "Slow-Mo Feature": "慢动作", "Finale Wide": "收尾全景", "Front": "正面", "3/4 Front": "斜前", "Profile": "侧面", "3/4 Back": "斜后", "Back": "背面", "High Angle": "俯看", "Low Front Orbit": "低处正面", "Eye-Level Side Orbit": "平视侧面", "High 3/4 Orbit": "高处斜前", "Overhead Orbit": "头顶", "Low Back Orbit": "低处背面", "Eye-Level Front Orbit": "平视正面", "Setup": "开头", "Inciting Detail": "起因", "Confrontation": "对上", "Escalation": "加码", "Climax": "高潮", "Resolution": "收尾" }
+const PLAN_GROUPS = [['Shot Coverage', '按场面排'], ['Angle Coverage', '按角度排'], ['Story', '按故事排']]
 function SceneTools({ v, sc, k, act, planning }) {
   const slate = useSlate()
   const [checking, setChecking] = useState(false)
@@ -2434,17 +2482,17 @@ function SceneTools({ v, sc, k, act, planning }) {
   return (
     <>
       <div className="wiz-scene-tools">
-        <label className="small dim" title={plan ? plan.description : 'How the scene is covered: the planner\'s own choice, or one of the coverage plans. Changing it plans the scene again.'}>
+        <label className="small dim" title={plan ? PLAN_ZH[plan.id]?.[1] || plan.description : 'How the scene is covered: the planner\'s own choice, or one of the coverage plans. Changing it plans the scene again.'}>
           机位安排{' '}
           <select value={sc.coverage?.id || ''} disabled={planning || !slate} aria-label={`Coverage for scene ${k + 1}`} onChange={(e) => act(() => P().coverage(v.id, sc.id, e.target.value || null), e.target.value ? 'Coverage set. Plan the changed scene to get its shots.' : 'Coverage set back to the planner\'s choice.')}>
             <option value="">The planner's choice</option>
-            {['Shot Coverage', 'Angle Coverage', 'Story'].map((g) => (
-              <optgroup key={g} label={g}>
+            {PLAN_GROUPS.map(([g, name]) => (
+              <optgroup key={g} label={name}>
                 {(slate?.plans || [])
                   .filter((p) => p.group === g)
                   .map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.label} · {p.shots.length} shots
+                      {PLAN_ZH[p.id]?.[0] || p.label} · {p.shots.length} 镜，{PLAN_ZH[p.id]?.[1] || ''}
                     </option>
                   ))}
               </optgroup>
@@ -2537,7 +2585,7 @@ function Panel({ v, sh, n, film, ch, face, onClick }) {
           <span className="wiz-panel-blank mono small" title={sh.sketchError || undefined}>{sh.sketchSet ? 'Sketching…' : sh.sketchError ? 'Couldn’t sketch it' : sh.prompt ? 'No sketch yet' : v.breakdown?.state === 'running' ? 'Planning…' : 'No prompt yet'}</span>
         )}
         <span className="wiz-panel-n">{n}</span>
-        {sh.slot && <span className="wiz-panel-slot wiz-panel-cont">{sh.slot}</span>}
+        {sh.slot && <span className="wiz-panel-slot wiz-panel-cont">{SLOT_ZH[sh.slot] || sh.slot}</span>}
         <span className="wiz-panel-secs mono">{`${sh.seconds} s`}</span>
         <ModelBadge v={v} sh={sh} />
         {sh.continues && (
@@ -2832,6 +2880,8 @@ function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, 
           <span className="shot-q">The prompt</span>
           <textarea className="prompt" rows={8} defaultValue={sh.prompt} key={sh.prompt} onBlur={(e) => e.target.value !== sh.prompt && edit({ prompt: e.target.value }, false)} />
           <PromptTools
+            key={sh.id}
+            keep={sh.id}
             prompt={sh.prompt}
             writer={slate?.writer}
             disabled={!!working}
@@ -2859,7 +2909,7 @@ function ShotDrawer({ v, fams, notify, go, sceneId, sh, act, ready, characters, 
             <button className="lora-chip-x" aria-label="Move this shot later" title="Later" disabled={i === sc.shots.length - 1} onClick={() => edit({ move: 1 }, false)}>
               ›
             </button>
-            <button className="link-btn mono small pink" onClick={async () => (await ask({ title: 'Remove this shot?', message: 'Anything filmed for it stays in Shots and the Library.', confirm: 'Remove it' })) && (await edit({ remove: true }, false), onClose())}>
+            <button className="link-btn mono small pink" onClick={async () => (await ask({ title: 'Remove this shot?', message: 'Anything filmed for it stays in Shots and the Library.', confirm: 'Remove it', danger: true })) && (await edit({ remove: true }, false), onClose())}>
               Remove
             </button>
             <button className="lora-chip-x" aria-label="Close" onClick={onClose}>
@@ -3042,6 +3092,9 @@ function Takes({ v, sh, act, onClose, onOpen }) {
         <div className="modal-head">
           <h2>Pick a take</h2>
           <span className="small dim">{sh.action}</span>
+          <button className="lora-chip-x" aria-label="Close" onClick={onClose}>
+            ×
+          </button>
         </div>
         <div className="wiz-takes-row">
           {(st.candidates || []).map((c) => {
@@ -3049,11 +3102,14 @@ function Takes({ v, sh, act, onClose, onOpen }) {
             const [word, tone] = r ? VERDICT[r.verdict] || VERDICT.usable_with_fixes : []
             return (
               <figure key={c.n} className={`${st.picked === c.n ? 'on' : ''} ${st.suggested === c.n ? 'crew-pick' : ''}`}>
-                {st.suggested === c.n && <span className="crew-pick-tag mono">★ The reviewer’s pick</span>}
                 <video src={src(c)} controls loop playsInline preload="metadata" style={{ aspectRatio: ratio(v.aspect) }} />
+                <div className="take-name">
+                  <b>备选 {c.n}</b>
+                  {st.suggested === c.n && <span className="take-pick">审看员推荐</span>}
+                  {r && <span className={`crew-badge ${tone}`}>{word}</span>}
+                </div>
                 {r && (
                   <div className="crew-verdict">
-                    <span className={`crew-badge ${tone}`}>{word}</span>
                     {(r.issues || []).slice(0, 3).map((x, k) => (
                       <p key={k} className="small">
                         <span className="mono dim">
@@ -3065,7 +3121,7 @@ function Takes({ v, sh, act, onClose, onOpen }) {
                     {!r.issues?.length && r.works?.[0] && <p className="small dim">{r.works[0]}</p>}
                   </div>
                 )}
-                <button className="btn btn-primary" disabled={st.status === 'finishing'} onClick={() => act(() => track(P().finish(v.id, sh.id, c.n), { open: { page: 'project', id: v.id }, what: 'shot' }), `Finishing take ${c.n} in full quality.`).then(onClose)}>
+                <button className={`btn ${!st.suggested || st.suggested === c.n ? 'btn-primary' : ''}`} disabled={st.status === 'finishing'} onClick={() => act(() => track(P().finish(v.id, sh.id, c.n), { open: { page: 'project', id: v.id }, what: 'shot' }), `Finishing take ${c.n} in full quality.`).then(onClose)}>
                   Use take {c.n}
                 </button>
               </figure>
@@ -3084,19 +3140,17 @@ function Takes({ v, sh, act, onClose, onOpen }) {
         )}
         <div className="modal-foot">
           <span className="small dim">{st.reviews ? 'The reviewer looked at each take against its prompt and the art department’s look.' : 'None of them right? Open the shot to change it, say the line again or film new takes.'}</span>
-          <span className="wiz-takes-acts">
-            {st.candidates?.length > 0 && (
-              <button className="btn" disabled={busy || reviewingNow} onClick={reviewAgain}>
-                {reviewingNow ? 'Reviewing…' : st.reviews ? 'Review again' : 'Review the takes'}
-              </button>
-            )}
-            <button className="btn" onClick={onOpen}>
-              Open the shot
+          <button className="btn" onClick={onClose}>
+            Close
+          </button>
+          {st.candidates?.length > 0 && (
+            <button className="btn" disabled={busy || reviewingNow} onClick={reviewAgain}>
+              {reviewingNow ? 'Reviewing…' : st.reviews ? 'Review again' : 'Review the takes'}
             </button>
-            <button className="btn" onClick={onClose}>
-              Close
-            </button>
-          </span>
+          )}
+          <button className="btn" onClick={onOpen}>
+            Open the shot
+          </button>
         </div>
       </div>
     </div>

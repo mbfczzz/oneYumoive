@@ -1,0 +1,15 @@
+<sheet show="{{show}}" title="{{again ? '协议有改动' : '登录一语成影'}}" k="ask-end" c="blue" kb="{{kb}}" bind:close="no">
+  <scroll-view class="sc" scroll-y style="{{kb ? 'max-height: ' + room + 'px' : ''}}"><view class="in">
+    <view wx:if="{{!kb}}" class="dim">{{again ? '用户协议、隐私政策改过了，点开看一遍，同意以后接着用。' : '登录以后就能开拍，作品和积分都在你的账号里。'}}</view>
+    <block wx:if="{{form && !again}}">
+      <input class="f" placeholder="一语成影账号" placeholder-class="ph" value="{{name}}" maxlength="40" bindinput="onName" confirm-type="next" adjust-position="{{false}}" bindkeyboardheightchange="onKb" bindblur="offKb" />
+      <input class="f" placeholder="密码" placeholder-class="ph" password value="{{pass}}" maxlength="100" bindinput="onPass" confirm-type="done" bindconfirm="byName" adjust-position="{{false}}" bindkeyboardheightchange="onKb" bindblur="offKb" />
+    </block>
+    <view class="ok {{shake ? 'shake' : ''}}" bindtap="tick" aria-role="checkbox" aria-checked="{{agree}}">
+      <view class="dot {{agree ? 'on' : ''}}"><view wx:if="{{agree}}" class="i i-check"></view></view>
+      <view class="grow small dim">我看过并同意<text class="a" catchtap="read" data-k="terms">《用户协议》</text>和<text class="a" catchtap="read" data-k="privacy">《隐私政策》</text></view>
+    </view>
+    <view wx:if="{{wx && !again && !kb}}" class="link sw" bindtap="turn" hover-class="press">{{form ? '用微信登录' : '网页上已经有账号？用一语成影账号登录'}}<view class="i i-right"></view></view>
+  </view></scroll-view>
+  <view class="keys"><view class="btn" bindtap="no" hover-class="press" aria-role="button">{{again ? '先不用' : '暂不登录'}}</view><button wx:if="{{again}}" class="btn p {{busy ? 'off' : ''}}" hover-class="press" bindtap="renew">{{busy ? '正在记下' : '同意，接着用'}}</button><button wx:elif="{{form}}" class="btn p {{busy ? 'off' : ''}}" hover-class="press" bindtap="byName">{{busy ? '正在登录' : '登录'}}</button><button wx:else class="btn p {{busy ? 'off' : ''}}" hover-class="press" bindtap="byWx"><view wx:if="{{!busy}}" class="wxl"></view>{{busy ? '正在登录' : '微信登录'}}</button></view>
+</sheet>

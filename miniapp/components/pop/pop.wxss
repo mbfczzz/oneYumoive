@@ -1,0 +1,20 @@
+@import "../../shared.wxss";
+.box { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 90 }
+.mask { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: rgba(0, 0, 0, .72); opacity: 0; transition: opacity .22s } .on .mask { opacity: 1 }
+.card { position: absolute; left: 0; right: 0; bottom: 0; max-height: 90%; display: flex; flex-direction: column; border-radius: 28rpx 28rpx 0 0; background: #161616; transform: translateY(104%); transition: transform .28s cubic-bezier(.2, .8, .2, 1) } .on .card { transform: none }
+.c { position: relative; z-index: 1; display: flex; align-items: flex-start; padding: 26rpx 40rpx 44rpx; color: #e2e2e2; font-size: 31rpx; line-height: 1.7; white-space: pre-line } .c.big { padding-top: 34rpx; color: #fff; font-size: 33rpx }
+.wp { flex: none; width: 176rpx; height: 220rpx; margin: 6rpx 30rpx 0 0; overflow: hidden; background: #0d0d0d } .wi { display: block; width: 100%; height: 100% }
+/* 停稳之前盖在最上面的一层 */
+.firm { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 9 }
+/* 菜单：每行左边一格色纸到边 */
+.ls { flex: 1 1 auto; max-height: 56vh } .o { display: flex; align-items: center; min-height: 118rpx; padding-right: 32rpx; background: #1b1b1b; border-bottom: 2rpx solid #101010 } .v { flex: none; align-self: stretch; display: flex; align-items: center; justify-content: center; width: 132rpx; margin-right: 30rpx; background: #e5d6b6; color: #0b0b0b; font-size: 42rpx }
+.ot { font-size: 33rpx; font-weight: 500; line-height: 1.4 } .s { color: #a6a6a6; font-size: 26rpx; line-height: 1.5 } .red .ot { color: #ff8f80 } .hit { background: #343434 }
+/* 底下的按钮：到边的平色块，主的在右边 */
+.ft { flex: none; display: flex; padding-bottom: env(safe-area-inset-bottom); background: #232323 } .fb { flex: 1; min-width: 0; min-height: 116rpx; padding: 16rpx; border-radius: 0; background: #232323; font-size: 33rpx } .fb.p { flex: 1.5; background: #fff; color: #000; font-weight: 700 } .fb.del { position: relative; overflow: hidden; background: #3a2320; color: #0b0b0b } .fb.del.raw { color: #d8a49c } .fw { position: relative } .fill { position: absolute; top: 0; right: 0; bottom: 0; left: 0; background: #f47c6e; transform-origin: 0 50%; animation: fill 1s linear both } .raw .fill { opacity: .42 } @keyframes fill { from { transform: scaleX(0) } to { transform: scaleX(1) } } .fb.hit { background: #343434 }
+/* 短提示：左边一块色纸，那样东西从里头探出来 */
+.hint1 { position: fixed; left: 32rpx; right: 32rpx; bottom: 220rpx; z-index: 95; display: flex; align-items: center; min-height: 124rpx; padding: 20rpx 32rpx 20rpx 186rpx; border-radius: 16rpx; background: #202020; box-shadow: 0 30rpx 60rpx -10rpx rgba(0, 0, 0, .8), 0 6rpx 20rpx rgba(0, 0, 0, .5); color: #fff; font-size: 30rpx; line-height: 1.5; opacity: 0; transform: translateY(20rpx); transition: opacity .2s, transform .2s; pointer-events: none } .hint1.up { opacity: 1; transform: none }
+.hb { position: absolute; top: 0; bottom: 0; left: 0; width: 156rpx; border-radius: 16rpx 0 0 16rpx; background: linear-gradient(#e5d6b6 0, #e5d6b6 74%, #090909 74%) } .ok .hb { background: linear-gradient(#8cd697 0, #8cd697 74%, #090909 74%) } .hint1.bad { border-right: 8rpx solid #f47c6e } .hc { position: absolute; left: 8rpx; bottom: 4rpx; width: 144rpx; height: 118rpx }
+/* 等一等 */
+.busy { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 96; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .72) } .bc { width: 460rpx; border-radius: 20rpx; overflow: hidden; background: #161616 }
+.bb { display: flex; justify-content: center; height: 214rpx; padding-top: 44rpx; background: linear-gradient(#79b8ed 0, #79b8ed 72%, #090909 72%) } .bi { width: 280rpx; height: 146rpx } .bt { padding: 28rpx 30rpx 26rpx; font-size: 32rpx; font-weight: 500; text-align: center }
+.run { height: 8rpx; overflow: hidden; background: #2a2a2a } .bar { width: 38%; height: 100%; background: #79b8ed; animation: run 1.4s cubic-bezier(.4, 0, .2, 1) infinite } @keyframes run { from { transform: translateX(-100%) } to { transform: translateX(270%) } }

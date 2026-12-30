@@ -165,7 +165,7 @@ try {
   check('the missing LoRAs can be named', missingFrom(r.needs, { loras: ['MiniMax H3/mara/mara_mmh3.safetensors', 'other/kiln_light.safetensors'], refmods: [] }).loras.map((l) => l.name).join() === 'style\\film_grain.safetensors')
   const snapB1 = snapshot(B)
   const r2 = openProjectFile(fileA, b.deps)
-  check(`opening it twice makes two films (${r2.name})`, b.films.list().length === 2 && r2.filmId !== r.filmId && r2.name === 'Kiln Dusk (copy)')
+  check(`opening it twice makes two films (${r2.name})`, b.films.list().length === 2 && r2.filmId !== r.filmId && r2.name === 'Kiln Dusk 副本')
   const snapB2 = snapshot(B)
   check('and changes nothing that was there', [...snapB1].every(([k, v]) => k === 'characters.json' || snapB2.get(k) === v))
 
@@ -174,10 +174,10 @@ try {
   const charsBefore = a.studio.characters()
   const r3 = openProjectFile(fileA, a.deps)
   const snapA3 = snapshot(A)
-  check(`it opens as a copy (${r3.name})`, r3.filmId !== filmId && r3.name === 'Kiln Dusk (copy)' && a.films.list().length === 2)
+  check(`it opens as a copy (${r3.name})`, r3.filmId !== filmId && r3.name === 'Kiln Dusk 副本' && a.films.list().length === 2)
   check('the original film, its shots, jobs, edit, voices and pictures are byte for byte as they were', [...snapA0].every(([k, v]) => k === 'characters.json' || snapA3.get(k) === v))
   const charsAfter = a.studio.characters()
-  check('the original character is untouched; the copy says why it is a copy', charsBefore.every((c) => JSON.stringify(charsAfter.find((x) => x.id === c.id)) === JSON.stringify(c)) && charsAfter.some((c) => c.name === 'Mara Quill (copy)' && /already had a character called Mara Quill/.test(c.note)) && r3.notes.some((n) => /Mara Quill \(copy\)/.test(n)))
+  check('the original character is untouched; the copy says why it is a copy', charsBefore.every((c) => JSON.stringify(charsAfter.find((x) => x.id === c.id)) === JSON.stringify(c)) && charsAfter.some((c) => c.name === 'Mara Quill 副本' && /已经有一个叫“Mara Quill”的角色/.test(c.note)) && r3.notes.some((n) => /Mara Quill \(copy\)/.test(n)))
 
   // ---------- with voices and takes ----------
   console.log('with voices and takes')

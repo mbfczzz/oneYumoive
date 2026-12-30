@@ -33,7 +33,7 @@ const MEMBER = {
   movies: {
     about: 'their own films (影片), step by step: type, story, characters, script, shots, pictures, video, sound, cut, export, share, and the recycle bin',
     ids: [
-      'list_movies', 'start_movie', 'get_movie', 'change_movie', 'delete_movie', 'restore_movie', 'purge_movie', 'empty_movie_bin', 'copy_movie', 'follow_movie',
+      'list_movies', 'start_movie', 'get_movie', 'change_movie', 'set_novice_pictures', 'delete_movie', 'restore_movie', 'purge_movie', 'empty_movie_bin', 'copy_movie', 'follow_movie',
       'list_movie_versions', 'save_movie_version', 'restore_movie_version', 'movie_issues', 'answer_movie_question', 'read_script_into_movie', 'decide_movie_items', 'suggest_movie_endings', 'write_movie_text',
       'plan_movie_shots', 'split_movie_shots', 'write_movie_prompts', 'set_movie_actor', 'list_movie_files', 'add_movie_file', 'delete_movie_file', 'list_movie_models',
       'draw_movie_pictures', 'make_movie_video', 'movie_jobs', 'cancel_movie_job', 'choose_movie_take', 'dub_movie_lines', 'make_movie_sound', 'movie_rough_cut', 'check_movie_cut',
@@ -47,26 +47,37 @@ export const MEMBER_AREAS = Object.fromEntries(
     return [k, { about: m.about, note: m.note || own, actions: m.ids.map((id) => ({ ...ALL.get(id), ...(ALL.get(id).member || {}) })) }]
   })
 )
+// The mini-program's assistant (memberchat.js miniPrompt): one clip from one idea.
+const MINI = {
+  clips: { about: 'their own short clips: make one, make one again, see how it is going, show it', ids: ['make_clip', 'clip_choices', 'show_clip', 'list_clips'] },
+  account: { about: 'their own points', ids: ['my_account', 'my_points_history'] }
+}
+const MINI_AREAS = Object.fromEntries(Object.entries(MINI).map(([k, m]) => [k, { about: m.about, actions: m.ids.map((id) => ALL.get(id)) }]))
+const MINI_MINE = new Map(Object.values(MINI_AREAS).flatMap((a) => a.actions.map((x) => [x.id, x])))
+export const areasFor = ({ member = false, mini = false } = {}) => (mini ? MINI_AREAS : member ? MEMBER_AREAS : AREAS)
 const MINE = new Map(Object.values(MEMBER_AREAS).flatMap((a) => a.actions.map((x) => [x.id, x])))
 export const actionLabel = (id) => actionOf(id)?.label || null
 export const actionReads = (id) => !!actionOf(id)?.reads
 
 const WHY = { delete: 'asks them first (deletes)', paid: 'asks them first (costs points)', account: 'asks them first', change: 'asks them first' }
 export const describe = (x) => `${x.id}(${Object.entries(x.args || {}).map(([k, v]) => `${k}: ${v}`).join('; ')}) ${x.does}${x.asks ? ` [${WHY[x.asks]}]` : ''}`
-export function listArea(area, { member = false } = {}) {
-  const areas = member ? MEMBER_AREAS : AREAS
+export function listArea(area, { member = false, mini = false } = {}) {
+  const areas = areasFor({ member, mini })
   const a = Object.hasOwn(areas, String(area)) ? areas[area] : null
   if (!a) throw new Error(`There's no area called "${area}". The areas: ${Object.entries(areas).map(([k, v]) => `${k} (${v.about})`).join('; ')}.`)
   return `${a.about}\n${a.note ? `${a.note}\n` : ''}${a.actions.map((x) => `- ${describe(x)}`).join('\n')}`
 }
 
-export async function doAction(id, args, c, { member = false } = {}) {
-  const x = member ? MINE.get(String(id || '')) : actionOf(id)
-  if (!x && member && actionOf(id)) throw new Error(`“${actionOf(id).label}”这件事只有管理员能做，没有执行。`)
+export async function doAction(id, args, c, { member = false, mini = false } = {}) {
+  const mine = mini ? MINI_MINE : MINE
+  const x = member ? mine.get(String(id || '')) : actionOf(id)
+  // asked for again on the website, in the same chat
+  if (!x && member && !mini && ALL.get(id)?.area === 'clips') throw new Error('This action works only in the mini-program. On the website use start_movie, change_movie and make_movie_video.')
+  if (!x && member && !mini && actionOf(id)) throw new Error(`“${actionOf(id).label}”这件事只有管理员能做，没有执行。`)
   if (!x) {
     const words = String(id || '').toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 2)
-    const near = (member ? [...MINE.values()] : allActions()).map((y) => [y, words.filter((w) => y.id.includes(w)).length]).filter(([, n]) => n).sort((p, q) => q[1] - p[1]).slice(0, 8).map(([y]) => y)
-    throw new Error(`There's no action called "${id}". ${near.length ? `Did you mean: ${near.map((y) => y.id).join(', ')}? ` : ''}site_actions lists an area's actions: ${Object.keys(member ? MEMBER_AREAS : AREAS).join(', ')}.`)
+    const near = (member ? [...mine.values()] : allActions()).map((y) => [y, words.filter((w) => y.id.includes(w)).length]).filter(([, n]) => n).sort((p, q) => q[1] - p[1]).slice(0, 8).map(([y]) => y)
+    throw new Error(`There's no action called "${id}". ${near.length ? `Did you mean: ${near.map((y) => y.id).join(', ')}? ` : ''}site_actions lists an area's actions: ${Object.keys(areasFor({ member, mini })).join(', ')}.`)
   }
   const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {}
   const known = new Map(Object.keys(x.args || {}).map((k) => [k.replace(/\?$/, ''), !k.endsWith('?')]))
@@ -76,9 +87,9 @@ export async function doAction(id, args, c, { member = false } = {}) {
   let asked = false
   const value = await x.run(a, {
     ...c,
-    // an action that asks first cannot reach a change before it has asked (a price, and what uses a file, are only looks)
+    // an action that asks first cannot reach a change before it has asked (a price, a draft of a clip, and what uses a file, are only looks)
     api: async (method, where, body) => {
-      if (x.asks && !asked && method !== 'GET' && where !== '/quotes' && !(method === 'DELETE' && /^\/assets\/[^/?]+$/.test(where))) throw new Error(`${id} tried to change something before asking the person. Nothing was done. That is a fault in the website; tell them.`)
+      if (x.asks && !asked && method !== 'GET' && where !== '/quotes' && !/^\/mini\/(cost|price|pic)\b/.test(where) && !(method === 'DELETE' && /^\/assets\/[^/?]+$/.test(where))) throw new Error(`${id} tried to change something before asking the person. Nothing was done. That is a fault in the website; tell them.`)
       return c.api(method, where, body)
     },
     ok: async (...w) => (await c.ok(...w), (asked = true)),

@@ -1,0 +1,2 @@
+const api = require('../../lib/api'), app = getApp()
+Page({ data: { owner: '', contact: '', filing: '', version: '', lamp: '' }, async onLoad() { let v = ''; try { v = wx.getAccountInfoSync().miniProgram.version } catch (e) { v = '' } this.setData({ version: v || '', lamp: api.full('/img/set/slate.webp?v=3') }); try { const b = await app.boot(); this.setData({ owner: b.owner.name, contact: b.owner.contact, filing: b.owner.filing }) } catch (e) { /* 没连上就只写这些 */ } } })

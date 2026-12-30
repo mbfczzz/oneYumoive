@@ -23,11 +23,11 @@ export const mlogo = (m) => { const f = famOf(m); return h('i', { class: 'mlogo'
 
 // ---------- 一张卡上写什么 ----------
 const n0 = (x) => (Math.round(x * 100) / 100).toLocaleString()
-/** 能做什么：单次最长、收几张参考图（入门级说的是收不收首帧和尾帧）、最高清晰度。生图的没有长短。每样是 [图标, 小格里写的, 停在上面看的整句, 连成一行时写的] */
+/** 能做什么：单次最长、收几张参考图（新手版说的是能不能带图）、最高清晰度（新手版选不了清晰度，不写）。生图的没有长短。每样是 [图标, 小格里写的, 停在上面看的整句, 连成一行时写的] */
 const facts = (m, entry) => {
   if (m.id === 'preview') return []; const video = m.max_ms != null, refs = m.refs ?? m.max_refs, top = (m.tiers || []).filter((t) => t !== 'auto'), k = (t) => parseFloat(t) * (/k$/i.test(t) ? 1000 : 1), best = [...top].sort((a, b) => k(b) - k(a))[0]
-  const one = video && m.mode === 'frames', none = !one && !(refs > 0 && m.mode !== 'text'), pics = entry ? (m.last ? ['首帧和尾帧', '能从一张图拍到另一张图'] : m.first ? ['首帧', '能从一张图拍起，收不了尾帧'] : ['只用文字', '不收首帧和尾帧']) : one ? ['首尾帧', '收两张图，当开头和结尾用'] : none ? ['只用文字', '不收参考图'] : [video ? `${refs} 张图` : `参考 ${refs} 张`, `最多带 ${refs} 张参考图`, `能带 ${refs} 张参考图`]
-  return [video && ['timer', `最长 ${m.max_ms / 1000} 秒`, `一次最多能拍 ${m.max_ms / 1000} 秒`], ['image', ...pics], best && ['screen', big(best), m.max_refs != null ? `画出来是 ${big(best)}` : `最高 ${big(best)}`, m.max_refs == null && top.length > 1 && `最高 ${big(best)}`]].filter(Boolean)
+  const one = video && m.mode === 'frames', none = !one && !(refs > 0 && m.mode !== 'text'), pics = entry ? (m.pics > 0 ? ['能带图', '能照着你放的图拍'] : ['只用文字', '带不了图']) : one ? ['首尾帧', '收两张图，当开头和结尾用'] : none ? ['只用文字', '不收参考图'] : [video ? `${refs} 张图` : `参考 ${refs} 张`, `最多带 ${refs} 张参考图`, `能带 ${refs} 张参考图`]
+  return [video && ['timer', `最长 ${m.max_ms / 1000} 秒`, `一次最多能拍 ${m.max_ms / 1000} 秒`], ['image', ...pics], best && !entry && ['screen', big(best), m.max_refs != null ? `画出来是 ${big(best)}` : `最高 ${big(best)}`, m.max_refs == null && top.length > 1 && `最高 ${big(best)}`]].filter(Boolean)
 }
 const spec = (m, entry) => h('span', { class: 'spec' }, facts(m, entry).map(([ic, t, x]) => h('i', { title: x }, icon(ic, 13), t)))
 /** 要扣减多少积分：[数, 牌子上写的, 全话]。视频按这部片子算；给了 ms 就按这么长的一段算；生图按张 */
@@ -44,8 +44,8 @@ const ver = (m) => parseFloat(`${m.name}`.match(/\d+(\.\d+)?/)?.[0] || 0), fresh
 /** 按系列分好层，层的先后照它们在单子里头一次出现的次序。推荐的、能用的排在各层最前 */
 const layers = (l) => { const m = new Map(); for (const x of l) { const f = famOf(x); if (!m.has(f.name)) m.set(f.name, { ...f, l: [] }); m.get(f.name).l.push(x) } for (const f of m.values()) f.l.sort((a, b) => !!b.recommended - !!a.recommended || (b.usable !== false) - (a.usable !== false) || fresh(a, b)); return [...m.values()] }
 const shelf = (f, ...x) => h('section', { class: 'cabi-s', style: `--c:${GEL[f.c]};--n:${f.l.length}` }, h('h3', {}, h('span', {}, f.name), h('small', {}, `${f.l.length} 个`), x), h('div', { class: 'cabi-r' }, f.show || f.l))
-const match = (m, q, entry) => { const t = `${m.name} ${m.id} ${famOf(m).name} ${facts(m, entry).map((x) => x[1]).join(' ') /* 只认小格里写的：停在上面看的那句里有“不收首帧”这样的反话 */} ${(m.tiers || []).join(' ')}`.toLowerCase(); return q.toLowerCase().split(/\s+/).every((w) => t.includes(w)) }
-const seek = (l, f) => h('input', { type: 'search', class: 'cabi-q', placeholder: l.some((m) => m.max_ms != null) ? '找模型，比如 2.5、1080p' : '找模型，比如 Pro、低价', 'aria-label': '找模型', autocomplete: 'off', oninput: (e) => f(e.target.value.trim()), onkeydown: (e) => { const c = e.key === 'ArrowDown' && e.target.closest('dialog').querySelector('.cabi [data-m]:not(:disabled)'); if (c) { e.preventDefault(); c.focus() } } })
+const match = (m, q, entry) => { const t = `${m.name} ${m.id} ${famOf(m).name} ${facts(m, entry).map((x) => x[1]).join(' ') /* 只认小格里写的：停在上面看的那句里有“带不了图”这样的反话 */} ${entry ? '' : (m.tiers || []).join(' ')}`.toLowerCase(); return q.toLowerCase().split(/\s+/).every((w) => t.includes(w)) }
+const seek = (l, f, entry) => h('input', { type: 'search', class: 'cabi-q', placeholder: l.some((m) => m.max_ms != null) ? `找模型，比如 2.5、${entry ? 'Seedance' : '1080p'}` : '找模型，比如 Pro、低价', 'aria-label': '找模型', autocomplete: 'off', oninput: (e) => f(e.target.value.trim()), onkeydown: (e) => { const c = e.key === 'ArrowDown' && e.target.closest('dialog').querySelector('.cabi [data-m]:not(:disabled)'); if (c) { e.preventDefault(); c.focus() } } })
 /** 方向键在卡片之间走，点不了的跳过：左右是前一个、后一个，上下是隔壁那一排里离得最近的。标题上整系列的开关不算，用 Tab 去 */
 const steps = (box) => box.addEventListener('keydown', (e) => {
   const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key], l = [...box.querySelectorAll('.lensc[data-m]:not(:disabled),.lensc [data-m]')], i = l.indexOf(e.target); if (!d || i < 0) return; e.preventDefault()
@@ -57,9 +57,9 @@ const roomy = (l) => (l.length > 4 ? 'cabi' : 'cabi few')
 const nothing = (q) => h('p', { class: 'dim cabi-0' }, `没有和“${q}”对得上的模型。`)
 
 // ---------- 挑 ----------
-/** 打开柜子挑模型。cur 是正在用的编号（能挑几个时是一串）；max 大于 1 时能挑几个；entry 是入门级；shut 是在设置里关着的有几个；ms 是只拍这么长的一段；ask 是影片选的清晰度。返回挑中的，没挑返回空 */
+/** 打开柜子挑模型。cur 是正在用的编号（能挑几个时是一串）；max 大于 1 时能挑几个；entry 是新手版；shut 是在设置里关着的有几个；ms 是只拍这么长的一段；ask 是影片选的清晰度。返回挑中的，没挑返回空 */
 export function cabinet(title, l, { cur = '', max = 1, entry, shut = 0, ms = 0, ask = '' } = {}) {
-  let q = '', by = '', on = [].concat(cur).filter(Boolean); const many = max > 1, box = h('div', { class: roomy(l), role: many ? 'group' : 'radiogroup', 'aria-label': title }), paid = l.some((m) => fee(m, ms)), video = l.some((m) => m.max_ms != null && m.id !== 'preview')
+  let q = '', by = '', on = [].concat(cur).filter(Boolean); const many = max > 1, box = h('div', { class: roomy(l) + (entry ? ' ez' : ''), role: many ? 'group' : 'radiogroup', 'aria-label': title }), paid = l.some((m) => fee(m, ms)), video = l.some((m) => m.max_ms != null && m.id !== 'preview')
   const cost = (m) => fee(m, ms)?.[0] ?? 1e9
   return modal(title, (close) => {
     const at0 = innerWidth > 860 && find(l, on[0]) ? on[0] : layers(l)[0]?.l[0].id // 焦点落在正在用的那个上；手机上从头看起
@@ -70,8 +70,8 @@ export function cabinet(title, l, { cur = '', max = 1, entry, shut = 0, ms = 0, 
       box.replaceChildren(...(!s.length ? [nothing(q)] : flat ? [h('div', { class: 'cabi-r all3' }, flat.map(one))] : layers(s).map((f) => shelf({ ...f, show: f.l.map(one) })))); if (at) box.querySelector(`[data-m="${CSS.escape(at)}"]`)?.focus({ preventScroll: true })
     }
     const sorts = [['', '按系列'], paid && ['fee', '便宜在前'], video && ['len', '最长在前']].filter(Boolean), seg = h('div', { class: 'chips seg', role: 'radiogroup', 'aria-label': '怎么排' }, sorts.map(([k, t]) => h('button', { type: 'button', class: `chip${k === by ? ' on' : ''}`, role: 'radio', 'aria-checked': String(k === by), onclick: (e) => { by = k; for (const b of seg.children) { const y = b === e.currentTarget; b.classList.toggle('on', y); b.setAttribute('aria-checked', String(y)) } draw() } }, t)))
-    draw(); steps(box); requestAnimationFrame(() => box.closest('dialog')?.scrollTo(0, 0)) // 焦点落在底下那几个上时，不要一打开就停在半截
-    return h('div', {}, l.length > 6 && h('div', { class: 'cabi-bar' }, seek(l, (v) => { q = v; draw() }), sorts.length > 1 && seg), box, paid && video && ask && h('p', { class: 'dim small cabi-n' }, `积分是拍${ms ? '这一段' : '这部片子'}大约扣减多少，按 ${big(ask)} 算。${l.some((m) => m.usable !== false && other(m, ask)) ? `没有 ${big(ask)} 的，价钱旁边写着按哪一档。` : ''}`), shut > 0 && G.me?.admin && h('p', { class: 'dim small cabi-n' }, `还有 ${shut} 个在 `, h('a', { href: '#/settings' }, '设置'), ' 里关着。'))
+    draw(); steps(box); requestAnimationFrame(() => { box.closest('.db')?.scrollTo(0, 0); const at = entry && box.querySelector('.on'); if (at && at.getBoundingClientRect().bottom > innerHeight - 100) at.scrollIntoView({ block: 'center' }) /* 新手版：选着的那个一打开就看得到 */ }) // 焦点落在底下那几个上时，不要一打开就停在半截
+    return h('div', {}, l.length > 6 && h('div', { class: 'cabi-bar' }, seek(l, (v) => { q = v; draw() }, entry), sorts.length > 1 && seg), box, paid && video && ask && h('p', { class: 'dim small cabi-n' }, `积分是拍${ms ? '这一段' : '这部片子'}大约扣减多少，按 ${big(ask)} 算。${l.some((m) => m.usable !== false && other(m, ask)) ? `没有 ${big(ask)} 的，价钱旁边写着按哪一档。` : ''}`), shut > 0 && G.me?.admin && h('p', { class: 'dim small cabi-n' }, `还有 ${shut} 个在 `, h('a', { href: '#/settings' }, '设置'), ' 里关着。'))
   }, many ? [['取消', null], ['就用这几个', () => { if (on.length) return on; toast('至少选一个模型。', true); return false }, 'p']] : [['关闭', null]], true)
 }
 
@@ -118,7 +118,7 @@ export function manage(title, l, off, order) {
   const flip = (ids, on) => { for (const id of ids) on ? shut.delete(id) : shut.add(id) }
   const draw = (at) => {
     const lea = lead(), s = l.filter((m) => !q || match(m, q)), s0 = layers(s)[0]?.l[0], n = live().length
-    const one = (m) => { const on = !shut.has(m.id); return h('div', { class: `lensc in sw${on ? ' on' : ''}` }, h('button', { type: 'button', class: 'swb', role: 'switch', 'aria-checked': String(on), 'aria-label': m.name, 'data-m': m.id, autofocus: m === s0, onclick: () => { flip([m.id], !on); draw(m.id) } }), mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name)), spec(m), m.gap && h('span', { class: 'gold small' }, m.gap), h('span', { class: 'under2' }, m.cost && h('small', {}, m.cost), on && (m.id === lea ? h('em', {}, '默认先用') : h('button', { type: 'button', class: 'link', onclick: () => { chose = m.id; draw(m.id) } }, '设为默认'))), h('i', { class: 'tgl', 'aria-hidden': 'true' })) }
+    const one = (m) => { const on = !shut.has(m.id); return h('div', { class: `lensc in sw${on ? ' on' : ''}` }, h('button', { type: 'button', class: 'swb', role: 'switch', 'aria-checked': String(on), 'aria-label': m.name, 'data-m': m.id, autofocus: m === s0, onclick: () => { flip([m.id], !on); draw(m.id) } }), mlogo(m), h('span', { class: 'nm2' }, h('b', {}, m.name)), spec(m), m.gap && h('span', { class: 'gold small' }, m.gap), h('span', { class: 'under2' }, m.cost && h('small', {}, /\.\d/.test(m.cost) ? m.cost.replace(/\d+\.\d+/g, (x) => Math.round(+x)).replace(/秒 /, '秒约 ') : m.cost), on && (m.id === lea ? h('em', {}, '默认先用') : h('button', { type: 'button', class: 'link', onclick: () => { chose = m.id; draw(m.id) } }, '设为默认'))), h('i', { class: 'tgl', 'aria-hidden': 'true' })) }
     box.replaceChildren(...(s.length ? layers(s).map((f) => { const ids = f.l.map((m) => m.id), some = ids.some((i) => !shut.has(i)), all = ids.length > 1 && link(some ? '这一系列都关掉' : '这一系列都打开', () => { flip(ids, !some); draw(`*${f.name}`) }); if (all) all.dataset.m = `*${f.name}`; return shelf({ ...f, show: f.l.map(one) }, all) }) : [nothing(q)]))
     num.replaceChildren(!n ? '一个都没开，就没有模型可用了。' : l.length < 2 ? '只有这一个，开着。' : n < l.length ? `${l.length} 个里开着 ${n} 个，默认先用 ${find(l, lea).name}。` : `${n} 个都开着，默认先用 ${find(l, lea).name}。`, n < l.length ? link('全部打开', () => { flip(l.map((m) => m.id), true); draw(true) }) : ''); if (at) (at === true ? box.querySelector('.swb') : box.querySelector(`[data-m="${CSS.escape(at)}"]`))?.focus({ preventScroll: true })
   }

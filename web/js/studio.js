@@ -1,5 +1,5 @@
 // 工作室页面：功能来自 IV Studio，外框、导航和地址由主站管。页面放在一个常驻的框里，切来切去不丢正在填的内容。
-import { h, $, out, icon } from './core.js'
+import { G, h, $, out, icon } from './core.js'
 import { GEL, prop } from './art.js'
 export const NAV = [['projects', '项目'], ['create', '镜头'], ['edits', '剪辑'], ['characters', '角色'], ['audio', '声音'], ['workflows', '工具'], ['media', '素材库']]
 // 一个需求一个入口：相近的页面放在同一栏的分页里。带 # 的是主站自己的页面
@@ -52,7 +52,7 @@ function moved(e) {
   if (!location.hash.startsWith('#/studio') || location.hash === hash(now)) return
   // 主站刚打开的那一页自己换了地址（编号不认识、只是个入口）：替掉原地址，后退键才不会在两页之间打转
   // 助手带着走的，导航和分页也要跟着换，所以再报一次“地址变了”
-  if (swap) { history.replaceState(null, '', hash(now)); title(now.page, now.id); if (led) dispatchEvent(new HashChangeEvent('hashchange')) } else location.hash = hash(now)
+  if (swap) { history.replaceState(history.state, '', hash(now)); title(now.page, now.id); if (led) dispatchEvent(new HashChangeEvent('hashchange')) } else location.hash = hash(now)
 }
 const title = (page, id) => { document.title = `${label && label.page === page && label.id === (id || null) ? label.name : name(page)} · 一语成影` }
 /** 打开的那部片子、那个镜头叫什么：写进标签页标题 */
@@ -67,12 +67,21 @@ function waitRoom() {
   return e
 }
 const put = (to) => { asked = Date.now(); frame.contentWindow.__yyOpen(to) }
+/** 框自己重新载入了（进出无痕、解开锁、工作室重启）：它总是从助手那一页开始，带它回到地址栏写着的这一页 */
+let loads = 0; const again = async () => { await ready(); const at = /^#\/studio\/([^/?]+)(?:\/([^?]+))?/.exec(location.hash); if (!at || box.hidden || at[1] === 'chat') return; const to = { page: at[1], id: at[2] ? decodeURIComponent(at[2]) : null }; if (!same(now, to)) put({ page: to.page, ...(to.id ? { id: to.id } : {}) }) }
 function build() {
+  loads = 0
   frame = h('iframe', { title: '工作室', src: '/studio/?in=1', allow: 'fullscreen; microphone; clipboard-write; autoplay' }); box = h('div', { class: 'studio', hidden: true }, waitRoom(), frame); document.body.append(box)
-  frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); w.addEventListener('yy:asks', drawAsks); w.addEventListener('iv:agent-done', (e) => { if (!e.detail?.look) dispatchEvent(new CustomEvent('yy:did', { detail: e.detail?.tool })) }); drawAsks(); if (w.__yyPage) moved({ detail: { ...w.__yyPage, first: true } }); if (w.__yyName) named({ detail: w.__yyName }); w.addEventListener('keydown', (e) => { if (allKey(e) && now?.page !== 'edit') { e.preventDefault(); dispatchEvent(new Event('yy:all')) } }) /* 剪辑台里 Ctrl+K 是切开片段 */ }
+  frame.onload = () => { const w = frame.contentWindow; let up = false; try { up = !!w.document } catch {} if (!up) return; w.addEventListener('yy:page', moved); w.addEventListener('yy:name', named); w.addEventListener('yy:tray', drawTray); drawTray(); w.addEventListener('yy:asks', drawAsks); w.addEventListener('yy:veil', drawVeil); drawVeil(); w.addEventListener('iv:agent-done', (e) => { if (!e.detail?.look) dispatchEvent(new CustomEvent('yy:did', { detail: e.detail?.tool })) }); drawAsks(); if (w.__yyPage) moved({ detail: { ...w.__yyPage, first: true } }); if (w.__yyName) named({ detail: w.__yyName }); w.addEventListener('keydown', (e) => { if (allKey(e) && now?.page !== 'edit') { e.preventDefault(); dispatchEvent(new Event('yy:all')) } }) /* 剪辑台里 Ctrl+K 是切开片段 */; if (loads++) { now = null; again().catch(() => {}) } }
 }
-export function hide() { if (box) box.hidden = true; clearTimeout(off) }
-export function drop() { box?.remove(); box = frame = now = null }
+/** 工作室里开着弹窗：外面这几条跟着暗、不能点；点它们等于点弹窗旁边 */
+function drawVeil() { const on = !!box && !box.hidden && !!frame?.contentWindow?.__yyVeil; document.documentElement.toggleAttribute('data-veil', on); document.documentElement.toggleAttribute('data-dim', !on && !!box && !box.hidden && !!frame?.contentWindow?.__yyDim); for (const e of document.querySelectorAll('.instudio>header.top,.instudio>nav.subs,.mate')) e.inert = on }
+/** 工作室里开着弹窗、菜单：按后退先收它（core.js 问） */
+G.inner = () => { const w = !!box && !box.hidden && frame?.contentWindow; return w?.__yyDim ? () => w.dispatchEvent(new w.Event('yy:shut')) : w?.__yyVeil ? () => w.__yyBeside?.() : null }
+let ate = 0
+for (const t of ['pointerdown', 'click']) addEventListener(t, (e) => { if (t === 'click' ? performance.now() - ate > 700 : !document.documentElement.hasAttribute('data-veil') || document.querySelector('dialog[open]') || e.target.closest?.('#toast')) return; e.preventDefault(); e.stopImmediatePropagation(); if (t === 'click') return void (ate = 0); ate = performance.now(); frame?.contentWindow?.__yyBeside?.() }, true)
+export function hide() { if (box) box.hidden = true; clearTimeout(off); drawVeil() }
+export function drop() { box?.remove(); box = frame = now = null; drawVeil() }
 /** 顶栏里的任务状态：几个在生成、几个等你确认。点开的列表在工作室页面里，从右上角展开 */
 let pill = null
 function drawTray() {
@@ -88,7 +97,7 @@ export const tray = () => { pill = h('button', { type: 'button', class: 'btn s t
 export const knows = (page) => page === 'chat' || PAGES.has(page) || TOOLS.includes(page) || !!UP[page]
 export async function open(shell, page, id) {
   const g = gift; gift = null
-  if (page === 'chat') { await show(shell, 'home'); history.replaceState(null, '', hash({ page: 'home' })); if (g?.text) { await ready(); frame.contentWindow.__yyOpen({ page: 'chat', ...g }) } return }
+  if (page === 'chat') { await show(shell, 'home'); history.replaceState(history.state, '', hash({ page: 'home' })); if (g?.text) { await ready(); frame.contentWindow.__yyOpen({ page: 'chat', ...g }) } return }
   if (g?.idea) { await show(shell, page); await ready(); return void frame.contentWindow.__yyOpen({ page, ...g }) }
   await show(shell, page, id)
 }
@@ -98,11 +107,11 @@ async function show(shell, page, id) {
   if (!box) build()
   if (box.hidden) { box.hidden = false; frame.contentWindow?.dispatchEvent(new Event('yy:show')) } const top = $('header.top'), lay = () => { const s = $('.subs'); box.style.top = `${(s || $('nav.site') || top).getBoundingClientRect().bottom > top.getBoundingClientRect().bottom ? (s || $('nav.site')).getBoundingClientRect().bottom : top.getBoundingClientRect().bottom}px` }
   $('nav.site [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); lay(); onresize = () => { if (!box?.hidden && $('header.top')) lay() }
-  title(page, id)
+  title(page, id); drawVeil()
   const want = { page, id: id || null }; if (same(now, want)) return
   const slow = box.querySelector('.slow'), late = setTimeout(() => (slow.hidden = false), 12000)
   box.classList.add('wait'); try { await ready() } finally { clearTimeout(late); slow.hidden = true; box?.classList.remove('wait') }
   // 具体的镜头、项目要有编号才打得开；没有就回到它所在的列表
-  if (['shot', 'project', 'edit', 'character', 'shinobi-film'].includes(page) && !id) { page = { shot: 'library', project: 'projects', edit: 'edits', character: 'characters' }[page] || 'workflows'; history.replaceState(null, '', hash({ page })) }
+  if (['shot', 'project', 'edit', 'character', 'shinobi-film'].includes(page) && !id) { page = { shot: 'library', project: 'projects', edit: 'edits', character: 'characters' }[page] || 'workflows'; history.replaceState(history.state, '', hash({ page })) }
   if (location.hash.startsWith('#/studio') && !same(now, { page, id: id || null })) put({ page, ...(id ? { id } : {}) })
 }

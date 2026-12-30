@@ -87,7 +87,7 @@ function List({ openOne, notify, go }) {
 }
 
 function Project({ id, back, notify, go, openEdit }) {
-  const { v: s, busy, run } = useItem({ id, notify, get: api().get, isIt: (x) => Array.isArray(x?.scenes) && !!x.captures, busyOf: (x) => x.status === 'rendering', every: 5000 })
+  const { v: s, busy, run, now } = useItem({ id, notify, get: api().get, isIt: (x) => Array.isArray(x?.scenes) && !!x.captures, busyOf: (x) => x.status === 'rendering', every: 5000 })
   const [said, setSaid] = useState('')
   const [model, setModel] = useState('')
   const [voices, setVoices] = useState([])
@@ -105,9 +105,12 @@ function Project({ id, back, notify, go, openEdit }) {
   const { todo, status } = s
   const [done, count] = s.made
   const locked = !!busy || status === 'rendering'
-  const plan = () => ({ scenes: s.plan.scenes, music: s.plan.music, voiceId: s.plan.voiceId })
-  const save = (next) => run('save', () => api().savePlan(id, { ...plan(), ...next }))
-  const scenes = (fn) => save({ scenes: fn([...s.plan.scenes]) })
+  const save = (next) =>
+    run('save', () => {
+      const p = now().plan
+      return api().savePlan(id, { scenes: p.scenes, music: p.music, voiceId: p.voiceId, ...(typeof next === 'function' ? next(p) : next) })
+    })
+  const scenes = (fn) => save((p) => ({ scenes: fn([...p.scenes]) }))
   const write = async () => {
     if (s.plan && !(await ask({ title: '重新写一份分镜？', message: '现在的分镜会被换掉，用不上的素材也会拿掉。', confirm: '重新写' }))) return
     run('write', () => api().write(id, { ...want, voiceId: want.voiceId || null }))

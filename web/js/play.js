@@ -41,6 +41,14 @@ svg{display:block}
 :host([small]) .vol,:host([small]) .time i{display:none}
 :host([tiny]) .bar,:host([tiny]) .shade{display:none}
 :host([tiny]) .big{width:40px;height:40px;margin:-20px 0 0 -20px}:host([tiny]) .big svg{width:18px;height:18px}
+:host([flat]){border-radius:0}:host([flat]) button{border-radius:4px}:host([flat]) .now{background:var(--gel,#fff)}:host([flat]) .dot{border-radius:3px;width:6px;height:16px;margin:-8px 0 0 -3px}
+:host([flat]) .big{border-radius:6px;background:#0b0b0b;-webkit-backdrop-filter:none;backdrop-filter:none}:host([flat]) .big:hover{background:#fff;color:#000}
+:host([flat][small]:not([audio])) :is(.big,.full,.vol,.shade){display:none}:host([flat][small]:not([audio])) .bar{display:block;inset:0;padding:0;opacity:1;translate:none;pointer-events:none}
+:host([flat][small]:not([audio])) .pp{position:absolute;left:0;bottom:0;width:46px;height:44px;border-radius:0 6px 0 0;background:#0b0b0b;pointer-events:auto}:host([flat][small]:not([audio])) .pp:hover{background:#fff;color:#000}:host([flat][small]:not([audio])) .pp:active{scale:none}
+:host([flat][small]:not([audio])) .time{position:absolute;right:0;bottom:0;padding:7px 11px 9px;border-radius:6px 0 0;background:#0b0b0bd1;color:#fff;font-size:14px;font-weight:600}:host([flat][small]) .time i{display:inline;color:inherit}:host([flat][small]) .time s{display:none}:host([flat][small][idle]) .time b,:host([flat][small]:not([idle])) .time i{display:none}
+:host([flat][small]:not([audio])) .seek.main{position:absolute;left:46px;right:0;bottom:0;height:14px;pointer-events:auto}:host([flat][small]:not([audio])) .seek.main::before{display:none}:host([flat][small]:not([audio])) .seek :is(.got,.now){top:auto;bottom:0;margin:0;height:4px;border-radius:0}:host([flat][small]) .got{display:none}:host([flat][small]:not([audio])) .seek .dot{display:none}
+:host([flat][tiny]) .time{display:none}
+:host([audio][flat]){height:52px;border-radius:6px;background:#242424;box-shadow:none;overflow:hidden}:host([audio][flat]) .bar{align-self:stretch;align-items:stretch;padding:0 6px 0 0;gap:6px}:host([audio][flat]) .pp{width:52px;height:auto;border-radius:0;background:var(--gel,#fff);color:#0b0b0b}:host([audio][flat]) .pp:hover{background:#fff}:host([audio][flat]) :is(.time,.vol,.seek){align-self:center}:host([audio][flat]) .time{padding-left:8px;font-size:14px}
 @media(pointer:coarse){button{width:40px;height:40px}.vol .seek{display:none}}
 @media(prefers-reduced-motion:reduce){*,.bar{transition:none!important}.spin{animation-duration:1.6s}}`
   const ICON = {
@@ -74,12 +82,13 @@ svg{display:block}
     m.controls = false
     const host = document.createElement('yy-play'), root = host.attachShadow({ mode: 'open' })
     if (audio) { host.setAttribute('audio', ''); if (wide) host.style.width = wide }
+    const flat = !!m.closest('dialog,.modal,.shot-pop,.gen-dialog,.ready-card,[role=dialog]'); host.toggleAttribute('flat', flat) // 弹窗里用平的那一种
     root.innerHTML = `<style>${CSS}</style><div class="shade"></div><div class="spin"></div><button class="big" type="button" aria-label="播放" tabindex="-1">${svg('play', 28)}</button>
-<div class="bar"><button class="pp" type="button" aria-label="播放">${svg('play')}</button><span class="time"><b style="font-weight:400">0:00</b><i> / –:––</i></span>
+<div class="bar"><button class="pp" type="button" aria-label="播放">${svg('play')}</button><span class="time"><b style="font-weight:400">0:00</b><i><s style="text-decoration:none"> / </s><u style="text-decoration:none">–:––</u></i></span>
 <div class="seek main"><span class="got"></span><span class="now"></span><span class="dot"></span></div>
 <span class="vol"><button class="mu" type="button" aria-label="静音">${svg('sound')}</button><div class="seek"><span class="now"></span><span class="dot"></span></div></span>
 <button class="full" type="button" aria-label="全屏">${svg('full')}</button></div><div class="bad">播放不了，文件可能已经不在或格式不支持。</div>`
-    const $ = (s) => root.querySelector(s), pp = $('.pp'), big = $('.big'), mu = $('.mu'), cur = $('.time b'), all = $('.time i'), got = $('.got')
+    const $ = (s) => root.querySelector(s), pp = $('.pp'), big = $('.big'), mu = $('.mu'), cur = $('.time b'), all = $('.time u'), got = $('.got')
     const dur = () => (isFinite(m.duration) ? m.duration : 0)
     const seek = slider($('.seek.main'), () => (dur() ? m.currentTime / dur() : 0), (v) => { if (dur()) m.currentTime = v * dur() }, '进度')
     const vol = slider($('.vol .seek'), () => (m.muted ? 0 : m.volume), (v) => { m.volume = v; m.muted = v === 0 }, '音量')
@@ -90,7 +99,7 @@ svg{display:block}
       pp.innerHTML = svg(p ? 'play' : 'pause'); pp.setAttribute('aria-label', p ? '播放' : '暂停')
       host.toggleAttribute('idle', p && !audio); if (p) wake(true); else wake()
     }
-    const tick = () => { cur.textContent = clock(m.currentTime); all.textContent = ` / ${clock(dur() || NaN)}`; seek(); const b = m.buffered; got.style.width = dur() && b.length ? `${Math.min(100, (b.end(b.length - 1) / dur()) * 100)}%` : '0' }
+    const tick = () => { cur.textContent = clock(m.currentTime); all.textContent = clock(dur() || +m.dataset.ms / 1000 || NaN) /* 还没取来的，用页面写好的那个长度 */; seek(); const b = m.buffered; got.style.width = dur() && b.length ? `${Math.min(100, (b.end(b.length - 1) / dur()) * 100)}%` : '0' }
     const loud = () => { const off = m.muted || m.volume === 0; mu.innerHTML = svg(off ? 'mute' : 'sound'); mu.setAttribute('aria-label', off ? '打开声音' : '静音'); vol() }
     const toggle = () => { if (m.paused || m.ended) { const r = m.play(); r && r.catch(() => {}) } else m.pause() }
     const full = () => {
@@ -108,6 +117,7 @@ svg{display:block}
     for (const t of ['click', 'dblclick', 'pointerdown', 'mousedown', 'touchstart']) $('.bar').addEventListener(t, (e) => e.stopPropagation())
     const on = (t, f) => m.addEventListener(t, f)
     for (const t of ['play', 'pause', 'ended', 'emptied']) on(t, state)
+    if (flat) on('play', () => { if (!m.muted) for (const x of m.closest('dialog,[role=dialog],.modal')?.querySelectorAll('video,audio') || []) if (x !== m && !x.paused && !x.muted) x.pause() })
     for (const t of ['timeupdate', 'durationchange', 'loadedmetadata', 'progress', 'seeked', 'emptied']) on(t, tick)
     on('volumechange', loud)
     for (const t of ['waiting', 'seeking']) on(t, () => { if (!m.paused) host.setAttribute('wait', '') })
@@ -130,7 +140,7 @@ svg{display:block}
       // 盖在画面上的那一层要一直和画面一样大、在同一个位置
       // 位置按“画面在它外面那一层里的偏移”来定：外面那一层得是定位过的，偏移和绝对定位才是同一个原点
       // （卡片带倾斜等变形时，不这样做播放条会整个错位）
-      const fit = () => { if (!m.isConnected) return; const up = m.parentElement; if (up && up !== host._up) { host._up = up; if (getComputedStyle(up).position === 'static') up.style.position = 'relative' } const w = m.offsetWidth, hh = m.offsetHeight; host.style.cssText = `left:${m.offsetLeft}px;top:${m.offsetTop}px;width:${w}px;height:${hh}px;border-radius:${getComputedStyle(m).borderRadius}`; host.toggleAttribute('small', w < 300); host.toggleAttribute('tiny', w < 230); host.style.display = w < 110 || hh < 70 ? 'none' : '' }
+      const fit = () => { if (!m.isConnected) return; const up = m.parentElement; if (up && up !== host._up) { host._up = up; if (getComputedStyle(up).position === 'static') up.style.position = 'relative' } const w = m.offsetWidth, hh = m.offsetHeight; host.style.cssText = `left:${m.offsetLeft}px;top:${m.offsetTop}px;width:${w}px;height:${hh}px;border-radius:${getComputedStyle(m).borderRadius}`; host.toggleAttribute('small', w < (flat ? 340 : 300)); host.toggleAttribute('tiny', w < (flat ? 170 : 230)); host.style.display = w < 110 || hh < 70 ? 'none' : '' }
       const ro = new ResizeObserver(fit); ro.observe(m); if (m.parentElement) ro.observe(m.parentElement); host._ro = ro; host._fit = fit
       m.after(host); fit(); requestAnimationFrame(fit)
     } else m.after(host)

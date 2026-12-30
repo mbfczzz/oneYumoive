@@ -1,0 +1,24 @@
+<sheet show="{{show}}" title="{{short ? '积分不够' : '确认就开拍'}}" k="{{short ? 'tokens' : 'ticket'}}" c="{{short ? 'orange' : 'blue'}}" bind:close="no">
+  <view wx:if="{{q && short}}" class="lack">{{say}}</view>
+  <scroll-view class="sc {{short ? 'low' : ''}}" scroll-y wx:if="{{q}}"><view class="in">
+    <view class="tk">
+      <view class="up">
+        <view class="flex between tiny"><text>开拍票</text><text>先看清楚，点了才扣</text></view>
+        <view class="nm one">《{{q.title}}》</view><view class="sort one">{{sort}}</view>
+        <view class="fee"><text class="n num">{{q.points}}</text><text class="u">积分</text></view>
+      </view>
+      <view class="cut"><view class="l"></view><view class="dash"></view><view class="r"></view></view>
+      <view class="dn"><view wx:for="{{facts}}" wx:key="k" class="ft"><view class="k">{{item.k}}</view><view class="v one">{{item.v}}</view></view></view>
+      <view wx:if="{{pics.length}}" class="flex pcs"><view wx:for="{{pics}}" wx:key="url" class="pc"><view class="thb"><image class="{{item.m === 'widthFix' ? 'thw' : 'thi'}}" src="{{item.url}}" mode="{{item.m}}" webp></image></view><view class="one">{{item.n}}</view></view></view>
+      <view class="bars"></view>
+    </view>
+    <view wx:if="{{q.unsure}}" class="warn small">上一次：{{q.unsure}}</view>
+    <view wx:if="{{q.note}}" class="lost small">{{q.note}}</view>
+    <view wx:if="{{q.long}}" class="lost small">{{q.long}}，说不完。</view>
+    <view wx:if="{{!short}}" class="say small dim">{{say}}</view>
+  </view></scroll-view>
+  <button wx:if="{{q && short && to}}" class="link ask" hover-class="press" open-type="contact">还是想这样拍？联系客服</button>
+  <view class="keys" wx:if="{{q && short && to}}"><button class="btn" hover-class="press" bindtap="no">知道了</button><button class="btn p" hover-class="press" bindtap="fit">改成{{to}}</button></view>
+  <view class="keys" wx:elif="{{q && short}}"><button class="btn" hover-class="press" bindtap="no">知道了</button><button class="btn p" hover-class="press" open-type="contact">联系客服</button></view>
+  <view class="keys" wx:elif="{{q}}"><button class="btn" hover-class="press" bindtap="no">再想想</button><button class="btn p" hover-class="press" bindtap="yes">确认开拍</button></view>
+</sheet>

@@ -1,0 +1,5 @@
+<sheet show="{{show}}" title="全部模型" k="camera" c="blue" bind:close="close">
+  <scroll-view class="sc" scroll-y enhanced show-scrollbar="{{false}}"><view class="in">
+    <block wx:for="{{list}}" wx:key="id"><view wx:if="{{item.cut}}" class="cutl">下面这几个现在用不了</view><view class="md {{item.on ? 'on' : ''}} {{item.off ? 'off' : ''}}" bindtap="pick" data-id="{{item.id}}" aria-role="radio" aria-checked="{{item.on}}"><view class="lg"><image wx:if="{{item.logo}}" class="li" src="{{item.logo}}" mode="aspectFit" webp></image><view wx:else>{{item.one}}</view></view><view class="grow"><view class="mn one">{{item.name}}</view><view class="ms one">{{item.sub}}</view></view><view wx:if="{{item.on}}" class="i i-check ok"></view></view></block>
+  </view></scroll-view>
+</sheet>

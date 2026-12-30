@@ -7,7 +7,7 @@ import path from 'node:path'
 import { applyChatEvent, attachmentOf, listChats, loadChat, MAX_ATTACH, MAX_TEXT, newChat, pruneChats, saveChat, startChatTurn } from '../service/agentchat.js'
 import { openChoice } from '../service/chatsteps.js'
 import { answerWords } from '../service/sitechat.js'
-import { memberFile, memberLine, memberPrompt, memberTools } from '../service/memberchat.js'
+import { memberFile, memberLine, memberPrompt, memberTools, miniPrompt } from '../service/memberchat.js'
 import { modelTakes } from '../service/writer.js'
 
 // how many members' turns run at the same time on the whole site
@@ -43,6 +43,30 @@ export function setupMates({ handle, person, tell, root, settings, site = proces
   const push = (r) => {
     const chat = view(r)
     tell(r.who, { type: 'chat', rev: r.rev, chat })
+  }
+  // What they attached goes with the conversation it was sent in: a file no conversation mentions any more is deleted.
+  // had: what a conversation that was just deleted held, gone at once; one that was never sent gets a day, it may still be.
+  // at names the file's folder; conversations from before it was noted down only know the file's name.
+  const filesIn = (c) => (c?.entries || []).flatMap((e) => e.files || [])
+  const sweepFiles = (r, had = []) => {
+    const still = [...listChats(chatsOf(r)), r.chat].flatMap(filesIn)
+    const holds = (l, dir, names) => l.some((f) => (f.at ? f.at.split('/')[0] === dir : names.includes(f.name)))
+    let dirs = []
+    try {
+      dirs = fs.readdirSync(filesOf(r))
+    } catch {
+      return // nothing attached yet
+    }
+    for (const dir of dirs) {
+      const at = path.join(filesOf(r), dir)
+      try {
+        const names = fs.readdirSync(at)
+        if (holds(still, dir, names)) continue
+        if (holds(had, dir, names) || Date.now() - fs.statSync(at).mtimeMs > 86400000) fs.rmSync(at, { recursive: true, force: true, maxRetries: 3 })
+      } catch {
+        /* next time */
+      }
+    }
   }
   const modelNow = () => settings().chatModel || settings().textModel || ''
   const idle = (r) => {
@@ -91,12 +115,14 @@ export function setupMates({ handle, person, tell, root, settings, site = proces
   })
   handle('mate:remove', ({ id } = {}) => {
     const r = room()
+    const had = filesIn(r.chat?.id === id ? r.chat : loadChat(chatsOf(r), String(id || '')))
     if (r.chat?.id === id) (idle(r), (r.chat = null))
     if (/^[a-z0-9-]+$/i.test(String(id || ''))) fs.rmSync(path.join(chatsOf(r), id), { recursive: true, force: true })
+    sweepFiles(r, had)
     push(r)
     return true
   })
-  handle('mate:send', async ({ text: said, picked = null, files = [], page = null, admin = false } = {}) => {
+  handle('mate:send', async ({ text: said, picked = null, files = [], page = null, admin = false, mini = false } = {}) => {
     const r = room()
     recall(r)
     const attached = (Array.isArray(files) ? files : []).slice(0, MAX_ATTACH).flatMap((n) => {
@@ -129,23 +155,24 @@ export function setupMates({ handle, person, tell, root, settings, site = proces
       if (r.gone || r.turn !== claim) throw new Error('已停止。')
       r.chat ||= newChat({ id: `${Date.now().toString(36)}-${crypto.randomBytes(3).toString('hex')}` })
       current = r.chat
-      current.entries.push({ kind: 'you', text: message, at: new Date().toISOString(), ...(clicked ? { picked: clicked } : {}), ...(attached.length ? { files: attached.map((a) => ({ name: a.name, kind: a.kind })) } : {}) })
+      current.entries.push({ kind: 'you', text: message, at: new Date().toISOString(), ...(clicked ? { picked: clicked } : {}), ...(attached.length ? { files: attached.map((a) => ({ name: a.name, kind: a.kind, at: a.at })) } : {}) })
       if (!current.title) current.title = message.slice(0, 80)
       keep(r, current)
       const dir = path.join(chatsOf(r), current.id)
       turn = startChatTurn({
         dir,
-        message: `${memberLine(page || {}, { admin: admin === true })}\n${attachedWords(attached)}${asked ? answerWords(asked, message, clicked) : message}`,
+        message: `${memberLine(page || {}, { admin: admin === true, mini: mini === true })}\n${attachedWords(attached)}${asked ? answerWords(asked, message, clicked) : message}`,
         answer: !!asked,
         model,
         see,
         room,
-        system: memberPrompt(),
+        system: mini === true ? miniPrompt() : memberPrompt(),
         connect: async () =>
           memberTools({
             site,
             token,
             person: r.who,
+            mini: mini === true,
             asks: path.join(dir, 'asks'),
             files: filesOf(r),
             onAct: (e) => tell(r.who, { type: 'act', ...e }),
@@ -176,6 +203,7 @@ export function setupMates({ handle, person, tell, root, settings, site = proces
       if (!r.gone) {
         try {
           pruneChats(chatsOf(r))
+          sweepFiles(r)
         } catch {
           /* next time */
         }

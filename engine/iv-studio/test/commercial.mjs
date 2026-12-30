@@ -33,7 +33,7 @@ await ok('the brief is tidied: platforms, calls to action, two brand colours, ei
   assert.equal(a.product.pictures.length, 8)
   assert.equal(PLATFORMS.youtube.aspect, '16:9')
   assert.equal(PLATFORMS.feed.aspect, '1:1')
-  assert.equal(adLogline(KILN), 'A commercial for Kiln Club: pottery classes for beginners in Leeds.')
+  assert.equal(adLogline(KILN), 'Kiln Club的广告：pottery classes for beginners in Leeds。')
   assert.equal(ctaLine(KILN), 'Book a class at kilnclub.co.uk')
 })
 
@@ -66,7 +66,7 @@ await ok('a commercial is its own kind: its brief sets the shape and the idea; a
   assert.equal(p.targetSeconds, 15)
   p = films.update(p.id, { ad: { ...KILN, platform: 'youtube' } })
   assert.equal(p.aspect, '16:9', 'YouTube makes it widescreen')
-  assert.equal(p.logline, 'A commercial for Kiln Club: pottery classes for beginners in Leeds.')
+  assert.equal(p.logline, 'Kiln Club的广告：pottery classes for beginners in Leeds。')
   p = films.update(p.id, { ad: { brand: { colors: ['#112233'] } } })
   assert.deepEqual(p.ad.brand.colors, ['#112233'])
   assert.equal(p.ad.product.name, 'Kiln Club', 'a brand change keeps the product')
@@ -232,7 +232,7 @@ await ok('Start from my website fills what’s still empty with the site’s own
   assert.equal(p.ad.cta.words, 'Book a class at', 'the person’s own words stay')
   assert.deepEqual(p.ad.brand, { logo: path.join(dir, 'logo.png'), colors: ['#1d3b5c', '#ffffff'], font: 'Montserrat' })
   assert.deepEqual(p.ad.site, { url: 'https://www.kilnclub.co.uk/', capturedAt: '2026-11-30T12:00:00Z' })
-  assert.equal(p.logline, 'A commercial for Kiln Club: Friendly pottery classes for complete beginners.')
+  assert.equal(p.logline, 'Kiln Club的广告：Friendly pottery classes for complete beginners。')
   // a later change keeps where it came from
   p = films.update(p.id, { ad: { platform: 'youtube' } })
   assert.equal(p.ad.site.url, 'https://www.kilnclub.co.uk/')

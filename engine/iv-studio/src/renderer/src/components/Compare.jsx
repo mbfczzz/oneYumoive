@@ -174,9 +174,9 @@ export function CompareViewer({ a, b, items, pool = [], onClose }) {
             ))}
           </div>
           {![1, 2, 4].some((z) => Math.abs(zoom - z) < 0.01) && <span className="mono compare-zoom-now">{zoom.toFixed(1)}×</span>}
-          <span className="mono dim small">Space plays · ← → a frame · wheel zooms · {mode === 'wipe' ? 'Shift-drag' : 'drag'} to look around</span>
-          <button className="link-btn mono" onClick={onClose}>
-            Close
+          <span className="dim small compare-keys">空格播放，← → 一格一格看，滚轮放大，{mode === 'wipe' ? '按住 Shift 拖动' : '拖动'}看别处</span>
+          <button className="lora-chip-x" aria-label="Close" onClick={onClose}>
+            ×
           </button>
         </div>
 
@@ -251,7 +251,7 @@ export function CompareViewer({ a, b, items, pool = [], onClose }) {
           </button>
           <input type="range" min={0} max={length || 1} step={1 / 24} value={t} onChange={(e) => seek(Number(e.target.value))} aria-label="Position" />
           <span className="mono small">
-            {t.toFixed(2)} / {length.toFixed(2)} s · frame {Math.round(t * 24) + 1}
+            {t.toFixed(2)} / {length.toFixed(2)} 秒，第 {Math.round(t * 24) + 1} 格
           </span>
         </div>
         {visible[0]?.prompt !== visible[1]?.prompt && visible[0]?.prompt && visible[1]?.prompt && (

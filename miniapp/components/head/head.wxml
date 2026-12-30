@@ -1,0 +1,8 @@
+<!-- pic：说的就是这张图的，整条换成它 -->
+<view wx:if="{{pic}}" class="dh pc"><image class="pi" src="{{pic}}" mode="{{shift ? 'widthFix' : 'aspectFill'}}" style="{{shift}}" webp></image><view class="ve"></view><view class="t two2">{{title}}</view><view wx:if="{{x}}" class="x wh" bindtap="close" hover-class="press" aria-role="button" aria-label="关闭"><view class="i i-x"></view></view></view>
+<view wx:else class="dh {{on ? 'on' : ''}} {{low ? 'low' : ''}}" style="--g: {{gel}}">
+  <view class="pa"></view><view class="fl"></view>
+  <image wx:if="{{at}}" class="cu" src="/images/cut/{{k}}.png" style="{{at}}" mode="scaleToFill"></image>
+  <view class="t" style="{{say}}">{{title}}</view>
+  <view wx:if="{{x}}" class="x" bindtap="close" hover-class="press" aria-role="button" aria-label="关闭"><view class="i i-x"></view></view>
+</view>

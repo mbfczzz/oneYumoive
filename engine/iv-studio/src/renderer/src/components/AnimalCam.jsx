@@ -1,5 +1,6 @@
 import { useAgentDone } from '../agentFollow'
 import { useEffect, useState, useRef } from 'react'
+import { useFaceUrls } from '../faces'
 import { media } from '../media'
 import { Progress } from './Shot'
 import Failure from './Failure'
@@ -287,6 +288,7 @@ function Wizard({ id, back, notify, jobs: live = {}, openEdit, characters = [] }
 
 // ---------- 1. Your animal ----------
 function Animal({ v, id, save, part, run, busy, notify, characters }) {
+  const face1 = useFaceUrls()
   const a = v.animal
   const set = part('animal')
   const [model, setModel] = useState('')
@@ -309,7 +311,7 @@ function Animal({ v, id, save, part, run, busy, notify, characters }) {
           <select value={a.characterId || ''} onChange={(e) => set({ characterId: e.target.value || null })}>
             <option value="">None: use a reference sheet</option>
             {lookable.map((c) => (
-              <option key={c.id} value={c.id}>
+              <option key={c.id} value={c.id} data-img={face1(c)}>
                 {c.name}
               </option>
             ))}

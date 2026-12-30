@@ -22,8 +22,13 @@ export const SAMPLE_SECONDS = { min: 5, max: 15 }
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 export const countWords = (line) => String(line || '').trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length
-// How long H3 takes to say a line, in seconds (its words at H3's pace)
-export const lineSeconds = (line) => +(countWords(line) / H3_PACE).toFixed(2)
+// How long a line takes to say, in seconds: its words at H3's pace, its Chinese by the character
+const HAN = /[\u3400-\u9fff]/g
+const HAN_PACE = 4.5
+const hans = (t) => (String(t || '').match(HAN) || []).length
+export const lineSeconds = (line) => +(hans(line) / HAN_PACE + countWords(String(line || '').replace(HAN, ' ')) / H3_PACE).toFixed(2)
+// an action written in Chinese that shows something besides the talking
+const seenZh = (sh) => String(sh?.action || '').split(/[。！？；，,.!?;]+/).some((s) => hans(s) >= 5 && !/[说讲问答喊叫念骂]|开口|台词/.test(s))
 // How long the shot's line runs: its recording's length, else H3's pace
 export const spokenLength = (sh) => (sh?.voiceLine?.duration > 0 ? +Number(sh.voiceLine.duration).toFixed(2) : sh?.line ? lineSeconds(sh.line) : 0)
 
@@ -53,11 +58,11 @@ export function fitSeconds(sh) {
 
 // A warning for the shot (or null): more than about 2 s longer than its line with nothing visible to fill it.
 export function lineFitWarning(sh, seconds = fitSeconds(sh)) {
-  if (!sh?.line || visibleFill(sh)) return null
+  if (!sh?.line || visibleFill(sh) || seenZh(sh)) return null
   const spoken = spokenLength(sh)
   const spare = seconds - spoken
   if (!(spoken > 0) || spare <= SPARE_WARN) return null
-  return `This shot is ${seconds} s and its line takes about ${spoken.toFixed(1)} s. H3 fills spare time with extra words: shorten the shot to about ${Math.max(MIN_SHOT_SECONDS, Math.ceil(spoken + LINE_LEAD))} s, or add something that happens around the line.`
+  return `这一镜 ${seconds} 秒，台词念完大约 ${spoken.toFixed(1)} 秒，空出来的时间模型会自己加话。把这一镜缩到 ${Math.max(MIN_SHOT_SECONDS, Math.ceil(spoken + LINE_LEAD))} 秒左右，或者写一个看得见的动作。`
 }
 
 // How a shot's line is used: the shot's own choice, else the film's, else a locked recording (as before).
@@ -92,6 +97,7 @@ export function langCode(x) {
   return null
 }
 export const langName = (code) => (LANGS[code] ? LANGS[code][0].toUpperCase() + LANGS[code].slice(1) : code)
+const ZH = { en: '英语', nl: '荷兰语', de: '德语', fr: '法语', es: '西班牙语', it: '意大利语', pt: '葡萄牙语', pl: '波兰语', sv: '瑞典语', da: '丹麦语', no: '挪威语', fi: '芬兰语', ja: '日语', zh: '中文', ko: '韩语', ru: '俄语' }
 // The language a shot's prompt says its line is in: its first <d>[Language] tag.
 export const lineLanguage = (prompt) => langCode(/<d>\s*\[([^\]]+)\]/.exec(String(prompt || ''))?.[1])
 // A warning when the line and the voice sample are in different languages (both known), else null.
@@ -99,6 +105,6 @@ export function languageWarning(lineLang, sampleLang) {
   const a = langCode(lineLang)
   const b = langCode(sampleLang)
   if (!a || !b || a === b) return null
-  return `The line is in ${langName(a)} but the voice sample is in ${langName(b)}. H3 can start with a garbled false start: use a sample in ${langName(a)}, or leave the sample off this shot and describe the voice in words.`
+  return `台词是${ZH[a] || langName(a)}，音色样本是${ZH[b] || langName(b)}，开头容易念错。换一段${ZH[a] || langName(a)}的样本，或者这一镜不用样本，用文字写声音是什么样。`
 }
 

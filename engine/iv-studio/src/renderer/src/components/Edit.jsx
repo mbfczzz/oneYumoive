@@ -29,14 +29,12 @@ const when = (iso) => {
   const days = Math.floor((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5)
   return days <= 0 ? '今天' : days === 1 ? '昨天' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 // What's on an edit, in words: its video clips, sound and titles (from the edit itself once read, else the count)
 function contents(e, full) {
-  if (!full) return plural(e.clips, 'clip')
+  if (!full) return e.clips ? `${e.clips} 个片段` : '还没有片段'
   const on = (k) => full.clips.filter((c) => String(c.track || '').startsWith(k)).length
-  const parts = [plural(on('V'), 'clip'), on('A') && plural(on('A'), 'sound'), on('T') && plural(on('T'), 'title')].filter(Boolean)
-  return parts.join(', ')
+  return [on('V') && `${on('V')} 个片段`, on('A') && `${on('A')} 段声音`, on('T') && `${on('T')} 条标题`].filter(Boolean).join('、') || '还没有片段'
 }
 
 // A strip of the timeline: video clips over sound, each at its place and length

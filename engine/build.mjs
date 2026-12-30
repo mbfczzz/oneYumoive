@@ -51,10 +51,10 @@ const web = {
     // the red eye behind the pages goes
     if (id.endsWith('.css')) return restyle(code.replace(/url\('\.\/assets\/eye(?:-closed)?\.webp'\)/g, 'none'))
     const out = code.replaceAll('ivfile://', '/studio/proto/ivfile/').replaceAll('ivmedia://', '/studio/proto/ivmedia/')
-    if (id.endsWith('/renderer/src/main.jsx')) return `import ${JSON.stringify(path.join(iv, 'src/preload/index.js'))}\n${out.replace("import App from './App'", `import ${JSON.stringify(at('embed/embed.css'))}\nimport ${JSON.stringify(at('embed/look.css'))}\nimport ${JSON.stringify(at('embed/zh.js'))}\nimport App from './App'`)}`
+    if (id.endsWith('/renderer/src/main.jsx')) return `import ${JSON.stringify(path.join(iv, 'src/preload/index.js'))}\n${out.replace("import App from './App'", `import ${JSON.stringify(at('embed/embed.css'))}\nimport ${JSON.stringify(at('embed/look.css'))}\nimport ${JSON.stringify(at('embed/pop.css'))}\nimport ${JSON.stringify(at('embed/zh.js'))}\nimport App from './App'`)}`
     return out === code ? undefined : out
   },
-  transformIndexHtml: (html) => html.replace(/content="default-src[^"]*"/, `content="${CSP}"`).replace('</head>', '<script src="/studio/boot.js"></script><script type="module" src="/js/pop.js"></script></head>')
+  transformIndexHtml: (html) => html.replace(/content="default-src[^"]*"/, `content="${CSP}"`).replace('</head>', '<script src="/studio/boot.js"></script><link rel="stylesheet" href="/gel.css"><script type="module" src="/js/dress.js"></script></head>')
 }
 const page = build({
   root: path.join(iv, 'src/renderer'),

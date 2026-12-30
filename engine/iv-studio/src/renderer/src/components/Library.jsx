@@ -118,7 +118,7 @@ function PickCard({ p, onOpen, ms }) {
       </div>
       <div className="pk-takes" style={{ '--n': takes.length || 1 }}>
         {takes.map((t, i) => (
-          <button key={t.url} className="pk-take" onClick={onOpen} tabIndex={-1} aria-label={`Take ${t.candidate || i + 1} of ${p.name}`}>
+          <button key={t.url} className="pk-take" onClick={onOpen} tabIndex={-1} aria-label={`“${p.name}”的第 ${t.candidate || i + 1} 条备选`}>
             <Near className="shelf-near">
               <video src={`${media(t.url)}#t=0.3`} poster={poster(t.url)} muted playsInline preload="metadata" />
             </Near>
@@ -253,7 +253,7 @@ export default function Library({ openShot, go, notify, characters = [] }) {
       ms={ms}
       onOpen={() => openShot(p.id)}
       onCover={p.cover || p.coverPicture ? () => setCovering(p) : null}
-      onDelete={<TileDelete name={p.name} keeps="" notify={notify} onDelete={async () => (await window.ivstudio.projects.delete(p.id), setProjects(await window.ivstudio.projects.list()))} />}
+      onDelete={<TileDelete name={p.name} keeps="这个镜头和它的每一条备选都会从列表里去掉，不能恢复。用在剪辑里的视频不受影响。" notify={notify} onDelete={async () => (await window.ivstudio.projects.delete(p.id), setProjects(await window.ivstudio.projects.list()))} />}
     />
   )
 

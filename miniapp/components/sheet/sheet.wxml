@@ -1,0 +1,9 @@
+<!-- 从底下升起来的一层：头上一条色纸配一样道具；点空白处或右上角的叉都能关 -->
+<view wx:if="{{live}}" class="box {{on ? 'on' : ''}}">
+  <view class="mask" bindtap="out" catchtouchmove="none" aria-role="button" aria-label="关闭"></view>
+  <view id="card" class="card" style="{{seat}}" bindtransitionend="land">
+    <view catchtouchmove="none"><dhead title="{{title}}" k="{{k}}" c="{{c}}" x on="{{on}}" low="{{kb > 0}}" bind:close="close" /></view>
+    <slot></slot>
+  </view>
+  <view wx:if="{{!firm}}" class="firm" catchtap="none" catchtouchstart="none" catchtouchmove="none" aria-hidden="true"></view>
+</view>

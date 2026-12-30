@@ -42,7 +42,8 @@ function useExamplesDir() {
 // A model's picture: a still of its loop, a picture it made, or its first letter when there's neither yet
 function Still({ m, dir }) {
   const src = m.sample?.picture || (m.sample?.file && dir ? exampleUrl(dir, posterOf(m.sample.file)) : null)
-  return <span className="mp-still">{src ? <img src={src} alt="" loading="lazy" /> : <span className="mp-letter">{m.name.slice(0, 1)}</span>}</span>
+  const logo = window.yyPop?.brand?.(m.name)
+  return <span className="mp-still">{src ? <img src={src} alt="" loading="lazy" /> : <span className="mp-letter">{m.name.slice(0, 1)}</span>}{logo && <img className="mp-logo" src={logo} alt="" />}</span>
 }
 
 export default function ModelPicker({ title = 'Pick a model', starting, models, value, onPick, loading, onOpen, footer }) {
@@ -94,22 +95,38 @@ function PickerDialog({ title, starting, models, value, dir, footer, onPick, onC
     box.current?.querySelector('.mp-row.on')?.scrollIntoView({ block: 'nearest' })
     return () => clearTimeout(wait.current)
   }, [])
+  // the one on show, since when, and the one that was looked at for a while before it
+  const seen = useRef({ id: at, t: 0, kept: at })
+  const show = (id) => {
+    const s = seen.current
+    const now = performance.now()
+    seen.current = { id, t: now, kept: now - s.t > 400 ? s.id : s.kept }
+    setAt(id)
+  }
   const move = (id) => {
     setHeld(false)
-    setAt(id)
+    show(id)
     box.current?.querySelector(`[data-model="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })
   }
   const use = (m) => {
     if (!m) return
     if (!m.why && !m.unset) return onPick(m.id)
-    setAt(m.id)
+    show(m.id)
     setHeld(true)
   }
-  // pointing at a row shows it after a moment, so crossing the list on the way to the preview doesn't flick through it
-  const point = (id) => {
+  // a row shows once the pointer comes to rest on it: a hand on its way to the buttons below, or to the preview, crosses
+  // other rows without changing what is shown and what the button says
+  const point = (e, id) => {
     clearTimeout(wait.current)
-    if (!held) wait.current = setTimeout(() => setAt(id), 110)
+    if (!held && e.pointerType !== 'touch' && id !== cur?.id) wait.current = setTimeout(() => show(id), 120)
   }
+  // the hand leaves a row it only brushed past: it's still the one looked at before
+  const leave = () => {
+    clearTimeout(wait.current)
+    const { id, t, kept } = seen.current
+    if (!held && kept !== id && performance.now() - t < 260 && shown.some((m) => m.id === kept)) show(kept)
+  }
+  const clear = () => (setHeld(false), setQ(''), setFilter('all'), search.current?.focus())
   function keys(e) {
     if (e.key === 'Escape') return e.stopPropagation(), onClose()
     if (e.key === 'Tab') {
@@ -127,10 +144,10 @@ function PickerDialog({ title, starting, models, value, dir, footer, onPick, onC
   }
   return (
     <div className="modal-backdrop mp-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={box} className={`modal mp-dialog ${held ? 'mp-held' : ''}`} role="dialog" aria-modal="true" aria-labelledby="mp-title" onKeyDown={keys}>
+      <div ref={box} className={`modal mp-dialog ${held ? 'mp-held' : ''} ${models.length < 7 ? 'few' : ''}`} role="dialog" aria-modal="true" aria-labelledby="mp-title" onKeyDown={keys}>
         <div className="mp-head">
           <h2 id="mp-title">{title}</h2>
-          {starting && <span className="mp-starting small">Starting from {starting}</span>}
+          {starting && <span className="mp-starting small">从{starting}开始，能用这些</span>}
           <button className="mp-x" aria-label="Close the model picker" onClick={onClose}>
             ×
           </button>
@@ -167,7 +184,9 @@ function PickerDialog({ title, starting, models, value, dir, footer, onPick, onC
                       tabIndex={-1}
                       aria-selected={m.id === value}
                       className={`mp-row ${m.id === value ? 'on' : ''} ${cur?.id === m.id ? 'at' : ''} ${m.why ? 'off' : ''} ${m.unset ? 'unset' : ''}`}
-                      onPointerEnter={() => point(m.id)}
+                      onPointerEnter={(e) => point(e, m.id)}
+                      onPointerMove={(e) => point(e, m.id)}
+                      onPointerLeave={leave}
                       onClick={() => use(m)}
                     >
                       <Still m={m} dir={dir} />
@@ -184,17 +203,33 @@ function PickerDialog({ title, starting, models, value, dir, footer, onPick, onC
                 </div>
               )
             })}
-            {!shown.length && <p className="mp-none dim">No model matches. Clear the search, or show All.</p>}
+            {!shown.length && (
+              <div className="mp-none">
+                <b>没有对得上的模型</b>
+                <span>换个词试试，或者把条件清掉。</span>
+                <button className="btn" onClick={clear}>
+                  看全部模型
+                </button>
+              </div>
+            )}
           </div>
-          {cur && <Preview key={cur.id} m={cur} dir={dir} inUse={cur.id === value} onUse={() => use(cur)} />}
+          {cur ? <Preview key={cur.id} m={cur} dir={dir} /> : <div className="mp-preview" />}
         </div>
         {footer && <div className="mp-foot small">{footer(onClose)}</div>}
+        <div className="modal-foot">
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-primary mp-use" disabled={!cur || !!cur.why || !!cur.unset} onClick={() => use(cur)}>
+            {!cur ? '用这个模型' : cur.id === value ? `Keep ${cur.name}` : `Use ${cur.name}`}
+          </button>
+        </div>
       </div>
     </div>
   )
 }
 
-function Preview({ m, dir, inUse, onUse }) {
+function Preview({ m, dir }) {
   const still = reducedMotion()
   const video = useRef(null)
   const [playing, setPlaying] = useState(!still)
@@ -215,8 +250,10 @@ function Preview({ m, dir, inUse, onUse }) {
         {loop ? (
           <>
             <video ref={video} src={exampleUrl(dir, m.sample.file)} poster={exampleUrl(dir, posterOf(m.sample.file))} muted loop playsInline autoPlay={!still} preload="metadata" aria-hidden="true" />
-            <button className="mp-play" onClick={toggle}>
-              {playing ? 'Pause' : 'Play'}
+            <button className="mp-play" onClick={toggle} aria-label={playing ? '暂停' : '播放'}>
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                <path d={playing ? 'M7 5h3.500v14H7zM13.500 5H17v14h-3.500z' : 'M7 4.600v14.800L19.400 12z'} fill="currentColor" />
+              </svg>
             </button>
           </>
         ) : m.sample?.picture ? (
@@ -231,6 +268,7 @@ function Preview({ m, dir, inUse, onUse }) {
       </div>
       <div className="mp-about">
         <h3>{m.name}</h3>
+        {m.why && <p className="mp-why">{m.why}. Change what you’re starting with to use it.</p>}
         {m.good && <p className="mp-good">{m.good}</p>}
         <p className="mp-cost">
           <RunsDot runs={m.runs} label={m.cost} className="wf-runs" />
@@ -245,12 +283,6 @@ function Preview({ m, dir, inUse, onUse }) {
               </div>
             ))}
           </dl>
-        )}
-        {m.why && <p className="mp-why small">{m.why}. Change what you’re starting with to use it.</p>}
-        {!m.why && !m.unset && (
-          <button className="btn btn-primary mp-use" onClick={onUse}>
-            {inUse ? `Keep ${m.name}` : `Use ${m.name}`}
-          </button>
         )}
       </div>
     </div>

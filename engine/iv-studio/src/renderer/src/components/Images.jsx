@@ -1,5 +1,6 @@
 import { useAgentDone } from '../agentFollow'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useFaceUrls } from '../faces'
 import { renderPopupOn, startRender } from '../renders'
 import Stage from './Stage'
 import ModelPicker from './ModelPicker'
@@ -70,12 +71,13 @@ async function rememberedForm() {
 // Who's in the picture: one of the characters. Their face picture goes along as a reference, else their look in words
 // (service/images.js does the same when the set is made).
 function CharacterPick({ form, set, fam, characters }) {
+  const face1 = useFaceUrls()
   const c = characters.find((x) => x.id === form.character) || null
   return (<div className="create-field image-character">
       <span className="create-label mono">Character</span>
       <select value={c ? c.id : ''} onChange={(e) => set({ character: e.target.value })} aria-label="Character in the picture">
         <option value="">No one</option>
-        {characters.map((x) => (<option key={x.id} value={x.id}>
+        {characters.map((x) => (<option key={x.id} value={x.id} data-img={face1(x)}>
             {x.name}
           </option>))}
       </select>
@@ -283,7 +285,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
     set({ mode, refs: f ? form.refs.slice(0, max) : form.refs })
   }
   async function remove(s) {
-    if (!(await ask({ title: 'Delete these pictures?', message: `“${s.name}” and its ${s.files?.length || 0} picture${s.files?.length === 1 ? '' : 's'} leave IV Studio.`, confirm: 'Delete' }))) return
+    if (!(await ask({ title: 'Delete these pictures?', message: `“${s.name}” and its ${s.files?.length || 0} picture${s.files?.length === 1 ? '' : 's'} leave IV Studio.`, confirm: 'Delete', danger: true }))) return
     try {
       await I().delete(s.id)
       setSets((all) => all.filter((x) => x.id !== s.id))
@@ -604,45 +606,72 @@ function ImageViewer({ set, index, onIndex, onClose, onEdit, onRefer, onShot, on
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [index, set])
-  return (<div className="lora-picker-backdrop" onClick={onClose}>
-      <div className="image-viewer" onClick={(e) => e.stopPropagation()}>
-        <img src={fileUrl(file)} alt={set.name} />
-        <div className="image-viewer-side">
-          <p className="image-set-name">{set.name}</p>
-          <p className="small dim">{set.prompt}</p>
-          <p className="mono small dim image-viewer-meta">
-            <span>{set.familyLabel}</span>
-            {set.files.length > 1 && (<>
-                {' · '}
-                <span className="image-viewer-keep">
-                  {index + 1} of {set.files.length}
-                </span>
-              </>)}
-          </p>
-          <div className="image-viewer-actions">
+  const [ar, setAr] = useState(null)
+  const many = set.files.length > 1
+  const step = (d) => onIndex((index + d + set.files.length) % set.files.length)
+  return (
+    <div className="viewer-backdrop" onClick={onClose}>
+      <div className="viewer" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={set.name}>
+        <div className="viewer-stage">
+          <div className="viewer-frame" style={{ '--ar': ar || 1, visibility: ar ? 'visible' : 'hidden' }}>
+            <img key={file} className="viewer-media" src={fileUrl(file)} alt={set.name} onLoad={(e) => setAr(e.target.naturalWidth / e.target.naturalHeight || 1)} />
+          </div>
+          {many && (
+            <>
+              <button className="viewer-nav prev" onClick={() => step(-1)} aria-label="Previous">
+                ‹
+              </button>
+              <button className="viewer-nav next" onClick={() => step(1)} aria-label="Next">
+                ›
+              </button>
+            </>
+          )}
+        </div>
+        <aside className="viewer-side">
+          <div className="viewer-head">
+            <span className="small">{many ? `图片 · ${index + 1} / ${set.files.length}` : '图片'}</span>
+            <span className="viewer-head-end">
+              <button className="viewer-close" onClick={onClose} aria-label="Close" title="Close (Esc)">
+                ×
+              </button>
+            </span>
+          </div>
+          <h2 className="viewer-name">{set.name}</h2>
+          <div className="viewer-meta">
+            <span className="small dim">{set.familyLabel}</span>
+          </div>
+          {set.prompt && set.prompt.trim() !== set.name.trim() && <p className="viewer-prompt">{set.prompt}</p>}
+          {many && (
+            <div className="viewer-strip viewer-strip-pics">
+              {set.files.map((f, k) => (
+                <button key={f} className={`viewer-thumb ${k === index ? 'on' : ''}`} onClick={() => onIndex(k)} aria-label={`第 ${k + 1} 张`} aria-current={k === index ? 'true' : undefined}>
+                  <img src={fileUrl(f)} alt="" loading="lazy" />
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="viewer-actions">
             <button className="btn btn-primary" onClick={() => onShot(file)}>
               Use in a shot
             </button>
-            <button className="btn btn-small" onClick={() => onEdit(file)}>
+            <button className="btn" onClick={() => onEdit(file)}>
               Edit this
             </button>
-            <button className="btn btn-small" onClick={() => onRefer(file)} title="Make a new picture with this one as a reference">
+            <button className="btn" onClick={() => onRefer(file)} title="Make a new picture with this one as a reference">
               Use as a reference
             </button>
-            <button className="btn btn-small" onClick={() => onEditTimeline(file)}>
+            <button className="btn" onClick={() => onEditTimeline(file)}>
               Add to edit
             </button>
-            <button className="btn btn-small" onClick={onAgain}>
+            <button className="btn" onClick={onAgain}>
               Make more like this
             </button>
-            <button className="btn btn-small" onClick={() => window.ivstudio.files.reveal({ path: file })}>
+            <button className="btn" onClick={() => window.ivstudio.files.reveal({ path: file })}>
               Show file
             </button>
-            <button className="link-btn mono" onClick={onClose}>
-              Close ×
-            </button>
           </div>
-        </div>
+        </aside>
       </div>
-    </div>)
+    </div>
+  )
 }

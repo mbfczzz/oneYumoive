@@ -249,14 +249,42 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
     setEdit(next)
     persist(next)
   }
-  const commit = (patch) => {
+  // same: one drag of a slider or the hue bar, or one run of typing, is one step back, however many times it changed
+  // on the way (a drag used to push every earlier step out of the hundred that are kept). A drag is one press of the
+  // pointer, from down to up, however long it rests on the way; typing is a run without a pause of 0.9 seconds.
+  const burst = useRef({ same: '', at: 0, press: 0 })
+  const press = useRef({ n: 0, on: 0 })
+  useEffect(() => {
+    const down = () => (press.current.on = ++press.current.n)
+    // the window's own blur (another window came in front), not a field's
+    const up = (e) => (e.type !== 'blur' || e.target === window) && (press.current.on = 0)
+    const ends = ['pointerup', 'pointercancel', 'blur']
+    window.addEventListener('pointerdown', down, true)
+    for (const t of ends) window.addEventListener(t, up, true)
+    return () => {
+      window.removeEventListener('pointerdown', down, true)
+      for (const t of ends) window.removeEventListener(t, up, true)
+    }
+  }, [])
+  const commit = (patch, same = '') => {
     const e = editRef.current
-    histRef.current = { past: [...histRef.current.past.slice(-99), snapshot(e)], future: [] }
+    const now = performance.now()
+    const on = press.current.on
+    const more = same && burst.current.same === same && burst.current.press === on && (on || now - burst.current.at < 900)
+    burst.current = { same, at: now, press: on }
+    if (!more) histRef.current = { past: [...histRef.current.past.slice(-99), snapshot(e)], future: [] }
     setHist(histRef.current)
     apply({ ...e, ...patch })
   }
+  // one clip changed in the inspector: what changed in it says which run it belongs to
+  const changeClip = (c) => {
+    const was = editRef.current.clips.find((x) => x.id === c.id) || {}
+    const diff = (a, b, at) => Object.keys({ ...a, ...b }).flatMap((k) => (JSON.stringify(a[k]) === JSON.stringify(b[k]) ? [] : k === 'text' && a[k] && b[k] ? diff(a[k], b[k], 'text.') : [at + k]))
+    commit({ clips: editRef.current.clips.map((x) => (x.id === c.id ? c : x)) }, `${c.id}:${diff(was, c, '').join()}`)
+  }
   const undo = () => {
     const h = histRef.current
+    burst.current = { same: '', at: 0, press: 0 }
     if (!h.past.length) return
     const e = editRef.current
     histRef.current = { past: h.past.slice(0, -1), future: [snapshot(e), ...h.future] }
@@ -438,7 +466,8 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
   // Premiere's keys, except while typing in a field. The source monitor takes the transport keys while
   // it's the active panel (click it); the program monitor and timeline take them otherwise.
   const onKey = (e) => {
-    if (repair) return
+    // a dialog, a menu or the colour picker is open: the keys are its own, not the timeline's behind it
+    if (repair || document.querySelector('.modal-backdrop,.gen-backdrop,.viewer-backdrop,dialog[open],yy-pop')) return
     if (/input|textarea|select/i.test(e.target.tagName) || e.target.isContentEditable) return
     const k = e.key
     const lower = k.toLowerCase()
@@ -542,10 +571,11 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
     const locked = track?.locked && `${track.id} 轨锁着，先解锁`
     const moving = none || locked || (m?.kind !== 'video' && '只能用在视频片段上') || (m?.alpha && '透明底的片段用不了')
     const seen = none || locked || (!['video', 'image'].includes(m?.kind) && '只能用在视频或图片片段上')
-    const item = (label, hint, why, onClick) => ({ label, hint: why || hint, disabled: !!why, onClick })
+    const item = (label, hint, why, onClick) => ({ label, hint: why && why !== none ? why : hint, disabled: !!why, onClick }) // nothing chosen: said once, at the top
     const len = clip ? clipLength(clip) : 0
     const where = clip ? Math.min(Math.max(at, clip.start), clipEnd(clip)) : 0
     return [
+      ...(none ? [{ label: none, hint: '点中一段画面，下面这些就能用了', disabled: true, note: true }, '-'] : []),
       item('改画面…', '换人、换场景、去掉东西、变夜晚', moving, () => setGenSpec({ kind: 'change', clip: clip.id })),
       item('重拍这一段…', '只重做几秒，其余不动', moving, () => setGenSpec({ kind: 'retake', clip: clip.id, from: +Math.max(clip.start, Math.min(where - 1, clipEnd(clip) - Math.min(2, len))).toFixed(1), to: +Math.min(clipEnd(clip), Math.max(clip.start, where - 1) + Math.min(2, len)).toFixed(1) })),
       item('Repair frames…', 'redraw a small area in up to 9 frames', moving, () => {
@@ -598,10 +628,7 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
     ])
   }
   function openAt(e, items) {
-    const r = e.currentTarget.getBoundingClientRect()
-    // pressed again: the menu's own button closes it
-    if (menu?.from === e.currentTarget) return setMenu(null)
-    setMenu({ x: r.left, y: r.bottom + 6, above: r.top - 6, from: e.currentTarget, items })
+    setMenu({ from: e.currentTarget, items })
   }
   async function startGen(spec) {
     clearTimeout(saveTimer.current)
@@ -801,7 +828,7 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
             selMarker={selMarker}
             onSeek={seek}
             onMarkers={(next) => commit({ markers: next })}
-            onClip={(c) => (isLocked(c.track) ? notify(`${c.track} is locked.`) : commit({ clips: edit.clips.map((x) => (x.id === c.id ? c : x)) }))}
+            onClip={(c) => (isLocked(c.track) ? notify(`${c.track} is locked.`) : changeClip(c))}
             onSettings={(s) => {
               const next = { ...edit, settings: { ...edit.settings, ...s } }
               setEdit(next)
@@ -849,19 +876,9 @@ export default function EditEditor({ named, missing, editId, notify, go, focus, 
             <Icon name="redo" />
           </button>
           <span className="ed-grow" />
-          <details className="ed-addtrack">
-            <summary className="btn btn-small" title="Add a track">
-              <Icon name="plus" /> Track
-            </summary>
-            <div className="ed-addtrack-menu">
-              <button className="btn btn-small" onClick={(e) => (addTrack('video'), e.currentTarget.closest('details').removeAttribute('open'))} title="Add a video track on top">
-                Video track
-              </button>
-              <button className="btn btn-small" onClick={(e) => (addTrack('audio'), e.currentTarget.closest('details').removeAttribute('open'))} title="Add a sound track">
-                Sound track
-              </button>
-            </div>
-          </details>
+          <button className="btn btn-small ed-addtrack" aria-haspopup="menu" title="Add a track" onClick={(e) => window.yyPop?.menu(e.currentTarget, [{ label: 'Video track', hint: 'Add a video track on top', onClick: () => addTrack('video') }, { label: 'Sound track', hint: 'Add a sound track', onClick: () => addTrack('audio') }], 'Add a track')}>
+            <Icon name="plus" /> Track
+          </button>
           <button className={`ed-icon-btn ${snapOn ? 'on' : ''}`} aria-pressed={snapOn} onClick={() => setSnapOn(!snapOn)} title={snapOn ? 'Snap is on: clips snap to edits and the playhead' : 'Snap is off'} aria-label="Snap">
             <Icon name="magnet" />
           </button>

@@ -497,7 +497,7 @@ function UseIt({ set, ctx, onOpen }) {
             ))}
           </select>
           <button className="btn btn-primary" onClick={toProject}>
-            Add
+            放进去
           </button>
         </div>
       )}
@@ -688,9 +688,12 @@ export default function MediaLibrary(ctx) {
           </div>
           {/* on a phone it is a sheet that comes up for the one tapped */}
           <div className={`lib-use ${pickedKey ? 'chosen' : ''}`}>
-            <button className="lib-use-close" aria-label="关闭" onClick={() => setPickedKey(null)}>
-              ×
-            </button>
+            <div className="lib-use-head">
+              <b>用它接着做</b>
+              <button className="lib-use-close" aria-label="关闭" onClick={() => setPickedKey(null)}>
+                ×
+              </button>
+            </div>
             <UseIt set={picked} ctx={ctx} onOpen={() => picked && open1(picked)} />
           </div>
         </div>

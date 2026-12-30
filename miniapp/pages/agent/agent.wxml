@@ -1,0 +1,30 @@
+<view class="green page {{still ? 'still' : ''}}" style="height:{{high}}px">
+  <view class="nav" style="height:{{top.bar + top.h}}px;padding-top:{{top.bar}}px">Agent<view wx:if="{{list.length}}" class="new" bindtap="fresh" hover-class="press" aria-role="button" aria-label="换个话题"><view class="i i-plus"></view>新对话</view><view wx:elif="{{had}}" class="new" bindtap="past" hover-class="press" aria-role="button"><view class="i i-chat"></view>以前的对话</view></view>
+  <view class="ai lab">回答由 AI 生成，仅供参考</view>
+  <scroll-view class="talk" scroll-y scroll-into-view="{{to}}" enhanced show-scrollbar="{{false}}" bindtap="down">
+    <view wx:if="{{!list.length && bad}}" class="empty lost"><view class="t">对话没有取到</view><view>{{bad}}连上以后会自己出来。</view></view>
+    <view wx:elif="{{!list.length}}" class="hello">
+      <image class="chair" src="{{chair}}" mode="aspectFill" webp></image>
+      <view class="hi">说说想拍什么</view><view class="dim">我来想故事、挑风格，拍好直接放在这里。{{'\n'}}花积分之前一定先问你。</view>
+      <view class="tips"><view wx:for="{{tips}}" wx:key="*this" class="tip" bindtap="tip" data-t="{{item}}" hover-class="press" aria-role="button"><view class="grow">{{item}}</view><view class="i i-right"></view></view></view>
+    </view>
+    <view wx:for="{{list}}" wx:key="k" class="e {{item.t}}">
+      <view wx:if="{{item.t === 'you'}}" class="bub"><view wx:if="{{item.files.length}}" class="fls"><block wx:for="{{item.files}}" wx:for-item="f" wx:key="n"><image wx:if="{{f.pic}}" class="fpic" src="{{f.pic}}" mode="aspectFill" aria-label="{{f.n}}"></image><view wx:else class="fl"><view class="i i-image"></view>{{f.n}}</view></block></view><text wx:if="{{item.text}}" user-select>{{item.text}}</text></view>
+      <view wx:elif="{{item.t === 'agent'}}" class="ans"><text user-select><text wx:for="{{item.parts}}" wx:for-item="p" wx:key="index" class="{{p.b ? 'b' : ''}}">{{p.t}}</text></text></view>
+      <view wx:elif="{{item.t === 'doing'}}" class="doing small dim"><view class="dots"><view></view><view></view><view></view></view>{{item.text}}</view>
+      <view wx:elif="{{item.t === 'bad'}}" class="bad small">{{item.text}}</view>
+      <view wx:elif="{{item.t === 'choice'}}" class="box"><view class="q">{{item.question}}</view><view wx:for="{{item.options}}" wx:for-item="o" wx:key="label" class="op {{item.open ? '' : 'shut'}} {{o.on ? 'on' : ''}}" bindtap="choose" data-k="{{item.k}}" data-v="{{o.label}}" hover-class="{{item.open ? 'press' : ''}}" aria-role="button"><view class="ol">{{o.label}}</view><view wx:if="{{o.note}}" class="on1">{{o.note}}</view></view><button wx:if="{{item.open && item.several}}" class="btn p sm" bindtap="chosen" data-k="{{item.k}}" hover-class="press">就这些</button><view wx:if="{{item.open}}" class="tiny hint oh">都不合适，就在下面直接打字</view></view>
+      <view wx:elif="{{item.t === 'ask'}}" class="tk {{item.open ? '' : 'over'}}"><view class="tiny kt">{{item.short ? '积分不够' : item.points ? '开拍票' : '需要你点头'}}</view><view wx:if="{{item.points}}" class="fee"><text class="n num">{{item.points}}</text> 积分</view><view class="w small">{{item.why}}</view><view wx:if="{{item.scene}}" class="w small sc">{{item.scene}}</view><view wx:if="{{item.tail}}" class="w small">{{item.tail}}</view><view wx:if="{{item.open}}" class="two {{item.short && item.fit.length > 9 ? 'long' : ''}}"><button class="tb" bindtap="no" data-id="{{item.id}}" hover-class="press">{{item.short ? '知道了' : '再想想'}}</button><button wx:if="{{item.short && item.fit}}" class="tb p" bindtap="fit" data-id="{{item.id}}" data-t="{{item.fit}}" hover-class="press">改成{{item.fit}}</button><button wx:elif="{{item.short}}" class="tb p" open-type="contact" hover-class="press">联系客服</button><button wx:else class="tb p" bindtap="yes" data-id="{{item.id}}" hover-class="press">{{item.points ? '确认开拍' : '可以'}}</button></view><view wx:else class="tiny kt">{{item.done}}</view></view>
+      <view wx:elif="{{item.t === 'film'}}" class="film" bindtap="open" data-id="{{item.film}}" hover-class="press" aria-role="button" aria-label="打开《{{item.name}}》"><view class="poster fp {{item.busy ? 'wait' : ''}}" style="width:{{item.w}}rpx;height:{{item.h}}rpx;background:#1c1c1c"><image wx:if="{{item.pic}}" src="{{item.pic}}" class="{{item.m === 'widthFix' ? 'who' : ''}}" mode="{{item.m || 'aspectFill'}}" webp></image><view class="veil"></view><view wx:if="{{item.ok}}" class="pl"><view class="i i-play"></view></view><view wx:if="{{item.pic && item.ai}}" class="aitag">AI 生成</view><view class="cap"><view class="one">《{{item.name}}》</view><view class="by one">{{item.word}}</view></view></view></view>
+    </view>
+    <view id="end" class="endp"></view>
+  </scroll-view>
+  <view class="say" style="padding-bottom:{{kb ? 16 : 14}}rpx;margin-bottom:{{kb}}px">
+    <view wx:if="{{files.length}}" class="att"><view wx:for="{{files}}" wx:key="file" class="at1"><image class="apic {{item.up ? 'up' : ''}}" src="{{item.key}}" mode="aspectFill"></image><text class="one">{{item.up ? item.word || '正在传' : item.name || '图片 ' + (index + 1)}}</text><view class="ax" bindtap="drop" data-i="{{index}}" aria-role="button" aria-label="去掉这张图"><view class="i i-x"></view></view></view></view>
+    <view class="flex in1"><view class="pb" bindtap="attach" hover-class="press" aria-role="button" aria-label="带一张图"><view class="i i-image"></view></view>
+      <textarea class="tx" value="{{text}}" placeholder="{{off ? '正在准备…' : waiting ? '先点上面票上的按钮' : busy ? '正在做，等它说完' : '说说想拍什么'}}" placeholder-class="ph" auto-height maxlength="8000" adjust-position="{{false}}" show-confirm-bar="{{false}}" cursor-spacing="20" disable-default-padding confirm-type="send" confirm-hold bindinput="onText" bindconfirm="send"></textarea>
+      <view wx:if="{{busy && !waiting}}" class="sb stop" bindtap="stop" hover-class="press" aria-role="button" aria-label="停下"><view class="sq"></view></view><view wx:else class="sb {{text || files.length ? '' : 'off'}}" bindtap="send" hover-class="press" aria-role="button" aria-label="发出去"><view class="i i-up"></view></view></view>
+  </view>
+  <login id="login" />
+</view>
+<pop id="pop" />

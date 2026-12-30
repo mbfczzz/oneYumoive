@@ -21,6 +21,15 @@ const lockOnly = new URLSearchParams(window.location.search).get('guard') === 'l
 // Enter while a Chinese word is still being typed picks the word; it isn't a key for the page (keyCode 229: Safari)
 window.addEventListener('keydown', (e) => (e.isComposing || e.keyCode === 229) && e.stopImmediatePropagation(), true)
 
+// The desktop shell puts the lock page up; on the web the page does it itself: when it opens while Incognito is locked, and
+// when the lock closes while it's open
+const guard = window.ivstudio?.guard
+const toLock = () => guard.status().then((s) => s?.locked && window.location.replace('?guard=lock'), () => {})
+if (guard && !lockOnly && !chatOnly) {
+  guard.onChange?.(toLock)
+  toLock()
+}
+
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <ErrorBoundary>

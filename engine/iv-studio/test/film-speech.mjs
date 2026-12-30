@@ -73,8 +73,8 @@ await ok('a shot with a recorded line is fitted toward it, not only grown', () =
 await ok('a shot more than about 2 s longer than its line with nothing to see gets a warning', () => {
   const talk = { action: 'Mara says it to him.', line: 'Ga weg.', seconds: 8, secondsBy: 'person', voiceLine: { file: 'x.wav', duration: 1.0 } }
   const w = lineFitWarning(talk)
-  assert.match(w, /This shot is 8\s+s and its line takes about 1\.0\s+s/)
-  assert.match(w, /shorten the shot to about 3\s+s/)
+  assert.match(w, /这一镜 8 秒，台词念完大约 1\.0 秒/)
+  assert.match(w, /缩到 3 秒左右/)
   assert.doesNotMatch(w, /\u2014/, 'no long dashes')
   assert.equal(lineFitWarning({ ...talk, action: 'Mara says it. Rain starts hammering the tin roof above them.' }), null, 'something to see: no warning')
   assert.equal(lineFitWarning({ ...talk, seconds: 3 }), null, 'a fitted shot: no warning')
@@ -319,7 +319,7 @@ await ok('a voice sample is 5 to 15 s (longer ones cut to 15 s) and its language
 await ok('the language check warns only when both languages are known and differ', async () => {
   assert.equal(lineLanguage('[Shot 1] <d>[Dutch] Ga weg.</d>'), 'nl')
   assert.equal(lineLanguage('[Shot 1] <d>Ga weg.</d>'), null)
-  assert.match(languageWarning('English', 'nl'), /The line is in English but the voice sample is in Dutch/)
+  assert.match(languageWarning('English', 'nl'), /台词是英语，音色样本是荷兰语/)
   assert.equal(languageWarning('Dutch', 'nl'), null)
   assert.equal(languageWarning(null, 'nl'), null)
   assert.equal(languageWarning('Klingon', 'nl'), null, 'unknown: no guess')

@@ -1,0 +1,129 @@
+/* 弹窗：一张海报 + 一块干活的桌面。左边是一整张平的色纸，写着大标题，说的那样东西立在色纸和黑地面之间；右边是内容和按钮。
+   第二层推上来，底下那层像跟焦一样退远：小一点、暗下去、往左让开，露着自己的海报和标题，点它就回去。
+   外壳的尺寸按 --r 算：1440 宽时 16px，2553 宽时 20px。内容里的字号照站里的 */
+dialog{
+  --r:clamp(16px,calc(10.8px + .36vw),20px);--wd:57.5;--ps:17.5;--min:28;--h:66%;--k:1;--ink3:#0b0b0b;--ground:#090909;--desk:#161616;--go:cubic-bezier(.2,.8,.2,1);
+  position:fixed;inset:0;margin:auto;padding:0;border:0;color:var(--text);width:calc(var(--r)*var(--wd));max-width:calc(100vw - 48px);height:fit-content;max-height:min(calc(var(--r)*50),calc(100dvh - 48px));overflow:visible;overscroll-behavior:contain;
+  border-radius:calc(var(--r)*.625);background:linear-gradient(90deg,var(--ground) 0 calc(var(--r)*(var(--ps) - 5)),var(--desk) calc(var(--r)*(var(--ps) + 7)));box-shadow:0 calc(var(--r)*2.5) calc(var(--r)*5) calc(var(--r)*-1) #000c,0 calc(var(--r)*.5) calc(var(--r)*1.5) #0007;
+  opacity:0;translate:1.5rem 0;transform:translate(var(--tx,0px),var(--ty,0px)) scale(var(--sc,1));transform-origin:0 50%;transition:transform .32s var(--go),translate .18s ease-in,opacity .16s,display .2s allow-discrete,overlay .2s allow-discrete}
+dialog[open]{display:grid;grid-template:"poster body" minmax(0,1fr) "poster acts" auto/calc(var(--r)*var(--ps)) minmax(0,1fr);min-height:min(calc(var(--r)*var(--min)),calc(100dvh - 48px));opacity:1;translate:0;transition:transform .32s var(--go),translate .24s var(--go),opacity .2s,display .2s allow-discrete,overlay .2s allow-discrete}
+@starting-style{dialog[open]{opacity:0;translate:1.5rem 0}}
+dialog::backdrop{background:#000000a8;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);opacity:0;transition:opacity .26s,display .26s allow-discrete,overlay .26s allow-discrete}dialog[open]::backdrop{opacity:1}@starting-style{dialog[open]::backdrop{opacity:0}}
+dialog.next::backdrop{background:#0000;-webkit-backdrop-filter:none;backdrop-filter:none}
+dialog.wide{--wd:76}
+/* 只问一句的，小一点 */
+dialog.small{--wd:46;--ps:16;--min:21;--k:.8}
+
+/* 海报 */
+.dh{grid-area:poster;position:relative;z-index:1;min-width:0;clip-path:inset(0 calc(var(--r)*-3) 0 0 round calc(var(--r)*.625) 0 0 calc(var(--r)*.625))}
+.dh h2:is(*,#x){position:relative;z-index:3;margin:0;padding:calc(var(--r)*1.4) calc(var(--r)*1.1) 0 calc(var(--r)*1.5);font-size:calc(var(--r)*2);line-height:1.22;font-weight:700;color:var(--ink3);letter-spacing:-.005em;text-wrap:balance;word-break:keep-all;overflow-wrap:anywhere;outline:none}.dh h2.over:is(*,#x){display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.db>.whole:is(*,#x){margin:0 0 12px;font-size:18px;line-height:1.6;font-weight:600;color:#fff;overflow-wrap:anywhere}
+.dh h2.long:is(*,#x){font-size:calc(var(--r)*1.55);line-height:1.3}dialog.small .dh h2:is(*,#x){font-size:calc(var(--r)*1.7)}dialog.small .dh h2.long:is(*,#x){font-size:calc(var(--r)*1.35)}@media(min-width:641px){dialog:not(.band) .dh h2.fit:is(*,#x){font-size:min(calc(var(--r)*2),calc(var(--r)*14.7/var(--em)))}dialog.small:not(.band) .dh h2.fit:is(*,#x){font-size:min(calc(var(--r)*1.7),calc(var(--r)*13.2/var(--em)))}}
+dialog:has(>.acts .del:hover) .ps .ps-print{translate:0 calc(var(--r)*1.4);rotate:-9deg}dialog:not(.band) .ps .ps-print{top:max(calc(var(--h) - var(--r)*14),calc(var(--th,0px) + var(--r)*.7))}dialog.small:not(.band) .ps .ps-print{left:calc(var(--r)*5.6);top:max(calc(var(--h) - var(--r)*9.3),calc(var(--th,0px) + var(--r)*.6));width:calc(var(--r)*6.6)}
+
+/* 桌面 */
+.db{grid-area:body;position:relative;z-index:2;min-width:0;overflow:auto;overscroll-behavior:contain;margin-top:calc(var(--r)*2.5 + 22px);padding:calc(var(--r)*.4) calc(var(--r)*1.9) calc(var(--r)*1.6) calc(var(--r)*2.1);scrollbar-width:thin;scrollbar-color:#444 #0000;animation:rise3 .24s .07s var(--go) backwards}@keyframes rise3{from{opacity:0;translate:0 .625rem}}
+.db:focus-visible{outline:0}.db>p:first-child,.db>div>p:first-child:last-child{margin-top:0}dialog.small .db>p:first-child{font-size:17px;line-height:1.75;color:#e6e6e6}
+.dx{position:absolute;z-index:5;top:calc(var(--r)*2.5 - 20px);right:calc(var(--r)*1.7 - 11px);width:40px;height:40px;display:grid;place-items:center;padding:0;border:0;border-radius:6px;background:none;color:#a6a6a6;cursor:pointer;transition:background .15s,color .15s}.dx:hover{background:#2e2e2e;color:#fff}
+/* 底下的按钮：到边的平色块，和色纸一个做法。主的在右边，只有一个 */
+dialog>.acts{grid-area:acts;position:relative;z-index:3;display:flex;flex-wrap:nowrap;min-height:calc(var(--r)*3.7);border-radius:0 0 calc(var(--r)*.625) 0;overflow:hidden}
+dialog>.acts .btn:is(*,#x){flex:1 1 0;min-height:0;height:auto;min-width:0;display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 18px;border:0;border-radius:0;background:#232323;box-shadow:none;color:#fff;font-size:calc(var(--r)*1);font-weight:500;line-height:1.35;text-align:center;transition:background .15s}
+dialog>.acts:has(>.btn:nth-child(3)) .btn:is(*,#x){flex-basis:auto;padding-inline:10px}dialog>.acts .btn:is(*,#x):hover{background:#303030}dialog>.acts .btn+.btn:not(.p):is(*,#x){box-shadow:inset 1px 0 0 #ffffff14}
+dialog>.acts .btn.p:is(*,#x){flex-grow:1.5;background:#fff;color:#000;font-weight:700}dialog>.acts .btn.p:is(*,#x):hover{background:#e4e4e4}
+dialog>.acts .btn.bad:is(*,#x){color:#ff8f80}dialog>.acts .btn.del:is(*,#x){background:#f47c6e;color:#0b0b0b}dialog>.acts .btn.del:is(*,#x):hover{background:#ff8a7c}
+dialog[aria-busy]>.acts .btn{opacity:.45;cursor:progress}dialog>.acts .btn:focus-visible{outline:2px solid #fff;outline-offset:-5px}dialog>.acts .btn:is(.p,.del):focus-visible{outline-color:#000}
+dialog[data-quiet] :is(button,a):focus-visible{outline:0!important}
+
+/* 底下还有没露出来的：那一头淡下去，看得出能滚 */
+dialog[data-more]>.db{-webkit-mask:linear-gradient(#000 calc(100% - 64px),#0002);mask:linear-gradient(#000 calc(100% - 64px),#0002)}
+/* 退在后面的那一层 */
+
+dialog[data-up]{pointer-events:none}dialog[data-up]::before{content:"";position:absolute;inset:0;z-index:6;border-radius:inherit;background:linear-gradient(90deg,#00000057 0 calc(var(--r)*var(--ps)),#000000b8 calc(var(--r)*(var(--ps) + 2)));animation:veil .3s backwards;transition:background .18s}@keyframes veil{from{opacity:0}}
+dialog[data-up="2"]::before{background:linear-gradient(90deg,#00000085 0 calc(var(--r)*var(--ps)),#000000cc calc(var(--r)*(var(--ps) + 2)))}dialog[data-up] .db{filter:blur(2px)}
+dialog[data-up]::after{content:"回到这里";position:absolute;z-index:7;left:calc(var(--r)*1);bottom:calc(var(--r)*1.3);padding:7px 14px 7px 32px;border-radius:6px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 3.5 5.5 8l4.5 4.5'/%3E%3C/svg%3E") 10px center/16px no-repeat;color:#fff;font-size:15px;font-weight:500;line-height:1.5;animation:veil .3s .1s backwards}
+dialog[data-up].hot::before{background:linear-gradient(90deg,#0000001f 0 calc(var(--r)*var(--ps)),#000000a8 calc(var(--r)*(var(--ps) + 2)))}dialog[data-up].hot::after{background-color:#fff;color:#000;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 3.5 5.5 8l4.5 4.5'/%3E%3C/svg%3E")}
+
+/* 海报在顶上一条的那种退到后面：亮着的是上面那一条，自己那排按钮收起来，只剩“回到这里” */
+dialog.band[data-up]::before{background:linear-gradient(#00000057 0 calc(var(--r)*7.4),#000000b8 calc(var(--r)*9.4))}dialog.band[data-up].hot::before{background:linear-gradient(#0000001f 0 calc(var(--r)*7.4),#000000a8 calc(var(--r)*9.4))}dialog[data-up]>.acts .btn:is(*,#x),dialog[data-up]>.acts .btn:is(.p,.del):is(*,#x){background:#151515;color:#0000;box-shadow:none}dialog[data-up]>.dx:is(*,#x),dialog.band[data-up] .ps :is(.ps-cut,.ps-sh,.ps-floor){opacity:0}
+/* 内容本来就占满一大片的、窗口窄的：海报改成顶上一条 */
+dialog.band[open]{grid-template:"poster" auto "body" minmax(0,1fr) "acts" auto/minmax(0,1fr);--h:calc(100% - var(--r)*1.78);--k:.46;background:var(--desk)}
+dialog.band .dh{min-height:calc(var(--r)*7.4);clip-path:inset(0 0 calc(var(--r)*-3) 0 round calc(var(--r)*.625) calc(var(--r)*.625) 0 0)}
+dialog.band .ps .ps-print{left:auto;right:calc(var(--r)*4.9);top:calc(var(--h) - var(--r)*5.3);width:calc(var(--r)*3.5);border-width:calc(var(--r)*.2);border-bottom-width:calc(var(--r)*.75)}dialog.band .db{margin-top:0;padding:calc(var(--r)*1.1) calc(var(--r)*1.75) calc(var(--r)*1.5)}dialog.band>.acts{border-radius:0 0 calc(var(--r)*.625) calc(var(--r)*.625)}
+dialog.band .dx{color:#0b0b0b;top:calc(var(--r)*.7);right:calc(var(--r)*.7)}dialog.band .dx:hover{background:#0b0b0b;color:#fff}dialog.band .dh h2:is(*,#x){padding:calc(var(--r)*1.4) calc(var(--r)*15) calc(var(--r)*2.5) calc(var(--r)*1.75);font-size:calc(var(--r)*1.75)}
+dialog.wide:has(.shotbox,.cabi){--wd:76}dialog.wide:has(.cabi.few){--wd:56}dialog:has(.seat){--wd:66}
+.db .fld+div:has(>.fld:first-child):is(*,#x){margin-top:18px}
+/* 会一起带走什么 */
+.tolls{display:grid;gap:22px}.toll{display:grid;grid-template-columns:104px minmax(0,1fr);align-items:start}.toll>p:is(*,#x){margin:0;font-size:15px;color:#ccc}.toll>p b{display:block;margin-bottom:5px;font-size:44px;line-height:1;font-weight:700;color:#fff;font-variant-numeric:tabular-nums}.toll-say:is(*,#x){margin:0 0 8px;padding:10px 14px;border-radius:4px;background:#222;color:#fff;font-size:15.5px;line-height:1.5}.toll-pics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.toll-pics img,.toll-pics .blank{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;object-position:50% 20%;background:#0d0d0d}.toll-pics small{display:block;margin-top:5px;font-size:13px;color:#a6a6a6;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.toll-end:is(*,#x){margin:20px 0 0;color:#a6a6a6}
+dialog.small .toll-say:is(*,#x){padding:16px 18px;font-size:18px;line-height:1.65}
+/* 问一句之前先让人看见说的是哪一张 */
+.db .whichp:is(*,#x){grid-template-columns:148px minmax(0,1fr);gap:22px;align-items:start}.db .whichp p{font-size:16.5px;line-height:1.75}.db .whichp p:first-child{margin-top:2px}
+
+/* 占满整个屏幕的两种：全部功能、放映厅。它们自己就是一张画 */
+dialog:is(:has(.all-in),:has(.hall)){--wd:0;width:100vw;max-width:none;height:100dvh;max-height:none;border-radius:0;box-shadow:none;background:#0b0b0b}dialog:is(:has(.all-in),:has(.hall))[open]{display:block;overflow:auto;scrollbar-gutter:stable;transform:none;translate:none /* 这两样不去掉，里头“钉住不动”的叉会跟着滑走 */}
+dialog:is(:has(.all-in),:has(.hall)) .ps{display:none}dialog:is(:has(.all-in),:has(.hall)) .dh{clip-path:none}dialog:is(:has(.all-in),:has(.hall)) .dx{display:none}dialog:is(:has(.all-in),:has(.hall))>.acts{min-height:0;border-radius:0;overflow:visible}dialog:is(:has(.all-in),:has(.hall))>.acts .btn:is(*,#x){flex:none;min-height:44px;padding:0 18px;border-radius:6px;font-size:15px}
+dialog:has(.all-in){--aw:1240px;padding:0 max(24px,calc((100vw - var(--aw))/2)) 80px}@media(min-width:1700px){dialog:has(.all-in){--aw:1560px}}@media(min-width:2100px){dialog:has(.all-in){--aw:1860px}}dialog:has(.all-in) .dh h2:is(*,#x){padding:34px 0 0;font-size:14px;font-weight:400;color:#9a9a9a;letter-spacing:0}dialog:has(.all-in) .db{margin:0;padding:0;overflow:visible}dialog:has(.all-in)>.acts{display:none}dialog:has(.all-in)>.dx:is(*,#x){display:grid;position:fixed;top:22px;right:max(20px,calc((100vw - var(--aw))/2 - 10px));color:#ccc}
+dialog:has(.hall)[open]{overflow:clip;background:#060606}dialog:has(.hall) .dh{z-index:3;pointer-events:none} /* 片名浮在画面上头，不压在底下 */dialog:has(.hall) .dh h2 wbr{display:none}dialog:has(.hall) .dh h2:is(*,#x){position:absolute;top:22px;left:clamp(20px,4vw,72px);z-index:3;max-width:calc(100vw - clamp(20px,4vw,72px)*2 - 88px);padding:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:15px;font-weight:500;letter-spacing:0;color:#cfcfcf}dialog:has(.hall) .db{margin:0;padding:0;height:100%;overflow:visible}dialog:has(.hall)>.acts{position:absolute;top:14px;right:clamp(16px,4vw,72px)}
+
+@media(max-width:1000px){dialog:not(.small){--wd:60}}
+@media(max-width:640px){
+  /* 手机：从底下升起来，海报是顶上一条 */
+  dialog:not(:has(.all-in),:has(.hall)){--r:16px;inset:auto 0 0;margin:0;width:100%;max-width:none;max-height:calc(100dvh - 24px - var(--room,0px));border-radius:14px 14px 0 0;transform:translateY(var(--ty,0px)) scale(var(--sc,1));transform-origin:50% 0;translate:0 2.5rem}
+  dialog:not(:has(.all-in),:has(.hall))[open]{grid-template:"poster" auto "body" minmax(0,1fr) "acts" auto/minmax(0,1fr);min-height:0;translate:0;--h:calc(100% - 27px);--k:.36;background:var(--desk)}@starting-style{dialog[open]{translate:0 2.5rem}}
+  dialog:has(.hall) .dh:is(*,#x){min-height:0;clip-path:none}dialog:has(.hall) .db:is(*,#x#x){padding:0}dialog .dh:is(*,#x){height:auto;min-height:104px;clip-path:inset(0 0 -40px 0 round 14px 14px 0 0)}dialog .ps .ps-floor:is(*,#x){right:0;bottom:-30px;-webkit-mask:linear-gradient(#000,#0000);mask:linear-gradient(#000,#0000)}dialog .ps:is(*,#x){--px:calc(100% - 46px)}
+  dialog .dh h2:is(*,#x),dialog.small .dh h2:is(*,#x){padding:16px 172px 40px 20px;font-size:22px}dialog .dh h2.long:is(*,#x),dialog.small .dh h2.long:is(*,#x){font-size:18.5px}dialog .db:is(*,#x){margin-top:0;padding:16px 20px 20px}dialog .dx:is(*,#x){top:10px;right:10px;color:#0b0b0b}dialog .ps .ps-print:is(*,#x){left:auto;right:62px;top:calc(var(--h) - 80px);width:52px;border-width:3px 3px 11px}.db .whichp:is(*,#x){grid-template-columns:104px minmax(0,1fr);gap:16px}.db .whichp p{font-size:15.5px}
+  dialog:not(:has(.all-in),:has(.hall))>.acts:is(*,#x){min-height:60px;border-radius:0;padding-bottom:env(safe-area-inset-bottom);background:#232323}
+  /* 标题长一点的：那样东西收小，靠右站，不碰着字 */
+  dialog:has(>.dh>h2.w7):not(:has(.all-in),:has(.hall)):is([open]){--k:.27}
+  /* 四五个按钮：主的自己占一排，别的两个三个一排，字都不折 */
+  dialog>.acts:has(>.btn:nth-child(4)):is(*,#x){display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}dialog>.acts:has(>.btn:nth-child(4))>.btn:is(*,#x){grid-column:span 2;min-height:52px;padding:8px 10px;box-shadow:inset 1px 1px 0 #ffffff14}dialog>.acts:has(>.btn:nth-child(5))>.btn:is(*,#x){grid-column:span 3}dialog>.acts:has(>.btn:nth-child(4))>.btn.p:is(*,#x){grid-column:1/-1}
+  /* 全部功能：右上角也是一个叉 */
+  dialog:has(.all-in)>.acts{display:none}dialog:has(.all-in) .dx:is(*,#x){display:grid;position:fixed;top:12px;right:14px;color:#ccc}dialog:has(.all-in) .dh:is(*,#x){position:sticky;top:0;z-index:4;min-height:0;margin:0 -20px;padding:0 20px;background:#0b0b0b}dialog:has(.all-in) .all-in>.seekbar:is(*,#x){top:58px}dialog:has(.all-in) .dx:is(*,#x){z-index:6}dialog:has(.all-in) .dh h2:is(*,#x){padding:18px 60px 16px 0;font-size:22px;font-weight:700;color:#fff}dialog:has(.all-in) .db:is(*,#x){padding:0}
+  dialog[data-up]:is(*,#x)::before{background:#00000061}dialog[data-up] .ps :is(.ps-cut,.ps-sh,.ps-floor,.ps-print){opacity:0}dialog[data-up]::after{bottom:auto;top:10px;left:auto;right:10px;background-color:#0b0b0bb8}dialog[data-up] .dh h2:is(*,#x){padding-right:132px;font-size:18.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}dialog[data-up] .dh h2 wbr{display:none}
+}
+@media(prefers-reduced-motion:reduce){dialog,dialog *,dialog::backdrop,dialog::before,dialog::after{animation:none!important;transition:none!important}}
+
+/* ───────── 关着的下拉框 ─────────
+   左边一格画面到边：有脸放脸，有标识放标识，都没有就是一格色纸加图标。--cw 这一格多宽，--face 画面，--fc 色纸（core.js 的 select 给） */
+select:is(*,#x){--sh:44px;--sbg:#242424;appearance:none;height:var(--sh);min-height:var(--sh);padding:0 34px 0 14px;border:0;border-radius:6px;box-shadow:none!important;color:#fff;font-size:15px;line-height:1.3;text-align:left;text-overflow:ellipsis;cursor:pointer;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ccc' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.300 8 9.800 11.500 6.300'/%3E%3C/svg%3E") calc(100% - 11px) center/15px no-repeat,var(--sbg)!important}
+select:is(*,#x):hover{--sbg:#333}select:is(*,#x):focus-visible{outline:2px solid #fff;outline-offset:2px}[data-quiet]:is(select,button,input):is(*,#x):focus-visible{outline:0!important}select:is(*,#x):disabled{--sbg:#1b1b1b;color:#8c8c8c;cursor:not-allowed}
+select.sm:is(*,#x){--sh:36px;padding:0 28px 0 11px;font-size:14px}
+select.faced:is(*,#x){padding-left:calc(var(--cw) + 13px);
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ccc' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.300 8 9.800 11.500 6.300'/%3E%3C/svg%3E") calc(100% - 11px) center/15px no-repeat,linear-gradient(var(--sbg) 0 0) var(--cw) 0/100% 100% no-repeat,var(--face) var(--fp)/var(--fs) no-repeat,var(--fc)!important}
+select.faced.sm:is(*,#x){padding-left:calc(var(--cw) + 10px)}select.faced:is(*,#x):disabled{filter:grayscale(1) brightness(.7)}
+/* 带图标的小框（语言、语气、语速这些）：图标那一格是这个人的颜色 */
+.pl:is(*,#x){height:36px;gap:0;padding:0 12px 0 0;border-radius:6px;background:#242424;color:#e6e6e6;font-size:14px;overflow:hidden}.pl:is(*,#x):hover{background:#333}.pl>.ic:is(*,#x){display:grid;place-items:center;align-self:stretch;width:36px;margin-right:10px;background:#3a3a3a;color:#d6d6d6}.pl:has(select)>.ic:is(*,#x){margin-right:0;background:var(--who,var(--gel));color:#0b0b0b}
+.pl:has(select):is(*,#x){padding:0}.pl select.sm:is(*,#x){--sbg:#0000;--sh:36px;width:auto;height:36px;min-height:36px;padding:0 28px 0 10px;border-radius:0;font-size:14px}.pl select.faced.sm:is(*,#x){padding-left:10px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ccc' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.300 8 9.800 11.500 6.300'/%3E%3C/svg%3E") calc(100% - 9px) center/15px no-repeat,#0000!important}
+.pl.tog.on:is(*,#x){background:color-mix(in srgb,var(--who,var(--gel)) 24%,#1a1a1a);color:#fff}.pl.tog.on>.ic:is(*,#x){background:var(--who,var(--gel));color:#0b0b0b}
+/* 选一段时间的按钮，和下拉框一个样子 */
+.pickday{display:inline-grid;grid-template-columns:44px auto 34px;align-items:center;height:44px;padding:0;border:0;border-radius:6px;overflow:hidden;background:#242424;color:#fff;font:inherit;font-size:15px;white-space:nowrap;cursor:pointer;transition:background .15s}.pickday:hover{background:#333}.pickday>.ic{align-self:stretch;display:grid;place-items:center;background:var(--gel,#e5d6b6);color:#0b0b0b}.pickday>span:nth-child(2){padding:0 2px 0 13px}
+.short4{display:none}@media(max-width:860px){.long4{display:none}.short4{display:inline}}.pickday::after{content:"";width:15px;height:15px;justify-self:center;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23ccc' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 6.300 8 9.800 11.500 6.300'/%3E%3C/svg%3E") center/contain no-repeat}.pickday[data-open]{background:var(--gel,#e5d6b6);color:#0b0b0b}
+/* 台词那一行：谁说的，框里带着他的脸 */
+.say-row .when select.who:is(*,#x){--sh:36px;width:auto;max-width:190px;field-sizing:content;font-size:15px;font-weight:600}
+.say-row .how select.sm:is(*,#x),.voice .pl select.sm:is(*,#x){field-sizing:content;max-width:190px}
+.fine .fld select:is(*,#x){--sh:44px;width:100%;margin-top:6px;padding:0 34px 0 14px!important;background-color:var(--sbg)!important;border-radius:6px}.fine .fld select.faced:is(*,#x){padding-left:calc(var(--cw) + 13px)!important}
+.pk .vs select:is(*,#x){--sh:34px;min-width:0;width:100%;padding-right:26px;font-size:13.5px}.fx select:is(*,#x),.sfx select:is(*,#x){max-width:150px}
+.desk .sift select:is(*,#x){max-width:220px;field-sizing:content}
+@media(max-width:860px){.desk .sift select:is(*,#x),.desk .sift .pickday{flex:1 1 calc(50% - 5px);max-width:none;width:auto}.desk .sift .pickday{grid-template-columns:44px minmax(0,1fr) 34px}.pickday>span:nth-child(2){text-align:left;overflow:hidden;text-overflow:ellipsis}}
+
+/* ───────── 底下的提示条 ─────────
+   左边一小块色纸，那样东西从里面探出头来：办好了是场记板，出错了是拦路的栏杆，删掉的是纸篓，正在办的是胶片盒，等你定的是场记夹 */
+#toast{gap:20px}
+#toast>div:is(*,#x){--tc:#8cd697;--tp:url(/img/cut/slate.webp?v=1);--tw:136px;--tl:-38px;--tb:-6px;position:relative;display:flex;align-items:center;gap:14px;min-height:62px;max-width:min(92vw,680px);padding:12px 20px 12px 96px;border-radius:8px;overflow:visible;background:#1f1f1f;color:#fff;font-size:15px;line-height:1.55;box-shadow:0 24px 50px -12px #000c,0 4px 14px #0006;-webkit-backdrop-filter:none;backdrop-filter:none}
+#toast>div:is(*,#x)::before{content:"";position:absolute;inset:0 auto 0 0;width:78px;border-radius:8px 0 0 8px;background:linear-gradient(var(--tc) 0 76%,#090909 76%)}
+#toast>div:is(*,#x)::after{content:"";position:absolute;inset:auto auto var(--tb) var(--tl);width:var(--tw);height:auto;aspect-ratio:16/9;background:var(--tp) center/100% 100% no-repeat;filter:drop-shadow(-6px 3px 0 #0003);clip-path:inset(-20px calc(var(--tw) + var(--tl) - 84px) 0 calc(var(--tl)*-1));animation:peek .34s .06s var(--go,cubic-bezier(.2,.8,.2,1)) backwards;pointer-events:none}@keyframes peek{from{opacity:0;translate:0 16px}}
+#toast>.bad:is(*,#x){--tc:#e5d6b6;border-right:4px solid #ff7161;--tp:url(/img/cut/ask-wall.webp?v=1);--tw:186px;--tl:-80px;--tb:-17px}
+#toast>[data-undo]:is(*,#x){--tc:#e5d6b6;--tp:url(/img/cut/waste.webp?v=1);--tw:164px;--tl:-62px;--tb:-3px}
+#toast>.busy:is(*,#x){--tc:#79b8ed;--tp:url(/img/cut/reels.webp?v=1);--tw:136px;--tl:-36px;--tb:-10px;background:linear-gradient(90deg,#fff0,#ffffffb3,#fff0) -40% 100%/38% 2px no-repeat,#1f1f1f;animation:toastin .28s both,sweep2 1.6s cubic-bezier(.4,0,.2,1) infinite}@keyframes sweep2{to{background-position:150% 100%,0 0}}
+#toast>.pin:is(*,#x){--tc:#eebb5e;--tp:url(/img/cut/sheet.webp?v=1);--tw:140px;--tl:-42px;--tb:-7px}#toast>.pin.bad:is(*,#x){--tc:#e5d6b6;--tp:url(/img/cut/ask-wall.webp?v=1);--tw:186px;--tl:-80px;--tb:-17px}
+#toast .link:is(*,#x){align-self:stretch;display:inline-flex;align-items:center;min-height:40px;margin:-2px -8px -2px 0;padding:0 16px;border-radius:6px;background:#333;color:#fff;font-size:15px;font-weight:600;text-decoration:none}#toast .link:is(*,#x):hover{background:#fff;color:#000}
+@media(max-width:640px){#toast{width:calc(100vw - 24px);max-width:none}#toast>div:is(*,#x){width:100%;max-width:none;padding-left:88px}#toast>div:is(*,#x)::before{width:72px}}
+@media(prefers-reduced-motion:reduce){#toast>div:is(*,#x),#toast>div:is(*,#x)::after{animation:none}}
+
+/* ───────── 输入框里浏览器自带的小东西 ───────── */
+input[type=search]::-webkit-search-cancel-button{-webkit-appearance:none;appearance:none;width:16px;height:16px;margin-left:8px;background:#a6a6a6;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M4 4l8 8M12 4l-8 8'/%3E%3C/svg%3E") center/16px no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M4 4l8 8M12 4l-8 8'/%3E%3C/svg%3E") center/16px no-repeat;cursor:pointer}input[type=search]::-webkit-search-cancel-button:hover{background:#fff}
+
+/* 工作台里开着弹窗：外面的顶栏、分页和右边的助手一起暗下去（studio.js） */
+[data-veil] :is(.instudio>header.top,.instudio>nav.subs,.mate)::after{content:"";position:absolute;inset:0;z-index:99;background:#000000a8;animation:veil .26s}[data-veil] .instudio>nav.subs::after,[data-veil] .instudio:not(:has(>nav.subs))>header.top::after{background:linear-gradient(#0000 10%,#000),#000000a8}[data-veil] .mate::after{background:linear-gradient(90deg,#000,#0000 60px),#000000a8}[data-veil] :is(.instudio>header.top,.instudio>nav.subs,.mate)>*{filter:blur(9px);transition:filter .2s} /* 糊的是里头的字，不是盖一层：盖的那层自己带着毛玻璃的顶栏里不管用 */ [data-veil] :is(.instudio>header.top,.instudio>nav.subs):is(*,#x){border-color:#0000;box-shadow:none}
+[data-dim] :is(.instudio>header.top,.instudio>nav.subs,.mate)::after{content:"";position:absolute;inset:0;z-index:99;background:#00000061;pointer-events:none;animation:veil .18s}
+/* 音效那一条：放在哪一镜、第几秒一行，音量自己一行。挤在一行里会伸出右栏，手机上连整页都被撑宽 */
+.sfx .put{flex-wrap:wrap!important;gap:8px 10px!important}.sfx .put>select{flex:1 1 auto;min-width:0;max-width:none!important}.sfx .put>.vol{flex:1 0 100%;gap:10px}.sfx .vol>input[type=range]:is(*,#x){flex:1;min-width:0}

@@ -1,0 +1,2 @@
+<view class="page"><view class="h0">{{title}}</view><view class="tiny hint">{{at}}</view><view wx:for="{{list}}" wx:key="h"><view class="h">{{item.h}}</view><view wx:for="{{item.p}}" wx:for-item="p" wx:key="*this" class="p">{{p}}</view></view></view>
+<pop id="pop" />

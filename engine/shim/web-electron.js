@@ -67,6 +67,7 @@ const el = (tag, cls, text) => {
 }
 const modal = (title, build) =>
   new Promise((done) => {
+    if (document.querySelector('dialog.yy-dlg[open]')) return done(null) // 连点两下：已经开着一个，第二下不算
     const d = el('dialog', 'yy-dlg')
     d.setAttribute('aria-label', title)
     const head = el('div', 'yy-head')
@@ -79,6 +80,7 @@ const modal = (title, build) =>
     const end = (v) => (d.close(), d.remove(), done(v))
     x.onclick = () => end(null)
     d.addEventListener('cancel', (e) => (e.preventDefault(), end(null)))
+    d.addEventListener('keydown', (e) => e.key === 'Escape' && e.stopPropagation()) // Esc 只关这一层：底下那个弹窗也在听
     build(d, end)
     document.body.append(d)
     d.showModal()

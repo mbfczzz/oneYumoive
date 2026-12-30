@@ -1,0 +1,9 @@
+<view class="page">
+  <view class="top1"><image class="lamp" src="{{lamp}}" mode="aspectFill" webp aria-label="一块场记板"></image></view>
+  <view class="mark">影</view><view class="nm">一语成影</view><view class="dim c">选几样，写个故事，AI 替你拍成一条短片</view>
+  <view class="card"><view class="h">这里的画面都是 AI 生成的</view><view class="bodyc">你拍的片子、首页的海报、图库和示例图，都由人工智能生成。片子开头几秒的角上写着“AI生成”，存到手机以后也在。发到别处时，请一起说明这是 AI 生成的。</view></view>
+  <view class="card" wx:if="{{filing}}"><view class="h">用到的模型</view><text class="bodyc">{{filing}}</text></view>
+  <view class="card"><view class="h">谁在运营</view><view class="bodyc">{{owner || '一语成影'}}</view><view class="bodyc" wx:if="{{contact}}">联系方式：{{contact}}</view></view>
+  <view class="tiny hint c" wx:if="{{version}}">版本 {{version}}</view>
+</view>
+<pop id="pop" />

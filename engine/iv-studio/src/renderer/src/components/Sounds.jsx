@@ -58,7 +58,7 @@ function SoundRow({ sound, kinds, edits, notify, reuse, reload, openEdit }) {
   const menu = (take) => [
     { divider: true, label: 'Add to an edit' },
     { label: 'A new edit', onClick: () => toEdit(take, null) },
-    ...edits.slice(0, 6).map((e) => ({ label: e.name, onClick: () => toEdit(take, e.id) })),
+    ...edits.slice(0, 40).map((e) => ({ raw: true, label: e.name, onClick: () => toEdit(take, e.id) })),
     { divider: true, label: '' },
     { label: 'Make another like this', onClick: () => reuse(sound) },
     { label: 'Delete', danger: true, onClick: remove }

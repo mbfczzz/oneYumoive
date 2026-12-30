@@ -1,5 +1,7 @@
 // 片场：每一步有自己的颜色、图标和一样道具；词有实拍小图；人物和场景的颜色从它们自己的图里取
 import { G, h, icon, ICON, img, src, thumb, find, act, link, PIC } from './core.js'
+import { GEL, STAND, MARK, hit, prop, crop, poster, wide, clear } from './gel.js'
+export { GEL, prop, crop }
 
 // ---------- 图标 ----------
 // 和 core.js 里那套同一种画法：16 格、1.5 线宽、圆头。这里补的是片场里的东西
@@ -79,11 +81,9 @@ Object.assign(ICON, {
 })
 
 // ---------- 色纸、图标、道具 ----------
-/** 灯上夹的几张色纸。界面本身是黑的，颜色一次只打一种 */
-export const GEL = { amber: '#eebb5e', orange: '#f39d5e', red: '#f47c6e', rose: '#ee9bb7', violet: '#b99ee9', blue: '#79b8ed', teal: '#72d0d0', green: '#8cd697', sand: '#e5d6b6' }
 /** 每一步：打哪张色纸、用哪个图标、摆哪样道具（img/set 里的照片） */
 export const SET = {
-  look: ['rose', 'palette', 'rack'], say: ['amber', 'pen', 'story'], film: ['blue', 'film', 'reels'],
+  kind: ['amber', 'reel', 'slate'], make: ['rose', 'palette', 'rack'], film: ['blue', 'film', 'reels'],
   type: ['amber', 'reel'], medium: ['rose', 'layers'], style: ['violet', 'palette'], length: ['blue', 'ruler'], story: ['amber', 'pen', 'story'], paste: ['sand', 'page', 'paste'], people: ['red', 'user', 'rack'], persona: ['violet', 'mask', 'persona'], ending: ['orange', 'curve', 'arc'], scenes: ['green', 'slate', 'slate'], changes: ['red', 'fork', 'thread'], place: ['teal', 'pin', 'fresnel'], emotion: ['rose', 'smile', 'chair'], fight: ['violet', 'bolt', 'dolly'], lines: ['green', 'quote', 'mic'], brief: ['blue', 'board', 'sheet'],
   positions: ['amber', 'marks', 'marks'], timing: ['orange', 'timer', 'watch'], shots: ['teal', 'frames', 'wall'], prompts: ['violet', 'finder', 'finder'],
   models: ['blue', 'lens', 'camera'], quote: ['amber', 'ticket', 'ticket'], progress: ['red', 'flask', 'dark'],
@@ -91,17 +91,13 @@ export const SET = {
 }
 export const gel = (step) => GEL[SET[step]?.[0]] || GEL.sand
 /** 四个阶段各一个图标 */
-export const STAGE = { 创作: 'pen', 分镜: 'frames', 生成: 'lens', 剪辑: 'scissors', 成片: 'screen' }
-/** 道具的照片，透明底。换了照片把这里的版本号加一，set.css 和 engine/embed/look.css 里的 ?v= 跟着改 */
-export const prop = (k) => `/img/set/${k}.webp?v=3`
+export const STAGE = { 制作: 'pen', 创作: 'pen', 分镜: 'frames', 生成: 'lens', 剪辑: 'scissors', 成片: 'screen' }
 /** 标题前的小场记板，板面是这一步的颜色和图标。换到这一步时拍杆合一下 */
 export const clap = (step) => h('span', { class: 'clap', 'aria-hidden': 'true' }, h('i', { class: 'stick' }), h('i', { class: 'slab' }, icon(SET[step]?.[1] || 'slate', 19)))
 /** 小标题：前面一个图标，后面可以跟一句说明 */
 export const hd = (t, ic, note, ...more) => h('h3', { class: 'hd' }, ic && icon(ic, 17), h('span', {}, t), note && h('small', {}, note), more)
 /** 说“右边”“左边”的地方：手机上右栏在下面、左边在上面 */
 export const beside = (w = '右边') => (matchMedia('(max-width:860px)').matches ? { 右边: '下面', 左边: '上面' }[w] : w)
-/** 一行字有多宽：汉字算 1，字母数字算半个 */
-const wide = (s) => (typeof s === 'string' ? [...s].reduce((n, c) => n + (c > '\u2e80' ? 1 : 0.55), 0) : 0)
 /** 右栏顶上的一截：左边是这一步现在怎么样，右边是道具 */
 export const crown = (step, big, small, ...more) => h('header', { class: 'crown', style: `--prop:url(${prop(SET[step]?.[2] || 'slate')})` }, h('div', {}, h('b', { class: wide(big) > 7 ? 'long2' : null }, big), small && h('span', {}, small)), more)
 
@@ -115,7 +111,7 @@ export const ava = (name) => { const s = [...(name || '？')]; return h('i', { c
 /** 小标签：图标加颜色，一眼分得出是哪一类 */
 export const ktag = (ic, c, t) => h('span', { class: 'ktag', style: `--c:${GEL[c]}` }, h('i', { 'aria-hidden': 'true' }, icon(ic, 14)), t)
 /** 一笔积分是哪来的 */
-export const coin = (reason, delta) => (/退回/.test(reason) ? ['again', 'teal'] : /配音|音效|配乐|声音/.test(reason) ? ['ear', 'green'] : /图|画/.test(reason) && delta < 0 ? ['image', 'rose'] : delta > 0 ? ['coins', 'amber'] : ['film', 'blue'])
+export const coin = (reason, delta) => (/退回/.test(reason) ? ['again', 'teal'] : /^\S+ .{0,40}调整(：|$)|^管理员调整/.test(reason) ? ['coins', 'amber'] : /配音|音效|配乐|声音/.test(reason) ? ['ear', 'green'] : /图|画/.test(reason) && delta < 0 ? ['image', 'rose'] : delta > 0 ? ['coins', 'amber'] : ['film', 'blue'])
 
 // ---------- 能用画面说的就不用字 ----------
 /** 一排带小画面的选项。l：[值, 名字, 小画面] */
@@ -135,8 +131,9 @@ export const act2 = (ic, t, f, c = '') => Object.assign(link([icon(ic, 15), t], 
 /** 一行事实：图标、名目、内容。名目短，图标带颜色，扫一眼就知道是哪一项 */
 export const kvi = (ic, c, k, v) => h('div', { class: 'kvi', style: `--c:${GEL[c]}` }, icon(ic, 17), h('span', {}, k), h('b', {}, v))
 /** 一张票：片名、要用多少积分、怎么算的、还剩多少；副券上是规格 */
-export const tix = (title, points, calc, foot, cells) => h('div', { class: 'price tkt' }, h('div', { class: 'l' }, h('small', {}, title), h('p', {}, h('b', {}, String(points)), '积分', calc && h('i', {}, calc)), h('small', {}, foot)), h('div', { class: 'r' }, cells.filter(Boolean).map((x) => h('span', {}, x)), h('i', { class: 'code', 'aria-hidden': 'true' })))
-export const rest = (have, use, did = '拍') => (have < use ? G.more(have, use, did) : `现在有 ${have} 积分，${did}完还剩 ${have - use} 积分`)
+/** 票。pic 是这条片子的画面，印在票面右半边 */
+export const tix = (title, points, calc, foot, cells, pic, man) => h('div', { class: 'price tkt' }, h('div', { class: `l${pic ? ' pc' : ''}`, style: pic ? `--tp:url(${thumb(pic)})${man ? ';--ty:0%' /* 是一个人的照片：头顶不切掉 */ : ''}` : null }, h('small', {}, title), h('p', {}, h('b', {}, String(points)), '积分', calc && h('i', {}, calc)), h('small', {}, foot)), h('div', { class: 'r' }, cells.filter(Boolean).map((x) => h('span', {}, x)), h('i', { class: 'code', 'aria-hidden': 'true' })))
+export const rest = (have, use, did = '拍', paid) => (have < use ? G.more(have, use, did, paid) : `现在有 ${have.toLocaleString()} 积分，${did}完还剩 ${(have - use).toLocaleString()} 积分`)
 /** 表单里的一行：左边一枚带颜色的图标，右边是名目和要填的，字写在线上。外面那层加上 fine */
 export const fi = (ic, c, e) => h('div', { class: 'fi', style: `--c:${GEL[c]}` }, h('i', { 'aria-hidden': 'true' }, icon(ic, 17)), e)
 /** 一格开关：图标、名字、一句说明 */
@@ -161,8 +158,8 @@ export function refer(box) {
   let t = 0, now = ''; const say = (id) => { if (now === id) return; now = id; document.dispatchEvent(new CustomEvent('yy-try', { detail: id })) }, hide = () => { clearTimeout(t); if (card) card.hidden = true; say('') }
   const show = (e) => {
     const x = termOf(e.dataset.term); if (!x || !e.isConnected) return; say(x.id); const p = termPic(x); if (!p) return
-    if (!card?.isConnected) { card = h('div', { class: 'refcard gel', hidden: true, 'aria-hidden': 'true' }); (document.querySelector('.work') || document.body).append(card) }
-    card.replaceChildren(h('img', { src: p, alt: '' }), h('div', {}, h('b', {}, x.name), h('p', {}, x.text)))
+    if (!card?.isConnected) { card = h('div', { class: 'refcard', hidden: true, 'aria-hidden': 'true' }); (document.querySelector('.work') || document.body).append(card) }
+    card.style.setProperty('--gel', getComputedStyle(e).getPropertyValue('--gel').trim() || GEL.sand) /* 名字那一条用这一页的色纸 */; card.replaceChildren(h('img', { src: p, alt: '' }), h('div', {}, h('b', {}, x.name), h('p', {}, x.text)))
     const a = e.closest('.insp,.card,dialog')?.getBoundingClientRect() || box.getBoundingClientRect(), b = e.getBoundingClientRect(), H = card.offsetHeight || 330; card.style.right = `${innerWidth - a.left + 18}px`; card.style.top = `${Math.max(16, Math.min(innerHeight - H - 16, b.top + b.height / 2 - H / 2))}px`; card.hidden = false
   }
   box.addEventListener('pointerover', (e) => { if (e.pointerType !== 'mouse') return; const b = e.target.closest('[data-term]'); if (!b) return hide(); clearTimeout(t); t = setTimeout(show, card && !card.hidden ? 40 : 220, b) })
@@ -202,21 +199,16 @@ const repaint = () => { cancelAnimationFrame(later); later = requestAnimationFra
 export const barOf = (asset) => { const b = tone[asset]?.bar; if (asset && !b) read(asset).then((r) => r && repaint()); return { 'data-bar': asset || null, style: `--bar:${b ? `linear-gradient(90deg,${b.join(',')})` : '#3a3a3a'}` } }
 
 // ---------- 弹窗 ----------
-/** 弹窗标题前的图标和颜色：看标题说的是什么事，头一条对上的算数 */
-const MARK = [
-  [/^彻底删除|^清空回收站/, 'trash', 'red'],   [/没有成功|没有保存|不保存|放弃/, 'alert', 'orange'], [/^(删除|撤掉|去掉)|去掉“/, 'trash', 'red'], [/停用|退出登录|断开|停止|停下|取消/, 'hand', 'red'], [/别处也改了/, 'fork', 'violet'], [/^还差|还没处理|没处理/, 'flag', 'orange'], [/这张票|费用/, 'ticket', 'amber'], [/积分/, 'coins', 'amber'],
-  [/录音|原声|麦克风|说话/, 'mic', 'green'], [/音色/, 'wave', 'green'], [/配乐|音乐/, 'music', 'green'], [/音效|声音/, 'ear', 'green'], [/台词|口播|念|谁说的/, 'quote', 'green'], [/字幕/, 'caption', 'green'], [/平台用户|岗位|改为普通用户/, 'shield', 'rose'], [/备注/, 'pen', 'amber'], [/管理员|密码/, 'key', 'violet'], [/用户|改名/, 'user', 'blue'],
-  [/试拍|比一比|模型/, 'lens', 'blue'], [/造型|想穿|换成“|换装/, 'hanger', 'red'], [/角色|的人|这几位|这一个人|照片/, 'users', 'red'], [/场景|局部图/, 'pin', 'teal'], [/重新生成|重做|另做/, 'again', 'red'], [/片段|粗剪|剪辑台|动作重复|对比|其他版本/, 'scissors', 'violet'], [/版本/, 'layers', 'violet'], [/素材/, 'folder', 'sand'], [/分享/, 'link', 'blue'],
-  [/片长/, 'ruler', 'blue'], [/竖屏|横屏|方形|画幅/, 'crop', 'teal'], [/哪一集|短剧/, 'film', 'amber'], [/重写|改写|重新写|写好了|写法|写一份/, 'pen', 'amber'], [/镜头|分镜|镜/, 'frames', 'teal'], [/图|画|短片|逐张/, 'image', 'teal'], [/^改成|是.*画风|大师级/, 'palette', 'rose'], [/生成记录|对话/, 'list', 'blue'], [/词条|这一项/, 'page', 'sand'],
-]
 /** 一行名目前面的图标。认不出来的不加 */
 const KEY = [[/模型/, 'lens', 'blue'], [/合计|积分|消耗|用了|要用/, 'coins', 'amber'], [/要等|时长|多久|时间|开始|片长/, 'timer', 'orange'], [/更新|重做|重新/, 'again', 'orange'], [/复查|核对/, 'search', 'amber'], [/沿用/, 'check', 'green'], [/保留|不变|不动/, 'lock', 'green'], [/画幅|规格|清晰度/, 'crop', 'teal'], [/编号|任务号/, 'key', 'sand'], [/版本/, 'layers', 'violet'], [/参考图|画面/, 'image', 'rose'], [/字幕/, 'caption', 'green'], [/台词|对白/, 'quote', 'green'], [/范围|内容/, 'page', 'violet'], [/用户|谁/, 'user', 'blue']]
-const hit = (l, t) => l.find(([re]) => re.test(t))
 /** core.js 先于这里载入，不能反过来引；它要用的几样挂在 G 上 */
 Object.assign(G, {
-  mark: (t) => { const m = hit(MARK, t), s = !m && SET[location.hash.split('/')[3]]; return m ? [m[1], GEL[m[2]]] : s ? [s[1], GEL[s[0]]] : ['slate', GEL.sand] },
+  who: (id) => hues()[id], gel: (c) => GEL[c] || (c?.[0] === '#' ? c : ''), mark: (t) => { const m = hit(MARK, t), s = !m && SET[location.hash.split('/')[3]]; return m ? [m[1], GEL[m[2]], m[3]] : s ? [s[1], GEL[s[0] === 'red' ? 'rose' : s[0]] /* 红纸留给找不回来的 */, STAND[s[2]] ? s[2] : 'slate'] : ['slate', GEL.sand, 'slate'] },
+  poster, wide, clear,
   glyph: (t) => { const m = typeof t === 'string' && hit(KEY, t); return m && Object.assign(icon(m[1], 16), { style: `color:${GEL[m[2]]}` }) }, tix, rest, pile: (l) => h('span', { class: 'pile' }, l.map((a) => h('span', {}, small2(a)))), kvi, forks: (...x) => forks(...x), keepit, hd,
 })
+/** 会一起带走什么：左边一个大数字，右边是那几样东西。l：[几个, 是什么, 右边放的] */
+export const toll = (l) => h('div', { class: 'tolls' }, l.filter((x) => x && x[0] > 0).map(([n, t, x]) => h('div', { class: 'toll' }, h('p', {}, h('b', {}, n), t), h('div', {}, x))))
 /** 问一句之前先让人看见说的是哪一张：左边是图，右边是话 */
 export const askpic = (a, ...x) => h('div', { class: 'whichp' }, h('span', {}, small2(a)), h('div', {}, x.map((v) => (typeof v === 'string' ? h('p', {}, v) : v))))
 /** 一小叠图：要画的、要重排的就是这几张 */
@@ -226,6 +218,8 @@ export const longer = (a, b, say) => { const m = Math.max(a, b); return h('div',
 /** 几条路选一条：一条一行，图标、做什么、会怎样，点了就走。l：[值, 图标, 颜色, 名字, 说明, 为什么现在不能选] */
 export const forks = (l, f) => h('div', { class: 'forks' }, l.filter(Boolean).map(([k, ic, c, t, x, off]) => h('button', { type: 'button', class: 'tryrow', style: `--gel:${GEL[c]}`, disabled: !!off, onclick: () => f(k) }, h('i', { 'aria-hidden': 'true' }, icon(ic, 20)), h('span', {}, h('b', {}, t), (off || x) && h('small', {}, off || x)), icon('right', 16))))
 /** 现成的几句，点一下就填进去。l：[图标, 颜色, 名字, 填进去的话] */
-export const egs = (name, l, f) => h('div', { class: 'egs', role: 'group', 'aria-label': name }, l.map(([ic, c, t, x]) => h('button', { type: 'button', style: `--c:${GEL[c]}`, title: x, onclick: () => f(x) }, h('i', { 'aria-hidden': 'true' }, icon(ic, 18)), t)))
+export const egs = (name, l, f) => h('div', { class: 'egs', role: 'group', 'aria-label': name }, l.map(([ic, c, t, x, p, at = '']) => h('button', { type: 'button', style: `--c:${GEL[c]}`, title: x, onclick: () => f(x) }, p ? h('i', { class: 'pc', 'aria-hidden': 'true', style: `background-image:url(${still(p)});${at}` }) : h('i', { 'aria-hidden': 'true' }, icon(ic, 18)), t)))
+/** 随附的图：词库里的（env.sound.1 这样的）、图库里的（actor-suit 这样的） */
+export const still = (k) => (k.includes('.') ? termPic({ id: k }) : thumb(`lib:${k}`))
 /** 几句要先知道的话：一句一个图标 */
 export const tips2 = (l) => h('ul', { class: 'tips2' }, l.map(([ic, c, t]) => h('li', { style: `--c:${GEL[c]}` }, icon(ic, 18), h('span', {}, t))))

@@ -128,7 +128,7 @@ async fn acting(State(a): State<S>, mut r: Request, next: axum::middleware::Next
     use axum::response::IntoResponse; let h = r.headers();
     if h.get("x-engine-token").and_then(|v| v.to_str().ok()) != Some(a.engine.token.as_str()) { return err(401, "login", "口令不对。", json!({})).into_response() }
     let u = h.get("x-yy-user").and_then(|v| v.to_str().ok()).and_then(|id| user_of(&a, id)); let Some(u) = u else { return err(403, "off", "这个账号已经不能用了。", json!({})).into_response() };
-    if { let p = r.uri().path(); let p = p.strip_prefix("/site").unwrap_or(p); ["/setup", "/login", "/logout"].contains(&p) || p.starts_with("/assistant") } { return gone().into_response() }
+    if { let p = r.uri().path(); let p = p.strip_prefix("/site").unwrap_or(p); ["/setup", "/login", "/logout", "/mini/login", "/mini/logout", "/mini/leave", "/mini/push"].contains(&p) || p.starts_with("/assistant") || p.starts_with("/mini/agent") } { return gone().into_response() }
     r.headers_mut().remove(axum::http::header::COOKIE); r.extensions_mut().insert(Acting(u)); next.run(r).await
 }
 pub fn router(a: S) -> axum::Router {

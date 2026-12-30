@@ -125,6 +125,43 @@ export function stagingWords(stage) {
   return out.join(' ')
 }
 
+// The same plan in Chinese, for the page to show. What goes to the model stays in English (stagingWords, cameraWords).
+const nameZh = (n) => (first(n) === 'Someone' ? '某人' : first(n))
+const sideZh = (u) => (u < -0.6 ? '画面左边' : u < -0.2 ? '中间偏左' : u <= 0.2 ? '画面中间' : u <= 0.6 ? '中间偏右' : '画面右边')
+const shortZh = (u) => (u < -0.2 ? '左边' : u > 0.2 ? '右边' : '中间')
+const FACING_ZH = [[/^facing the camera/, '脸朝镜头'], [/^turned three-quarters/, '侧过大半个身子，朝'], [/^in profile/, '侧着身，朝'], [/^turned away/, '半背着镜头，朝'], [/^with their back/, '背对镜头']]
+const facingZh = (stage, p) => {
+  const en = facingWords(stage, p)
+  const zh = FACING_ZH.find(([re]) => re.test(en))[1]
+  return zh.endsWith('朝') ? `${zh}${en.endsWith('screen-right') ? '右' : '左'}` : zh
+}
+export function stagingZh(stage) {
+  const seen = (stage.people || []).map((p) => ({ p, at: project(stage, p) }))
+  const on = seen.filter((o) => o.at.on)
+  const depths = on.map((o) => o.at.depth)
+  const [near, far] = [Math.min(...depths), Math.max(...depths)]
+  const out = seen.map(({ p, at }) => {
+    if (!at.on) return `${nameZh(p.name)}不在画面里（${at.depth <= 0.05 ? '在镜头后面' : at.u < 0 ? '在左边画外' : '在右边画外'}）。`
+    const depth = far - near < 0.7 ? '' : at.depth === near ? '，靠前' : at.depth === far ? '，靠后' : ''
+    return `${nameZh(p.name)}站在${sideZh(at.u)}${depth}，${facingZh(stage, p)}${p.lookAt ? `，看着${nameZh(p.lookAt)}` : ''}。`
+  })
+  if (on.length === 2) {
+    const d = Math.hypot(on[0].p.x - on[1].p.x, on[0].p.y - on[1].p.y)
+    out.push(d < 0.8 ? '两人挨得很近。' : d < 1.5 ? '两人隔着一步左右。' : `两人隔着大约 ${Math.round(d)} 米。`)
+  }
+  for (const { p, at } of seen) {
+    if (!p.to) continue
+    const end = project(stage, p.to)
+    const nearer = end.depth < at.depth - 0.7 ? '朝镜头' : end.depth > at.depth + 0.7 ? '往远处' : ''
+    out.push(`${nameZh(p.name)}从${at.on ? shortZh(at.u) : at.u < 0 ? '左边画外' : '右边画外'}${nearer}走${at.on ? '' : '进来，走'}到${end.on ? (Math.abs(end.u) <= 0.2 ? '中间' : end.u < 0 ? '左边三分之一处' : '右边三分之一处') : end.u < 0 ? '左边画外' : '右边画外'}${end.on ? '，停下' : ''}。`)
+  }
+  return out
+}
+const SIZE_ZH = { 'Close-up': '特写', 'Medium close-up': '近景', 'Medium shot': '中景', 'Full shot': '全景', 'Wide shot': '远景' }
+const HEIGHT_ZH = { eye: '平视', low: '低角度往上拍', high: '高角度往下拍' }
+const MOVE_ZH = { static: '不动', push: '慢慢推近', pull: '慢慢拉远', 'pan-left': '慢慢向左摇', 'pan-right': '慢慢向右摇', 'arc-left': '往左慢慢绕着人转', 'arc-right': '往右慢慢绕着人转', 'track-left': '跟着人向左平移', 'track-right': '跟着人向右平移', handheld: '手持，紧跟着人' }
+export const cameraZh = (stage) => `${SIZE_ZH[shotSize(stage)]}，${HEIGHT_ZH[stage.camera.height] || HEIGHT_ZH.eye}，镜头${MOVE_ZH[stage.camera.move] || MOVE_ZH.static}。`
+
 // Each pair's sides in one shot: { 'Tess|Theo': 'Tess left' }.
 export function pairSides(stage) {
   const out = {}

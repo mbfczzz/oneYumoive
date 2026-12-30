@@ -89,6 +89,14 @@ pub fn item<'a>(list: &str, id: &str) -> &'a Value {
 }
 pub fn name_of(list: &str, id: &str) -> String { item(list, id)["name"].as_str().unwrap_or("").to_string() }
 pub fn words_of(list: &str, id: &str) -> String { item(list, id)["words"].as_str().unwrap_or("").to_string() }
+/// 新手版的五种视频、九种风格、五组画面提示（catalog.json 的 easy）。找不到的是空的
+pub fn easy_kind(id: &str) -> &'static Value { CATALOG["easy"]["kinds"].as_array().and_then(|l| l.iter().find(|x| x["id"] == id)).unwrap_or(&Value::Null) }
+pub fn easy_style(id: &str) -> &'static Value { CATALOG["easy"]["styles"].as_array().into_iter().flatten().filter_map(|g| g["list"].as_array()).flatten().find(|x| x["id"] == id).unwrap_or(&Value::Null) }
+/// 新手版的风格属于哪一类：真人、2D、3D。不是新手版那几种的没有
+pub fn easy_medium(id: &str) -> Option<&'static str> { CATALOG["easy"]["styles"].as_array().into_iter().flatten().find(|g| g["list"].as_array().is_some_and(|l| l.iter().any(|x| x["id"] == id))).and_then(|g| g["medium"].as_str()) }
+/// 这个画面提示在哪一组
+pub fn easy_group(id: &str) -> &'static str { CATALOG["easy"]["words"].as_array().into_iter().flatten().find(|g| g["list"].as_array().is_some_and(|l| l.iter().any(|x| x["id"] == id))).and_then(|g| g["id"].as_str()).unwrap_or("") }
+pub fn easy_word(id: &str) -> &'static Value { CATALOG["easy"]["words"].as_array().into_iter().flatten().filter_map(|g| g["list"].as_array()).flatten().find(|x| x["id"] == id).unwrap_or(&Value::Null) }
 pub fn style_fits(style: &str, medium: &str) -> bool { item("styles", style)["mediums"].as_array().is_some_and(|m| m.iter().any(|x| x == medium)) }
 
 #[cfg(test)]
@@ -99,6 +107,15 @@ mod tests {
     #[test] fn words_of_a_group_that_is_gone_are_not_listed() {
         let t = |id: &str, group: &str, name: &str| Term { id: id.into(), v: 2, group: group.into(), cat: "x".into(), name: name.into(), status: "published".into(), ..Default::default() }; { let mut o = OVERRIDES.write().unwrap(); for x in [t("tail.shot.1", "tail", "特写旧"), t("cam.u12345678", "cam", "自己加的一条")] { o.insert(x.id.clone(), x); } }
         let l = all(); let has = |n: &str| l.iter().any(|t| t.name == n); let r = (has("特写旧"), has("自己加的一条")); { let mut o = OVERRIDES.write().unwrap(); for k in ["tail.shot.1", "cam.u12345678"] { o.remove(k); } } assert_eq!(r, (false, true));
+    }
+    /// 新手版：每一样都有配图，编号不重复，风格和呈现方式对得上；提示词五组各十二个
+    #[test] fn the_novice_pages_have_every_picture() {
+        let e = &CATALOG["easy"]; let there = |p: String| assert!(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../web/img")).join(&p).is_file(), "少了配图 {p}"); let mut ids = std::collections::HashSet::new();
+        for l in ["entry", "plus", "master"] { there(format!("easy/lv-{l}.webp")) }
+        for k in e["kinds"].as_array().unwrap() { there(format!("easy/{}.webp", k["img"].as_str().unwrap())); assert!(ids.insert(k["id"].as_str().unwrap())); assert!(CATALOG["types"].as_array().unwrap().iter().any(|t| t["id"] == k["id"]), "{k}"); let l = k["words"].as_array().unwrap(); assert!(!l.is_empty() && l.iter().all(|w| e["words"].as_array().unwrap().iter().any(|g| g["id"] == *w)), "{k}") }
+        for (g, s) in e["styles"].as_array().unwrap().iter().flat_map(|g| g["list"].as_array().unwrap().iter().map(move |s| (g, s))) { there(format!("easy/{}.webp", s["img"].as_str().unwrap())); assert!(ids.insert(s["id"].as_str().unwrap())); assert!(style_fits(s["id"].as_str().unwrap(), g["medium"].as_str().unwrap()), "{s}"); assert!(!s["words"].as_str().unwrap().is_empty()) }
+        for g in e["words"].as_array().unwrap() { assert_eq!(g["list"].as_array().unwrap().len(), 12); for w in g["list"].as_array().unwrap() { there(format!("term/{}.webp", w["id"].as_str().unwrap())); assert!(ids.insert(w["id"].as_str().unwrap()), "{w}"); assert!(!w["text"].as_str().unwrap().is_empty()) } }
+        for f in ["faces", "places"].iter().flat_map(|k| e[*k].as_array().unwrap()) { let i = f["img"].as_str().unwrap(); there(format!("hd/{i}.jpg")); there(format!("md/{i}.webp")) }
     }
     #[test] fn every_medium_has_a_choice_of_styles() { for m in CATALOG["mediums"].as_array().unwrap() { let id = m["id"].as_str().unwrap(); assert!(styles().iter().filter(|s| style_fits(s["id"].as_str().unwrap(), id)).count() >= 2, "{id}") } for s in CATALOG["styles"].as_array().unwrap() { let n = s["img"].as_str().unwrap(); for f in [format!("../web/img/hd/{n}.jpg"), format!("../web/img/md/{n}.webp")] { assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(&f).exists(), "{f}") } } }
     #[test]

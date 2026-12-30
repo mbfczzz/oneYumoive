@@ -1,0 +1,5 @@
+@import "../../shared.wxss";
+.sc { height: 1010rpx; max-height: 74vh } .g { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8rpx; padding: 26rpx 28rpx 0 } .g.tall { grid-template-columns: repeat(3, 1fr) }
+.tl { min-width: 0; border-radius: 8rpx; background: #26262a; overflow: hidden } .im { height: 192rpx; overflow: hidden; background: #303034 } .tall .im { height: 288rpx } .pi { display: block; width: 100%; height: 100% }
+.cap { display: flex; align-items: center; justify-content: center; height: 66rpx; padding: 0 8rpx; color: #d6d6d6; font-size: 27rpx } .cap .i { flex: none; margin-right: 8rpx; font-size: 26rpx }
+.tl.on { background: #72d0d0 } .tall .tl.on { background: #ee9bb7 } .tl.on .im { margin: 5rpx 5rpx 0; border-radius: 5rpx 5rpx 0 0 } .tl.on .cap { color: #0b0b0b; font-weight: 600 } .ft { padding: 24rpx 0 calc(24rpx + env(safe-area-inset-bottom)) }

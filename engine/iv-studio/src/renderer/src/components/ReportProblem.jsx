@@ -51,7 +51,7 @@ export default function ReportProblem({ failure = null, onClose }) {
         </div>
         <p className="small report-lead">下面就是报告的全部内容，不会自动发给任何人。提示词、名字、地址和密钥已经去掉。复制后发给管理员，方便查原因。</p>
         <div className="report-body">
-          {error ? <p className="notice">{error}</p> : text ? <pre className="report-text mono small">{text}</pre> : <p className="small dim">正在整理…</p>}
+          {error ? <p className="notice">{error}</p> : text ? <pre className="report-text mono small" data-raw>{text}</pre> : <p className="small dim">正在整理…</p>}
         </div>
         <div className="modal-foot report-foot">
           {note && (

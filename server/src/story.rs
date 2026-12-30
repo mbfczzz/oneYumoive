@@ -99,46 +99,68 @@ fn or(a: &str, b: &str) -> String { if a.is_empty() { b.into() } else { a.into()
 
 /// 一句话开拍：新建影片，读懂要求，再接着问还缺的
 pub async fn start(u: User, a: State<S>, b: Json<Value>) -> R { crate::extra::through(start_all(u, a, b)).await }
-/// 入门级的片子算哪一类：不问类型，开头那句话里就叫“短片”
-const EASY: &str = "短片";
-/// 新建时选的档。大师级就是原来的样子，不另记；入门级带着一句提示词直接开拍
+/// 以前的新手版不问做什么视频，一律记成这个
+const EASY: [&str; 2] = ["短片", "短视频"];
+/// 片名取故事里头一个像话的短句（“傍晚，父亲关掉……”取后半句，不取“傍晚”），不然列表里一排“未命名影片”
+pub(crate) fn named(ask: &str) -> String {
+    let l: Vec<&str> = ask.split(['，', '。', '！', '？', '；', '\n', ',', '.', '!', '?']).map(str::trim).filter(|x| !x.is_empty()).collect();
+    let t: String = l.iter().take(4).find(|x| x.chars().count() >= 4).map_or_else(|| l.iter().take(2).copied().collect::<Vec<_>>().join("，"), |x| x.to_string()); if t.is_empty() { Doc::blank().title } else if t.chars().count() > 14 { format!("{}…", t.chars().take(13).collect::<String>()) } else { t }
+}
+/// 新建时选的档。大师版就是原来的样子，不另记；新手版可以带着一句故事来
 pub fn graded(d: &mut Doc, level: &str, text: &str) -> Result<(), String> {
     match level {
         "master" => {} "plus" => d.level = "plus".into(),
-        "entry" => { d.level = "entry".into(); d.video_type = "custom".into(); d.custom_type = EASY.into(); d.duration_ms = 10_000; d.ask = text.trim().chars().take(4000).collect(); d.last_step = "look".into(); plan::easy(d);
-            // 片名取提示词里头一个像话的短句（“傍晚，父亲关掉……”取后半句，不取“傍晚”），不然列表里一排“未命名影片”
-            let l: Vec<&str> = d.ask.split(['，', '。', '！', '？', '；', '\n', ',', '.', '!', '?']).map(str::trim).filter(|x| !x.is_empty()).collect();
-            let t: String = l.iter().take(4).find(|x| x.chars().count() >= 4).map_or_else(|| l.iter().take(2).copied().collect::<Vec<_>>().join("，"), |x| x.to_string()).chars().take(14).collect(); if !t.is_empty() { d.title = t } }
-        _ => return Err("没有这一档。".into()),
+        "entry" => { d.level = "entry".into(); d.duration_ms = 10_000; d.ask = text.trim().chars().take(4000).collect(); d.last_step = "kind".into(); d.title = named(&d.ask); plan::easy(d) }
+        _ => return Err("没有这一版。".into()),
     }
     Ok(())
 }
-/// 每次保存都过一遍：档位只能往上升；入门级的那副架子跟着片长和人物走
+/// 拍过的新手版升上去：写明的台词直接进台词表，配音、字幕马上能做。说话人照名字对上，没有这个人就加一个；旁白归旁白，口播都是那一个人说的；没写谁说的，片里只有一个人就是他，不然留给他选。时间先一句挨一句排，照念多久估
+fn spoken(d: &mut Doc, talk: &[crate::polish::Line]) {
+    let (mut at, solo) = (0, d.video_type == "talk");
+    for x in talk {
+        let (who, t) = (&x.who, &x.words); let id = if who == crate::polish::NARRATOR { "narrator".into() } else if let Some(a) = d.actors.iter().find(|a| !who.is_empty() && a.name.trim() == who) { a.id.clone() } else if solo || who.is_empty() { match &d.actors[..] { [a] => a.id.clone(), [a, ..] if solo => a.id.clone(), [] if solo => "narrator".into(), _ => String::new() } } else { let id = crate::brief::next_id(d.actors.iter().map(|a| a.id.as_str()), "C"); d.actors.push(Actor { id: id.clone(), name: who.clone(), ..Default::default() }); if let Some(s) = d.shots.first_mut() { s.actors.push(id.clone()) } id };
+        let mut l = plan::new_line(d, &id, t, at, at); let end = (at + crate::speech::estimate(d, &l).ms.max(600)).min(d.duration_ms); l.start_ms = at.min((d.duration_ms - 500).max(0)); l.end_ms = end.max(l.start_ms + 300); at = end + 200; d.lines.push(l);
+    }
+    voice_over(d);
+}
+/// 升上去以后，故事后面接着台词，最多这么长：故事 4000 字、台词 2000 字都放得下，也没有超过对话里一次能说的
+const CARRY: usize = 8000;
+/// 每次保存都过一遍：只能往上换；新手版的那副架子跟着片长和人物走，片名跟着故事走，他自己改过名的不动
 /// made：这部片下过视频的单
 pub fn grade(old: &Doc, d: &mut Doc, made: bool) -> Result<(), String> {
     let rank = |l: &str| match l { "entry" => 0, "plus" => 1, _ => 2 };
-    if !["", "entry", "plus", "master"].contains(&d.level.as_str()) { return Err("没有这一档。".into()) }
-    if rank(&d.level) < rank(&old.level) { return Err("档位只能往上升。想用更简单的一档，请新建一部影片。".into()) }
+    if !["", "entry", "plus", "master"].contains(&d.level.as_str()) { return Err("没有这一版。".into()) }
+    if rank(&d.level) < rank(&old.level) { return Err("只能往上换。想用更简单的一版，请新建一部影片。".into()) }
     if d.level == "master" { d.level.clear() }
-    if d.ask.chars().count() > 4000 { return Err("提示词最多 4000 字。".into()) }
+    if d.ask.chars().count() > if d.level == "entry" { 4000 } else { CARRY } { return Err("故事最多写 4000 字。".into()) } if d.talk.text.chars().count() > 2000 { return Err("台词最多写 2000 字。".into()) }
+    { let mut had = std::collections::HashSet::new(); d.words.retain(|w| !crate::lexicon::easy_word(w).is_null() && had.insert(w.clone())); } if d.level == "entry" && d.ask != old.ask && d.title == old.title && old.title == named(&old.ask) { d.title = named(&d.ask) }
+    // 换了一种视频，人物图能放几张跟着变；连人物图一起存来的（换回以前那一次），照存来的
+    if d.level == "entry" && d.video_type != old.video_type && d.actors == old.actors { plan::easy_seats(d) }
+    // 新手版的风格是哪一类（真人、2D、3D）是定死的：只改了风格的，跟着对上
+    if d.level == "entry" && let Some(m) = crate::lexicon::easy_medium(&d.style_id) { d.medium = m.into() }
     if old.level == "entry" && d.level != "entry" {
-        // 升上去以后照新一档的步骤走：还没拍过的，那一镜只是个空架子，拿掉重新排；拍过的留着，把提示词和首帧写进去。类型让他自己选
-        let (text, first) = (d.ask.trim().to_string(), std::mem::take(&mut d.frames).first); if d.timeline.is_empty() && !made && d.shots.iter().all(|s| s.still.is_empty() && !s.edited && !s.locked) { d.shots.clear() } else if let Some(s) = d.shots.first_mut() { if s.action.is_empty() { s.action = text } if s.still.is_empty() && !first.is_empty() { s.still = first; s.still_ok = true } }
+        // 升上去以后照新一档的步骤走：勾的画面提示记成整片的要求。拍过的，那一镜留着，故事写进镜头，台词进台词表；还没拍过的，那一镜只是个空架子，拿掉重新排，台词接在故事后面，口播的进稿子那一格。人物图、环境图本来就在角色和场景里
+        let filmed = made || !d.timeline.is_empty() || d.shots.iter().any(|s| !s.still.is_empty() || s.edited || s.locked); let talk: Vec<crate::polish::Line> = d.talk.lines().iter().map(|l| crate::polish::speaker(l, d)).filter(|x| !x.words.is_empty()).collect(); let listed = filmed && d.lines.is_empty();
+        if d.video_type == "talk" && !filmed && !talk.is_empty() { let (f, ask) = (d.form.entry("talk".into()).or_default(), d.ask.trim().to_string()); f.insert("script".into(), talk.iter().map(|x| x.words.as_str()).collect::<Vec<_>>().join("\n")); if !ask.is_empty() { f.insert("topic".into(), ask); } }
+        else if !listed && !talk.is_empty() { let l: Vec<String> = talk.iter().map(|x| match (x.who.as_str(), x.lead.as_str()) { ("", "") => format!("“{}”", x.words), ("", w) | (w @ crate::polish::NARRATOR, _) => format!("{w}：“{}”", x.words), (w, _) => format!("{w}说：“{}”", x.words) }).collect(); d.ask = format!("{}\n{}", d.ask.trim(), l.join("\n")).trim().chars().take(CARRY).collect() }
+        let w: Vec<&str> = plan::easy_words(d).iter().map(|w| w.0).collect(); if !w.is_empty() { let w = format!("画面里要有{}", w.join("、")); wish(d, "要求", &w) } d.words.clear(); d.talk = Default::default();
+        let text = d.ask.trim().to_string(); if !filmed { d.shots.clear() } else { if let Some(s) = d.shots.first_mut() && s.action.is_empty() { s.action = text } if listed { spoken(d, &talk) } } d.actors.iter_mut().for_each(|a| a.aside = false); /* 拍好的片子里人已经在说话了：先用它自己的声音，不催着再配一遍 */ if d.timeline.iter().any(|c| !c.asset.is_empty()) { d.audio.source = "orig".into() }
         for s in &mut d.scenes { if s.title == "画面" { s.title = if s.place.name.trim().is_empty() { "第 1 场".into() } else { s.place.name.trim().into() } } }
-        if d.video_type == "custom" && [EASY, "短视频" /* 以前叫这个 */].contains(&d.custom_type.as_str()) { d.video_type.clear(); d.custom_type.clear() } if ["look", "say", "film"].contains(&d.last_step.as_str()) { d.last_step = "type".into() }
+        if d.video_type == "custom" && EASY.contains(&d.custom_type.as_str()) { d.video_type.clear(); d.custom_type.clear() } if ["kind", "look", "say", "film"].contains(&d.last_step.as_str()) { d.last_step = "type".into() }
     }
     plan::easy(d); Ok(())
 }
 async fn start_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let text = st(&b, "text").to_string(); if text.is_empty() { return Err(bad("先写一句想拍什么。")) } if text.chars().count() > 8000 { return Err(bad("内容较长，请新建影片后用“粘贴长文”。")) }
-    // 档位填错了要说；入门级不听故事，这句话就是它的提示词
-    let level = st(&b, "level"); if !["", "entry", "plus", "master"].contains(&level) { return Err(bad("没有这一档。")) }
+    // 档位填错了要说；新手版不聊故事，这句话原样记下
+    let level = st(&b, "level"); if !["", "entry", "plus", "master"].contains(&level) { return Err(bad("没有这一版。")) }
     if level == "entry" { let mut d = Doc::blank(); graded(&mut d, level, &text).map_err(bad)?; return Ok(Json(new_project(&a.db(), &u.id, &d)?.view())) }
     let ai = ask(&a, &u, &text).await; let mut d = Doc::blank(); let got = begin(&mut d, &text, ai.as_ref()); crate::api::story_sync(&mut d); plan::hear(&mut d, &hear::tidy(&text)); if st(&b, "level") == "plus" { d.level = "plus".into() }
     let q = brief::next_question(&d); let ask = q.as_ref().map(|q| st(q, "text").to_string()).unwrap_or_else(|| "需要的内容都有了，核对右侧记录就可以进入下一步。".into()); let key = FIRST.iter().find(|x| x.0 == d.video_type).map(|x| x.1).unwrap_or("idea");
     let mut hear = if got.is_empty() { "记下了。".to_string() } else { format!("听到了：{}。不对的地方随时能改。", got.join("、")) };
-    // 精品级拍不了的，头一句回话就说，不等到最后一步
-    if d.level == "plus" { if ["drama", "action"].contains(&d.video_type.as_str()) { hear += &format!("{}要用大师级才能拍：继续之前请在“类型”里换一种，或者升到大师级。", lexicon::name_of("types", &d.video_type)) } if d.duration_ms > plan::cap_ms("plus") { hear += &format!("精品级最长 2 分钟，这部记的是 {} 秒：继续之前请在“时长”里改短，或者升到大师级。", plan::sec(d.duration_ms)) } } if let Some(n) = listed(&d) { hear += &format!("按你写的 {n} 段来排，次序和内容都不动。") } if !d.lines.is_empty() { hear += &format!("故事里说的 {} 句话记进台词了。", d.lines.len()) } if let Some(f) = d.facts.iter().find(|f| f.label == "要求") { hear += &format!("“{}”记成整片的要求，不单独占镜头。", f.value) } if d.facts.iter().any(|f| f.label == "字幕") { hear += "字幕的要求也记下了，成片后到“声音字幕”里逐句改，台词的语言不变。" } let o = |q: &Value| serde_json::from_value::<Vec<String>>(q["options"].clone()).unwrap_or_default();
+    // 进阶版拍不了的，头一句回话就说，不等到最后一步
+    if d.level == "plus" { if ["drama", "action"].contains(&d.video_type.as_str()) { hear += &format!("{}要用大师版才能拍：继续之前请在“类型”里换一种，或者升到大师版。", lexicon::name_of("types", &d.video_type)) } if d.duration_ms > plan::cap_ms("plus") { hear += &format!("进阶版最长 2 分钟，这部记的是 {} 秒：继续之前请在“时长”里改短，或者升到大师版。", plan::sec(d.duration_ms)) } } if let Some(n) = listed(&d) { hear += &format!("按你写的 {n} 段来排，次序和内容都不动。") } if !d.lines.is_empty() { hear += &format!("故事里说的 {} 句话记进台词了。", d.lines.len()) } if let Some(f) = d.facts.iter().find(|f| f.label == "要求") { hear += &format!("“{}”记成整片的要求，不单独占镜头。", f.value) } if d.facts.iter().any(|f| f.label == "字幕") { hear += "字幕的要求也记下了，成片后到“声音字幕”里逐句改，台词的语言不变。" } let o = |q: &Value| serde_json::from_value::<Vec<String>>(q["options"].clone()).unwrap_or_default();
     d.chat = vec![Msg { id: "T01".into(), role: "user".into(), text, key: key.into(), ..Default::default() }, Msg { id: "T02".into(), role: "ai".into(), text: format!("{hear}\n{ask}"), options: q.as_ref().map(o).unwrap_or_default(), key: q.as_ref().map(|q| st(q, "key").into()).unwrap_or("done".into()), ..Default::default() }];
     Ok(Json(new_project(&a.db(), &u.id, &d)?.view()))
 }
@@ -547,26 +569,52 @@ pub async fn follow(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// 档位只能往上升；入门级的那一镜跟着片长走；升上去以后空架子拿掉、类型重新选，提示词留着；拍过的那一镜留下
+    /// 人物图放不下的先收着：换成口播只露一张，出镜的也只有他；换回来都露出来；去掉露着的那张，收着的不自己顶上来；升上去，收着的留在角色里，不出镜
+    #[test] fn pictures_that_do_not_fit_are_set_aside() {
+        let (a, _dir) = crate::app::tests::app(); let u = create_user(&a, "boss", "12345678", true, true).unwrap(); let mut d = Doc::blank(); graded(&mut d, "entry", "海边日出").unwrap(); d.video_type = "film".into(); d.actors = (1..=3).map(|i| Actor { id: format!("C0{i}"), name: format!("人物 {i}"), looks: vec![Look { id: "K1".into(), asset: format!("lib:p{i}"), ..Default::default() }], ..Default::default() }).collect(); plan::easy(&mut d); let p = new_project(&a.db(), &u, &d).unwrap(); let id = p.id.clone();
+        let put = |seq: i64, patch: Value| crate::app::patch(&mut a.db(), &u, &id, seq, &patch, &json!({})).unwrap().0; let is = |d: &Doc| (d.actors.iter().map(|a| if a.aside { format!("({})", a.id) } else { a.id.clone() }).collect::<Vec<_>>().join(" "), d.shots[0].actors.join(" "), plan::easy_pics(d).iter().map(|x| x.1.clone()).collect::<Vec<_>>().join(" ")); let eq = |d: &Doc, a: &str, b: &str, c: &str| assert_eq!(is(d), (a.to_string(), b.to_string(), c.to_string()));
+        eq(&p.doc, "C01 C02 C03", "C01 C02 C03", "人物 1 人物 2 人物 3"); let p = put(p.seq, json!({"video_type": "talk"})); eq(&p.doc, "C01 (C02) (C03)", "C01", "人物 1"); let p = put(p.seq, json!({"video_type": "commerce"})); eq(&p.doc, "C01 C02 (C03)", "C01 C02", "人物 1 人物 2"); let p = put(p.seq, json!({"video_type": "talk"}));
+        let two = p.doc.clone(); let left: Vec<Actor> = p.doc.actors[1..].to_vec(); let p = put(p.seq, json!({"actors": left})); eq(&p.doc, "(C02) (C03)", "", ""); let p = put(p.seq, json!({"video_type": "film"})); eq(&p.doc, "C02 C03", "C02 C03", "人物 2 人物 3"); let p = put(p.seq, json!({"video_type": "talk", "actors": two.actors})); eq(&p.doc, "C01 (C02) (C03)", "C01", "人物 1");
+        let mut up = p.doc.clone(); up.level = "plus".into(); grade(&p.doc, &mut up, true).unwrap(); assert_eq!((up.actors.len(), up.actors.iter().any(|a| a.aside), up.shots[0].actors.clone()), (3, false, vec!["C01".to_string()]));
+    }
+    /// 只能往上换；新手版的那一镜跟着片长走；升上去以后空架子拿掉、类型重新选，提示词留着；拍过的那一镜留下
     #[test] fn a_level_only_goes_up() {
+        // 自动起的片名：头一句够长就用它，太长的断开带省略号
+        assert_eq!(["末班车要开了，她在站台上回头", "给上班族讲三个颈椎放松的小动作，坐着就能做", ""].map(named), ["末班车要开了", "给上班族讲三个颈椎放松的小…", "未命名影片"]);
         let (a, _dir) = crate::app::tests::app(); let u = create_user(&a, "boss", "12345678", true, true).unwrap();
         let mut d = Doc::blank(); graded(&mut d, "entry", "海边日出").unwrap(); assert!(graded(&mut Doc::blank(), "gold", "").is_err()); let p = new_project(&a.db(), &u, &d).unwrap(); let id = p.id.clone();
         let put = |seq: i64, patch: Value| crate::app::patch(&mut a.db(), &u, &id, seq, &patch, &json!({}));
-        let (q, _, more) = put(p.seq, json!({"duration_ms": 20_000, "ask": "海边日出，海鸥飞过", "frames": {"first": "lib:a", "last": "lib:b"}})).unwrap(); assert!(more && q.doc.shots[0].end_ms == 20_000 && q.doc.ask == "海边日出，海鸥飞过" && q.doc.frames.last == "lib:b" && q.doc.cover() == "lib:a");
+        let (q, _, more) = put(p.seq, json!({"duration_ms": 20_000, "ask": "海边日出，海鸥飞过", "words": ["impact.force.2", "nothing"], "talk": {"on": true, "text": "甲：你看。"}})).unwrap(); assert!(more && q.doc.shots[0].end_ms == 20_000 && q.doc.ask == "海边日出，海鸥飞过" && q.doc.words == ["impact.force.2"] && q.doc.talk.lines() == ["甲：你看。"]);
+        // 还没拍的，拿他放的图当封面：先环境，后人物
+        { let mut d = q.doc.clone(); d.actors.push(Actor { id: "C01".into(), looks: vec![Look { asset: "lib:who".into(), ..Default::default() }], ..Default::default() }); assert_eq!(d.cover(), "lib:who"); d.scenes[0].place.asset = "lib:at".into(); assert_eq!(d.cover(), "lib:at"); }
+        // 片名跟着故事走；自己改过名的不动
+        assert_eq!(q.doc.title, "海边日出"); let (q, _, _) = put(q.seq, json!({"ask": "雨夜，末班车进站了"})).unwrap(); assert_eq!(q.doc.title, "末班车进站了"); let (q, _, _) = put(q.seq, json!({"ask": ""})).unwrap(); assert_eq!(q.doc.title, "未命名影片"); let (q, _, _) = put(q.seq, json!({"title": "我的片子"})).unwrap(); let (q, _, _) = put(q.seq, json!({"ask": "海边日出，海鸥飞过"})).unwrap(); assert_eq!(q.doc.title, "我的片子");
         assert!(put(q.seq, json!({"level": "gold"})).is_err()); assert!(put(q.seq, json!({"ask": "字".repeat(4001)})).is_err());
-        // 升级网站那一刻还开着的旧页面，连着写好的提示词一起带来一栏早就没有了的“拍法”：提示词照存，那一栏不理
-        let (q, _, _) = put(q.seq, json!({"ask": "海边日出，海鸥飞过来", "tails": {"shot": "tail.shot.wide"}})).unwrap(); assert_eq!(q.doc.ask, "海边日出，海鸥飞过来"); assert!(put(q.seq, json!({"tail": 1})).is_err()); let (q, _, _) = put(q.seq, json!({"ask": "海边日出，海鸥飞过"})).unwrap();
-        let (r, _, _) = put(q.seq, json!({"level": "plus"})).unwrap(); assert_eq!((r.doc.level.as_str(), r.doc.shots.len(), r.doc.video_type.as_str(), r.doc.ask.as_str(), r.doc.last_step.as_str(), r.doc.duration_ms), ("plus", 0, "", "海边日出，海鸥飞过", "type", 20_000));
-        assert!(format!("{:?}", put(r.seq, json!({"level": "entry"})).err().unwrap()).contains("只能往上升"));
+        // 升级网站那一刻还开着的旧页面，连着写好的故事一起带来一栏早就没有了的“首帧、尾帧”：故事照存，那一栏不理
+        let (q, _, _) = put(q.seq, json!({"ask": "海边日出，海鸥飞过来", "frames": {"first": "lib:a", "last": ""}})).unwrap(); assert_eq!(q.doc.ask, "海边日出，海鸥飞过来"); assert!(put(q.seq, json!({"tail": 1})).is_err()); let (q, _, _) = put(q.seq, json!({"ask": "海边日出，海鸥飞过"})).unwrap();
+        let (r, _, _) = put(q.seq, json!({"level": "plus"})).unwrap(); assert_eq!((r.doc.level.as_str(), r.doc.shots.len(), r.doc.video_type.as_str(), r.doc.ask.as_str(), r.doc.last_step.as_str(), r.doc.duration_ms), ("plus", 0, "", "海边日出，海鸥飞过\n甲说：“你看。”", "type", 20_000)); assert!(r.doc.words.is_empty() && r.doc.talk == Default::default() && r.doc.facts.iter().any(|f| f.value.contains("冲击波")), "{:?}", r.doc.facts);
+        assert!(format!("{:?}", put(r.seq, json!({"level": "entry"})).err().unwrap()).contains("只能往上换"));
         let (s, _, _) = put(r.seq, json!({"level": "master"})).unwrap(); assert_eq!(s.doc.level, ""); assert!(put(s.seq, json!({"level": "plus"})).is_err());
-        // 下过单、还没排进粗剪就升：那一镜也留着，首帧当它的分镜图；“画面”那一场改叫第 1 场
-        let mut d = Doc::blank(); graded(&mut d, "entry", "海边日出，一只海鸥飞过").unwrap(); assert_eq!(d.title, "海边日出"); d.frames.first = "lib:a".into(); let old = d.clone(); d.level = "plus".into(); grade(&old, &mut d, true).unwrap(); assert_eq!((d.shots.len(), d.shots[0].action.as_str(), d.shots[0].still.as_str(), d.scenes[0].title.as_str()), (1, "海边日出，一只海鸥飞过", "lib:a", "第 1 场")); assert!(d.frames == Default::default());
-        let mut d = old.clone(); d.level = "plus".into(); grade(&old, &mut d, false).unwrap(); assert!(d.shots.is_empty() && d.frames == Default::default());
+        // 下过单、还没排进粗剪就升：那一镜也留着，选过的类型留着，以前一律记成“短片”的重新选；“画面”那一场改叫第 1 场，环境图还在那一场
+        let mut d = Doc::blank(); graded(&mut d, "entry", "海边日出，一只海鸥飞过").unwrap(); assert_eq!(d.title, "海边日出"); d.scenes[0].place.asset = "lib:a".into(); d.video_type = "film".into(); let old = d.clone(); d.level = "plus".into(); grade(&old, &mut d, true).unwrap(); assert_eq!((d.shots.len(), d.shots[0].action.as_str(), d.scenes[0].place.asset.as_str(), d.scenes[0].title.as_str(), d.video_type.as_str()), (1, "海边日出，一只海鸥飞过", "lib:a", "第 1 场", "film")); { let mut o = old.clone(); (o.video_type, o.custom_type) = ("custom".into(), "短片".into()); let mut d = o.clone(); d.level = "plus".into(); grade(&o, &mut d, true).unwrap(); assert_eq!(d.video_type, ""); }
+        let mut d = old.clone(); d.level = "plus".into(); grade(&old, &mut d, false).unwrap(); assert!(d.shots.is_empty());
+        // 台词怎么带过去
+        let up = |kind: &str, own: &[&str], ask: &str, talk: &str, made: bool| { let mut o = Doc::blank(); graded(&mut o, "entry", ask).unwrap(); o.video_type = kind.into(); o.talk = crate::doc::Talk { on: true, text: talk.into() }; o.actors = own.iter().enumerate().map(|(i, n)| Actor { id: format!("C{:02}", i + 1), name: n.to_string(), ..Default::default() }).collect(); let mut d = o.clone(); d.level = "plus".into(); grade(&o, &mut d, made).unwrap(); d }; let said = |d: &Doc| d.lines.iter().map(|l| format!("{} {}", l.actor_id, l.text)).collect::<Vec<_>>(); let names = |d: &Doc| d.actors.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
+        const RENT: &str = "刚租房的朋友看过来。\n第一点：签合同之前先问清楚水电费。\n重点来了：千万别交现金。";
+        // 口播：都是那一个人说的，“第一点”留在话里；没放人物图的记在旁白上。还没拍的，写好的台词就是稿子，故事是讲什么
+        let d = up("talk", &["人物 1"], "讲租房", RENT, true); assert_eq!((names(&d), said(&d), d.audio.source.as_str()), (vec!["人物 1".to_string()], RENT.lines().map(|l| format!("C01 {l}")).collect::<Vec<_>>(), "dub")); let d = up("talk", &[], "讲租房", RENT, true); assert!(d.actors.is_empty() && said(&d)[0].starts_with("narrator ") && d.language.narrator == "on");
+        let d = up("talk", &["人物 1"], "讲租房", RENT, false); assert_eq!((d.ask.as_str(), d.form["talk"]["topic"].as_str(), d.form["talk"]["script"].as_str(), d.lines.len()), ("讲租房", "讲租房", RENT, 0)); assert_eq!(said(&Doc { lines: plan::script_lines(&d).unwrap(), ..d.clone() }), RENT.lines().map(|l| format!("C01 {l}")).collect::<Vec<_>>());
+        // 故事片：旁白归旁白，不变成一个人；拍过的，镜头里只留故事，话都在台词表里
+        let d = up("film", &[], "外婆站在面馆门口", "旁白：很久以前，这里是一片海。\n小满（笑着）：外婆，我走啦！\n外婆：路上慢点。", true); assert_eq!((names(&d).join(" "), said(&d), d.language.narrator.as_str(), d.shots[0].action.as_str(), d.shots[0].actors.len()), ("小满 外婆".into(), vec!["narrator 很久以前，这里是一片海。".to_string(), "C01 外婆，我走啦！".into(), "C02 路上慢点。".into()], "on", "外婆站在面馆门口", 2));
+        // 故事写得很长、还没拍：后面接的台词一句不少，接着还能存
+        let d = up("film", &[], &"她".repeat(3980), "老板：多放辣不？\n短发女生：多放！我每天都来，你还不知道吗？", false); assert!(d.ask.ends_with("短发女生说：“多放！我每天都来，你还不知道吗？”") && d.ask.contains("老板说：“多放辣不？”") && d.lines.is_empty()); let mut e = d.clone(); e.title = "换个名".into(); grade(&d, &mut e, false).unwrap();
         // 停在“成片”那一页升档：回到选类型，不留在这一档没有的页上
         let mut was = old.clone(); was.last_step = "film".into(); let mut d = was.clone(); d.level = "plus".into(); grade(&was, &mut d, true).unwrap(); assert_eq!(d.last_step, "type");
         // 拍过了再升：那一镜留着，提示词写进去
-        let mut d = Doc::blank(); graded(&mut d, "entry", "雨夜码头").unwrap(); d.timeline.push(Clip { id: "K1".into(), ..Default::default() }); let p = new_project(&a.db(), &u, &d).unwrap(); let id = p.id.clone();
+        let mut d = Doc::blank(); graded(&mut d, "entry", "雨夜码头").unwrap(); d.timeline.push(Clip { id: "K1".into(), asset: "ast_k1".into(), ..Default::default() }); d.talk = crate::doc::Talk { on: true, text: "甲：走吧。".into() }; let p = new_project(&a.db(), &u, &d).unwrap(); let id = p.id.clone();
         let (t, _, _) = crate::app::patch(&mut a.db(), &u, &id, p.seq, &json!({"level": "master"}), &json!({})).unwrap(); assert_eq!((t.doc.shots.len(), t.doc.shots[0].action.as_str(), t.doc.level.as_str()), (1, "雨夜码头", ""));
+        // 成片先用片子自己的声音；头一次配上音，跟着改用配音；自己又换回原声的，再配也不动
+        assert_eq!(t.doc.audio.source, "orig"); let dub = |p: &Doc, n: &str| { let mut l = p.lines.clone(); l[0].audio = n.into(); json!({"lines": l}) }; let (t, _, _) = crate::app::patch(&mut a.db(), &u, &id, t.seq, &dub(&t.doc, "ast_a"), &json!({})).unwrap(); assert_eq!(t.doc.audio.source, "dub"); let mut au = t.doc.audio.clone(); au.source = "orig".into(); let (t, _, _) = crate::app::patch(&mut a.db(), &u, &id, t.seq, &json!({"audio": au}), &json!({})).unwrap(); let (t, _, _) = crate::app::patch(&mut a.db(), &u, &id, t.seq, &dub(&t.doc, "ast_b"), &json!({})).unwrap(); assert_eq!(t.doc.audio.source, "orig");
     }
     #[test]
     fn settings_in_one_line() {

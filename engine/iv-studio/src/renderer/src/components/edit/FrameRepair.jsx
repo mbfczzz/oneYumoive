@@ -8,6 +8,9 @@ import './FrameRepair.css'
 
 const api = () => window.ivstudio
 const center = { x: .5, y: .5 }
+// what the scan calls an issue (service/repairscan.js), as shown
+const KIND = { Flicker: '闪烁', 'Detail loss': '细节丢了', Face: '脸', Hand: '手' }
+const WHY = { 'Abrupt change between similar frames': '前后两帧差不多，中间这一下突然变了。', 'Fine detail disappears and returns': '细小的东西忽然没了，又回来。' }
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(n, hi))
 
 function Sheet({ file, title, poses }) {
@@ -97,9 +100,9 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
     setChoice(hit.key)
     setError('')
     // Suggested language is local, editable, and never forwarded without confirmation.
-    setPrompt(hit.kind === 'Face' ? 'Restore the missing or distorted facial features. Preserve the gaze, expression and lighting.' :
-      hit.kind === 'Hand' ? 'Correct malformed fingers and joints. Preserve the hand position, grip and any objects.' :
-        'Restore the lost detail and remove the sudden visual glitch. Preserve motion and lighting.')
+    setPrompt(hit.kind === 'Face' ? '把缺掉、变形的五官补好。眼神、表情和光线不变。' :
+      hit.kind === 'Hand' ? '把手指和关节改对。手的位置、怎么握、拿着的东西都不变。' :
+        '补回丢掉的细节，去掉突然跳变的那一下。动作和光线不变。')
   }
   const video = useRef(null)
   const active = useRef(false)
@@ -198,6 +201,19 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
   const axis = (v, span) => percent(clamp(v - size / (2 * span), 0, 1 - size / span))
   const steps = Array.from({ length: count }, (_, i) => i)
 
+  // Esc and the × leave; with a redraw on the table they ask first, and while something runs they wait
+  const leave = async () => {
+    if (busy) return
+    // Enter stays: leaving is the button on the left, Esc and a click beside it stay too
+    if ((grid || picture) && (await ask({ title: '关掉修帧？', message: picture ? '重画好的这几帧还没有用上，关掉就没有了。' : '框好的位置和写好的话会丢掉，片段不会变。', confirm: '接着修', cancel: '关掉', dismiss: true })) !== false) return
+    onClose()
+  }
+  useEffect(() => {
+    const key = (e) => e.key === 'Escape' && leave()
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
+
   return <div className="modal-backdrop">
     <div className="modal frame-repair" role="dialog" aria-label="Repair frames" aria-modal="true">
       <div className="modal-head">
@@ -205,6 +221,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
         <span className="mono small dim">{picture ? '03 / Review' : grid ? '02 / Redraw' : '01 / Place patch'}</span>
         <span className="spacer" />
         {info && <span className="mono small dim">{info.width} × {info.height} · {info.fps.toFixed(2)} fps</span>}
+        <button className="lora-chip-x" aria-label="Close" disabled={!!busy} onClick={leave}>×</button>
       </div>
       {info && !grid && <section className="fr-detect" aria-label="Frame detection">
         <div className="fr-line">
@@ -223,17 +240,17 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
         {quick && !scan && <>
           <div className="fr-line">
             <select aria-label="Issue type" value={reviewType} onChange={e => { setReviewType(e.target.value); setChoice('') }}>
-              <option value="all">All suggestions ({allHits.length})</option>
-              <option value="quick">Flicker &amp; detail ({quick.results.length})</option>
-              {vision && <option value="vision">Faces &amp; hands ({vision.results.length})</option>}
+              <option value="all">{`全部建议（${allHits.length}）`}</option>
+              <option value="quick">{`闪烁和细节（${quick.results.length}）`}</option>
+              {vision && <option value="vision">{`脸和手（${vision.results.length}）`}</option>}
             </select>
             <select aria-label="Suggested repair" value={choice} disabled={!hits.length || !!busy} onChange={e => chooseHit(hits.find(h => h.key === e.target.value))}>
               <option value="">{hits.length ? 'Jump to a possible issue…' : 'No suggestions in this scan'}</option>
-              {hits.map(hit => <option key={hit.key} value={hit.key}>{hit.kind} · {hit.start + 1}{hit.count > 1 ? '–' + (hit.start + hit.count) : ''} · {(hit.start / info.fps).toFixed(2)}s</option>)}
+              {hits.map(hit => <option key={hit.key} value={hit.key}>{`${KIND[hit.kind] || hit.kind} · 第 ${hit.start + 1}${hit.count > 1 ? `–${hit.start + hit.count}` : ''} 帧 · ${(hit.start / info.fps).toFixed(2)} 秒`}</option>)}
             </select>
             <button className="btn btn-small" disabled={!hits.length || !!busy} onClick={() => chooseHit(hits[(hits.findIndex(h => h.key === choice) + 1) % hits.length])}>Next issue</button>
           </div>
-          <div className="small dim">{hits.find(h => h.key === choice)?.reason ||
+          <div className="small dim">{((r) => WHY[r] || r)(hits.find(h => h.key === choice)?.reason) ||
             (vision && reviewType === 'vision' ? `${vision.range.count ? `第 ${vision.range.start + 1} 到 ${vision.range.start + vision.range.count} 帧` : '整段片子'}里${vision.stopped ? '中途停下，已看' : '看了'} ${vision.done} / ${vision.total} 个画面。采用前请自己核对一下建议。` :
             '快速扫描会标出画面突变和闪烁。“检查脸和手”会让文本模型逐个画面看一遍。')}</div>
         </>}
@@ -260,7 +277,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
           </label>
           <label>Frames to repair
             <select value={count} onChange={e => { setCount(+e.target.value); setIndex(0) }}>
-              {Array.from({ length: Math.min(9, info.last - start + 1) }, (_, i) => <option key={i}>{i + 1}</option>)}
+              {Array.from({ length: Math.min(9, info.last - start + 1) }, (_, i) => <option key={i} value={i + 1}>{`${i + 1} 帧`}</option>)}
             </select>
           </label>
           <label>Patch width · {size} px<input type="range" min="32" max={max} step="2" value={size} onChange={e => setSize(+e.target.value)} /></label>
@@ -270,7 +287,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
         </fieldset>
       </div>}
       {grid && <div className="fr-map">
-        <strong>{count} {count === 1 ? 'frame' : 'frames'} · {poses} {poses === 1 ? 'pose' : 'poses'}</strong>
+        <strong>{`${count} 帧 · ${poses} 个姿势`}</strong>
         {mapping.representatives.map((i, cell) => {
           const a = start + mapping.cells.indexOf(cell) + 1
           const b = start + mapping.cells.lastIndexOf(cell) + 1
@@ -287,8 +304,8 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
             </select></label>
             <label>What needs fixing?<textarea rows={3} value={prompt} placeholder="Restore the missing eyes. Keep the gaze and motion blur." onChange={e => setPrompt(e.target.value)} /></label>
             {mapping?.neighbour ? <label className="fr-beside">
-              <img src={fileUrl(mapping.neighbour.file)} alt={`The same patch in frame ${mapping.neighbour.frame + 1}`} />
-              <span><b>Match frame {mapping.neighbour.frame + 1}</b><small>The clean frame just {mapping.neighbour.side}. It’s sent too, so the redraw copies its look.</small></span>
+              <img src={fileUrl(mapping.neighbour.file)} alt={`第 ${mapping.neighbour.frame + 1} 帧的同一处`} />
+              <span><b>{`照着第 ${mapping.neighbour.frame + 1} 帧`}</b><small>{`紧挨着的${mapping.neighbour.side === 'after' ? '后' : '前'}一张干净画面，会一起发过去，重画时照着它的样子。`}</small></span>
               <input type="checkbox" checked={match} onChange={e => setMatch(e.target.checked)} />
             </label> : <span className="small dim">No clean frame of this shot next to these. A reference picture helps the redraw match.</span>}
             <button className="btn btn-small" onClick={() => reference ? setReference('') : pick(setReference)}>{reference ? 'Remove reference · ' + reference.split(/[\\/]/).pop() : 'Add a reference picture'}</button>
@@ -299,7 +316,7 @@ export default function FrameRepair({ clip, file, time, onClose, onApply, model:
       {picture && <div className="fr-steps"><span className="small">Apply highlighted frames only</span>{steps.map(i => <button key={i} disabled={!!busy} aria-pressed={use[i]} onClick={() => setUse(use.map((b, k) => k === i ? !b : b))}>{start + i + 1} · {String.fromCharCode(65 + mapping.cells[i])}</button>)}</div>}
       {error && <div role="alert">{error}</div>}
       <div className="modal-foot">
-        <button className="btn btn-small" disabled={!!busy} onClick={onClose}>Close</button>
+        <button className="btn btn-small" disabled={!!busy} onClick={leave}>Close</button>
         {grid && <button className="btn btn-small" disabled={!!busy} onClick={() => { setError(''); picture ? setPicture('') : setGrid('') }}>Back</button>}
         <span className="spacer" />
         {busy ? <><span role="status">{busy}</span>{job && <button className="btn btn-small" onClick={() => (quit.current = true)}>先不等</button>}</> :

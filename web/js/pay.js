@@ -1,22 +1,25 @@
 // 充值：选金额，微信付款，到账。管理员在设置里填商户号、定价格
-import { G, h, api, get, post, toast, modal, confirm, btn, link, field, check, act, icon, banner, ODD } from './core.js'
+import { G, h, api, get, post, toast, modal, confirm, btn, link, field, check, act, icon, banner, ODD, forPage } from './core.js'
 import { fi, coin, ktag } from './art.js'
 
 const yuan = (fen) => (fen / 100).toLocaleString(), num = (n) => n.toLocaleString()
+/** 微信自己的标识 */
+const wxlogo = () => h('img', { class: 'wxlogo', src: '/img/brand/wechat.svg?v=1', alt: '' })
 const inWx = /MicroMessenger/i.test(navigator.userAgent), phone = /Android|iPhone|iPad|iPod|HarmonyOS|Mobile/i.test(navigator.userAgent)
 /** 顶栏和本页上的余额跟着变 */
 const have = (n) => { if (G.me) G.me.points = n; for (const e of document.querySelectorAll('[data-points]')) e.textContent = `${num(n)} 积分`; for (const e of document.querySelectorAll('[data-purse]')) e.textContent = num(n) }
 
 /** 充值。need：还差多少积分，先替他挑好够用的那一档。到账返回 true */
 export async function topup(need = 0) {
-  const c = await get('/pay'); if (!c.on) return void modal('还不能在线充值', h('p', {}, G.me.admin ? ['微信支付还没有开通。到 ', h('a', { href: '#/settings' }, '设置'), ' 里填好商户号就能用；现在可以在“管理后台”里点开一个人，用“调整积分”直接加。'] : '请联系客服充值。'), [['知道了', null, 'p']])
-  let n = c.packs.find((x) => x * c.rate >= need) || Math.min(c.max, Math.max(c.min, Math.ceil(need / c.rate))), own = !c.packs.includes(n)
+  const c = await forPage(get('/pay')); if (!c.on) return void modal('还不能在线充值', h('p', {}, G.me.admin ? ['微信支付还没有开通。到 ', h('a', { href: '#/settings' }, '设置'), ' 里填好商户号就能用；现在可以在“管理后台”里点开一个人，用“调整积分”直接加。'] : '请联系客服充值。'), [['知道了', null, 'p']])
+  let n = c.packs.find((x) => x * c.rate >= need) || Math.min(c.max, Math.max(c.min, Math.ceil(need / c.rate))), own = !c.packs.includes(n), was = own ? c.packs[0] : n /* 刚才点的是哪一档 */
   for (;;) {
-    const total = h('p', { class: 'pay-sum', role: 'status' }), box = h('div', { class: 'packs', role: 'radiogroup', 'aria-label': '充多少' })
-    const other = field(`自己填（${c.min} 到 ${num(c.max)} 元）`, own ? n : '', (x) => { n = /^\d+$/.test(x.trim()) ? +x : 0; own = true; draw() }, { type: 'number', ph: '元' })
-    const draw = () => { box.replaceChildren(...c.packs.map((x) => h('button', { type: 'button', role: 'radio', class: `pack${!own && x === n ? ' on' : ''}`, 'aria-checked': String(!own && x === n), onclick: () => { n = x; own = false; other.querySelector('input').value = ''; draw(); box.querySelector('.on')?.focus() } }, h('b', {}, num(x * c.rate)), h('small', {}, '积分'), h('span', {}, `${num(x)} 元`)))); const ok = n >= c.min && n <= c.max; total.replaceChildren(ok ? h('span', {}, `${num(n)} 元，到账 `, h('b', {}, `${num(n * c.rate)} 积分`)) : `填 ${c.min} 到 ${num(c.max)} 之间的整数`) }
+    const got = h('em', { role: 'status' }), box = h('div', { class: 'packs', role: 'radiogroup', 'aria-label': '充多少' })
+    // 自己填的那一格：填了它就是选了它，右头马上写着能得多少
+    const type = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', value: own ? n : '', placeholder: '自己填', 'aria-label': `自己填（${c.min} 到 ${num(c.max)} 元）`, oninput: (e) => { const x = e.target.value.trim(); n = /^\d+$/.test(x) ? +x : 0; own = !!x; if (!x) n = was; draw() } }), other = h('label', { class: 'pack mine' }, type, h('i', {}, '元'), got)
+    const draw = () => { box.replaceChildren(...c.packs.map((x) => h('button', { type: 'button', role: 'radio', class: `pack${!own && x === n ? ' on' : ''}`, 'aria-checked': String(!own && x === n), onclick: () => { n = was = x; own = false; type.value = ''; draw(); box.querySelector('.on')?.focus() } }, h('b', {}, num(x * c.rate)), h('small', {}, '积分'), h('span', {}, `${num(x)} 元`)))); const fits = n >= c.min && n <= c.max; other.classList.toggle('on', own && fits); other.classList.toggle('no', own && !fits); type.setAttribute('aria-invalid', String(own && !fits)); got.textContent = own && fits ? `得 ${num(n * c.rate)} 积分` : own && /\D/.test(type.value.trim()) ? '要填整数' : `${own ? '要填 ' : ''}${c.min} 到 ${num(c.max)}${own ? '' : ' 元'}` }
     draw()
-    const o = await modal('充值积分', h('div', { class: 'pay' }, need > 0 && h('p', { class: 'dim' }, `还差 ${num(need)} 积分。`), box, other, total, h('p', { class: 'dim small' }, `1 元 = ${num(c.rate)} 积分。积分只能在本站使用。`)), [['取消', null], ['微信支付', async () => {
+    const o = await modal('充值积分', h('div', { class: 'pay' }, need > 0 && h('p', { class: 'dim' }, `还差 ${num(need)} 积分。`), box, other, h('p', { class: 'dim small' }, `1 元 = ${num(c.rate)} 积分。积分只能在本站使用。`)), [['取消', null], [[wxlogo(), '微信支付'], async () => {
       if (!(n >= c.min && n <= c.max)) { toast(`填 ${c.min} 到 ${num(c.max)} 之间的整数。`, true); return false }
       return post('/pay', { yuan: n, points: n * c.rate, way: phone && !inWx && c.h5 ? 'h5' : 'native' }).catch((e) => { if (e.code !== 'price') throw e; return { price: e.message } })
     }, 'p']])
@@ -29,7 +32,7 @@ export async function topup(need = 0) {
 function wait(o) {
   let over = false, timer = 0; const till = performance.now() + o.left, left = h('span', { class: 'dim small' }), h5 = o.way === 'h5'
   const go = h5 && h('a', { class: 'btn p big', href: `${o.url}&redirect_url=${encodeURIComponent(`${location.origin}/#/points`)}`, referrerpolicy: 'origin', onclick: () => { sessionStorage.yy_pay = JSON.stringify({ id: o.id, way: 'h5', url: o.url, fen: o.fen, points: o.points, till: Date.now() + till - performance.now(), who: G.me.id }) } }, o.back ? '还没付，再去微信' : '去微信付款')
-  const pic = h5 ? h('div', { class: 'pay-go' }, icon('phone', 30) || '', go, h('p', { class: 'dim small' }, o.back ? '正在问微信有没有收到这笔钱，付过了一般几秒就到账。' : '付完回到这一页，积分会自动加上。')) : h('div', { class: 'pay-qr' }, h('img', { src: `data:image/svg+xml;utf8,${encodeURIComponent(o.qr)}`, alt: '微信付款码', width: 232, height: 232 }), h('p', {}, phone ? '用另一台手机的微信扫这个码付款' : '打开微信扫一扫'))
+  const pic = h5 ? h('div', { class: 'pay-go' }, icon('phone', 30) || '', go, h('p', { class: 'dim small' }, o.back ? '正在问微信有没有收到这笔钱，付过了一般几秒就到账。' : '付完回到这一页，积分会自动加上。')) : h('div', { class: 'pay-qr' }, h('img', { src: `data:image/svg+xml;utf8,${encodeURIComponent(o.qr)}`, alt: '微信付款码', width: 232, height: 232 }), h('p', { class: 'scan' }, wxlogo(), phone ? '用另一台手机的微信扫这个码付款' : '打开微信扫一扫'))
   return modal('微信支付', (close) => {
     const ask = async () => {
       if (over) return
@@ -38,12 +41,12 @@ function wait(o) {
     }
     timer = setTimeout(ask, 600)
     return h('div', { class: 'pay pay-wait' }, h('p', { class: 'pay-sum' }, h('b', {}, `¥${yuan(o.fen)}`), h('span', { class: 'dim' }, `${num(o.points)} 积分`)), pic, left)
-  }, [['关闭', false]]).finally(() => { over = true; clearTimeout(timer) })
+  }, [['关闭', false]], false, false, null, { firm: true } /* 正等着扫码，手滑点到旁边不收 */).finally(() => { over = true; clearTimeout(timer) })
 }
-/** 车票上差积分的那句话，后面跟着“去充值”；充完整句重说 */
-export function more(have, use, did) {
+/** 车票上差积分的那句话，后面跟着“去充值”；充完整句重说，或者由 paid 接着办（底下的按钮也要跟着变的） */
+export function more(have, use, did, paid) {
   const e = h('span', {}), say = (n) => { e.className = n < use ? 'short' : ''; e.replaceChildren(...(n < use ? [`有 ${num(n)} 积分，还差 ${num(use - n)}，`, pay(n)] : [`现在有 ${num(n)} 积分，${did}完还剩 ${num(n - use)} 积分`])) }
-  const pay = (n) => { const a = link('去充值', async () => { if (await topup(use - n)) say(G.me.points) }); a.classList.add('paylink'); return a }
+  const pay = (n) => { const a = link('去充值', async () => { if (await topup(use - n)) paid ? paid() : say(G.me.points) }); a.classList.add('paylink'); return a }
   say(have); return e
 }
 /** 从微信付完跳回来的：页面是重新打开的，接着等那一单 */

@@ -21,27 +21,35 @@ pub async fn catalog(_: User) -> R { let mut cat = lexicon::CATALOG.clone(); cat
 // ---------------------------------------------------------------- 项目
 pub async fn projects(u: User, State(a): State<S>, Query(q): Q) -> R {
     // clip：这部片子最近做好的一段视频，首页卡片拿它当“活的封面”；连同它是哪一次生成的一起取。last 只要最近的一部，only 只要点名的几部：打开目录、隔一会儿看一眼进度，都不用把整张列表取一遍。取完就放开数据库再逐部整理：片子多的人打开首页，不能让别人等着。status 前的加号是让数据库先按影片找，别去翻全站做好的片段
-    type Row = (String, String, i64, i64, String, i64, Option<String>);
-    let rows: Vec<Row> = { let db = a.db(); let mut s = db.prepare("SELECT p.id,p.title,p.version,p.updated,p.doc,(SELECT count(*) FROM segments g JOIN jobs j ON j.id=g.job WHERE j.project=p.id AND +g.status IN ('queued','submitting','running','unknown')),(SELECT j.id||' '||g.asset FROM segments g JOIN jobs j ON j.id=g.job JOIN assets x ON x.id=g.asset AND x.kind='clip' WHERE j.project=p.id AND +g.status='done' ORDER BY j.created DESC, g.idx LIMIT 1) FROM projects p WHERE p.owner=?1 AND p.deleted=?2 AND (?3='' OR instr(','||?3||',', ','||p.id||',')>0) ORDER BY p.updated DESC LIMIT ?4")?; let l = s.query_map(params![u.id, q.contains_key("deleted"), q.get("only").map_or("", |x| x), if q.contains_key("last") { 1 } else { -1 }], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?.collect::<Result<_, _>>()?; l };
-    let v: Vec<Value> = rows.into_iter().map(|(id, title, version, updated, doc, active, clip)| {
-        let d: Doc = serde_json::from_str(&doc).unwrap_or_default();
+    type Row = (String, String, i64, i64, String, i64, Option<String>, Option<String>);
+    let rows: Vec<Row> = { let db = a.db(); let mut s = db.prepare("SELECT p.id,p.title,p.version,p.updated,p.doc,(SELECT count(*) FROM segments g JOIN jobs j ON j.id=g.job WHERE j.project=p.id AND +g.status IN ('queued','submitting','running','unknown')),(SELECT j.id||' '||g.asset FROM segments g JOIN jobs j ON j.id=g.job JOIN assets x ON x.id=g.asset AND x.kind='clip' WHERE j.project=p.id AND +g.status='done' ORDER BY j.created DESC, g.idx LIMIT 1),(SELECT g.status FROM segments g JOIN jobs j ON j.id=g.job WHERE j.project=p.id AND j.kind='video' ORDER BY j.created DESC, g.idx LIMIT 1) FROM projects p WHERE p.owner=?1 AND p.deleted=?2 AND p.id NOT IN (SELECT project FROM wxdraft) AND (?3='' OR instr(','||?3||',', ','||p.id||',')>0) ORDER BY p.updated DESC LIMIT ?4")?; let l = s.query_map(params![u.id, q.contains_key("deleted"), q.get("only").map_or("", |x| x), if q.contains_key("last") { 1 } else { -1 }], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?.collect::<Result<_, _>>()?; l };
+    let v: Vec<Value> = rows.into_iter().map(|(id, title, version, updated, doc, active, clip, last)| {
+        let d = Doc::read(&doc).unwrap_or_default();
         let cover = d.cover(); let new = clip.as_deref().and_then(|x| x.split_once(' '));
-        // 入门级挑过哪一次当成片，就放哪一次；挑完又拍好了新的，放新的。另存来的还没拍过，放带过来的那一段
+        // 新手版挑过哪一次当成片，就放哪一次；挑完又拍好了新的，放新的。另存来的还没拍过，放带过来的那一段
         let clip = new.filter(|(job, _)| d.level != "entry" || *job != d.film.last).map(|x| x.1.to_string()).or_else(|| d.timeline.iter().map(|c| &c.asset).find(|x| !x.is_empty()).cloned()).or_else(|| new.map(|x| x.1.to_string()));
         // 还没有自己的画面就空着，页面上是一块写着片名的场记板，不拿示例图冒充
-        json!({"id": id, "title": title, "version": version, "updated": updated, "active": active, "cover": cover, "type": if d.level == "entry" { plan::level_name(&d.level).to_string() } else if d.video_type == "custom" && !d.custom_type.trim().is_empty() { d.custom_type.trim().to_string() } else { lexicon::name_of("types", &d.video_type) }, "level": if d.level.is_empty() { "master" } else { d.level.as_str() }, "medium": lexicon::name_of("mediums", &d.medium), "duration_ms": if d.level == "entry" && d.timeline.iter().any(|c| !c.asset.is_empty()) { d.timeline.iter().map(|c| c.out_ms - c.in_ms).sum() } else { d.duration_ms } /* 入门级拍好了的，写成片真有多长 */, "aspect": d.aspect, "last_step": d.last_step, "last_device": d.last_device, "shots": d.shots.len(), "stills": d.shots.iter().filter(|s| !s.still.is_empty()).count(), "cut": d.timeline.len(), "parent": d.parent, "clip": clip})
+        json!({"id": id, "title": title, "version": version, "updated": updated, "active": active, "cover": cover, "type": if d.level == "entry" { st(lexicon::easy_kind(&d.video_type), "name").to_string() /* 以前的没有选过，空着 */ } else if d.video_type == "custom" && !d.custom_type.trim().is_empty() { d.custom_type.trim().to_string() } else { lexicon::name_of("types", &d.video_type) }, "level": if d.level.is_empty() { "master" } else { d.level.as_str() }, "medium": lexicon::name_of("mediums", &d.medium), "duration_ms": if d.level == "entry" && d.timeline.iter().any(|c| !c.asset.is_empty()) { d.timeline.iter().map(|c| c.out_ms - c.in_ms).sum() } else { d.duration_ms } /* 新手版拍好了的，写成片真有多长 */, "aspect": d.aspect, "last_step": d.last_step, "last_device": d.last_device, "shots": d.shots.len(), "stills": d.shots.iter().filter(|s| !s.still.is_empty()).count(), "cut": d.timeline.len(), "parent": d.parent, "clip": clip, /* 最近一次拍视频拍成了没有 */ "last": last})
     }).collect(); Ok(Json(json!(v)))
 }
 pub async fn create(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let mut d = match st(&b, "sample") { "" => Doc::blank(), s => samples::make(s).ok_or_else(|| bad("没有这个示例。"))? };
     if let Some(f) = b["fields"].as_object() { let mut v = serde_json::to_value(&d)?; for (k, x) in f { v[k] = x.clone() } d = Doc::from_value(v).map_err(|e| { tracing::warn!("内容格式不对：{e}"); bad("内容格式不对。") })?; owned(&a, &u, &serde_json::to_value(&d)?)?; }
-    // 选了哪一档：入门级带着一句提示词直接开拍；精品级、大师级走原来的步骤
+    // 选了哪一档：新手版带着一句提示词直接开拍；进阶版、大师版走原来的步骤
     let level = st(&b, "level"); if !level.is_empty() { crate::story::graded(&mut d, level, st(&b, "text")).map_err(bad)? }
     let fresh = { let mut x = Doc::blank(); if !level.is_empty() { let _ = crate::story::graded(&mut x, level, ""); } x };
-    // “空白开始”点几次都是同一张白纸：上一张还没动过就接着用它
-    if d == fresh { let db = a.db(); let last: Option<(String, String)> = db.query_row("SELECT id,doc FROM projects WHERE owner=? AND deleted=0 AND title=? ORDER BY updated DESC LIMIT 1", params![u.id, d.title], |r| Ok((r.get(0)?, r.get(1)?))).optional()?; if let Some((id, x)) = last { let mut x: Doc = serde_json::from_str(&x)?; x.last_step = d.last_step.clone(); x.last_device = d.last_device.clone(); if x == d && let Some(p) = crate::app::project_in(&db, &u.id, &id)? { return Ok(Json(p.view())) } } }
+    // 同一版点进去几次都是同一张白纸：有一张还没动过的就接着用它，别来回看几眼就留下一排“未命名影片”。again 是这个标签页上次建的那一张；不是它的，放了一阵子没动的才拿来用：刚建的可能正开在另一个标签页、另一台设备上；在那边点过几样的，放多久也不拿
+    if d == fresh {
+        let easy = d.level == "entry"; let hit = { let db = a.db(); let old: Vec<(String, String)> = db.prepare("SELECT id,doc FROM projects WHERE owner=? AND deleted=0 AND title=? AND (id=? OR updated<?) AND id NOT IN (SELECT project FROM wxdraft) ORDER BY updated DESC LIMIT 40")?.query_map(params![u.id, d.title, st(&b, "again"), now() - IDLE], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?; old.into_iter().find(|(id, x)| serde_json::from_str::<Doc>(x).is_ok_and(|mut x| { x.last_step.clone_from(&d.last_step); x.last_device.clone_from(&d.last_device); if easy && id == st(&b, "again") && x.level == "entry" && x.talk.text.trim().is_empty() { unpick(&mut x, &d) } x == d })).and_then(|(id, _)| crate::app::project_in(&db, &u.id, &id).transpose()).transpose()? };
+        // 新手版只点过几样、还没写故事也没放图的，也还是那张白纸：点过的恢复成没选
+        if let Some(mut p) = hit { /* 交给谁了就记一笔：紧接着又有别处点进来，不会拿到同一张 */ p.updated = now(); a.db().execute("UPDATE projects SET updated=? WHERE id=?", params![p.updated, p.id])?; let mut x = p.doc.clone(); if easy { unpick(&mut x, &d) } if serde_json::to_value(&x)? == serde_json::to_value(&p.doc)? { return Ok(Json(p.view())) } let f = json!({"video_type": x.video_type, "custom_type": x.custom_type, "aspect": x.aspect, "style_id": x.style_id, "medium": x.medium, "model": x.model, "duration_ms": x.duration_ms, "words": x.words, "talk": x.talk}); return Ok(Json(crate::app::patch(&mut a.db(), &u.id, &p.id, p.seq, &f, &json!({}))?.0.view())) }
+    }
     Ok(Json(new_project(&a.db(), &u.id, &d)?.view()))
 }
+/// 一张白纸放了多久没动，才算没有人在用
+const IDLE: i64 = 10 * 60_000;
+/// 新手版点着选的那几样，恢复成刚新建时的样子
+fn unpick(x: &mut Doc, d: &Doc) { x.video_type.clone_from(&d.video_type); x.custom_type.clone_from(&d.custom_type); x.aspect.clone_from(&d.aspect); x.style_id.clone_from(&d.style_id); x.medium.clone_from(&d.medium); x.model.clone_from(&d.model); x.words.clear(); x.talk = Default::default(); x.duration_ms = d.duration_ms; plan::easy(x) }
 /// tried：页面送出去、没等到回应的那几次改动的编号，答复里说清楚哪几次其实存上了
 pub async fn get(u: User, State(a): State<S>, P(id): P<String>, Query(q): Q) -> R {
     // 先看编号再读内容：反过来的话，正好在中间存上的那一次，会说存上了，内容里却没有
@@ -75,10 +83,10 @@ pub async fn fork(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json<V
         let fresh = !plan::old_brief(&d); let old = plan::shape(&d); d.aspect = x.into(); let new = plan::shape(&d); d.prompts.hash.clear(); d.prompts.confirmed = false; for t in [&mut d.brief.text, &mut d.prompts.edited] { *t = t.replace(old, new) } if fresh && !d.brief.from.is_empty() { d.brief.from = plan::brief_key(&d) }
         for c in &mut d.timeline { c.fill = true } for s in &mut d.shots { s.still_ok = false }
     }
-    if let Some(ms) = ms { d.timeline.clear(); d.audio.subs.clear(); d.prompts = Prompts::default(); d.brief = Brief { keep_lines: d.brief.keep_lines, ..Default::default() }; d.fit_ms = 0; if d.level == "entry" { d.duration_ms = ms } else { if ms > plan::cap_ms(&d.level) { d.level.clear() } rescale(&mut d, ms) } } // 入门级只有一镜，不重新分场，那一镜跟着片长走；超过精品级能拍的长度，另存的这份直接是大师级，不然建出来就卡住
-    // 入门级：这一份里还没有生成记录，带过来的那一段记在 came 里，成片页认得它
+    if let Some(ms) = ms { d.timeline.clear(); d.audio.subs.clear(); d.prompts = Prompts::default(); d.brief = Brief { keep_lines: d.brief.keep_lines, ..Default::default() }; d.fit_ms = 0; if d.level == "entry" { d.duration_ms = ms } else { if ms > plan::cap_ms(&d.level) { d.level.clear() } rescale(&mut d, ms) } } // 新手版只有一镜，不重新分场，那一镜跟着片长走；超过进阶版能拍的长度，另存的这份直接是大师版，不然建出来就卡住
+    // 新手版：这一份里还没有生成记录，带过来的那一段记在 came 里，成片页认得它
     if d.level == "entry" && ms.is_none() { // 拍好了还没进过成片页的，粗剪还是空的、或者还是上一次的：带现在该当成片的那一次
-        let new: Option<(String, String)> = a.db().query_row("SELECT j.id,s.asset FROM jobs j JOIN segments s ON s.job=j.id JOIN assets x ON x.id=s.asset WHERE j.project=? AND j.kind='video' AND s.status='done' ORDER BY j.created DESC LIMIT 1", [&d.parent], |r| Ok((r.get(0)?, r.get(1)?))).optional()?; if let Some((_, x)) = new.filter(|(j, _)| *j != d.film.last) { d.timeline = vec![jobs::whole(&a, &d, &x)] } }
+        let new: Option<(String, String)> = a.db().query_row("SELECT j.id,s.asset FROM jobs j JOIN segments s ON s.job=j.id JOIN assets x ON x.id=s.asset WHERE j.project=? AND j.kind='video' AND +s.status='done' ORDER BY j.created DESC LIMIT 1", [&d.parent], |r| Ok((r.get(0)?, r.get(1)?))).optional()?; if let Some((_, x)) = new.filter(|(j, _)| *j != d.film.last) { d.timeline = vec![jobs::whole(&a, &d, &x)] } }
     let came = if d.level == "entry" { d.timeline.iter().map(|c| c.asset.clone()).find(|x| !x.is_empty()).unwrap_or_default() } else { String::new() }; d.film = Film { came, ..Default::default() };
     plan::easy(&mut d); Ok(Json(new_project(&a.db(), &u.id, &d)?.view()))
 }
@@ -110,16 +118,18 @@ pub async fn restore(u: User, State(a): State<S>, P((id, v)): P<(String, i64)>) 
 /// 界面要用的计算结果：检查项、台词估时、创作要求、镜头稿、字幕
 pub async fn derived(u: User, State(a): State<S>, P(id): P<String>) -> R {
     let p = a.project(&u, &id)?; let d = &p.doc; let (list, full) = plan::prompts(d); let h = plan::content(d); let (at, total) = media::layout(d); let doubt = relay::doubts(&a, &p.id); let voice = relay::model_of(&a, &relay::voices(&a).await.0).await;
-    Ok(Json(json!({"seq": p.seq, "issues": plan::check(d), "brief": if d.brief.edited { d.brief.text.clone() } else { plan::brief(d) }, "brief_auto": plan::brief(d), "brief_key": plan::brief_key(d), "brief_old": plan::old_brief(d), "prompts": list, "full": full, "full_auto": if d.prompts.edited.is_empty() { None } else { Some(plan::prompts(&Doc { prompts: Prompts::default(), ..d.clone() }).1) }, "hash": h, "prompts_stale": !d.prompts.hash.is_empty() && d.prompts.hash != h, "brief_stale": d.brief.confirmed_version > 0 && d.brief.hash != h,
-        "lines": d.lines.iter().map(|l| json!({"id": l.id, "est": speech::estimate(d, l), "points": relay::sound_price(&voice, extra::spoken_ms(&l.text)), "lang_name": plan::lang_name(&d.lang_of(l)), "key": speech::audio_key(d, l), "doubt": doubt.get(&said(&p.id, d, l)).map(|e| crate::calm::say(e, u.admin, true))})).collect::<Vec<_>>(), "subs": media::subs(d), "sheet": d.sheets.get(&d.video_type).filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| story::sheet(d)), "sheet_auto": story::sheet(d), "sub_issues": media::sub_issues(d), "clips_at": at, "clips_ms": d.timeline.iter().map(|c| if c.asset.is_empty() { 0 } else { crate::jobs::meta(&a, &c.asset)["ms"].as_i64().unwrap_or(0) }).collect::<Vec<_>>(), "cut_ms": total, "question": if d.level == "entry" { None /* 入门级不聊故事，要说的都写在提示词里 */ } else { brief::next_question(d) }})))
+    // 新手版没有创作要求这一步，拼给模型的话也不给他看
+    let auto = if d.level == "entry" { String::new() } else { plan::brief(d) };
+    Ok(Json(json!({"seq": p.seq, "issues": plan::check(d), "brief": if d.brief.edited { d.brief.text.clone() } else { auto.clone() }, "brief_auto": auto, "brief_key": plan::brief_key(d), "brief_old": plan::old_brief(d), "prompts": list, "full": full, "full_auto": if d.prompts.edited.is_empty() { None } else { Some(plan::prompts(&Doc { prompts: Prompts::default(), ..d.clone() }).1) }, "hash": h, "prompts_stale": !d.prompts.hash.is_empty() && d.prompts.hash != h, "brief_stale": d.brief.confirmed_version > 0 && d.brief.hash != h,
+        "lines": d.lines.iter().map(|l| json!({"id": l.id, "est": speech::estimate(d, l), "points": relay::sound_price(&voice, extra::spoken_ms(&l.text)), "lang_name": plan::lang_name(&d.lang_of(l)), "key": speech::audio_key(d, l), "doubt": doubt.get(&said(&p.id, d, l)).map(|e| crate::calm::say(e, u.admin, true))})).collect::<Vec<_>>(), "subs": media::subs(d), "sheet": d.sheets.get(&d.video_type).filter(|x| !x.is_empty()).cloned().unwrap_or_else(|| story::sheet(d)), "sheet_auto": story::sheet(d), "sub_issues": media::sub_issues(d), "clips_at": at, "clips_ms": d.timeline.iter().map(|c| if c.asset.is_empty() { 0 } else { crate::jobs::meta(&a, &c.asset)["ms"].as_i64().unwrap_or(0) }).collect::<Vec<_>>(), "cut_ms": total, "question": if d.level == "entry" { None /* 新手版不聊故事，要说的都写在提示词里 */ } else { brief::next_question(d) }})))
 }
 
 // ---------------------------------------------------------------- 分镜
 pub async fn plans(u: User, a: State<S>, b: Json<Value>) -> R { extra::through(plans_all(u, a, b)).await }
 async fn plans_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
     let p = a.project(&u, pid(&b))?; let d = &p.doc;
-    // 入门级从头拍到尾只有一段，不排分镜：排了就不是两步出片了
-    if d.level == "entry" { return Err(bad("入门级不排分镜，写好提示词直接生成。想一镜一镜地排，请先升到精品级或大师级。")) }
+    // 新手版从头拍到尾只有一段，不排分镜：排了就不是两步出片了
+    if d.level == "entry" { return Err(bad("新手版不排分镜，写好故事直接生成。想一镜一镜地排，请先升到进阶版或大师版。")) }
     let miss: Vec<_> = plan::check(d).into_iter().filter(|i| i.kind == "missing" && i.level == "block").collect(); if !miss.is_empty() { return Err(err(422, "incomplete", "还缺几项设定，补齐后再分镜。", json!({"issues": miss}))) }
     // fresh：连亲手改过的也按故事重写；scenes：只重排这几场
     let mut base = p.doc.clone(); if b["fresh"] == true { for s in &mut base.shots { s.edited = false } for s in &mut base.scenes { s.edited = false } } let d = &base;
@@ -144,7 +154,7 @@ async fn plans_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
 }
 /// 按模型单次上限把长镜头拆开；锁定的也拆，因为不拆就生成不了，画面留在第一段
 pub async fn split(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
-    let max = b["max_ms"].as_i64().filter(|m| (2000..=60_000).contains(m)).ok_or_else(|| bad("缺少单次上限。"))?; let p = a.project(&u, pid(&b))?; if p.doc.level == "entry" { return Err(bad("入门级从头到尾只有一段，不拆镜。想一镜一镜地排，请先升到精品级或大师级。")) } if p.doc.shots.is_empty() { return Err(bad("还没有分镜。")) }
+    let max = b["max_ms"].as_i64().filter(|m| (2000..=60_000).contains(m)).ok_or_else(|| bad("缺少单次上限。"))?; let p = a.project(&u, pid(&b))?; if p.doc.level == "entry" { return Err(bad("新手版从头到尾只有一段，不拆镜。想一镜一镜地排，请先升到进阶版或大师版。")) } if p.doc.shots.is_empty() { return Err(bad("还没有分镜。")) }
     { let mut db = a.db(); let tx = db.transaction()?; let mut q = project_in(&tx, &u.id, &p.id)?.ok_or_else(gone)?; keep(&tx, &mut q, "自动拆镜之前")?; tx.commit()?; }
     let p = a.edit(&u.id, &p.id, |d| { let n = plan::cap(d, d.shots.clone(), max); d.shots = n; d.prompts = Prompts::default() })?; Ok(Json(p.view()))
 }
@@ -165,8 +175,8 @@ pub async fn estimate(u: User, State(a): State<S>, Json(b): Json<Value>) -> R { 
 
 // ---------------------------------------------------------------- 原文解析与对话
 pub async fn parse(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
-    // 粘贴长文是大师级的一步：别的档没有地方核对贴进来的东西
-    if !a.project(&u, pid(&b))?.doc.level.is_empty() { return Err(bad("“粘贴长文”在大师级里。请先升到大师级，再把整段原文贴进来逐条核对。")) }
+    // 粘贴长文是大师版的一步：别的档没有地方核对贴进来的东西
+    if !a.project(&u, pid(&b))?.doc.level.is_empty() { return Err(bad("“粘贴长文”在大师版里。请先升到大师版，再把整段原文贴进来逐条核对。")) }
     if st(&b, "text").chars().count() > 20_000 { return Err(bad("一次最多两万字，请分段粘贴。")) } let t = crate::hear::tidy(st(&b, "text")); if t.is_empty() { return Err(bad("请先粘贴原文。")) } // 上限按贴进来的原文算，整理时补上的引号不算
     // 读文字不拿着数据库：两万字的对白要算一阵子，这期间别人的请求不该跟着等。原文编号先猜一个，进去以后对不上（同时又贴了一段）再重读
     let guess = brief::next_id(a.project(&u, pid(&b))?.doc.raw.iter().map(|r| r.id.as_str()), "M"); let ready = brief::parse(&t, &guess);
@@ -186,7 +196,7 @@ pub async fn decide(u: User, State(a): State<S>, P(id): P<String>, Json(b): Json
 pub fn story_sync(d: &mut Doc) { if d.video_type == "film" { let f = d.form.get("film").cloned().unwrap_or_default(); let g = |k: &str| f.get(k).cloned().unwrap_or_default(); for (t, k) in [(&mut d.story.goal, "goal"), (&mut d.story.obstacle, "obstacle"), (&mut d.story.moment, "moment"), (&mut d.story.ending, "ending")] { let v = g(k); if !v.is_empty() { *t = v } } } }
 pub async fn chat(u: User, a: State<S>, b: Json<Value>) -> R { extra::through(chat_all(u, a, b)).await }
 async fn chat_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
-    let (text, mut key) = (st(&b, "text").to_string(), st(&b, "key").to_string()); let id = pid(&b).to_string(); let p = a.project(&u, &id)?; let skip = b["skip"] == true; if p.doc.level == "entry" { return Err(bad("入门级不聊故事，直接在“提示词”里写想拍的画面。想从故事做起，请先升到精品级或大师级。")) }
+    let (text, mut key) = (st(&b, "text").to_string(), st(&b, "key").to_string()); let id = pid(&b).to_string(); let p = a.project(&u, &id)?; let skip = b["skip"] == true; if p.doc.level == "entry" { return Err(bad("新手版不聊故事，直接在“故事”里写想拍什么。想从故事做起，请先升到进阶版或大师版。")) }
     if p.doc.video_type.is_empty() { return Err(bad("先选影片类型，我再来问。")) } if b["open"] == true && !p.doc.chat.is_empty() { return Ok(Json(p.view())) } if text.is_empty() && !skip && !b["open"].is_boolean() { return Err(bad("说点什么吧。")) } if text.chars().count() > 8000 { return Err(bad("内容较长，请用“粘贴长文”。")) }
     if key.is_empty() { key = brief::next_question(&p.doc).map(|q| st(&q, "key").to_string()).unwrap_or_default() }
     // 先在副本上听一遍：“好的”“改成竖屏”里没有新内容，就不去问模型，省一次积分
@@ -206,7 +216,7 @@ async fn chat_all(u: User, State(a): State<S>, Json(b): Json<Value>) -> R {
             story_sync(d); plan::hear(d, &h.rest)
         }
         let q = brief::next_question(d); let next = q.as_ref().map(|q| st(q, "key").to_string()).unwrap_or("done".into()); let opts = q.as_ref().map(|q| serde_json::from_value::<Vec<String>>(q["options"].clone()).unwrap_or_default()).unwrap_or_default();
-        if h.paste { msg(d, "ai", if d.level.is_empty() { "这段写得很细。用“粘贴长文”逐条核对谁用什么、谁打中谁、第几秒，再排进分镜。" } else { "这段写得很细，我先照故事记下了。谁用什么、谁打中谁、第几秒要逐条核对的话，升到大师级以后用“粘贴长文”。" }.into(), vec![], "paste".into()) }
+        if h.paste { msg(d, "ai", if d.level.is_empty() { "这段写得很细。用“粘贴长文”逐条核对谁用什么、谁打中谁、第几秒，再排进分镜。" } else { "这段写得很细，我先照故事记下了。谁用什么、谁打中谁、第几秒要逐条核对的话，升到大师版以后用“粘贴长文”。" }.into(), vec![], "paste".into()) }
         else if let Some(m) = ai.as_ref().filter(|m| !st(m, "reply").is_empty()) { let o: Vec<String> = m["options"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).take(3).map(|x| x.chars().take(30).collect()).collect(); msg(d, "ai", [&h.say[..], &st(m, "reply").chars().take(200).collect::<String>()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n"), o, next) }
         else { let bare = plan::answer(d, story::main_key(d)).trim().is_empty() && plan::answer(d, "script").trim().is_empty(); /* 一项项都跳过了：不说“内容都有了” */ let ask = match &q { Some(q) => st(q, "text").to_string(), None if !h.say.is_empty() => String::new(), None if bare => "该问的都问过了，可还没写要拍什么。直接在这里说一句想拍的内容，或者到“主线”里写。".into(), None if d.chat.iter().any(|m| m.key == "done") => "没有别的就进入下一步，还想到什么也可以接着说。".into(), None => "需要的内容都有了。核对右侧记录，没问题就进入下一步。".into() }; msg(d, "ai", [h.say, ask].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n"), opts, next) }
     })?; Ok(Json(p.view()))
@@ -240,7 +250,7 @@ async fn refine(a: &App, u: &User, film: &str, d: &Doc, shots: &[Shot]) -> Resul
     for s in &mut out { if s.locked { continue } let n = l.iter().find(|x| x["id"] == s.id.as_str()).ok_or("镜头不全")?; if st(n, "action").is_empty() { return Err("有镜头缺少动作".into()) } for (t, k) in [(&mut s.title, "title"), (&mut s.action, "action"), (&mut s.camera, "camera"), (&mut s.light, "light"), (&mut s.sound, "sound"), (&mut s.state_out, "state_out")] { let x = st(n, k); if !x.is_empty() { *t = x.chars().take(600).collect() } } s.state_in.clear() }
     plan::link_states(&mut out); Ok(out)
 }
-pub async fn llm_get(_: User, State(a): State<S>) -> R { let c = relay::conf(&a); Ok(Json(json!({"on": !st(&c, "text").is_empty(), "model": c["text"]}))) }
+pub async fn llm_get(_: User, State(a): State<S>) -> R { let c = relay::conf(&a); Ok(Json(json!({"on": !st(&c, "text").is_empty()}))) }
 
 // ---------------------------------------------------------------- 素材与配音
 const KINDS: &[(&str, &[&str])] = &[("image", &["jpg", "jpeg", "png", "webp"]), ("audio", &["mp3", "wav", "m4a", "ogg", "webm", "flac", "aac"]), ("clip", &["mp4", "mov", "webm", "mkv"])];
@@ -251,19 +261,18 @@ pub async fn upload(u: User, State(a): State<S>, P(id): P<String>, Query(q): Q, 
     // 图片先只看文件头：几百 KB 的一张能有一亿多像素，直接去解会把内存吃光
     if kind == "image" { let g = f.clone(); let b = tokio::task::spawn_blocking(move || { use std::io::Read; let mut b = vec![]; std::fs::File::open(g).and_then(|x| x.take(8 << 20).read_to_end(&mut b)).map(|_| b) }).await??; if let Err(e) = media::sane(&b) { let _ = std::fs::remove_file(&f); return Err(bad(e)) } }
     let m = match media::probe(&f).await { Ok(m) if (kind == "audio" && m["audio"] == true) || (kind != "audio" && m["video"] == true) => m, r => { let _ = std::fs::remove_file(&f); return Err(bad(r.err().map(|e| e.to_string()).unwrap_or("文件内容和类型不符。".into()))) } };
-    let mut m = m; if kind == "image" { let (w, h) = (m["w"].as_i64().unwrap_or(0), m["h"].as_i64().unwrap_or(0)); if w.min(h) < 512 { m["warn"] = json!("图片较小，人脸细节可能不够，建议换一张短边 512 像素以上的。") } if q.contains_key("face") && let Some(n) = extra::face_note(&f, &m).await { m["warn"] = json!(n) } }
+    let mut m = m; if kind == "image" { let (w, h) = (m["w"].as_i64().unwrap_or(0), m["h"].as_i64().unwrap_or(0)); if w.min(h) < 512 { m["warn"] = json!("这张图有点小，拍出来可能不清楚。建议换一张短边 512 像素以上的。") } if q.contains_key("face") && let Some(n) = extra::face_note(&f, &m).await { m["warn"] = json!(n) } }
     media::add_asset(&a, &u.id, &id, kind, &name, &ext, n, &m, &aid)?; Ok(Json(json!({"id": aid, "kind": kind, "name": name, "meta": m})))
 }
 fn row(r: &rusqlite::Row) -> rusqlite::Result<Value> { Ok(json!({"id": r.get::<_, String>(0)?, "kind": r.get::<_, String>(1)?, "name": r.get::<_, String>(2)?, "size": r.get::<_, i64>(3)?, "meta": serde_json::from_str::<Value>(&r.get::<_, String>(4)?).unwrap_or_default(), "at": r.get::<_, i64>(5)?})) }
-/// 另存出来的影片，还用着原片的素材，也列出来
-/// 一部影片的素材。with：再带上自己别的影片里的这一张（助手拿它当首帧，要看宽高）
-pub async fn assets(u: User, State(a): State<S>, P(id): P<String>, Query(ask): Q) -> R {
-    static R: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"ast_[0-9a-z]+").unwrap()); let d = a.project(&u, &id)?.doc; let mut on: HashSet<String> = ask.get("with").cloned().into_iter().collect(); if !d.parent.is_empty() { let t = serde_json::to_string(&d)?; on.extend(R.find_iter(&t).map(|m| m.as_str().to_string())) }
+/// 一部影片的素材。另存出来的影片，还用着原片的素材，也列出来
+pub async fn assets(u: User, State(a): State<S>, P(id): P<String>) -> R {
+    static R: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"ast_[0-9a-z]+").unwrap()); let d = a.project(&u, &id)?.doc; let mut on: HashSet<String> = HashSet::new(); if !d.parent.is_empty() { let t = serde_json::to_string(&d)?; on.extend(R.find_iter(&t).map(|m| m.as_str().to_string())) }
     let db = a.db(); let mut q = db.prepare("SELECT id,kind,name,size,meta,created FROM assets WHERE owner=?1 AND (project=?2 OR id IN (SELECT value FROM json_each(?3))) ORDER BY created DESC")?; Ok(Json(json!(q.query_map([&u.id, &id, &json!(on).to_string()], row)?.collect::<Result<Vec<_>, _>>()?)))
 }
 fn mine(a: &App, u: &User, id: &str) -> R<(String, String)> { a.db().query_row("SELECT name,ext FROM assets WHERE id=? AND owner=?", [id, &u.id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?.ok_or_else(gone) }
 async fn send(f: std::path::PathBuf, r: Request) -> Response { let mut o = tower_http::services::ServeFile::new(f).oneshot(r).await.into_response(); o.headers_mut().insert("cache-control", "private, max-age=86400".parse().unwrap()); o }
-pub async fn asset(u: User, State(a): State<S>, P(id): P<String>, Query(q): Q, r: Request) -> R<Response> { let (n, e) = mine(&a, &u, &id)?; let f = media::file_of(&a, &id).ok_or_else(gone)?;
+pub async fn asset(u: User, State(a): State<S>, P(id): P<String>, Query(q): Q, r: Request) -> R<Response> { let (n, e) = mine(&a, &u, &id)?; let n = q.get("as").map(|x| x.trim().chars().take(80).collect::<String>()).filter(|x| !x.is_empty()).unwrap_or(n); let f = media::file_of(&a, &id).ok_or_else(gone)?;
     // ?w=640 这样的地址要缩略图：列表、卡片和胶片条用它，不用把原图整张拉下来
     let f = match q.get("w").and_then(|w| w.parse::<u32>().ok()).filter(|w| media::THUMBS.contains(w)) { Some(w) => media::thumb(&a, &id, &f, w).await.unwrap_or(f), None if q.contains_key("peek") => media::peek(&a, &id, &f).await.unwrap_or(f), None => f };
     let o = send(f, r).await; Ok(if q.contains_key("download") { engine::attach(o, &if n.ends_with(&format!(".{e}")) { n } else { format!("{n}.{e}") }) } else { o }) }
@@ -272,7 +281,7 @@ fn clear(v: &mut Value, id: &str) { match v { Value::String(s) if s == id => *s 
 /// 删除前先列出用到它的项目和镜头；确认后才清掉引用和文件
 pub async fn del_asset(u: User, State(a): State<S>, P(id): P<String>, Query(q): Q) -> R {
     let (_, ext) = mine(&a, &u, &id)?; let list: Vec<(String, String)> = { let db = a.db(); let mut s = db.prepare("SELECT id,doc FROM projects WHERE owner=?")?; s.query_map([&u.id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()? }; let mut used = vec![];
-    for (p, d) in list.iter().filter(|(_, d)| d.contains(&id)) { let d: Doc = serde_json::from_str(d)?; let mut w = vec![]; for (i, s) in d.shots.iter().enumerate() { if s.still == id { w.push(format!("镜头 {:02} 的分镜图", i + 1)) } } for x in &d.actors { if x.photo == id { w.push(format!("{}的参考照片", x.name)) } for l in &x.looks { if l.asset == id { let n: Vec<String> = d.shots.iter().enumerate().filter(|(_, s)| s.actors.contains(&x.id)).map(|(i, _)| format!("{:02}", i + 1)).collect(); w.push(format!("{}的“{}”造型（镜头 {}）", x.name, l.name, n.join("、"))) } } } for s in &d.scenes { if s.place.asset == id { w.push(format!("“{}”的场景图", s.title)) } } for l in &d.lines { if l.audio == id { w.push(format!("台词“{}”的录音", l.text)) } } for c in &d.timeline { if c.asset == id { w.push(format!("时间轴上的“{}”", c.title)) } } if d.audio.music == id { w.push("配乐".into()) } if d.goods == id { w.push("产品图".into()) } if d.frames.first == id { w.push("首帧".into()) } if d.frames.last == id { w.push("尾帧".into()) } for x in &d.audio.fx { if x.asset == id { w.push(format!("音效“{}”", x.text)) } } for s in &d.scenes { if s.place.more.iter().any(|m| m.asset == id) { w.push(format!("“{}”的局部图", s.title)) } } if w.is_empty() { w.push("历史画面".into()) } used.push(json!({"project_id": p, "title": d.title, "where": w})) }
+    for (p, d) in list.iter().filter(|(_, d)| d.contains(&id)) { let d: Doc = serde_json::from_str(d)?; let easy = d.level == "entry"; let mut w = vec![]; for (i, s) in d.shots.iter().enumerate() { if s.still == id { w.push(format!("镜头 {:02} 的分镜图", i + 1)) } } for x in &d.actors { if x.photo == id { w.push(format!("{}的参考照片", x.name)) } for l in &x.looks { if l.asset == id && easy { w.push(format!("{}的图", d.name_of(&x.id))) } else if l.asset == id { let n: Vec<String> = d.shots.iter().enumerate().filter(|(_, s)| s.actors.contains(&x.id)).map(|(i, _)| format!("{:02}", i + 1)).collect(); w.push(format!("{}的“{}”造型（镜头 {}）", x.name, l.name, n.join("、"))) } } } for s in &d.scenes { if s.place.asset == id { w.push(if easy { "环境图".into() } else { format!("“{}”的场景图", s.title) }) } } for l in &d.lines { if l.audio == id { w.push(format!("台词“{}”的录音", l.text)) } } for c in &d.timeline { if c.asset == id { w.push(format!("时间轴上的“{}”", c.title)) } } if d.audio.music == id { w.push("配乐".into()) } if d.goods == id { w.push("产品图".into()) } for x in &d.audio.fx { if x.asset == id { w.push(format!("音效“{}”", x.text)) } } for s in &d.scenes { if s.place.more.iter().any(|m| m.asset == id) { w.push(format!("“{}”的局部图", s.title)) } } if w.is_empty() { w.push("历史画面".into()) } used.push(json!({"project_id": p, "title": d.title, "where": w})) }
     if !q.contains_key("confirm") { return Ok(Json(json!({"used": used, "deleted": false}))) }
     for u2 in &used { let r = a.edit(&u.id, st(u2, "project_id"), |d| { if let Ok(mut v) = serde_json::to_value(&*d) { clear(&mut v, &id); if let Ok(n) = Doc::from_value(v) { *d = n } } }); if let Err(e) = r && e.0 != axum::http::StatusCode::NOT_FOUND { return Err(e) } }
     { let db = a.db(); db.execute("DELETE FROM assets WHERE id=?", [&id])?; db.execute("UPDATE segments SET asset='' WHERE asset=?", [&id])?; db.execute("UPDATE segments SET candidate='' WHERE candidate=?", [&id])?; for x in [format!("\"{id}\","), format!(",\"{id}\""), format!("\"{id}\"")] { db.execute("UPDATE segments SET takes=REPLACE(takes,?,'') WHERE instr(takes,?)", [&x, &x])?; } } let _ = std::fs::remove_file(a.dir.join("assets").join(format!("{id}.{ext}"))); media::drop_thumbs(&a, &id); Ok(Json(json!({"used": used, "deleted": true})))
@@ -415,13 +424,33 @@ mod tests {
         a.db().execute("INSERT INTO terms(id,draft) VALUES('tail.pace.x',?)", [json!({"id": "tail.pace.x", "group": "tail", "cat": "pace", "name": "正常速度", "text": "x"}).to_string()]).unwrap(); assert!(terms(Desk(me().0), State(a.clone())).await.unwrap().0["drafts"].as_object().unwrap().is_empty());
         lexicon::OVERRIDES.write().unwrap().remove(&id); let _ = std::fs::remove_dir_all(dir);
     }
-    /// 入门级挑了哪一次当成片，存得下、读得回；报价不受它影响
+    /// 新手版挑了哪一次当成片，存得下、读得回；报价不受它影响
+    /// 三张卡来回点：每一版只留一张白纸。新手版只点过几样的也算，再进去恢复成没选；写了故事、放了图、改过名的另开一部
+    #[tokio::test] async fn a_blank_film_is_used_again() {
+        let (a, dir) = app(); let u = boss(&a); let made = async |level: &str, again: &str| { let v = create(u.clone(), State(a.clone()), Json(json!({"level": level, "again": again}))).await.map_err(|e| format!("{:?}", e.1)).unwrap().0; (st(&v, "id").to_string(), v) };
+        // 刚建的只有建它的那个标签页接着用；别的标签页、别的设备点进来，是另一部。放了一阵子没动的，谁都能接着用
+        let (e, p, m) = (made("entry", "").await.0, made("plus", "").await.0, made("master", "").await.0); assert_eq!([made("plus", &p).await.0, made("entry", &e).await.0, made("master", &m).await.0], [p.clone(), e.clone(), m]); assert_ne!(made("entry", "").await.0, e); assert_ne!(made("entry", &p).await.0, e); a.db().execute("DELETE FROM projects WHERE title='未命名影片' AND id NOT IN (?,?)", [&e, &p]).unwrap();
+        let new = async |level: &str| { a.db().execute("UPDATE projects SET updated=updated-?", [IDLE + 1000]).unwrap(); made(level, "").await }; assert_eq!([new("plus").await.0, new("entry").await.0], [p.clone(), e.clone()]); { let x = made("entry", "").await.0; assert_ne!(x, e, "刚交出去的，别处不会再拿到"); a.db().execute("DELETE FROM projects WHERE id=?", [&x]).unwrap(); }
+        let picks = json!({"video_type": "commerce", "aspect": "9:16", "style_id": "cel", "duration_ms": 45000, "words": ["sell.1"], "talk": {"on": true, "text": ""}}); put(&a, &u, &e, picks.clone()).await; let (id, v) = made("entry", &e).await; let d = &v["doc"]; assert_eq!((id.as_str(), &d["video_type"], &d["style_id"], &d["duration_ms"], &d["shots"][0]["end_ms"]), (e.as_str(), &json!(""), &json!(""), &json!(10_000), &json!(10_000))); assert!(d.get("words").is_none() && d.get("talk").is_none(), "{d}");
+        // 点过几样的，只有自己那个标签页接着用；别处点进来，放了多久都不拿走、不清掉
+        put(&a, &u, &e, picks).await; let other = new("entry").await.0; assert!(other != e && doc(&a, &u, &e).video_type == "commerce"); a.db().execute("DELETE FROM projects WHERE id=?", [&other]).unwrap();
+        put(&a, &u, &e, json!({"ask": "海边日出"})).await; let two = new("entry").await.0; assert_ne!(two, e); put(&a, &u, &two, json!({"video_type": "film"})).await; let mut sc = serde_json::to_value(doc(&a, &u, &two)).unwrap()["scenes"].clone(); sc[0]["place"]["asset"] = json!("lib:scene-dock"); put(&a, &u, &two, json!({"scenes": sc})).await; let three = new("entry").await.0; assert!(![&e, &two].contains(&&three)); put(&a, &u, &p, json!({"video_type": "film"})).await; assert_ne!(new("plus").await.0, p); let _ = std::fs::remove_dir_all(dir);
+    }
+    /// 下载的名字：页面给了就用页面给的（片子改过名），没给用素材自己的；后缀不重复
+    #[tokio::test] async fn a_download_is_named_after_the_film() {
+        let (a, dir) = app(); let u = boss(&a); let _ = std::fs::create_dir_all(dir.join("assets")); std::fs::write(dir.join("assets/ast_v1.mp4"), "x").unwrap(); media::add_asset(&a, &u.id, "prj_x", "clip", "旧名字.mp4", "mp4", 1, &json!({}), "ast_v1").unwrap();
+        let name = async |q: &[(&str, &str)]| { let r = asset(u.clone(), State(a.clone()), P("ast_v1".into()), Query(q.iter().map(|x| (x.0.to_string(), x.1.to_string())).collect()), axum::http::Request::builder().body(axum::body::Body::empty()).unwrap()).await.map_err(|e| format!("{:?}", e.1)).unwrap(); r.headers().get("content-disposition").map(|h| h.to_str().unwrap().to_string()).unwrap_or_default() };
+        let enc = |t: &str| t.bytes().map(|b| if b.is_ascii_alphanumeric() || b".-_".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
+        assert!(name(&[("download", ""), ("as", "红伞")]).await.ends_with(&enc("红伞.mp4"))); assert!(name(&[("download", "")]).await.ends_with(&enc("旧名字.mp4"))); assert!(name(&[("download", ""), ("as", " ")]).await.ends_with(&enc("旧名字.mp4"))); assert_eq!(name(&[("as", "红伞")]).await, ""); let _ = std::fs::remove_dir_all(dir);
+    }
     #[tokio::test] async fn the_chosen_take_is_remembered() {
         let (a, dir) = app(); let u = boss(&a); let mut d = Doc::blank(); story::graded(&mut d, "entry", "海边日出").unwrap(); let id = crate::app::new_project(&a.db(), &u.id, &d).unwrap().id; let was = plan::fingerprint(&doc(&a, &u, &id)); assert!(serde_json::to_value(doc(&a, &u, &id)).unwrap().get("film").is_none());
-        put(&a, &u, &id, json!({"film": {"job": "job_1", "last": "job_3"}})).await; let d = doc(&a, &u, &id); assert_eq!((&d.film.job[..], &d.film.last[..], plan::fingerprint(&d)), ("job_1", "job_3", was)); let _ = std::fs::remove_dir_all(dir);
+        put(&a, &u, &id, json!({"film": {"job": "job_1", "last": "job_3"}})).await; let d = doc(&a, &u, &id); assert_eq!((&d.film.job[..], &d.film.last[..], plan::fingerprint(&d)), ("job_1", "job_3", was));
+        // 首页的列表和打开时看到的一样：以前放首帧图的老片子，封面也在
+        a.db().execute("UPDATE projects SET doc=json_set(doc,'$.frames',json('{\"first\":\"lib:a\",\"last\":\"\"}')) WHERE id=?", [&id]).unwrap(); assert_eq!(projects(u.clone(), State(a.clone()), Query(HashMap::new())).await.unwrap().0[0]["cover"], "lib:a"); let _ = std::fs::remove_dir_all(dir);
     }
-    /// 精品级另存成 3 分钟长片：超过它能拍的长度，新的这份直接是大师级；没超过的还是精品级；原片不动
-    /// 入门级另存一份：带过来的视频认得出、能当成片，再拍了新的也能挑回来；首页卡片放的就是成片那一段；改了片长的不带
+    /// 进阶版另存成 3 分钟长片：超过它能拍的长度，新的这份直接是大师版；没超过的还是进阶版；原片不动
+    /// 新手版另存一份：带过来的视频认得出、能当成片，再拍了新的也能挑回来；首页卡片放的就是成片那一段；改了片长的不带
     #[tokio::test] async fn a_copied_entry_film_keeps_its_video() {
         let (a, dir) = app(); let u = boss(&a); let mut d = Doc::blank(); story::graded(&mut d, "entry", "海边日出").unwrap(); let id = crate::app::new_project(&a.db(), &u.id, &d).unwrap().id; let clip = |x: &str| json!([{"id": "job_1-0", "title": "海边日出", "start_ms": 0, "end_ms": 5000, "in_ms": 0, "out_ms": 5000, "asset": x, "job_id": "job_1", "transition": "cut"}]);
         for x in ["ast_old", "ast_new"] { media::add_asset(&a, &u.id, &id, "clip", x, "mp4", 3, &json!({"ms": 5000, "w": 1280, "h": 720}), x).unwrap() } put(&a, &u, &id, json!({"timeline": clip("ast_old"), "film": {"job": "job_1", "last": "job_1"}})).await; assert_eq!(doc(&a, &u, &id).cover(), "ast_old");
@@ -456,8 +485,8 @@ mod tests {
     /// 升档之前的样子自动存一版，恢复得回去；没换档的改动不存
     #[tokio::test] async fn raising_the_level_keeps_the_old_film() {
         let (a, dir) = app(); let u = boss(&a); let mut d = Doc::blank(); story::graded(&mut d, "entry", "海边日出").unwrap(); let id = crate::app::new_project(&a.db(), &u.id, &d).unwrap().id; let list = async || versions(u.clone(), State(a.clone()), P(id.clone())).await.unwrap().0;
-        put(&a, &u, &id, json!({"ask": "海边日出，海鸥飞过"})).await; assert_eq!(list().await, json!([])); let v = put(&a, &u, &id, json!({"level": "plus"})).await; assert_eq!((v["version"].as_i64(), list().await[0]["note"].as_str().unwrap()), (Some(2), "升到精品级之前")); assert_eq!(doc(&a, &u, &id).level, "plus");
-        put(&a, &u, &id, json!({"level": "master"})).await; let l = list().await; assert_eq!((l.as_array().unwrap().len(), l[0]["note"].as_str().unwrap()), (2, "升到大师级之前")); let _ = restore(u.clone(), State(a.clone()), P((id.clone(), 1))).await.map_err(|e| format!("{:?}", e.1)).unwrap(); let d = doc(&a, &u, &id); assert_eq!((&d.level[..], &d.ask[..]), ("entry", "海边日出，海鸥飞过")); let _ = std::fs::remove_dir_all(dir);
+        put(&a, &u, &id, json!({"ask": "海边日出，海鸥飞过"})).await; assert_eq!(list().await, json!([])); let v = put(&a, &u, &id, json!({"level": "plus"})).await; assert_eq!((v["version"].as_i64(), list().await[0]["note"].as_str().unwrap()), (Some(2), "升到进阶版之前")); assert_eq!(doc(&a, &u, &id).level, "plus");
+        put(&a, &u, &id, json!({"level": "master"})).await; let l = list().await; assert_eq!((l.as_array().unwrap().len(), l[0]["note"].as_str().unwrap()), (2, "升到大师版之前")); let _ = restore(u.clone(), State(a.clone()), P((id.clone(), 1))).await.map_err(|e| format!("{:?}", e.1)).unwrap(); let d = doc(&a, &u, &id); assert_eq!((&d.level[..], &d.ask[..]), ("entry", "海边日出，海鸥飞过")); let _ = std::fs::remove_dir_all(dir);
     }
     /// 说了天气、时间，没说在哪里：也写进那一场，不用先有地点
     #[tokio::test] async fn weather_is_kept_without_a_place() {
@@ -525,10 +554,8 @@ mod tests {
         let (c, _) = copy(json!({"aspect": "9:16"})).await; assert_eq!((&c.timeline[0].asset[..], c.timeline[0].fill, &c.prompts.edited[..], c.prompts.confirmed, c.shots[0].still_ok, &c.brief.text[..]), ("ast_c1", true, "我改过的提示词，竖屏 9:16", false, false, "竖屏 9:16，30 秒"));
         let (c, _) = copy(json!({"duration_ms": 60000})).await; assert_eq!((c.timeline.len(), c.shots.last().unwrap().end_ms, c.lines.len()), (0, 60000, 2)); for l in &c.lines { let s = c.shots.iter().find(|s| s.action.contains(&l.text)).unwrap(); assert!(s.start_ms <= l.start_ms && l.end_ms <= s.end_ms, "{}–{} 不在 {}–{}", l.start_ms, l.end_ms, s.start_ms, s.end_ms) } assert_eq!(c.shots.iter().filter(|s| !s.still.is_empty()).count(), 1);
         // 副本的素材里看得到它用着的，原片别的素材不混进来
-        let have = |v: Value| { let mut l: Vec<String> = v.as_array().unwrap().iter().map(|x| st(x, "id").to_string()).collect(); l.sort(); l }; assert_eq!(have(assets(u.clone(), State(a.clone()), P(cid.clone()), Query(HashMap::new())).await.unwrap().0), ["ast_c1", "ast_s1"]);
-        // 点名要的那一张，是自己别的影片里的也给；别人的不给
-        let named = async |who: &User, x: &str| have(assets(who.clone(), State(a.clone()), P(cid.clone()), Query(HashMap::from([("with".to_string(), x.to_string())]))).await.unwrap().0); assert_eq!(named(&u, "ast_spare").await, ["ast_c1", "ast_s1", "ast_spare"]); a.db().execute("INSERT INTO assets SELECT 'ast_else','someone',project,kind,name,ext,size,meta,created FROM assets WHERE id='ast_spare'", []).unwrap(); assert_eq!(named(&u, "ast_else").await, ["ast_c1", "ast_s1"]);
-        crate::app::purge(&a, &u.id, &id).unwrap(); assert!(a.dir.join("assets/ast_c1.mp4").is_file() && !a.dir.join("assets/ast_spare.mp4").is_file()); assert_eq!(have(assets(u.clone(), State(a.clone()), P(cid), Query(HashMap::new())).await.unwrap().0), ["ast_c1", "ast_s1"]); let _ = std::fs::remove_dir_all(dir);
+        let have = |v: Value| { let mut l: Vec<String> = v.as_array().unwrap().iter().map(|x| st(x, "id").to_string()).collect(); l.sort(); l }; assert_eq!(have(assets(u.clone(), State(a.clone()), P(cid.clone())).await.unwrap().0), ["ast_c1", "ast_s1"]);
+        crate::app::purge(&a, &u.id, &id).unwrap(); assert!(a.dir.join("assets/ast_c1.mp4").is_file() && !a.dir.join("assets/ast_spare.mp4").is_file()); assert_eq!(have(assets(u.clone(), State(a.clone()), P(cid)).await.unwrap().0), ["ast_c1", "ast_s1"]); let _ = std::fs::remove_dir_all(dir);
     }
     /// 自己写好镜号的脚本：照着排，一次文本模型也不调；别的故事该问还问
     #[tokio::test] async fn a_numbered_script_needs_no_model() {

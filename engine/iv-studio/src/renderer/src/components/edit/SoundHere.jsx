@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { STRETCH, checkStretch } from '../../../../service/soundhere'
 import { askSound } from '../../relayRun'
 
@@ -7,9 +7,9 @@ import { askSound } from '../../relayRun'
 // opens the same dialog for part of a video file; that sound lands in a new edit with the video.
 
 const KINDS = [
-  ['sfx', 'Sound effects', 'Things that happen: a door, footsteps, a crash'],
-  ['ambience', 'Ambience', 'The air of the place: rain, a crowd, wind'],
-  ['both', 'Both', 'The place and what happens in it, in one sound']
+  ['sfx', 'Sound effects', 'Things that happen: a door, footsteps, a crash', 'cam.follow.1'],
+  ['ambience', 'Ambience', 'The air of the place: rain, a crowd, wind', 'env.sound.1'],
+  ['both', 'Both', 'The place and what happens in it, in one sound', 'persona.express.4']
 ]
 const EXAMPLE = {
   sfx: 'A heavy wooden door slams shut in a stone hallway, a short echo after.',
@@ -29,6 +29,7 @@ export function SoundDialog({ edit, spec, notify, onStart, onClose }) {
   const [idea, setIdea] = useState('')
   const [description, setDescription] = useState('')
   const [filled, setFilled] = useState(null) // 'soundscape' | 'prompt': where the words it opened with came from
+  const given = useRef('') // the words it opened with: closing doesn't ask about those
   const [status, setStatus] = useState(null)
   const [busy, setBusy] = useState(null)
 
@@ -39,6 +40,7 @@ export function SoundDialog({ edit, spec, notify, onStart, onClose }) {
     window.ivstudio.sounds
       .wordsFor(onFile ? { file: spec.file } : { editId: edit.id, clip: spec.clip })
       .then((w) => {
+        given.current = w?.description || w?.idea || ''
         if (w?.description) setDescription((d) => d || w.description), setKind('both'), setFilled('soundscape')
         else if (w?.idea) setIdea((i) => i || w.idea), setFilled('prompt')
       })
@@ -85,11 +87,11 @@ export function SoundDialog({ edit, spec, notify, onStart, onClose }) {
 
   return (
     <div className="gen-backdrop" onPointerDown={onClose}>
-      <div className="gen-dialog" onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-label="Sound for this stretch">
+      <div className="gen-dialog" data-unsaved={!busy && [idea, description].some((t) => t.trim() && t !== given.current) ? '' : undefined} onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-label="Sound for this stretch">
         <div className="gen-head">
           <h2>Sound for this stretch</h2>
-          <button className="link-btn mono" onClick={onClose}>
-            Close ×
+          <button className="lora-chip-x" aria-label="Close" onClick={onClose}>
+            ×
           </button>
         </div>
         <p className="small dim">
@@ -99,8 +101,9 @@ export function SoundDialog({ edit, spec, notify, onStart, onClose }) {
         </p>
 
         <div className="gen-modes">
-          {KINDS.map(([id, label, hint]) => (
+          {KINDS.map(([id, label, hint, pic]) => (
             <button key={id} className={`mode-card ${kind === id ? 'on' : ''}`} onClick={() => setKind(id)}>
+              <i className="mode-pic" aria-hidden="true" style={{ backgroundImage: `url(/img/term/${pic}.webp)` }} />
               <span className="mode-name">{label}</span>
               <span className="dim small">{hint}</span>
             </button>

@@ -227,10 +227,6 @@ export const TOURS = {
     ['.render-tray-queue', '排队中', '每个任务用的模型和价格。'],
     ['.render-tray-row', '每个任务', '点开查看，或停止还没开始的任务。']
   ),
-  incognito: tour('隐私空间',
-    ['.incog-points', '单独的空间', '在里面做的东西，不会出现在平时的页面里。'],
-    ['.incog-go', '进入', '页面会重新载入。退出后回到平时的空间。']
-  ),
   chat: tour('对话',
     ['.chat-tabs', '对话、历史和活动', '“活动”列出助手做过的事，可以撤销。'],
     [['.chat-setup', '.cmp-button'], '模型', '用你选的文本模型。'],

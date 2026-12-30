@@ -623,6 +623,8 @@ export function siteTurn({ server, dir, system, text, model, see = false, room =
               }
               // (what the person types on a card is no part of the call: a password they mistyped can be tried again)
               if (out.error && !(tool === 'site_do' && actionOf(args.action)?.asks === 'account')) failed.add(key)
+              // something was changed since: what could not be done before may be possible now (a film that had things missing)
+              else if (!out.error && tool === 'site_do' && !actionReads(args.action)) failed.clear()
               // the result as the tool gave it (what the model gets may have been shortened): what it made is known
               // now (a new edit, a new character), so the place may be a new one, and a file may be there to hand over
               whole = out.error ? '' : (raw?.content || []).find((c) => c.type === 'text')?.text || ''

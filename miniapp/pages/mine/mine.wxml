@@ -1,0 +1,29 @@
+<page-meta page-style="{{locked ? 'overflow: hidden' : ''}}" />
+<view class="blue page">
+  <view class="nav" style="height:{{top.bar + top.h}}px;padding-top:{{top.bar}}px">我的</view>
+  <view class="purse">
+    <image class="coins" src="{{tokens}}" mode="aspectFill" webp></image><view class="fadel"></view>
+    <block wx:if="{{user}}"><view class="who one">{{user.name}}</view><view class="amt"><text class="big num">{{user.points}}</text><text>积分</text></view><view class="link hist" bindtap="points" hover-class="press">积分明细<view class="i i-right"></view></view></block>
+    <block wx:elif="{{lost}}"><view class="who">{{bad ? '没有连上' : '正在打开'}}</view><view class="lead">{{bad ? '作品和积分都还在，\n连上网再看' : '马上就好'}}</view><button wx:if="{{bad}}" class="btn p in1" bindtap="again" hover-class="press">再试一次</button></block>
+    <block wx:else><view class="who">还没有登录</view><view class="lead">登录以后，作品和{{'\n'}}积分都在这里</view><button class="btn p in1" bindtap="login" hover-class="press">登录</button></block>
+  </view>
+
+  <block wx:if="{{user}}">
+    <view class="in sec"><view class="t">我的作品</view><view class="s" wx:if="{{user.films}}">{{user.films}} 部</view></view>
+    <view wx:if="{{list.length}}" class="wall"><view wx:for="{{list}}" wx:key="id" class="cell"><view class="poster cd {{item.busy ? 'wait' : ''}}" bindtap="open" data-id="{{item.id}}" hover-class="press" aria-role="button" aria-label="{{item.title}}，{{item.word}}"><image class="{{item.m === 'widthFix' ? 'who' : ''}}" src="{{item.url}}" mode="{{item.m}}" webp lazy-load></image><view class="veil"></view><view wx:if="{{item.word}}" class="st {{item.busy ? 'hot' : ''}}">{{item.word}}</view><view wx:if="{{item.ai}}" class="aitag {{item.word ? 'rt' : ''}}">AI 生成</view><view class="cap"><view class="one">{{item.title}}</view><view class="by one">{{item.by}}</view></view></view></view></view>
+    <view wx:elif="{{ready}}" class="empty"><image src="{{reels}}" mode="aspectFit" webp></image><view class="t">还没有作品</view><view>选几样，写个故事，几分钟就有第一部</view><button class="btn p go" bindtap="write" hover-class="press">去拍一条</button><view wx:if="{{user.web === false}}" class="tiny hint web3">网页上已经有作品的，先退出，再用一语成影账号登录</view></view>
+    <view wx:elif="{{bad}}" class="empty"><view class="t">作品没有取到</view><view>{{bad}}作品都还在。</view><button class="btn go" bindtap="again" hover-class="press">再试一次</button></view>
+    <view wx:else class="empty">正在打开…</view>
+    <view wx:if="{{more}}" class="empty small">再往下滑，还有</view>
+    <view wx:if="{{ready && !more && user.away > 0}}" class="tiny hint web1">网页上还有 {{user.away}} 部，在电脑上打开看</view>
+  </block>
+
+  <view class="rows">
+    <button class="rw" open-type="contact" hover-class="press"><view class="i i-chat"></view><view class="grow">联系客服</view><view class="i i-right ar"></view></button>
+    <view wx:for="{{rows}}" wx:key="t" class="rw" bindtap="to" data-u="{{item.u}}" hover-class="press" aria-role="button"><view class="i {{item.i}}"></view><view class="grow">{{item.t}}</view><view class="i i-right ar"></view></view>
+  </view>
+  <view wx:if="{{user}}" class="flex out"><view class="link dim" bindtap="logout" hover-class="press">退出登录</view><view class="link dim" bindtap="leave" hover-class="press">注销账号</view></view>
+  <login id="login" />
+  <view class="float {{far ? 'in' : ''}}" style="height:{{top.bar + top.h}}px;padding-top:{{top.bar}}px" aria-hidden="{{!far}}">我的</view>
+</view>
+<pop id="pop" />

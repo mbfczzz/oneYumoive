@@ -73,7 +73,7 @@ export function beatsOf(shots, ad) {
 // The one line the rest of the wizard reads as the idea
 export function adLogline(ad) {
   const a = adBrief(ad)
-  return a.product.name ? `A ${a.product.what ? '' : 'short '}commercial for ${a.product.name}${a.product.what ? `: ${a.product.what.replace(/[.\s]+$/, '')}` : ''}.` : ''
+  return a.product.name ? `${a.product.name}的${a.product.what ? '' : '短'}广告${a.product.what ? `：${a.product.what.replace(/[.。\s]+$/, '')}` : ''}。` : ''
 }
 
 // The call to action as it's said and shown: "Get yours at example.com"

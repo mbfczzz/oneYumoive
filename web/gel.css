@@ -1,0 +1,17 @@
+/* 海报：上面一整张平的色纸，下面是黑地面，那样东西站在两者之间。网站的弹窗（pop.css）和工作台的弹窗（engine/embed/pop.css）都用它。
+   尺寸按 --r 算；--ps 海报多宽，--h 色纸多高，--k 那样东西放多大，--gel 色纸的颜色。东西怎么摆在 js/gel.js */
+.ps{--px:calc(var(--ps)*var(--r));position:absolute;inset:0;pointer-events:none}.ps i{position:absolute;pointer-events:none}
+.ps .ps-paper{inset:0 0 auto;height:var(--h);overflow:hidden;background:var(--gel);animation:roll .28s var(--go) backwards}@keyframes roll{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0)}}
+.ps .ps-floor{left:0;right:calc(var(--r)*-14);top:var(--h);bottom:0;overflow:hidden;-webkit-mask:linear-gradient(90deg,#000 calc(var(--r)*(var(--ps) - 3)),#0000 calc(var(--r)*(var(--ps) + 2.8))),linear-gradient(#000 62%,#0000 98%);-webkit-mask-composite:source-in;mask:linear-gradient(90deg,#000 calc(var(--r)*(var(--ps) - 3)),#0000 calc(var(--r)*(var(--ps) + 2.8))),linear-gradient(#000 62%,#0000 98%);mask-composite:intersect}
+.ps :is(.ps-pic,.ps-cut,.ps-sh){--u:calc(var(--r)*var(--k)*var(--k2,1));width:calc(var(--w)*var(--u));aspect-ratio:16/9;background:center/100% 100% no-repeat;left:calc(var(--px) + (var(--o) - var(--xr)*var(--w))*var(--u))}
+.ps .ps-sh{top:calc(100% + (var(--sink) - var(--by)*var(--w))*var(--u) + var(--r)*.7);margin-left:calc(var(--r)*-1.4);background-image:var(--cut);filter:brightness(0);opacity:.2;animation:step3 .3s .05s var(--go) backwards}
+.ps .ps-pic{top:calc((var(--sink) - var(--by)*var(--w))*var(--u));background-image:var(--set);-webkit-mask:linear-gradient(90deg,#0000,#000 13%,#000 87%,#0000),linear-gradient(#000 78%,#0000);-webkit-mask-composite:source-in;mask:linear-gradient(90deg,#0000,#000 13%,#000 87%,#0000),linear-gradient(#000 78%,#0000);mask-composite:intersect /* 照片到边的地方淡掉，地上的光不切齐 */}
+.ps .ps-cut{top:calc(var(--h) + (var(--sink) - var(--by)*var(--w))*var(--u));background-image:var(--cut);animation:step3 .3s .05s var(--go) backwards}
+.ps :is(.ps-cut,.ps-sh).ps-tail{-webkit-mask:linear-gradient(90deg,#000 82%,#0000 88%);mask:linear-gradient(90deg,#000 82%,#0000 88%)}.ps .ps-pic.ps-tail{-webkit-mask:linear-gradient(90deg,#0000,#000 13%,#000 74%,#0000 88%),linear-gradient(#000 78%,#0000);-webkit-mask-composite:source-in;mask:linear-gradient(90deg,#0000,#000 13%,#000 74%,#0000 88%),linear-gradient(#000 78%,#0000);mask-composite:intersect}.ps .ps-flip{transform:scaleX(-1)}@keyframes step3{from{opacity:0;translate:-2.5rem 0}}
+/* 说的就是某个人、某一张图：印成一张相片，靠在那样东西后面 */
+.ps .ps-print{transition:translate .3s var(--go),rotate .3s var(--go);left:calc(var(--r)*5.6);top:calc(var(--h) - var(--r)*14);width:calc(var(--r)*8.8);aspect-ratio:4/5;background:#222 center 25%/cover;border:calc(var(--r)*.42) solid #f3f0e9;border-bottom-width:calc(var(--r)*1.6);box-shadow:calc(var(--r)*-1) calc(var(--r)*.7) 0 #0003;rotate:-6deg;animation:toss .34s .02s var(--go) backwards}@keyframes toss{from{opacity:0;translate:0 -5rem;rotate:-16deg}}
+/* 顶上一条：东西站在右头 */
+:is(dialog.band,[data-gel=b],[data-gel=t]) .ps .ps-floor{right:0;-webkit-mask:linear-gradient(#000,#0000);mask:linear-gradient(#000,#0000);bottom:calc(var(--r)*-2)}
+:is(dialog.band,[data-gel=b],[data-gel=t]) .ps{--px:calc(100% - var(--r)*4);--k2:var(--bk,1)}
+/* 晾胶片的绳子横穿整张图：过了最后一条胶片就淡掉，不伸到右边的字前面；叉在右上角的那几种样子，整样往左让，不从叉底下穿过去 */
+.ps.ps-wide :is(.ps-cut,.ps-sh){-webkit-mask:linear-gradient(90deg,#000 88%,#0000 93%);mask:linear-gradient(90deg,#000 88%,#0000 93%)}:is(dialog.band,[data-gel=b],[data-gel=t]) .ps.ps-wide{--xr:.96!important}@media(max-width:640px){dialog .ps.ps-wide{--xr:.96!important}}

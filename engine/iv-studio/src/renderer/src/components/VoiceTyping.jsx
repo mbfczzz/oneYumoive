@@ -35,7 +35,10 @@ export default function VoiceTyping({ notify }) {
     let frame = 0
     const place = () => {
       const r = box.getBoundingClientRect()
-      setAt((p) => (!box.isConnected || !r.width || r.bottom < 60 || r.bottom > innerHeight + 20 ? null : p?.x === r.right && p?.y === r.bottom ? p : { x: r.right, y: r.bottom }))
+      // in a pop-up the box can run on under the bar at the bottom: the mic stays on the part that shows, never on the bar
+      const bar = box.closest('[data-gel]')?.querySelector(':scope > :is(.modal-foot, .modal-actions, .shot-pop-foot, .gen-foot, .craft-picker-foot)')
+      const y = Math.min(r.bottom, bar ? bar.getBoundingClientRect().top : Infinity)
+      setAt((p) => (!box.isConnected || !r.width || y < 60 || y > innerHeight + 20 || y - r.top < 46 ? null : p?.x === r.right && p?.y === y ? p : { x: r.right, y }))
       frame = requestAnimationFrame(place)
     }
     place()

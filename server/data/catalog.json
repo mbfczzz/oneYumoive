@@ -114,5 +114,105 @@
  "dialects": [
   {"id":"zh-CN","name":"普通话","bcp":"zh-CN"},{"id":"zh-shandong","name":"山东话","bcp":"zh-CN"},{"id":"zh-dongbei","name":"东北话","bcp":"zh-CN-liaoning"},{"id":"zh-sichuan","name":"四川话","bcp":"zh-CN-sichuan"},{"id":"yue","name":"粤语","bcp":"zh-HK"}
  ],
- "tones": ["自然","轻声","惊喜","急切","低沉","温柔","哽咽","喊"]
+ "tones": ["自然","轻声","惊喜","急切","低沉","温柔","哽咽","喊"],
+ "easy": {
+  "faces": [{"img":"actor-swordsman","name":"黑衣侠客"},{"img":"actor-swordswoman","name":"红衣女侠"},{"img":"actor-suit","name":"西装男士"},{"img":"actor-longhair","name":"长发女生"},{"img":"actor-chef","name":"老板娘"},{"img":"actor-uncle","name":"和气大叔"},{"img":"actor-granny","name":"白发奶奶"},{"img":"actor-hero3d","name":"国漫少侠"}],
+  "places": [{"img":"scene-living","name":"明亮客厅","kinds":["commerce","talk"]},{"img":"scene-kitchen","name":"厨房台面","kinds":["commerce"]},{"img":"scene-study","name":"暖灯书房","kinds":["talk"]},{"img":"scene-studio","name":"直播间","kinds":["commerce","talk"]},{"img":"scene-noodle","name":"巷口面馆","kinds":["visit"]},{"img":"scene-cafe","name":"街角咖啡店","kinds":["visit","film","talk"]},{"img":"scene-oldstreet","name":"古风长街","kinds":["action","film"]},{"img":"scene-roof","name":"雨夜天台","kinds":["action","film"]},{"img":"scene-factory","name":"废弃厂房","kinds":["action"]},{"img":"scene-bridge","name":"竹林石桥","kinds":["action","film"]},{"img":"scene-station","name":"黄昏车站","kinds":["film"]},{"img":"scene-dock","name":"雨夜码头","kinds":["film"]},{"img":"scene-neon","name":"霓虹天桥","kinds":["film","action"]},{"img":"scene-seacity","name":"未来海城","kinds":["film"]},{"img":"scene-camera","name":"旧相机店","kinds":["visit"]}],
+  "kinds": [
+   {"id":"film","name":"电影片段","sub":"有人物、有情绪的一段戏","img":"kind-film","aspect":"16:9","words":["feel","fight"],"hint":"站台上，女孩把没送出的信塞给他，火车开动，他追了几步停下，看着车走远"},
+   {"id":"commerce","name":"带货短片","sub":"把一样东西拍得让人想买","img":"kind-commerce","aspect":"9:16","words":["sell"],"hint":"一只磨砂保温杯，早上倒进热咖啡，坐地铁时单手按开盖子，到公司还冒着热气"},
+   {"id":"visit","name":"探店视频","sub":"带着镜头逛一家店","img":"kind-visit","aspect":"9:16","words":["shop"],"hint":"傍晚钻进巷子里的小面馆，老板现拉面条，端上来一大碗牛肉面，吃一口就点头"},
+   {"id":"talk","name":"口播视频","sub":"一个人对着镜头说话","img":"kind-talk","aspect":"9:16","words":["talk"],"hint":"给刚租房的年轻人讲三个省钱办法，语气像朋友聊天，最后提醒他们先看合同"},
+   {"id":"action","name":"打斗片段","sub":"拳脚兵器，打得过瘾","img":"kind-action","aspect":"16:9","words":["fight","feel"],"hint":"两个蒙面人在雨夜的屋顶上交手，其中一个被踢飞，撞碎了水箱"}
+  ],
+  "styles": [
+   {"name":"真人","medium":"live","list":[
+    {"id":"hollywood","name":"超写实真人","img":"sty-real","words":"真人实拍的电影画面，皮肤有自然的毛孔和细纹，浅景深，侧光勾出轮廓，冷暖光对比清楚"}
+   ]},
+   {"name":"2D 动画","medium":"2d","list":[
+    {"id":"cel","name":"赛璐璐","img":"sty-cel","words":"二维手绘电视动画，线稿利落，色块平涂，明暗只分两层，颜色明快，背景细节干净"},
+    {"id":"heal","name":"宫崎骏风","img":"sty-ghibli","words":"二维手绘动画电影，水彩画出的背景层次丰富，人物线条圆润简洁，光线柔和，色彩清新温暖"},
+    {"id":"battle","name":"热血战斗","img":"sty-battle","words":"二维动作动画，线条粗硬有力，明暗对比强烈，快动作带速度线和集中线，姿态夸张有弹性"},
+    {"id":"ink","name":"国风水墨","img":"sty-ink","words":"国风水墨动画，宣纸纹理，墨色浓淡晕开，笔触带飞白，大片留白，点缀石青和朱红"}
+   ]},
+   {"name":"3D 动画","medium":"3d","list":[
+    {"id":"guoman3d","name":"国漫 3D","img":"sty-guoman","words":"三维国产动画电影质感，人物写实比例，五官精致，发丝和衣料纹理清楚，体积光，色彩浓郁"},
+    {"id":"toon3d","name":"迪士尼 3D","img":"sty-toon3d","words":"三维卡通动画电影质感，造型圆润夸张，大眼睛，表情生动，皮肤和毛发柔软，布光温暖柔和"},
+    {"id":"cel3d","name":"三渲二","img":"sty-cel3d","words":"三维建模配二维手绘上色，描边干净，明暗硬边分两层，有立体透视，动作带轻微逐帧停顿"},
+    {"id":"toyfig","name":"潮玩公仔","img":"sty-toy","words":"潮流玩具公仔三维动画，头大身小，光滑软胶材质，糖果色，影棚柔光，微缩布景"}
+   ]}
+  ],
+  "words": [
+   {"id":"fight","name":"打斗","list":[
+    {"id":"fight.fist.1","name":"拳拳到肉","text":"每一拳都打实，命中处衣料凹陷，对方身体随之一晃"},
+    {"id":"fight.fist.5","name":"连环短打","text":"贴近后左右短拳连续快攻，对方边挡边退"},
+    {"id":"fight.kick.3","name":"腾空回踢","text":"蹬地跃起，空中拧腰转身，后脚横扫踢出"},
+    {"id":"fight.deflect.2","name":"架臂格挡","text":"双臂交叉架住重击，身体一震，脚下后滑半步"},
+    {"id":"fight.throw.2","name":"过肩摔","text":"扣住对方手臂转身，把人从肩上摔到地面"},
+    {"id":"fx.move.1","name":"踏墙借力","text":"脚踏墙面借力跃起，转身从高处反击"},
+    {"id":"fx.chase.4","name":"连续闪避","text":"侧身、俯身、后仰，连续躲开几次攻击"},
+    {"id":"cam.follow.2","name":"高速跟拍","text":"镜头贴着两人侧面高速平移，背景拉出拖影"},
+    {"id":"cam.orbit.1","name":"半圈环拍","text":"镜头绕两人转半圈，停在看得清双方的位置"},
+    {"id":"impact.force.1","name":"重击停顿","text":"重击命中的一瞬画面顿住半拍，再猛地放开"},
+    {"id":"impact.force.2","name":"冲击波","text":"命中点荡开一圈气浪，吹动衣摆和尘土"},
+    {"id":"impact.ground.3","name":"碎石迸飞","text":"脚下地面裂开，碎石随重击向四周弹起"}
+   ]},
+   {"id":"feel","name":"感情戏","list":[
+    {"id":"face.gaze.2","name":"目光停留","text":"看向对方，目光在脸上停住片刻才移开"},
+    {"id":"emotion.hold.5","name":"欲言又止","text":"嘴唇微张又合上，把话咽了回去"},
+    {"id":"emotion.hold.1","name":"强装平静","text":"脸上保持平静，手却悄悄攥紧衣角"},
+    {"id":"face.tear.1","name":"眼眶含泪","text":"眼里慢慢泛起泪光，还没有落下"},
+    {"id":"face.mouth.4","name":"下唇微颤","text":"下唇轻轻发颤，随即抿住"},
+    {"id":"face.tear.4","name":"一滴泪落","text":"忍到最后，一滴泪顺着脸颊滑下"},
+    {"id":"body.hand.1","name":"指尖发抖","text":"手指轻轻发抖，指尖收紧又松开"},
+    {"id":"body.arm.2","name":"伸手挽留","text":"伸出手想拉住对方，停在半空"},
+    {"id":"body.dist.1","name":"走近半步","text":"迟疑一下，朝对方走近半步"},
+    {"id":"body.inter.2","name":"转身抱住","text":"转身抱住对方，对方停一拍才回抱"},
+    {"id":"face.jaw.5","name":"笑中带泪","text":"眼里还有泪，嘴角慢慢扬起来"},
+    {"id":"emotion.ease.1","name":"释然","text":"长出一口气，肩膀放松，眉头舒展"}
+   ]},
+   {"id":"sell","name":"带货","list":[
+    {"id":"sell.1","name":"商品亮相","text":"第一眼就是商品，居中清楚，占画面大半"},
+    {"id":"sell.2","name":"质感特写","text":"贴近拍表面纹理，光从侧面照出材质"},
+    {"id":"sell.3","name":"光影流过","text":"一道光从商品一侧滑到另一侧，轮廓发亮"},
+    {"id":"sell.4","name":"缓缓转圈","text":"商品在台面上缓缓转一圈，各面都看清"},
+    {"id":"sell.5","name":"上手使用","text":"拿起来真实用一次，手的动作看得清楚"},
+    {"id":"sell.6","name":"慢动作","text":"最好看的一下放慢，随后恢复正常速度"},
+    {"id":"sell.7","name":"前后对比","text":"同一角度，先拍用之前，再拍用之后的变化"},
+    {"id":"sell.8","name":"居家场景","text":"放在真实整洁的家里使用，生活气息自然"},
+    {"id":"sell.9","name":"背景干净","text":"背景只留一两样小物并虚化，商品最醒目"},
+    {"id":"sell.10","name":"满意表情","text":"用完后眉头舒展，露出满意的笑容"},
+    {"id":"sell.11","name":"看镜推荐","text":"把商品举到脸旁，看着镜头点头微笑"},
+    {"id":"sell.12","name":"定格收尾","text":"最后商品居中摆正，镜头停住不动"}
+   ]},
+   {"id":"shop","name":"探店","list":[
+    {"id":"shop.1","name":"门头亮相","text":"从街边拍店门全貌，门口亮着灯，有人进出"},
+    {"id":"shop.2","name":"推门进店","text":"跟在身后推门进去，店里的光迎面而来"},
+    {"id":"shop.3","name":"边走边拍","text":"手持镜头跟着脚步往里走，带轻微晃动"},
+    {"id":"shop.4","name":"环看店内","text":"镜头慢慢横扫一圈，看清桌椅和陈设"},
+    {"id":"shop.5","name":"老板招呼","text":"老板从柜台后抬头，笑着点头招呼"},
+    {"id":"shop.6","name":"现场制作","text":"近拍双手现场制作，动作麻利，步骤清楚"},
+    {"id":"shop.7","name":"热气蒸腾","text":"成品端上来，热气往上冒，油光发亮"},
+    {"id":"shop.8","name":"夹起特写","text":"夹起一口停在镜头前，纹理和汁水看得清"},
+    {"id":"shop.9","name":"第一口","text":"送进嘴里嚼两下，眼睛一亮，连连点头"},
+    {"id":"shop.10","name":"暖黄灯光","text":"暖黄灯光照着桌面，四周稍暗有层次"},
+    {"id":"shop.11","name":"客人满座","text":"背景里坐满客人，各吃各的，人影虚化"},
+    {"id":"shop.12","name":"挥手收尾","text":"走到门口回头，笑着朝镜头挥手"}
+   ]},
+   {"id":"talk","name":"口播","list":[
+    {"id":"talk.1","name":"直视镜头","text":"眼睛一直看着镜头，像在跟朋友说话"},
+    {"id":"talk.2","name":"开口微笑","text":"开口前先笑一下，表情放松"},
+    {"id":"talk.3","name":"自然手势","text":"说话时手在胸前自然比划，幅度不大"},
+    {"id":"talk.4","name":"重点停顿","text":"说到重点前停半秒，再把话说完"},
+    {"id":"talk.5","name":"语速平稳","text":"语速不快不慢，咬字清楚，句间换气"},
+    {"id":"talk.6","name":"点头强调","text":"说到关键的地方，跟着轻轻点一下头"},
+    {"id":"talk.7","name":"身体前倾","text":"讲到要紧处身体稍稍前倾，靠近镜头"},
+    {"id":"talk.8","name":"缓慢推近","text":"镜头从半身慢慢推近到脸部近景"},
+    {"id":"talk.9","name":"柔光照脸","text":"柔和的光从侧前方照在脸上，明暗自然"},
+    {"id":"talk.10","name":"背景虚化","text":"背景虚化成柔和色块，人物清楚突出"},
+    {"id":"talk.11","name":"拿起道具","text":"把讲到的东西拿到胸前，给镜头看清"},
+    {"id":"talk.12","name":"笑着收尾","text":"说完最后一句，看着镜头笑一笑"}
+   ]}
+  ]
+ }
 }

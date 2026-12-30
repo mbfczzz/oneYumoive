@@ -3,3 +3,4 @@
 node_modules/
 engine/iv-studio/out/
 engine/.node/
+miniapp/project.private.config.json

@@ -120,26 +120,24 @@ export function PlaceDialog({ onClose, onSaved, notify }) {
   }
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal place-dialog">
+      <div className="modal place-dialog" data-unsaved={!busy && (form.name.trim() || form.description.trim() || form.picture) ? '' : undefined}>
         <h2>New place</h2>
         <p className="dim small">Mention it as @Name in any prompt. Its picture is attached, so the room stays the same in every shot.</p>
+        <button type="button" className={`place-tile ${form.picture ? 'has' : ''}`} style={form.picture ? { backgroundImage: `url("${fileUrl(form.picture)}")` } : undefined} onClick={pickPicture}>
+          <i aria-hidden="true" />
+          <b>{form.picture ? '换一张' : '放一张这里的图片'}</b>
+        </button>
+        <div className="place-two">
         <div className="row">
           <span className="row-label">Name</span>
           <input autoFocus value={form.name} placeholder="e.g. Bus Stop" onChange={(e) => setForm({ ...form, name: e.target.value })} />
         </div>
         <div className="row">
           <span className="row-label">About it</span>
-          <input value={form.description} placeholder="e.g. a rain-slicked shelter under one flickering streetlamp" onChange={(e) => setForm({ ...form, description: e.target.value })} />
+          <input value={form.description} placeholder="例如：雨里的候车亭" onChange={(e) => setForm({ ...form, description: e.target.value })} />
         </div>
-        <div className="row">
-          <span className="row-label">Picture</span>
-          <div className="place-picture">
-            {form.picture && <img src={fileUrl(form.picture)} alt="" />}
-            <button className="btn btn-small" onClick={pickPicture}>
-              {form.picture ? 'Change picture' : '+ Picture'}
-            </button>
-          </div>
         </div>
+        {!busy && (!form.name.trim() || !form.picture) && <p className="small place-lack" role="status">{!form.name.trim() && !form.picture ? '写上名称、放一张图片，就能保存。' : !form.name.trim() ? '还差一个名称。' : '还差一张图片。'}</p>}
         <div className="modal-actions">
           <button className="btn" onClick={onClose}>
             Cancel

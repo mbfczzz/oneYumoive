@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { explainFailure } from './failures.js'
+import { NAMES } from './filmmodels.js'
 import { filmModel, NO_FILM, relayTools } from './relaytools.js'
 
 // ---------- scrubbing ----------
@@ -177,7 +178,7 @@ export function scrub(text, { home = '', user = '', secrets = [] } = {}) {
 // String settings that are a choice from a list, never typed words. Anything else that is text stays out.
 const SAFE_STRINGS = new Set([
   'mode', 'model', 'engine', 'aspect', 'sampler', 'scheduler', 'speed', 'preset', 'enhancer', 'dlssStyle', 'audio', 'route', 'payer', 'quality',
-  'resolution', 'photoSize', 'continueFinish', 'kind', 'textEncoder', 'vae', 'checkpoint'
+  'resolution', 'tier', 'photoSize', 'continueFinish', 'kind', 'textEncoder', 'vae', 'checkpoint'
 ])
 // Strings that are model files: shown only when model names are in the report
 const MODEL_STRINGS = new Set(['textEncoder', 'vae', 'checkpoint'])
@@ -229,8 +230,26 @@ export function jobSettings(job, { models = true } = {}) {
 
 // ---------- the text ----------
 
+// The settings in the reader's words, each once. Who was paid and by which route are this program's own wiring and
+// stay out; a setting with no words here comes last, as it is, for whoever looks into it.
+const WORD = { model: '模型', mode: '从什么开始', aspect: '画幅', seconds: '几秒', previews: '一次拍几条', seed: '随机种子', media: '参考素材', audio: '自带声音', size: '画面大小', fps: '每秒几帧', frames: '一共几帧', resolution: '清晰度', tier: '清晰度', quality: '画质', speed: '速度', character: '角色', refs: '参考图', lines: '台词' }
+const SAID = { yes: '是', no: '否', text: '只有文字', reference: '参考图', frames: '首帧、尾帧', continue: '接着一段视频', previews: '拍片段', image: '图片', video: '视频', voice: '声音' }
+export function settingLines(lines) {
+  const at = new Map(lines.map(([k, v]) => [k.replace(/^made: /, ''), v])) // what it worked out wins over what was asked
+  for (const k of ['payer', 'route', 'seeds']) at.delete(k)
+  if (at.has('model')) at.delete('engine')
+  else if (at.has('engine')) at.set('model', at.get('engine')).delete('engine')
+  if (at.has('width') && at.has('height')) at.set('size', `${at.get('width')}×${at.get('height')}`).delete('width'), at.delete('height')
+  const zh = (v) => (SAID[v] || NAMES[v] || String(v).replace(/(\d+) (image|video|voice|item)s?\b/g, (m, n, k) => `${n} ${{ image: '张图片', video: '段视频', voice: '段声音', item: '样' }[k]}`))
+  return [...Object.keys(WORD).filter((k) => at.has(k)).map((k) => [WORD[k], zh(at.get(k))]), ...[...at].filter(([k]) => !WORD[k])]
+}
+
+// a time as people here write it; anything that isn't one stays as it is
+const CN = { hour12: false, timeZone: 'Asia/Shanghai' }
+const when = (t) => (isNaN(new Date(t)) ? t : new Date(t).toLocaleString('zh-CN', CN))
 const YES = (t) => (t?.ready ? `可以用${t.model ? `（${t.model}）` : ''}` : `用不了${t?.detail ? `：${t.detail}` : ''}`)
 
+const MARK = { 'left out': '（已去掉）', address: '（地址）', home: '（用户文件夹）', user: '（用户名）', email: '（邮箱）', redacted: '（密钥）' }
 // The report's text from what makeReport gathered. Every value from the facts is scrubbed.
 export function buildReport(facts, { home = '', user = '', secrets = [] } = {}) {
   const clean = (v) => scrub(v, { home, user, secrets })
@@ -241,13 +260,13 @@ export function buildReport(facts, { home = '', user = '', secrets = [] } = {}) 
   const j = facts.job
   if (!j) L.push('没有找到失败的任务。')
   else {
-    if (j.createdAt) L.push(`开始：${j.createdAt}`)
-    if (j.finishedAt) L.push(`结束：${j.finishedAt}`)
-    if (j.settings.lines.length) L.push('设置：', ...j.settings.lines.map(([k, v]) => `  ${clean(k)}：${clean(v)}`))
+    if (j.createdAt) L.push(`开始：${when(j.createdAt)}`)
+    if (j.finishedAt) L.push(`结束：${when(j.finishedAt)}`)
+    if (j.settings.lines.length) L.push('设置：', ...settingLines(j.settings.lines).map(([k, v]) => `  ${clean(k)}：${clean(v)}`))
     if (j.explain) L.push(`说明：${j.explain.title}。${j.explain.why}`)
     L.push('', '原始消息：', ...clean(cut(j.error || '（没有留下消息）')).split(/\r?\n/).map((l) => `  ${l}`))
   }
-  return [...L, ''].join('\n')
+  return [...L, ''].join('\n').replace(/<(left out|address|home|user|email|redacted)>/g, (m, k) => MARK[k])
 }
 
 // a long message keeps its start and its end
@@ -289,7 +308,7 @@ export function failedJob(dataDir, jobId = null) {
 // Gathers everything and returns { text }. failure: { jobId, kind, error } from a failed-render box, or null for the
 // newest failed render.
 export async function makeReport({ studio, settings = {}, failure = null, home = os.homedir(), user = safeUser(), now = new Date() }) {
-  const facts = { createdAt: now.toLocaleString('zh-CN', { hour12: false }) }
+  const facts = { createdAt: when(now) }
   try {
     const t = await relayTools()
     facts.relay = [['新镜头', YES(filmModel(t) ? { ready: true, model: filmModel(t).model } : { detail: NO_FILM })], ['改视频', YES(t.edit)], ['放大', YES(t.upscale)]]
@@ -319,4 +338,4 @@ function safeUser() {
   }
 }
 
-export const reportFileName = (now = new Date()) => `一语成影 问题报告 ${now.toISOString().slice(0, 10)}.txt`
+export const reportFileName = (now = new Date()) => `一语成影 问题报告 ${now.toLocaleDateString('sv-SE', { timeZone: CN.timeZone })}.txt`

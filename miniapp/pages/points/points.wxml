@@ -1,0 +1,8 @@
+<view class="amber page">
+  <view class="sums" wx:if="{{ready}}"><view class="one1"><view class="n num">{{v.points}}</view><view class="k">现在有</view></view><view class="one1"><view class="n num">{{v.got}}</view><view class="k">一共得到</view></view><view class="one1"><view class="n num">{{v.used}}</view><view class="k">一共用掉</view></view><view class="one1" wx:if="{{v.taken > 0}}"><view class="n num">{{v.taken}}</view><view class="k">管理员扣回</view></view></view>
+  <view class="list"><view wx:for="{{list}}" wx:key="id" class="rw"><view class="grow"><view class="one">{{item.reason}}</view><view class="tiny hint">{{item.when}}</view></view><view class="d num {{item.delta > 0 ? 'up' : ''}}">{{item.delta > 0 ? '+' : ''}}{{item.delta}}</view></view></view>
+  <view wx:if="{{ready && !list.length}}" class="empty"><view class="t">还没有记录</view><view>开拍、退回都会记在这里</view></view>
+  <view wx:if="{{bad}}" class="empty"><view class="t">明细没有取到</view><view>{{bad}}</view><button class="btn re" bindtap="again" hover-class="press">再试一次</button></view>
+  <view wx:else class="tiny hint foot">{{more ? '再往下滑，还有' : ready ? '没有拍成的会自动退回' : '正在打开…'}}</view>
+</view>
+<pop id="pop" />

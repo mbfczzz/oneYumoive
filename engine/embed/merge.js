@@ -34,7 +34,7 @@ export const studioWay = (kind) => {
     const d = document.createElement('dialog')
     d.className = 'way'
     d.setAttribute('aria-label', '想怎么做？')
-    d.innerHTML = `<h2>${kind === 'ad' ? '这支广告片' : '这部短片'}想怎么做？</h2><div><button type="button" data-way="guide"><i style="background-image:url(/img/md/type-film.webp${PIC})"></i><b>一步步引导</b><span>按顺序选画风、角色、场景和台词，每段一次生成，自动排好粗剪。适合第一次做。</span></button><button type="button" data-way="studio"><i style="background-image:url(/img/md/scene-camera.webp${PIC})"></i><b>自己写剧本</b><span>写好剧本或让助手写，一个镜头拍几条，挑满意的留下。适合想逐镜把关。</span></button></div><button type="button" class="btn" data-way="">取消</button>`
+    d.innerHTML = `<h2>${kind === 'ad' ? '这支广告片' : '这部短片'}想怎么做？</h2><div><button type="button" data-way="guide"><i style="background-image:url(/img/md/type-film.webp${PIC})"></i><b>一步步引导</b><span>按顺序选画风、角色、场景和台词，每段一次生成，自动排好粗剪。适合第一次做。</span></button><button type="button" data-way="studio"><i style="background-image:url(/img/md/scene-camera.webp${PIC})"></i><b>自己写剧本</b><span>写好剧本或让助手写，一个镜头拍几条，挑满意的留下。适合想逐镜把关。</span></button></div><div class="yy-foot"><button type="button" class="btn" data-way="">取消</button></div>`
     const end = (way) => {
       d.close()
       d.remove()
@@ -42,6 +42,7 @@ export const studioWay = (kind) => {
       ok(way === 'studio')
     }
     d.addEventListener('cancel', (e) => (e.preventDefault(), end('')))
+    d.addEventListener('keydown', (e) => e.key === 'Escape' && e.stopPropagation())
     d.addEventListener('click', (e) => {
       const b = e.target.closest('[data-way]')
       if (b) end(b.dataset.way)

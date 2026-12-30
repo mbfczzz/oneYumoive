@@ -218,22 +218,25 @@ export default function RenderHub({ openShot, openImage, openTarget, notify, hid
       notify?.(err.message)
     }
   }
-  // the reveal's next step: Again (a new seed)
+  // the reveal's next step: Again (a new seed). Its card waits under the cost question and goes once that's a yes: a no
+  // comes back to it
   async function again(r) {
-    setOpening(null)
-    setDrops((d) => d.filter((k) => k !== r.key))
+    const off = (k) => (k === r.key ? null : k)
+    const gone = () => (setOpening(off), setPopup(off), setDrops((d) => d.filter((k) => k !== r.key)))
     try {
       if (r.kind === 'image') {
         const s = (await window.ivstudio.images.get(r.set.id).catch(() => null)) || r.set
         const fam = (await window.ivstudio.images.status().catch(() => null))?.families?.find((f) => (f.models || []).some((m) => (m?.name || m) === s.model))
         const spend = await askPictures({ title: `再生成 ${s.count || 1} 张图片？`, model: fam || { id: s.model, label: s.familyLabel || s.model }, n: s.count || 1, refs: s.refs?.length || 0 })
         if (!spend) return
+        gone()
         const rec = await window.ivstudio.images.create({ mode: s.mode, model: s.model, prompt: s.prompt, aspect: s.aspect, megapixels: s.megapixels, count: s.count, refs: s.refs || [], cards: s.cards || [], seed: null, spend })
         startRender({ kind: 'image', set: rec, name: rec.name })
       } else {
         const request = againRequest(jobs.current[r.job.id] || r.job)
         const spend = await confirmSpend(await window.ivstudio.render.price(request))
         if (!spend) return
+        gone()
         const job = await window.ivstudio.render.previews({ ...request, spend })
         startRender({ kind: 'video', job, projectId: job.projectId, name: r.name })
       }
@@ -253,9 +256,9 @@ export default function RenderHub({ openShot, openImage, openTarget, notify, hid
   const shown = popup && byKey(popup)
   return (
     <>
-      {shown && shown.state.stage !== 'done' && <RenderPopup r={shown} onClose={() => setPopup(null)} />}
+      {shown && shown.state.stage !== 'done' && <RenderPopup r={shown} onClose={() => setPopup(null)} onAgain={() => again(shown)} />}
       {/* the pop-up left open turns into what was made */}
-      {shown?.state.stage === 'done' && !opening && <ReadyCard r={shown} onClose={() => (setPopup(null), setDrops((d) => d.filter((k) => k !== shown.key)))} onGo={() => go(shown)} onAgain={() => (setPopup(null), again(shown))} />}
+      {shown?.state.stage === 'done' && !opening && <ReadyCard r={shown} onClose={() => (setPopup(null), setDrops((d) => d.filter((k) => k !== shown.key)))} onGo={() => go(shown)} onAgain={() => again(shown)} />}
       {drops.length > 0 && !opening && !popup && (
         <div className="ready-drops" aria-live="polite">
           {drops.map((k) => {
@@ -313,7 +316,7 @@ function ReadyDrop({ r, onOpen, onClose }) {
 }
 
 // The pop-up while a render runs: where it is, and that the person can leave
-function RenderPopup({ r, onClose }) {
+function RenderPopup({ r, onClose, onAgain }) {
   const [off, setOff] = useState(!popupOn())
   useEffect(() => {
     const key = (e) => e.key === 'Escape' && onClose()
@@ -321,14 +324,9 @@ function RenderPopup({ r, onClose }) {
     return () => window.removeEventListener('keydown', key)
   }, [onClose])
   const s = r.state
-  const words =
-    s.stage === 'failed'
-        ? `It stopped: ${s.error}`
-        : s.stage === 'finishing'
-          ? `Finishing at full size${s.pct ? ` · ${s.pct}%` : s.position ? ` · ${s.position} in the queue` : '…'}`
-          : s.stage === 'running'
-            ? `${s.label || 'Rendering'}${s.count > 1 ? ` · 完成 ${s.done} / ${s.count}` : ''}${s.pct ? ` · ${s.pct}%` : '…'}`
-            : `Waiting its turn${s.position ? ` · ${s.position} in the queue` : '…'}`
+  const bad = s.stage === 'failed'
+  // the big number says how far it is; this line only adds what the number can't
+  const words = s.stage === 'finishing' ? '正在放大到成片尺寸' : s.stage === 'running' ? (s.count > 1 ? `做好了 ${s.done} 条，一共 ${s.count} 条` : s.label || '') : s.position ? `正在排队，前面还有 ${s.position} 个` : '正在排队，轮到了就开始'
   const pct = s.pct
   // the same switch as Settings → Accessibility → Render pop-up
   const keep = async (v) => {
@@ -340,30 +338,45 @@ function RenderPopup({ r, onClose }) {
   }
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal render-popup ${s.stage}`} role="dialog" aria-modal="true" aria-labelledby="render-popup-title">
+      <div key={bad ? 'bad' : 'going'} className={`modal render-popup ${s.stage}`} role="dialog" aria-modal="true" aria-labelledby="render-popup-title">
         <div className="modal-head">
-          <span className="mono render-popup-kicker">{r.kind === 'image' ? 'Making pictures' : r.what === 'song' ? 'Making your song' : r.what === 'sound' ? 'Making your sound' : 'Rendering'}</span>
+          <span className="mono render-popup-kicker">{bad ? r.name : r.kind === 'image' ? 'Making pictures' : r.what === 'song' ? 'Making your song' : r.what === 'sound' ? 'Making your sound' : 'Rendering'}</span>
           <span className="spacer" />
           <button className="lora-chip-x" aria-label="Close" onClick={onClose}>
             ×
           </button>
         </div>
         <h2 id="render-popup-title" className="render-popup-name">
-          {r.name}
+          {bad ? '没有做成' : r.name}
         </h2>
-        <div className="render-popup-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-          <span style={{ width: `${Math.max(4, pct)}%` }} />
-        </div>
-        <p className="mono small render-popup-state">{words}</p>
+        {bad && <p className="render-popup-why">{s.error}</p>}
+        {s.stage !== 'failed' && (
+          <p className="render-popup-pct" aria-hidden="true">
+            <b>{Math.round(pct) || 0}</b>%
+          </p>
+        )}
+        {s.stage !== 'failed' && (
+          <div className="render-popup-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
+            <span style={{ width: `${Math.max(4, pct)}%` }} />
+          </div>
+        )}
+        {!bad && words && <p className="mono small render-popup-state">{words}</p>}
         {s.stage !== 'failed' && <p className="render-popup-note">You can close this and keep exploring. When it’s ready, it shows up in the corner, on any page.</p>}
         <div className="modal-foot">
-          <label className="small dim render-popup-off">
-            <input type="checkbox" checked={off} onChange={(e) => keep(e.target.checked)} /> Don’t open this when a render starts
-          </label>
+          {!bad && (
+            <label className="small dim render-popup-off">
+              <input type="checkbox" checked={off} onChange={(e) => keep(e.target.checked)} /> Don’t open this when a render starts
+            </label>
+          )}
           <span className="spacer" />
-          <button className="btn btn-small btn-primary" onClick={onClose}>
-            {s.stage === 'failed' ? 'Close' : 'Keep exploring'}
+          <button className={`btn btn-small ${bad && nextSteps(r, s).again ? '' : 'btn-primary'}`} onClick={onClose}>
+            {bad ? 'Close' : 'Keep exploring'}
           </button>
+          {bad && nextSteps(r, s).again && (
+            <button className="btn btn-small btn-primary" onClick={onAgain}>
+              再来一次
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -382,7 +395,11 @@ function ReadyCard({ r, onClose, onGo, onAgain }) {
   const src = media?.file ? fileUrl(media.file) : media?.url
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="ready-card" role="dialog" aria-modal="true" aria-label={`${r.name} is ready`}>
+      <div
+        ref={(e) => {
+          if (e) e.leave = onClose // no value returned: React would run it as the clean-up
+        }}
+        className="ready-card" role="dialog" aria-modal="true" aria-label={`${r.name} is ready`}>
         {src && <div className={`ready-media ${media.kind}`}>{media.kind === 'image' ? <img src={src} alt="" /> : media.kind === 'audio' ? <audio src={src} controls autoPlay /> : <video src={src} muted autoPlay loop playsInline controls />}</div>}
         <div className="ready-words">
           <div>

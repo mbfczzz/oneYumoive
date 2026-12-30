@@ -1,0 +1,1 @@
+.page { padding: 30rpx 40rpx 100rpx } .h0 { font-size: 44rpx; font-weight: 500 } .h { margin: 40rpx 0 10rpx; font-size: 32rpx; font-weight: 500 } .p { margin-bottom: 14rpx; color: var(--body); font-size: 29rpx; line-height: 1.75 }

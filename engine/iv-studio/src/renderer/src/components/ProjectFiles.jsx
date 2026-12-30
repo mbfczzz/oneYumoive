@@ -315,7 +315,7 @@ export function LibraryPicker({ name, have = [], onClose, onAdd }) {
             Cancel
           </button>
           <button className="btn btn-small btn-primary" disabled={!picked.length} onClick={() => onAdd((items || []).filter((i) => picked.includes(i.key)).map((i) => ({ path: i.file.path, source: 'library', label: label(i) })))}>
-            {picked.length ? `Add ${picked.length} to ${name}` : 'Add'}
+            {picked.length ? `放进《${name}》（${picked.length}）` : '放进项目'}
           </button>
         </div>
       </div>

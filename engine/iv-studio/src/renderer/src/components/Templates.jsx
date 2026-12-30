@@ -39,7 +39,7 @@ function SaveDialog({ kind, hasPrompt, hasMedia, mediaWord, suggest, onSave, onC
   const save = () => name.trim() && onSave({ name: name.trim(), prompt: hasPrompt && prompt, media: hasMedia && media })
   return (
     <div className="modal-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal template-save" role="dialog" aria-modal="true" aria-labelledby="template-save-title">
+      <div className="modal template-save" data-unsaved={name.trim() && name.trim() !== (suggest || '').trim() ? '' : undefined} role="dialog" aria-modal="true" aria-labelledby="template-save-title">
         <p className="mono label">{kind === 'image' ? 'Picture template' : 'Shot template'}</p>
         <h2 id="template-save-title">Save as template</h2>
         <p className="small dim" data-plain="Keep these choices under a name, to start from them again any time.">
@@ -75,22 +75,12 @@ function SaveDialog({ kind, hasPrompt, hasMedia, mediaWord, suggest, onSave, onC
 // note ({ at, ranAt }) while the form is still the one Create opened on.
 export default function TemplateBar({ kind, form, pick, apply, onNew, fresh, last, summary, hasPrompt, hasMedia, mediaWord = 'the pictures and clips', notify }) {
   const [templates, setTemplates] = useCreateTemplates(kind)
-  const [open, setOpen] = useState(false)
   const [saving, setSaving] = useState(false)
-  const box = useRef(null)
-  useEffect(() => {
-    if (!open) return
-    const away = (e) => !box.current?.contains(e.target) && setOpen(false)
-    const key = (e) => e.key === 'Escape' && setOpen(false)
-    window.addEventListener('pointerdown', away)
-    window.addEventListener('keydown', key)
-    return () => (window.removeEventListener('pointerdown', away), window.removeEventListener('keydown', key))
-  }, [open])
 
   async function save({ name, prompt, media }) {
     try {
       const exists = templates.some((t) => t.name.toLowerCase() === name.toLowerCase())
-      if (exists && !(await ask({ title: `Replace "${name}"?`, message: 'A template with that name exists. Saving replaces it with what’s set up now.', confirm: 'Replace' }))) return
+      if (exists && !(await ask({ title: `替换模板“${name}”？`, message: 'A template with that name exists. Saving replaces it with what’s set up now.', confirm: 'Replace' }))) return
       setTemplates(await M().saveTemplate(kind, { name, form: pick(form, { prompt, media }), includes: { prompt, media } }))
       setSaving(false)
       notify?.(`Saved "${name}". Open Templates to start from it again.`, 'info')
@@ -107,40 +97,48 @@ export default function TemplateBar({ kind, form, pick, apply, onNew, fresh, las
     }
   }
 
+  // both replace what is written, and there is no way back: they ask first when something is
+  const clear = (what) => ask({ title: what.title, message: what.message, confirm: what.yes, cancel: '接着写', danger: true })
+  async function use(t) {
+    const lost = [hasPrompt && t.includes?.prompt && t.form.prompt?.trim() !== form.prompt?.trim() && '写好的提示词', hasMedia && t.includes?.media && '放好的图和片段'].filter(Boolean)
+    if (lost.length && !(await clear({ title: `换成模板“${t.name}”？`, message: `${lost.join('和')}会被模板里的换掉，换了就找不回来。`, yes: '换成模板' }))) return
+    apply(t)
+    notify?.(`Set up from "${t.name}".${t.includes?.prompt ? '' : ' Your prompt stays as it was.'}`, 'info')
+  }
+  async function empty() {
+    if ((hasPrompt || hasMedia) && !(await clear({ title: '清空重来？', message: '写好的提示词和放好的图、片段都会清掉。存过的模板还在。', yes: '清空' }))) return
+    onNew()
+  }
+
+  // the site's own menu (web/js/pop.js, through dress.js): one row per template, its × deletes it
+  const show = (at) =>
+    window.yyPop?.menu(
+      at,
+      templates.map((t) => ({
+        raw: true,
+        label: t.name,
+        hint: [summary?.(t.form), t.includes?.prompt && 'with prompt', t.includes?.media && t.form.media?.length && `${t.form.media.length} file${t.form.media.length > 1 ? 's' : ''}`].filter(Boolean).join(' · '),
+        onClick: () => use(t),
+        x: { label: `Delete "${t.name}"`, onClick: () => remove(t) }
+      })),
+      'Templates',
+      null,
+      'No templates yet. Set a shot up the way you like it, then Save as template.'
+    )
+
   return (
     <div className="template-bar">
-      <div className="template-menu" ref={box}>
-        <button className={`btn btn-small template-open ${open ? 'on' : ''}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-          Templates{templates.length ? <span className="template-count mono">{templates.length}</span> : null} <span aria-hidden="true">▾</span>
-        </button>
-        {open && (
-          <div className="template-pop" role="menu">
-            {templates.length ? (
-              templates.map((t) => (
-                <div key={t.id} className="template-row">
-                  <button role="menuitem" className="template-use" onClick={() => (apply(t), setOpen(false), notify?.(`Set up from "${t.name}".${t.includes?.prompt ? '' : ' Your prompt stays as it was.'}`, 'info'))}>
-                    <b>{t.name}</b>
-                    <span className="small dim">{[summary?.(t.form), t.includes?.prompt && 'with prompt', t.includes?.media && t.form.media?.length && `${t.form.media.length} file${t.form.media.length > 1 ? 's' : ''}`].filter(Boolean).join(' · ')}</span>
-                  </button>
-                  <button className="template-del" title={`Delete "${t.name}"`} aria-label={`Delete ${t.name}`} onClick={() => remove(t)}>
-                    ×
-                  </button>
-                </div>
-              ))
-            ) : (
-              <p className="small dim template-empty">No templates yet. Set a shot up the way you like it, then Save as template.</p>
-            )}
-          </div>
-        )}
-      </div>
+      <button className="btn btn-small template-open" aria-haspopup="menu" aria-expanded="false" onClick={(e) => show(e.currentTarget)}>
+        Templates{templates.length ? <span className="template-count mono">{templates.length}</span> : null} <span aria-hidden="true">▾</span>
+      </button>
       <button className="btn btn-small template-save-btn" onClick={() => setSaving(true)}>
         Save as template
       </button>
-      <button className="btn btn-small template-new" disabled={fresh} title="Start over with an empty form. Your templates stay." onClick={onNew}>
+      <button className="btn btn-small template-new" disabled={fresh} title="Start over with an empty form. Your templates stay." onClick={empty}>
         + New
       </button>
       {last && <span className="small dim template-last">{last.isRun && last.ranAt ? `Set up like your last run, ${ago(last.ranAt)}` : `Set up as you left it, ${ago(last.at)}`}</span>}
-      {saving && <SaveDialog kind={kind} hasPrompt={hasPrompt} hasMedia={hasMedia} mediaWord={mediaWord} suggest={summary?.(form)} onSave={save} onClose={() => setSaving(false)} />}
+      {saving && <SaveDialog kind={kind} hasPrompt={hasPrompt} hasMedia={hasMedia} mediaWord={mediaWord} suggest={window.yyZh?.(summary?.(form) || '') || summary?.(form)} onSave={save} onClose={() => setSaving(false)} />}
     </div>
   )
 }

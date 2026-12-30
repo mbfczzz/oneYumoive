@@ -1,69 +1,37 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 // Which of the relay's text models the assistant runs on. '' is the one everything else is written with.
+// The list is the site's own (web/js/pop.js, through dress.js): each model with its maker's mark, a search when it is long.
 export default function ChatModelPicker({ model, busy, notify }) {
-  const [open, setOpen] = useState(false)
   const [data, setData] = useState(null)
-  const [query, setQuery] = useState('')
-  const box = useRef(null)
-  const load = () => window.ivstudio.chat.models().then(setData, (err) => setData({ models: [], error: err.message }))
+  const load = () => window.ivstudio.chat.models().then((d) => (setData(d), d), (err) => ({ models: [], error: err.message }))
   useEffect(() => void load(), [])
-  useEffect(() => {
-    if (!open) return
-    load()
-    const away = (ev) => !box.current?.contains(ev.target) && setOpen(false)
-    document.addEventListener('pointerdown', away)
-    return () => document.removeEventListener('pointerdown', away)
-  }, [open])
-  const models = data?.models || []
-  const nameOf = (id) => models.find((m) => m.id === id)?.name || id
-  const q = query.trim().toLowerCase()
-  const shown = models.filter((m) => !q || `${m.name} ${m.id}`.toLowerCase().includes(q))
+  const nameIn = (d, id) => d?.models?.find((m) => m.id === id)?.name || id
   const choose = async (id) => {
     try {
       await window.ivstudio.chat.setModel(id)
       setData((d) => ({ ...d, picked: id }))
-      setOpen(false)
     } catch (err) {
       notify?.(err.message)
     }
   }
+  const show = async (at) => {
+    const d = await load()
+    const pop = window.yyPop
+    if (!at.isConnected) return
+    if (!d.models?.length) return notify?.(d.error || '还没有开通文本模型。', 'info')
+    const row = (id, t, s, on, name = t) => ({ id, t, s, on, v: pop.logo(name) })
+    pop.open({ at, name: '文本模型', rows: [...(d.standard ? [row('', '和写提示词用同一个', nameIn(d, d.standard), !d.picked, nameIn(d, d.standard))] : []), ...d.models.map((m) => row(m.id, m.name, m.vision ? '能看图' : '', d.picked === m.id))], pick: (r) => choose(r.id) })
+  }
   const now = data ? data.picked || data.standard : model
-  const Row = ({ id, name, side, on }) => (
-    <button type="button" className={`cmp-row cmp-pick ${on ? 'on' : ''}`} role="menuitemradio" aria-checked={on} disabled={busy} onClick={() => choose(id)}>
-      <span className="cmp-row-name">{name}</span>
-      {side && <span className="cmp-row-side">{side}</span>}
-      <svg className="cmp-check" viewBox="0 0 16 16" aria-hidden="true">
-        {on && <path d="M3.5 8.5l3 3 6-7" />}
-      </svg>
-    </button>
-  )
   return (
-    <div className={`cmp ${open ? 'open' : ''}`} ref={box} onKeyDown={(ev) => ev.key === 'Escape' && open && (ev.stopPropagation(), setOpen(false))}>
-      <button type="button" className="cmp-button" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="换一个文本模型">
-        <span className="cmp-name">{nameOf(now) || '选模型'}</span>
+    <div className="cmp">
+      <button type="button" className="cmp-button" disabled={busy} onClick={(ev) => show(ev.currentTarget)} aria-haspopup="listbox" aria-expanded="false" title="换一个文本模型">
+        <span className="cmp-name">{nameIn(data, now) || '选模型'}</span>
         <svg className="cmp-caret" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M4.5 6.5L8 10l3.5-3.5" />
         </svg>
       </button>
-      {open && (
-        <div className="cmp-pop" role="menu" aria-label="文本模型">
-          {models.length > 8 && (
-            <div className="cmp-top">
-              <input className="cmp-find" autoFocus value={query} onChange={(ev) => setQuery(ev.target.value)} placeholder="找模型" aria-label="找模型" />
-            </div>
-          )}
-          <div className="cmp-list">
-            {!data && <p className="cmp-empty">正在读取模型…</p>}
-            {data && !models.length && <p className="cmp-empty">{data.error || '还没有开通文本模型。'}</p>}
-            {data?.standard && !q && <Row id="" name="和写提示词用同一个" side={nameOf(data.standard)} on={!data.picked} />}
-            {shown.map((m) => (
-              <Row key={m.id} id={m.id} name={m.name} side={m.vision ? '能看图' : ''} on={data.picked === m.id} />
-            ))}
-            {q && !shown.length && <p className="cmp-empty">没有叫这个名字的模型。</p>}
-          </div>
-        </div>
-      )}
     </div>
   )
 }

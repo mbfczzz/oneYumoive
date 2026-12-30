@@ -1,3 +1,4 @@
+import { ask } from './Confirm'
 import { confirmSpend, costOf } from './Spend'
 import { saySound, useRelayTools } from '../relayRun'
 import { fitLength, fitTier, lengthsOf, priceAt } from '../../../service/videoedits'
@@ -827,7 +828,7 @@ else if (boot) notify('The writer couldn’t look at this one. Type who or what 
                 <button className="link-btn mono" onClick={() => setCinemaOpen(true)}>
                   Choose the cinematography{cinema.length > 0 ? `（${cinema.length}）` : ''}
                 </button>
-                <button className="link-btn mono" onClick={() => set({ prompt: PROMPT_TEMPLATE })}>
+                <button className="link-btn mono" onClick={async () => (!form.prompt?.trim() || form.prompt === PROMPT_TEMPLATE || (await ask({ title: '换成模板？', message: '现在写的这一段会被模板替换掉。', confirm: '换成模板', cancel: '留着我写的' }))) && set({ prompt: PROMPT_TEMPLATE })}>
                   Insert template
                 </button>
               </span>

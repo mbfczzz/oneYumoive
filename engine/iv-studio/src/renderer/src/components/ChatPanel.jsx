@@ -507,18 +507,38 @@ function ChatList({ chats, current, busy, canStart, onOpen, onNew }) {
 // How much this chat has read and written so far
 function ContextMeter({ usage }) {
   const [open, setOpen] = useState(false)
+  const box = useRef(null)
+  useEffect(() => {
+    if (!open) return
+    const out = (e) => {
+      if (e.type === 'keydown' ? e.key !== 'Escape' : box.current?.contains(e.target)) return
+      if (e.type === 'keydown') e.stopImmediatePropagation()
+      setOpen(false)
+    }
+    for (const t of ['pointerdown', 'keydown']) window.addEventListener(t, out, true)
+    return () => ['pointerdown', 'keydown'].forEach((t) => window.removeEventListener(t, out, true))
+  }, [open])
   if (!usage?.turns) return null
   return (
-    <>
+    <span className="chat-meter" ref={box}>
       <button className="chat-context" onClick={() => setOpen(!open)} aria-expanded={open} title="这段对话用了多少">
         <span className="mono">{tokens(usage.context || usage.input)}</span>
       </button>
       {open && (
-        <div className="chat-usage small" role="note">
-          <p>这段对话一共读了 {tokens(usage.input)}、写了 {tokens(usage.output)} 个 token，来回 {usage.turns} 次。按文本模型的价格扣减积分。</p>
+        <div className="chat-usage" role="note">
+          <b>这段对话用了多少</b>
+          <dl>
+            {[['读了', tokens(usage.input)], ['写了', tokens(usage.output)], ['来回', `${usage.turns} 次`]].map(([k, n]) => (
+              <div key={k}>
+                <dt>{k}</dt>
+                <dd>{n}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>前两个数是 token，文本模型按它算价，扣减积分。</p>
         </div>
       )}
-    </>
+    </span>
   )
 }
 

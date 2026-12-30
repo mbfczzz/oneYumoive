@@ -1,0 +1,22 @@
+<view class="page">
+  <view style="height:{{top.bar}}px"></view>
+  <view class="nav" style="height:{{top.h}}px"><view class="logo">影</view><text class="nm">一语成影</text></view>
+  <view class="in hi"><view class="h1">做什么视频？</view><view class="sub">选一种，填几样就能拍</view></view>
+
+  <view class="tiles"><view wx:for="{{kinds}}" wx:key="id" class="poster kd {{index < 2 ? 'big' : ''}}" bindtap="pick" data-id="{{item.id}}" hover-class="press" aria-role="button" aria-label="{{item.name}}，{{item.sub}}"><image src="{{item.url}}" mode="aspectFill" webp></image><view class="veil"></view><view class="cap"><view>{{item.name}}</view><view class="by">{{item.sub}}</view></view></view></view>
+
+  <view wx:if="{{now}}" class="now" bindtap="open" data-id="{{now.id}}" hover-class="press" aria-role="button">
+    <view class="poster np wait"><image wx:if="{{!now.ai}}" class="{{now.m === 'widthFix' ? 'who' : ''}}" src="{{now.url}}" mode="{{now.m}}" webp></image><view wx:else class="i i-play npi"></view></view>
+    <view class="grow"><view class="tt one">《{{now.title}}》</view><view class="ss dim">{{now.say}}</view></view><view class="i i-right hint"></view>
+  </view>
+  <view wx:if="{{bad}}" class="empty"><view class="t">没有连上</view><view>{{bad}}</view><button class="btn re" bindtap="again" hover-class="press">再试一次</button></view>
+
+  <view class="in sec"><view class="t">做同款</view><view class="s">点一张，都替你填好了</view></view>
+  <scroll-view class="tabs" scroll-x enable-flex show-scrollbar="{{false}}"><view wx:for="{{tabs}}" wx:key="id" class="tab {{item.id === tab ? 'on' : ''}}" bindtap="turn" data-k="{{item.id}}" aria-role="tab" aria-selected="{{item.id === tab}}">{{item.name}}</view><view class="end"></view></scroll-view>
+  <view class="wall">
+    <view class="col" wx:for="{{cols}}" wx:for-item="col" wx:key="index"><view wx:for="{{col}}" wx:key="id" class="poster cd" style="background:{{item.tone}}" bindtap="same" data-id="{{item.id}}" hover-class="press" aria-role="button" aria-label="做同款：{{item.title}}"><image src="{{item.url}}" mode="aspectFill" webp lazy-load></image><view class="veil"></view><view class="cap"><view class="one">{{item.title}}</view><view class="by one">{{item.by}}</view></view></view></view>
+  </view>
+  <view class="ai foot">这一页的图片都由 AI 生成</view>
+  <view class="float {{far ? 'in' : ''}}" style="height:{{top.bar + top.h}}px;padding-top:{{top.bar}}px" aria-hidden="{{!far}}">一语成影</view>
+</view>
+<pop id="pop" />

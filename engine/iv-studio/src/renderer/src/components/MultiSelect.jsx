@@ -3,6 +3,7 @@ import { clickSelect, pruneTo, selectAll, selectWords, typingIn } from '../multi
 import { doneMessage, typedOk } from '../../../service/bulkrules'
 import { fileUrl } from './edit/model'
 import { media } from '../media'
+import { holdPress } from './Confirm'
 import './MultiSelect.css'
 
 // Select, then Delete, on the Library, Shots, Create → Image's pictures and a shot's runs (Matthew 2026-12-13: "select
@@ -160,12 +161,13 @@ export function BulkConfirmHost() {
   }
   useEffect(() => {
     if (!req) return
+    const drop = holdPress()
     setTimeout(() => (req.plan.typed && req.plan.go.length ? inputRef : cancelRef).current?.focus(), 0)
     const onKey = (e) => {
       if (e.key === 'Escape') (e.preventDefault(), e.stopPropagation(), answer(false))
     }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    return () => (drop(), window.removeEventListener('keydown', onKey, true))
   }, [req])
   if (!plan) return null
   const n = plan.go.length

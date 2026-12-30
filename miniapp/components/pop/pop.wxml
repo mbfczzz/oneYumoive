@@ -1,0 +1,13 @@
+<!-- 对话框和菜单从底下升起来：头上一条色纸配一样道具，底下是到边的按钮；短提示浮在上面，等一等盖住整页 -->
+<view wx:if="{{live}}" class="box {{on ? 'on' : ''}}" catchtouchmove="none">
+  <view class="mask" bindtap="out" aria-role="button" aria-label="关闭"></view>
+  <view id="card" class="card" aria-role="dialog" bindtransitionend="land">
+    <dhead title="{{box.title || ''}}" k="{{box.k}}" c="{{box.c}}" pic="{{box.list ? box.pic || '' : ''}}" r="{{box.r || 0}}" on="{{on}}" />
+    <view wx:if="{{box.content}}" class="c {{box.title ? '' : 'big'}}"><view wx:if="{{box.pic && !box.list}}" class="wp"><image class="wi" src="{{box.pic}}" mode="aspectFill" webp></image></view><view class="grow">{{box.content}}</view></view>
+    <scroll-view wx:if="{{box.list}}" class="ls" scroll-y><view wx:for="{{box.list}}" wx:key="index" class="o {{item.red ? 'red' : ''}}" bindtap="pick" data-i="{{index}}" hover-class="hit" hover-stay-time="60" aria-role="button"><view class="v" style="background: {{item.bg}}"><view class="i {{item.i || 'i-right'}}"></view></view><view class="grow"><view class="ot">{{item.t}}</view><view wx:if="{{item.s}}" class="s">{{item.s}}</view></view></view></scroll-view>
+    <view class="ft"><view wx:if="{{box.no || box.list}}" class="btn fb" bindtap="no" hover-class="hit" aria-role="button">{{box.no || '取消'}}</view><view wx:if="{{box.yes}}" class="btn p fb {{box.tone === 'red' ? 'del' : ''}} {{ripe ? '' : 'raw'}}" bindtap="yes" hover-class="{{ripe ? 'press' : 'none'}}" aria-role="button" aria-disabled="{{!ripe}}"><view wx:if="{{box.tone === 'red'}}" class="fill"></view><view class="fw">{{box.yes}}</view></view></view>
+  </view>
+  <view wx:if="{{!firm}}" class="firm" catchtap="none" catchtouchstart="none" aria-hidden="true"></view>
+</view>
+<view wx:if="{{say}}" class="hint1 {{up ? 'up' : ''}} {{tone}}" style="{{high ? 'bottom: auto; top: ' + high + 'px' : ''}}" aria-role="alert"><view class="hb"></view><image class="hc" src="/images/cut/{{tone === 'ok' ? 'slate' : tone === 'bad' ? 'ask-wall' : 'story'}}.png" mode="aspectFit"></image><text class="grow">{{say}}</text></view>
+<view wx:if="{{wait}}" class="busy" catchtouchmove="none"><view class="bc"><view class="bb"><image class="bi" src="/images/cut/reels.png" mode="aspectFit"></image></view><view class="bt">{{wait}}</view><view class="run"><view class="bar"></view></view></view></view>
